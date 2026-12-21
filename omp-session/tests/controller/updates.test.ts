@@ -6,16 +6,16 @@
 import { describe, expect, test } from "bun:test";
 import { createClient, type InboxCondition } from "../../../client/index.ts";
 import { PULL_COUNT } from "../../controller/updates.ts";
-import { ALPHA, CONTROLLER_ENV, SPACE, boot, type Rig } from "../../../testing/extension-rig.ts";
+import { ALPHA, CONTROLLER_ENV, boot, type Rig } from "../../../testing/extension-rig.ts";
 
-const pilotClient = async (rig: Rig, flightId = "a", terminal = "t7", space = SPACE) => {
+const pilotClient = async (rig: Rig, flightId = "a", terminal = "t7", space = rig.space) => {
 	const srv = rig.server!;
 	const mint = await srv.admin.http.mintToken({ role: "pilot", tower_id: space, flight_id: flightId, terminal_key: terminal });
 	return createClient({ baseUrl: srv.running.url, tokenFile: mint.token_file });
 };
 
 const addFlight = async (rig: Rig, id = "a", title = "Work on auth", terminal = "t7") => {
-	await rig.server!.admin.agents.upsertFlight(SPACE, id, {
+	await rig.server!.admin.agents.upsertFlight(rig.space, id, {
 		id,
 		title,
 		charter: "c",
@@ -32,7 +32,7 @@ describe("server-backed flight updates", () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const pilot = await pilotClient(controller);
 		const ticket = await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Fix auth", body: "b" });
-		await pilot.messageBoard.createTopic(SPACE, { title: "Check", text: "Need a ruling." });
+		await pilot.messageBoard.createTopic(controller.space, { title: "Check", text: "Need a ruling." });
 
 		const urls: string[] = [];
 		const realFetch = globalThis.fetch;
@@ -45,8 +45,8 @@ describe("server-backed flight updates", () => {
 			const first = await controller.run("flight", { op: "updates" });
 			expect(first.isError).toBeUndefined();
 			expect(urls.some(u => u.includes("/controller/read") || u.includes("/controller/news"))).toBe(false);
-			expect(urls.some(u => u.includes(`/towers/${SPACE}/inbox`) && !u.includes("include_status=true"))).toBe(true);
-			expect(urls.some(u => u.includes(`POST`) && u.includes(`/towers/${SPACE}/inbox/read`))).toBe(true);
+			expect(urls.some(u => u.includes(`/towers/${controller.space}/inbox`) && !u.includes("include_status=true"))).toBe(true);
+			expect(urls.some(u => u.includes(`POST`) && u.includes(`/towers/${controller.space}/inbox/read`))).toBe(true);
 
 			expect(first.text).toStartWith("2 unread updates, now marked read ");
 			expect(first.text).toContain(`Flight a filed #${ticket.id}:`);
@@ -76,7 +76,7 @@ describe("server-backed flight updates", () => {
 		try {
 			const out = await controller.run("flight", { op: "updates", status: true });
 			expect(out.isError).toBeUndefined();
-			expect(urls.some(u => u.includes(`/towers/${SPACE}/inbox?include_status=true`))).toBe(true);
+			expect(urls.some(u => u.includes(`/towers/${controller.space}/inbox?include_status=true`))).toBe(true);
 			expect(out.text).toContain("1 flight");
 			expect(out.text).toContain("- a (t7) · Work on auth");
 			expect(out.text).toContain("Flight a · Work on auth filed #");
@@ -92,7 +92,7 @@ describe("server-backed flight updates", () => {
 		const realFetch = globalThis.fetch;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			if ((init?.method ?? "GET") === "GET" && url.includes(`/towers/${SPACE}/inbox`)) {
+			if ((init?.method ?? "GET") === "GET" && url.includes(`/towers/${controller.space}/inbox`)) {
 				return new Response(
 					JSON.stringify({
 						counts: { total: allConditions.length, updates: 0, messages: 0, conditions: allConditions.length },
@@ -109,7 +109,7 @@ describe("server-backed flight updates", () => {
 					{ status: 200, headers: { "content-type": "application/json" } },
 				);
 			}
-			if (init?.method === "POST" && url.includes(`/towers/${SPACE}/inbox/read`)) {
+			if (init?.method === "POST" && url.includes(`/towers/${controller.space}/inbox/read`)) {
 				markedBody = JSON.parse(String(init.body));
 			}
 			return realFetch(input, init);
@@ -158,7 +158,7 @@ describe("server-backed flight updates", () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const pilot = await pilotClient(controller);
 		for (let i = 1; i <= PULL_COUNT + 2; i++) {
-			await pilot.messageBoard.createTopic(SPACE, { title: `Thread ${i}`, text: `Message ${i}` });
+			await pilot.messageBoard.createTopic(controller.space, { title: `Thread ${i}`, text: `Message ${i}` });
 		}
 		const first = await controller.run("flight", { op: "updates" });
 		expect(first.text).toStartWith(`${PULL_COUNT} unread updates, now marked read`);
@@ -177,7 +177,7 @@ describe("server-backed flight updates", () => {
 		const pilot = await pilotClient(controller);
 		const hugeBody = "𐐷".repeat(1950); // 1950 Unicode scalar values = 7800 UTF-8 bytes each; 4 messages exceed 30 KiB PULL_LIMIT
 		for (let i = 1; i <= 6; i++) {
-			await pilot.messageBoard.createTopic(SPACE, { title: `Wide ${i}`, text: hugeBody });
+			await pilot.messageBoard.createTopic(controller.space, { title: `Wide ${i}`, text: hugeBody });
 		}
 		const out = await controller.run("flight", { op: "updates" });
 		const shown = Number(out.text.match(/^(\d+) unread updates?, now marked read/)?.[1] ?? 0);

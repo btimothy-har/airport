@@ -18,7 +18,6 @@ const EXTENSION_FLAG = `--extension=${path.join(REPO_ROOT, "omp-session", "share
 const FLIGHTPLAN_FLAG = `--extension=${path.join(REPO_ROOT, "omp-session", "flight", "index.ts")}`;
 const FLIGHT_OVERLAY = path.join(REPO_ROOT, "omp-session", "flight", "flight.yml");
 const PROMPTS_PLUGIN = path.join(REPO_ROOT, "prompts");
-const SPACE = "sp1";
 const TOWER_LABEL = "team";
 const FLIGHT_ID = "a";
 const TERMINAL = "t1";
@@ -92,6 +91,7 @@ const toolTurns = (requests: ProviderRequest[]): ProviderRequest[] =>
 	requests.filter(r => r.tools?.length && !userTexts(r).some(t => t.includes("<composer-prediction>")));
 
 interface TestWorld {
+	towerId: string;
 	repo: string;
 	placeKey: string;
 	worktree: string;
@@ -141,18 +141,18 @@ async function startWorld(opts: { withFlight?: boolean } = {}): Promise<TestWorl
 	const home = mkHome();
 	let server = await startServer(home);
 	const human = createClient({ baseUrl: readUrlFile(server.urlFile), tokenFile: server.humanTokenFile });
-	await human.agents.createTower({
-		id: SPACE,
+	const createdTower = await human.agents.createTower({
 		place_key: placeKey,
 		place_path: repo,
 		repo_label: TOWER_LABEL,
 	});
-	await human.agents.updateTower(SPACE, {
+	const towerId = createdTower.id;
+	await human.agents.updateTower(towerId, {
 		label: TOWER_LABEL,
 		repo: { key: placeKey, label: TOWER_LABEL, main: repo },
 	});
 	if (opts.withFlight ?? true) {
-		await human.agents.upsertFlight(SPACE, FLIGHT_ID, {
+		await human.agents.upsertFlight(towerId, FLIGHT_ID, {
 			id: FLIGHT_ID,
 			title: "Test flight",
 			charter: "Live omp test",
@@ -162,12 +162,13 @@ async function startWorld(opts: { withFlight?: boolean } = {}): Promise<TestWorl
 			copy: { path: worktree, branch: "wt/a", base: "main" },
 		});
 	}
-	const controllerMint = await mintTokenFile(server, { role: "controller", tower_id: SPACE, terminal_key: `controller:${SPACE}` });
-	const pilotMint = await mintTokenFile(server, { role: "pilot", tower_id: SPACE, flight_id: FLIGHT_ID, terminal_key: TERMINAL });
+	const controllerMint = await mintTokenFile(server, { role: "controller", tower_id: towerId, terminal_key: `controller:${towerId}` });
+	const pilotMint = await mintTokenFile(server, { role: "pilot", tower_id: towerId, flight_id: FLIGHT_ID, terminal_key: TERMINAL });
 	const controller = createClient({ baseUrl: readUrlFile(server.urlFile), tokenFile: controllerMint.tokenFile });
 	const pilot = createClient({ baseUrl: readUrlFile(server.urlFile), tokenFile: pilotMint.tokenFile });
 
 	return {
+		towerId,
 		repo,
 		placeKey,
 		worktree,
@@ -180,7 +181,7 @@ async function startWorld(opts: { withFlight?: boolean } = {}): Promise<TestWorl
 		controllerEnv: (providerUrl: string) => ({
 			...isolatedOmpEnv(dir, "controller", providerUrl),
 			AIRPORT_ROLE: "controller",
-			AIRPORT_SPACE: SPACE,
+			AIRPORT_SPACE: towerId,
 			AIRPORT_HOME: airportHome,
 			[SERVER_URL_FILE_ENV]: server.urlFile,
 			[TOKEN_FILE_ENV]: controllerMint.tokenFile,
@@ -188,7 +189,7 @@ async function startWorld(opts: { withFlight?: boolean } = {}): Promise<TestWorl
 		pilotEnv: (providerUrl: string) => ({
 			...isolatedOmpEnv(dir, "pilot", providerUrl),
 			AIRPORT_ROLE: "flight",
-			AIRPORT_SPACE: SPACE,
+			AIRPORT_SPACE: towerId,
 			HC_TERMINAL_ID: TERMINAL,
 			AIRPORT_FLIGHT: FLIGHT_ID,
 			AIRPORT_REPO: placeKey,
@@ -239,9 +240,9 @@ async function runPrint(cwd: string, env: Record<string, string | undefined>): P
 
 /** Waits until the pilot's extension has registered its session and omp_session_id on the server. */
 async function waitForPilotRegistered(world: TestWorld): Promise<void> {
-	const key = `${SPACE}/${FLIGHT_ID}@${TERMINAL}`;
+	const key = `${world.towerId}/${FLIGHT_ID}@${TERMINAL}`;
 	await until("pilot session registered on server", async () => {
-		const rows = await world.human.agents.listSessions(SPACE, key);
+		const rows = await world.human.agents.listSessions(world.towerId, key);
 		return rows.some(row => row.key === key && Boolean(row.omp_session_id));
 	});
 }
@@ -292,7 +293,7 @@ describe("a real omp against the real Rust server", () => {
 			if (turnCount === 1) {
 				// Pilot is mid-turn while waiting for this provider reply; send a direct delivery now.
 				const created = await world.controller.deliveries.create({
-					tower_id: SPACE,
+					tower_id: world.towerId,
 					terminal_key: TERMINAL,
 					kind: "direct",
 					sender: "controller",
@@ -311,7 +312,7 @@ describe("a real omp against the real Rust server", () => {
 		await waitForPilotRegistered(world);
 
 		await world.controller.deliveries.create({
-			tower_id: SPACE,
+			tower_id: world.towerId,
 			terminal_key: TERMINAL,
 			kind: "direct",
 			sender: "controller",
@@ -386,14 +387,14 @@ describe("a real omp against the real Rust server", () => {
 		openProviders.push(provider);
 		const controller = await spawnInteractive(world.repo, world.controllerEnv(provider.url));
 		await until("controller SSE stream became live", async () => {
-			const row = (await world.human.agents.listSessions(SPACE, `controller:${SPACE}`)).find(r => r.key === `controller:${SPACE}`);
+			const row = (await world.human.agents.listSessions(world.towerId, `controller:${world.towerId}`)).find(r => r.key === `controller:${world.towerId}`);
 			return row?.presence === "live";
 		});
 
-		const beforeState = await world.human.agents.getControllerState(SPACE);
+		const beforeState = await world.human.agents.getControllerState(world.towerId);
 		const filed = await world.pilot.tickets.create({ place_key: world.placeKey, place_label: TOWER_LABEL, title: "Follow-up work", body: "Spotted during build." });
 		await until("controller pushed count triggered flight updates and completed turn", () => toolTurns(provider.requests).length >= 2);
-		const afterState = await world.human.agents.getControllerState(SPACE);
+		const afterState = await world.human.agents.getControllerState(world.towerId);
 		const turnsAfterRead = toolTurns(provider.requests).length;
 		await Bun.sleep(1_500);
 		await controller.stop();
@@ -404,7 +405,7 @@ describe("a real omp against the real Rust server", () => {
 		expect(updatesResult?.is_error ?? false).toBe(false);
 		expect(resultText(updatesResult)).toContain(`#${filed.id}`);
 		expect(afterState.log_cursor).toBeGreaterThan(beforeState.log_cursor);
-		expect((await world.human.agents.getControllerInbox(SPACE)).updates).toEqual([]);
+		expect((await world.human.agents.getControllerInbox(world.towerId)).updates).toEqual([]);
 		expect(turns.slice(turnsAfterRead).map(userTexts)).toEqual([]);
 	}, 120_000);
 
@@ -433,7 +434,7 @@ describe("a real omp against the real Rust server", () => {
 		}
 		expect(world.server.url).not.toBe(beforeUrl);
 		const afterRestart = await world.controller.deliveries.create({
-			tower_id: SPACE,
+			tower_id: world.towerId,
 			terminal_key: TERMINAL,
 			kind: "direct",
 			sender: "controller",
@@ -589,8 +590,8 @@ describe("a real omp against the real Rust server", () => {
 		if (code !== 0) throw new Error(`flight omp exited ${code}: ${stderr}`);
 		expect(desync).toBeUndefined();
 
-		const sessionKey = `${SPACE}/${FLIGHT_ID}@${TERMINAL}`;
-		const sessions = await world.human.agents.listSessions(SPACE, sessionKey);
+		const sessionKey = `${world.towerId}/${FLIGHT_ID}@${TERMINAL}`;
+		const sessions = await world.human.agents.listSessions(world.towerId, sessionKey);
 		const ompSessionId = sessions.find(row => row.key === sessionKey)?.omp_session_id;
 		expect(ompSessionId).toBeString();
 

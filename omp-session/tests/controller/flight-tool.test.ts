@@ -5,7 +5,7 @@ import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { gitSandbox } from "../../../testing/world.ts";
-import { ALPHA, SPACE, BRAVO, CONTROLLER_ENV, type Outcome, boot, refused, closeRigs } from "../../../testing/extension-rig.ts";
+import { ALPHA, BRAVO, CONTROLLER_ENV, type Outcome, boot, refused, closeRigs } from "../../../testing/extension-rig.ts";
 
 gitSandbox();
 afterEach(closeRigs);
@@ -48,7 +48,7 @@ describe("flight", () => {
 	test("new posts to the machine flights route with optional id, repo and effort, ignores caller abort, preserves scrubbed refusals, and hides 500 details", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const tool = controller.tools.find(found => found.name === "flight")!;
-		const suffix = `/api/v1/machine/towers/${SPACE}/flights`;
+		const suffix = `/api/v1/machine/towers/${controller.space}/flights`;
 		await withMachineStub(suffix, async ({ seen, reply }) => {
 			reply(() => jsonResponse({ flight: {}, text: "started kestrel-42 · Ticket panel as t8" }, 201));
 			const charter = "Everything about it:\n- \"quotes\", $HOME, `ticks`, ünïcode \\ and a trailing space ";
@@ -89,7 +89,7 @@ describe("flight", () => {
 	test("start posts to the machine start route without spawning the CLI, ignores caller abort, preserves scrubbed refusals and launch_failed, and hides 500 details", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const tool = controller.tools.find(found => found.name === "flight")!;
-		const suffix = `/api/v1/machine/towers/${SPACE}/flights/a/start`;
+		const suffix = `/api/v1/machine/towers/${controller.space}/flights/a/start`;
 		await withMachineStub(suffix, async ({ seen, reply }) => {
 			reply(() => jsonResponse({ flight: {}, released_tickets: [], remade_copy: false, unclaimed_assigned_tickets: [], text: "started a again as t9" }));
 			const res = await tool.execute("call", { op: "start", flight: "a", text: "ignored", ticket: 3 }, AbortSignal.abort(), undefined, controller.ctx());
@@ -122,8 +122,8 @@ describe("flight", () => {
 	test("watch takes 0 or a whole number of 5 to 86400, stores it for the controller's workspace, starts no polling timer, and runs no program", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const admin = controller.server!.admin.agents;
-		await admin.createTower({ id: "sp2", place_key: BRAVO.main, place_path: BRAVO.main, repo_label: BRAVO.label });
-		await admin.updateControllerState("sp2", { watch_seconds: 33 });
+		const otherTower = (await admin.createTower({ place_key: BRAVO.main, place_path: BRAVO.main, repo_label: BRAVO.label })).id;
+		await admin.updateControllerState(otherTower, { watch_seconds: 33 });
 		await controller.fire("session_start");
 		const live = (): number[] => controller.timers.filter(timer => !timer.cleared).map(timer => timer.ms);
 		const watchOf = async (space: string): Promise<number> => (await admin.getControllerState(space)).watch_seconds;
@@ -131,21 +131,21 @@ describe("flight", () => {
 
 		expect(await controller.run("flight", { op: "watch", seconds: 7 })).toEqual({ text: "pushed notices are on" });
 		expect(live()).toEqual([]);
-		expect(await watchOf(SPACE)).toBe(7);
+		expect(await watchOf(controller.space)).toBe(7);
 		for (const seconds of [4, 3, 1, -1, -5, 0.5, 4.99, 5.5, 7.5, 100.1, 86_401, 100_000]) {
 			expect(await controller.run("flight", { op: "watch", seconds })).toEqual(refused("watch needs 0 or 5 to 86400 seconds"));
 		}
 		expect(live()).toEqual([]);
-		expect(await watchOf(SPACE)).toBe(7);
+		expect(await watchOf(controller.space)).toBe(7);
 
 		expect(await controller.run("flight", { op: "watch", seconds: 0 })).toEqual({ text: "pushed notices are off" });
 		expect(live()).toEqual([]);
-		expect(await watchOf(SPACE)).toBe(0);
+		expect(await watchOf(controller.space)).toBe(0);
 		expect(await controller.run("flight", { op: "watch", seconds: 5 })).toEqual({ text: "pushed notices are on" });
 		expect(live()).toEqual([]);
 		expect(await controller.run("flight", { op: "watch", seconds: 86_400 })).toEqual({ text: "pushed notices are on" });
-		expect(await watchOf(SPACE)).toBe(86_400);
-		expect(await watchOf("sp2")).toBe(33);
+		expect(await watchOf(controller.space)).toBe(86_400);
+		expect(await watchOf(otherTower)).toBe(33);
 	});
 
 	test("sessions queries the machine sessions route with optional flight and limit, returns its text, and refuses invalid limits without spawning the CLI", async () => {
@@ -154,7 +154,7 @@ describe("flight", () => {
 		const seen: string[] = [];
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			if (url.includes(`/api/v1/machine/towers/${SPACE}/sessions`)) {
+			if (url.includes(`/api/v1/machine/towers/${controller.space}/sessions`)) {
 				seen.push(new URL(url).search);
 				if (url.includes("limit=0")) return realFetch(input, init);
 				return new Response(JSON.stringify({ sessions: [], more: 0, text: "Earlier sessions of the alpha tower's folder\nf1 [listed]" }), {
@@ -188,7 +188,7 @@ describe("flight", () => {
 		let next: () => Response = () => new Response(JSON.stringify({ recorded: true, sent_back: false, text: "assigned #7 to a" }), { status: 200, headers: { "content-type": "application/json" } });
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			if (url.includes(`/api/v1/machine/towers/${SPACE}/flights/`) && url.endsWith("/assign")) {
+			if (url.includes(`/api/v1/machine/towers/${controller.space}/flights/`) && url.endsWith("/assign")) {
 				seen.push({ url, method: init?.method, body: typeof init?.body === "string" ? init.body : undefined });
 				return next();
 			}
@@ -201,10 +201,10 @@ describe("flight", () => {
 			expect(await controller.run("flight", { op: "assign", flight: "b-2", ticket: 5, text: awkward })).toEqual({ text: "assigned #7 to a" });
 			expect(await controller.run("flight", { op: "assign", flight: "a", ticket: 4, text: "" })).toEqual({ text: "assigned #7 to a" });
 			expect(seen).toEqual([
-				{ url: `${controller.server!.running.url}/api/v1/machine/towers/${SPACE}/flights/a/assign`, method: "POST", body: JSON.stringify({ ticket: 7, text: "x" }) },
-				{ url: `${controller.server!.running.url}/api/v1/machine/towers/${SPACE}/flights/b-2/assign`, method: "POST", body: JSON.stringify({ ticket: 0 }) },
-				{ url: `${controller.server!.running.url}/api/v1/machine/towers/${SPACE}/flights/b-2/assign`, method: "POST", body: JSON.stringify({ ticket: 5, text: awkward }) },
-				{ url: `${controller.server!.running.url}/api/v1/machine/towers/${SPACE}/flights/a/assign`, method: "POST", body: JSON.stringify({ ticket: 4 }) },
+				{ url: `${controller.server!.running.url}/api/v1/machine/towers/${controller.space}/flights/a/assign`, method: "POST", body: JSON.stringify({ ticket: 7, text: "x" }) },
+				{ url: `${controller.server!.running.url}/api/v1/machine/towers/${controller.space}/flights/b-2/assign`, method: "POST", body: JSON.stringify({ ticket: 0 }) },
+				{ url: `${controller.server!.running.url}/api/v1/machine/towers/${controller.space}/flights/b-2/assign`, method: "POST", body: JSON.stringify({ ticket: 5, text: awkward }) },
+				{ url: `${controller.server!.running.url}/api/v1/machine/towers/${controller.space}/flights/a/assign`, method: "POST", body: JSON.stringify({ ticket: 4 }) },
 			]);
 			next = () => new Response(JSON.stringify({ error: "conflict", message: "ticket #7 is held by flight b" }), { status: 409, headers: { "content-type": "application/json" } });
 			expect(await controller.run("flight", { op: "assign", flight: "a", ticket: 7 })).toEqual(refused("ticket #7 is held by flight b"));
@@ -220,7 +220,7 @@ describe("flight", () => {
 		let next: () => Response = () => new Response(JSON.stringify({ text: "sent to a" }), { status: 200, headers: { "content-type": "application/json" } });
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			if (url.endsWith(`/api/v1/machine/towers/${SPACE}/messages`)) {
+			if (url.endsWith(`/api/v1/machine/towers/${controller.space}/messages`)) {
 				seen.push({ url, method: init?.method, body: typeof init?.body === "string" ? init.body : undefined });
 				return next();
 			}
@@ -229,7 +229,7 @@ describe("flight", () => {
 		try {
 			const awkward = "  two words; $(not run) `x` 'q' \"d\"\nline two\t ";
 			expect(await controller.run("flight", { op: "send", flight: "a", text: awkward, ticket: 3, title: "t" })).toEqual({ text: "sent to a" });
-			expect(seen).toEqual([{ url: `${controller.server!.running.url}/api/v1/machine/towers/${SPACE}/messages`, method: "POST", body: JSON.stringify({ to: "a", text: awkward }) }]);
+			expect(seen).toEqual([{ url: `${controller.server!.running.url}/api/v1/machine/towers/${controller.space}/messages`, method: "POST", body: JSON.stringify({ to: "a", text: awkward }) }]);
 
 			next = () => new Response(JSON.stringify({ error: "conflict", message: "flight a's session has ended\u0007" }), { status: 409, headers: { "content-type": "application/json" } });
 			expect(await controller.run("flight", { op: "send", flight: "a", text: "hi" })).toEqual(refused("flight a's session has ended\uFFFD"));
@@ -248,7 +248,7 @@ describe("flight", () => {
 	test("status reads tower status and plans from the server, includes each flight's omp session file and queues, and runs no CLI", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const admin = controller.server!.admin;
-		await admin.agents.upsertFlight(SPACE, "a", {
+		await admin.agents.upsertFlight(controller.space, "a", {
 			id: "a",
 			title: "Parser",
 			charter: "Ship parser",
@@ -265,7 +265,7 @@ describe("flight", () => {
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const res = await realFetch(input, init);
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			if (url.endsWith(`/api/v1/towers/${SPACE}/status`) && res.ok) {
+			if (url.endsWith(`/api/v1/towers/${controller.space}/status`) && res.ok) {
 				const body = (await res.json()) as { flights: Record<string, unknown>[] };
 				if (body.flights[0]) body.flights[0].session_file = "/tmp/sessions/omp-a.jsonl";
 				return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
@@ -290,10 +290,10 @@ describe("flight", () => {
 		const realFetch = globalThis.fetch;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			if (url.endsWith(`/api/v1/towers/${SPACE}/status`)) {
+			if (url.endsWith(`/api/v1/towers/${controller.space}/status`)) {
 				return new Response(
 					JSON.stringify({
-						tower_id: SPACE,
+						tower_id: controller.space,
 						label: "alpha",
 						place_key: ALPHA.main,
 						place_path: ALPHA.main,
@@ -355,7 +355,7 @@ describe("flight", () => {
 			);
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			if (url.endsWith(`/api/v1/machine/towers/${SPACE}/flights/a/close`)) {
+			if (url.endsWith(`/api/v1/machine/towers/${controller.space}/flights/a/close`)) {
 				seen.push({ url, method: init?.method, aborted: init?.signal?.aborted });
 				return next();
 			}
@@ -365,7 +365,7 @@ describe("flight", () => {
 			// Even an already-aborted caller signal must not abort `close`.
 			const res = await tool.execute("call", { op: "close", flight: "a", text: "ignored", ticket: 3 }, AbortSignal.abort(), undefined, controller.ctx());
 			expect({ text: res.content[0].text, isError: res.isError }).toEqual({ text: "closed a\nIts working copy was removed.", isError: undefined });
-			expect(seen).toEqual([{ url: `${controller.server!.running.url}/api/v1/machine/towers/${SPACE}/flights/a/close`, method: "POST", aborted: false }]);
+			expect(seen).toEqual([{ url: `${controller.server!.running.url}/api/v1/machine/towers/${controller.space}/flights/a/close`, method: "POST", aborted: false }]);
 
 			next = () => new Response(JSON.stringify({ error: "not_found", message: "no flight a\u0007" }), { status: 404, headers: { "content-type": "application/json" } });
 			expect(await controller.run("flight", { op: "close", flight: "a" })).toEqual(refused("no flight a\uFFFD"));

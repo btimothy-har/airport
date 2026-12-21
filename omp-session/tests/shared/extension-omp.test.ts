@@ -12,7 +12,7 @@ import { git, gitSandbox } from "../../../testing/world.ts";
 import { builtTemplates } from "../../../testing/templates.ts";
 import { partsOf, type ProviderRequest, type Reply, resultText, standInProvider } from "../../../testing/provider.ts";
 import { cleanupTestServers, mintTokenFile, mkHome, type RunningServer, startServer } from "../../../testing/server.ts";
-import { SPACE, SESSION_NAME, ALPHA, TOWER, SERVER_FLIGHT_ENV, WORK_TOOLS, TICKET_OPS, FLIGHT_OPS, TOWER_NAME, type Outcome, boot, sorted, REPORT, CREATED, REPORTER_MD, CONTROLLER_MD, INSTEAD, SECRET_REFUSAL, notFiled, ISSUE_LIST, LABEL_LIST, LABEL_CREATE, issueCreate, fence, CAPTURE_EXTENSION, type Payload, scratch, ompBinary, closeRigs, removeScratch, controllerArgv } from "../../../testing/extension-rig.ts";
+import { ALPHA, TOWER, SERVER_FLIGHT_ENV, WORK_TOOLS, TICKET_OPS, FLIGHT_OPS, TOWER_NAME, type Outcome, boot, sorted, REPORT, CREATED, REPORTER_MD, CONTROLLER_MD, INSTEAD, SECRET_REFUSAL, notFiled, ISSUE_LIST, LABEL_LIST, LABEL_CREATE, issueCreate, fence, CAPTURE_EXTENSION, type Payload, scratch, ompBinary, closeRigs, removeScratch, controllerArgv } from "../../../testing/extension-rig.ts";
 const SOURCE_DIR = path.join(import.meta.dir, "..", "..", "shared");
 
 gitSandbox();
@@ -114,6 +114,8 @@ function isolatedEnv(over: Record<string, string | undefined> = {}): Record<stri
 
 async function startOmpServer(reportsEnabled = true): Promise<{
 	running: RunningServer;
+	towerId: string;
+	sessionKey: string;
 	admin: AirportClient;
 	controller: AirportClient;
 	controllerEnv: (home: string) => Promise<Record<string, string>>;
@@ -121,30 +123,33 @@ async function startOmpServer(reportsEnabled = true): Promise<{
 }> {
 	const running = await startServer(mkHome());
 	const admin = createClient({ baseUrl: running.url, token: running.humanToken });
-	await admin.agents.createTower({ id: SPACE, place_key: ALPHA.main, place_path: ALPHA.main, repo_label: ALPHA.label });
-	await admin.agents.updateTower(SPACE, {
+	const towerId = (await admin.agents.createTower({ place_key: ALPHA.main, place_path: ALPHA.main, repo_label: ALPHA.label })).id;
+	const sessionKey = `${towerId}/a@t7`;
+	await admin.agents.updateTower(towerId, {
 		label: TOWER.label,
 		folder: ALPHA.main,
 		space_folder: ALPHA.main,
 		repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
 		reports_enabled: reportsEnabled,
 	});
-	const ctrlMint = await mintTokenFile(running, { role: "controller", tower_id: SPACE, terminal_key: "t1" });
+	const ctrlMint = await mintTokenFile(running, { role: "controller", tower_id: towerId, terminal_key: "t1" });
 	const controller = createClient({ baseUrl: running.url, token: ctrlMint.token });
 	return {
 		running,
+		towerId,
+		sessionKey,
 		admin,
 		controller,
 		controllerEnv: async (home: string) => ({
 			AIRPORT_ROLE: "controller",
 			AIRPORT_HOME: home,
-			AIRPORT_SPACE: SPACE,
+			AIRPORT_SPACE: towerId,
 			[SERVER_URL_FILE_ENV]: running.urlFile,
 			[TOKEN_FILE_ENV]: ctrlMint.tokenFile,
 		}),
 		flightEnv: async (home: string, main: string = ALPHA.main) => {
-			const minted = await mintTokenFile(running, { role: "pilot", tower_id: SPACE, flight_id: "a", terminal_key: "t7" });
-			return { ...SERVER_FLIGHT_ENV, AIRPORT_HOME: home, AIRPORT_MAIN: main, [SERVER_URL_FILE_ENV]: running.urlFile, [TOKEN_FILE_ENV]: minted.tokenFile };
+			const minted = await mintTokenFile(running, { role: "pilot", tower_id: towerId, flight_id: "a", terminal_key: "t7" });
+			return { ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId, AIRPORT_HOME: home, AIRPORT_MAIN: main, [SERVER_URL_FILE_ENV]: running.urlFile, [TOKEN_FILE_ENV]: minted.tokenFile };
 		},
 	};
 }
@@ -262,7 +267,7 @@ describe("an omp of the pinned release", () => {
 			expect(text(4)).toBe("S1 struck");
 			expect(text(5)).toMatch(/\nS2 \d{4}-\d\d-\d\d \d\d:\d\d rule: The user: merge docs on green\.\n1 more: give a larger limit \(at most 50\) or a text\.$/);
 			expect(text(6)).toBe("strike needs entry, reason");
-			const listed = await srv.controller.scratchpad.list(SPACE, { ids: "1,2" });
+			const listed = await srv.controller.scratchpad.list(srv.towerId, { ids: "1,2" });
 			expect(listed.entries.map(e => ({ id: e.id, text: e.text, standing_rule: e.standing_rule, reason: e.reason ?? null, evidence: e.evidence ?? null }))).toEqual([
 				{ id: 1, text: "Wait for kestrel-42's report.", standing_rule: false, reason: "the report came", evidence: null },
 				{ id: 2, text: "The user: merge docs on green.", standing_rule: true, reason: null, evidence: "In the chat, the user: merge docs on green." },
@@ -311,10 +316,10 @@ export default function (pi) {
 		const home = path.join(dir, "home");
 		fs.mkdirSync(home);
 		const srv = await startOmpServer(true);
-		const rule = await srv.controller.scratchpad.create(SPACE, { text: "Merge docs on green.", standing_rule: true, evidence: "In the chat, the user: merge docs on green." });
-		await srv.controller.scratchpad.create(SPACE, { text: "Wait for kestrel-42's report.", standing_rule: false });
-		const old = await srv.controller.scratchpad.create(SPACE, { text: "Old rule.", standing_rule: true });
-		await srv.controller.scratchpad.strike(SPACE, old.id, "no longer");
+		const rule = await srv.controller.scratchpad.create(srv.towerId, { text: "Merge docs on green.", standing_rule: true, evidence: "In the chat, the user: merge docs on green." });
+		await srv.controller.scratchpad.create(srv.towerId, { text: "Wait for kestrel-42's report.", standing_rule: false });
+		const old = await srv.controller.scratchpad.create(srv.towerId, { text: "Old rule.", standing_rule: true });
+		await srv.controller.scratchpad.strike(srv.towerId, old.id, "no longer");
 		const controller = firstRequest(dir, await srv.controllerEnv(home), [EXTENSION_FLAG]);
 		expect(controller.system).toContain(`# Standing rules\nThese are the standing rules the user agreed on`);
 		expect(controller.system).toMatch(new RegExp(`\n\nS${rule.id} · \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d\n\\| Merge docs on green\\.`));
@@ -432,7 +437,7 @@ export default function (pi) {
 		const srv = await startOmpServer(true);
 		fs.writeFileSync(role, controllerRole(CONTROLLER_MD, { label: "alpha", inRepo: true }));
 		// The checkout has the installed layout, so the command's own flags point into it.
-		const pluginDirs = controllerArgv(path.join(SOURCE_DIR, "..", ".."), home, SPACE, false).filter(word => word.startsWith("--plugin-dir="));
+		const pluginDirs = controllerArgv(path.join(SOURCE_DIR, "..", ".."), home, srv.towerId, false).filter(word => word.startsWith("--plugin-dir="));
 		expect(pluginDirs).toHaveLength(2);
 		const controller = firstRequest(dir, await srv.controllerEnv(home), [`--system-prompt-template=${role}`, EXTENSION_FLAG, ...pluginDirs]);
 		// A flight's command names the folder of its extension as a plugin root (`--plugin-dir "${6%/*}"`).
@@ -501,11 +506,11 @@ export default function (pi) {
 		fs.writeFileSync(path.join(agent, "config.yml"), `setupVersion: 2\nstartup:\n  setupWizard: false\nworktree:\n  onStart: create\n  base: ${path.join(dir, "wt")}\n`);
 		const srv = await startOmpServer(true);
 		const ctrlEnv = await srv.controllerEnv(home);
-		const spaceDir = path.join(home, "spaces", SPACE);
+		const spaceDir = path.join(home, "spaces", srv.towerId);
 		fs.mkdirSync(spaceDir, { recursive: true });
 		fs.writeFileSync(path.join(spaceDir, "controller.md"), controllerRole(CONTROLLER_MD, { label: "alpha", inRepo: true }));
 		// The checkout has the installed layout, so the command's own flags point into it.
-		const launch = controllerArgv(path.join(SOURCE_DIR, "..", ".."), home, SPACE, false);
+		const launch = controllerArgv(path.join(SOURCE_DIR, "..", ".."), home, srv.towerId, false);
 		const overlay = `--config=${path.join(SOURCE_DIR, "..", "controller", "controller.yml")}`;
 		expect(launch).toContain(overlay);
 		expect(launch).toContain("--continue");
@@ -567,8 +572,8 @@ export default function (pi) {
 		expect(description).toContain("`claim`");
 		expect(description).not.toContain("`ready`");
 		// Its turn has been prepared by the time the request leaves: the row of its session is registered and placed.
-		const sessions = await srv.admin.agents.listSessions(SPACE, SESSION_NAME);
-		expect(sessions.find(s => s.key === SESSION_NAME)).toMatchObject({ key: SESSION_NAME, terminal: "t7", worktree: dir, omp_session_id: expect.any(String) });
+		const sessions = await srv.admin.agents.listSessions(srv.towerId, srv.sessionKey);
+		expect(sessions.find(s => s.key === srv.sessionKey)).toMatchObject({ key: srv.sessionKey, terminal: "t7", worktree: dir, omp_session_id: expect.any(String) });
 	}, 120_000);
 
 	test("an omp that is not the process the airport marked with its pid, such as a child of a flight's bash tool, has none of the airport's tools and writes no row over the flight's, with both extensions loaded", async () => {
@@ -577,13 +582,13 @@ export default function (pi) {
 		fs.mkdirSync(home);
 		const srv = await startOmpServer(true);
 		const plain = firstRequest(dir, {}, []);
-		await srv.admin.agents.registerSession(SPACE, { key: SESSION_NAME, terminal: "t7" });
+		await srv.admin.agents.registerSession(srv.towerId, { key: srv.sessionKey, terminal: "t7" });
 
 		const child = firstRequest(dir, { ...(await srv.flightEnv(home)), AIRPORT_PID: "1" }, [EXTENSION_FLAG, FLIGHTPLAN_FLAG]);
 
 		expect(sorted(child.names)).toEqual(sorted(plain.names));
-		const sessions = await srv.admin.agents.listSessions(SPACE, SESSION_NAME);
-		expect(sessions.find(s => s.key === SESSION_NAME)).toMatchObject({ key: SESSION_NAME, terminal: "t7", worktree: null });
+		const sessions = await srv.admin.agents.listSessions(srv.towerId, srv.sessionKey);
+		expect(sessions.find(s => s.key === srv.sessionKey)).toMatchObject({ key: srv.sessionKey, terminal: "t7", worktree: null });
 	}, 120_000);
 
 	test("the omp the airport marked with its own pid is the flight: it has the airport's tools", async () => {
@@ -614,8 +619,8 @@ export default function (pi) {
 		fs.mkdirSync(home);
 		const srv = await startOmpServer(true);
 		const plain = firstRequest(dir, {}, []);
-		const incomplete = { AIRPORT_ROLE: "flight", AIRPORT_HOME: home, AIRPORT_SPACE: SPACE };
-		const environments: Record<string, string>[] = [{}, { AIRPORT_HOME: home, AIRPORT_SPACE: SPACE }, incomplete, { ...incomplete, AIRPORT_ROLE: "controller", AIRPORT_SPACE: "" }, { ...(await srv.flightEnv(home)), AIRPORT_ROLE: "pilot" }];
+		const incomplete = { AIRPORT_ROLE: "flight", AIRPORT_HOME: home, AIRPORT_SPACE: srv.towerId };
+		const environments: Record<string, string>[] = [{}, { AIRPORT_HOME: home, AIRPORT_SPACE: srv.towerId }, incomplete, { ...incomplete, AIRPORT_ROLE: "controller", AIRPORT_SPACE: "" }, { ...(await srv.flightEnv(home)), AIRPORT_ROLE: "pilot" }];
 		for (const env of environments) {
 			const bare = firstRequest(dir, env, [EXTENSION_FLAG]);
 			expect(sorted(bare.names)).toEqual(sorted(plain.names));
@@ -683,8 +688,8 @@ export default function (pi) {
 				if (code !== 0) throw new Error(`omp exited ${code} (${label}): ${stderr}`);
 
 				// The id the airport records for the session is the one in the file's name.
-				const rows = await srv.admin.agents.listSessions(SPACE, SESSION_NAME);
-				const id = rows.find(s => s.key === SESSION_NAME)?.omp_session_id;
+				const rows = await srv.admin.agents.listSessions(srv.towerId, srv.sessionKey);
+				const id = rows.find(s => s.key === srv.sessionKey)?.omp_session_id;
 				expect(id).toEqual(expect.any(String));
 				const saved = fs.readdirSync(sessions, { recursive: true }).map(String).filter(file => file.endsWith(".jsonl"));
 				const named = saved.filter(file => file.includes(id!));
@@ -784,7 +789,7 @@ export default function (pi) {
 			// The plain session resumed as a controller loses its generated title; resumed again after the workspace was
 			// renamed, it still has the airport's name, read back from the mark omp kept in the file.
 			for (const label of ["alpha", "beta"]) {
-				await srv.admin.agents.updateTower(SPACE, { label });
+				await srv.admin.agents.updateTower(srv.towerId, { label });
 				const again = await interactive(controller, ["--session-dir", plainSessions, "--continue", EXTENSION_FLAG]);
 				await again.say("Fix the parser so that it accepts tabs");
 				await again.stop();

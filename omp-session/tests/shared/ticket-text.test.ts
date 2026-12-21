@@ -8,13 +8,31 @@ import { createClient, type AirportClient } from "../../../client/index.ts";
 import { gitSandbox } from "../../../testing/world.ts";
 import { mintTokenFile, type RunningServer } from "../../../testing/server.ts";
 import { AGENT_TEXT_MARK } from "../../../core/store/tickets/types.ts";
-import { NOW, SPACE, CONTROLLER_NAME, SESSION_NAME, PULL, LISTING, ALPHA, BRAVO, CONTROLLER_ENV, SERVER_FLIGHT_ENV, type Outcome, type Rig, boot, refused, closeRigs } from "../../../testing/extension-rig.ts";
+import { NOW, PULL, LISTING, ALPHA, BRAVO, CONTROLLER_ENV, SERVER_FLIGHT_ENV, type Outcome, type Rig, boot, refused, closeRigs } from "../../../testing/extension-rig.ts";
 
 gitSandbox();
 afterEach(closeRigs);
 afterAll(closeRigs);
 
 const serverClients = new WeakMap<RunningServer, Map<string, AirportClient>>();
+const foreignTowers = new WeakMap<RunningServer, Map<string, string>>();
+const controllerOf = (rig: Rig): string => `controller:${rig.space}`;
+const sessionOf = (rig: Rig, flight = "a", terminal = "t7"): string => `${rig.space}/${flight}@${terminal}`;
+
+async function foreignTower(rig: Rig, label: string, place = ALPHA.main): Promise<string> {
+	const srv = rig.server!;
+	let map = foreignTowers.get(srv.running);
+	if (!map) foreignTowers.set(srv.running, (map = new Map()));
+	const existing = map.get(label);
+	if (existing) return existing;
+	const created = await srv.admin.agents.createTower({
+		place_key: `${ALPHA.main}/foreign-${label}`,
+		place_path: place,
+		repo_label: path.basename(place),
+	});
+	map.set(label, created.id);
+	return created.id;
+}
 
 async function asClient(rig: Rig, who: string, place = ALPHA.main): Promise<AirportClient> {
 	const srv = rig.server!;
@@ -26,15 +44,10 @@ async function asClient(rig: Rig, who: string, place = ALPHA.main): Promise<Airp
 	const match = who.match(/^([^/]+)\/([^@]+)@(.+)$/);
 	const towerId = who.startsWith("controller:") ? who.slice("controller:".length) : match?.[1];
 	if (!towerId) throw new Error(`unsupported actor: ${who}`);
-	const ensureTower = async () => {
-		if (towerId === SPACE) return;
-		await srv.admin.agents.createTower({ id: towerId, place_key: `${ALPHA.main}/foreign-${towerId}`, place_path: place, repo_label: path.basename(place) });
-	};
-	await ensureTower();
 	const minted = await mintTokenFile(srv.running, match
 		? { role: "pilot", tower_id: towerId, flight_id: match[2], terminal_key: match[3] }
 		: { role: "controller", tower_id: towerId, terminal_key: "t1" });
-	if (towerId !== SPACE) {
+	if (towerId !== rig.space) {
 		const db = new Database(path.join(srv.running.home, "airport.db"));
 		try {
 			db.run("PRAGMA busy_timeout = 5000");
@@ -50,7 +63,7 @@ async function asClient(rig: Rig, who: string, place = ALPHA.main): Promise<Airp
 
 async function fileTicket(rig: Rig, over: Partial<{ place: string; label: string; title: string; body: string; by: string; parent: number }> = {}): Promise<number> {
 	const place = over.place ?? ALPHA.main;
-	const client = await asClient(rig, over.by ?? CONTROLLER_NAME, place);
+	const client = await asClient(rig, over.by ?? controllerOf(rig), place);
 	const created = await client.tickets.create({
 		place_key: place,
 		place_label: over.label ?? ALPHA.label,
@@ -61,11 +74,12 @@ async function fileTicket(rig: Rig, over: Partial<{ place: string; label: string
 	return created.id;
 }
 
-async function claimTicket(rig: Rig, holder = SESSION_NAME, over: Parameters<typeof fileTicket>[1] = {}): Promise<number> {
+async function claimTicket(rig: Rig, holder = sessionOf(rig), over: Parameters<typeof fileTicket>[1] = {}): Promise<number> {
 	const id = await fileTicket(rig, over);
-	const ctrl = await asClient(rig, CONTROLLER_NAME);
+	const place = over.place ?? ALPHA.main;
+	const ctrl = await asClient(rig, controllerOf(rig), place);
 	await ctrl.tickets.postUpdate(id, { state: "ready", text: "" });
-	const pilot = await asClient(rig, holder);
+	const pilot = await asClient(rig, holder, place);
 	await pilot.tickets.postUpdate(id, { state: "claimed", text: "" });
 	return id;
 }
@@ -73,8 +87,8 @@ async function claimTicket(rig: Rig, holder = SESSION_NAME, over: Parameters<typ
 describe("ticket: reading", () => {
 	test("a flight lists the tickets of its place alone in the store's order, each line with its holder, branch, pull request and last entry in that order", async () => {
 		const flight = await boot(SERVER_FLIGHT_ENV);
-		const ctrl = await asClient(flight, CONTROLLER_NAME);
-		const self = await asClient(flight, SESSION_NAME);
+		const ctrl = await asClient(flight, controllerOf(flight));
+		const self = await asClient(flight, sessionOf(flight));
 		const ids: number[] = [];
 		for (const title of ["one", "two", "three", "four", "five", "six", "seven"]) ids.push(await fileTicket(flight, { title }));
 		const [one, two, three, four, five, six, seven] = ids;
@@ -91,10 +105,11 @@ describe("ticket: reading", () => {
 		await self.tickets.postUpdate(six, { state: "ready", text: "session ended" });
 		await ctrl.tickets.postUpdate(seven, { state: "closed", closed_as: "dropped", text: "" });
 		// Names that are not the session's own, though they begin like it or it begins like them.
-		const others = ["sp1/a@t70", "sp1/ab@t7", "sp1/a@t9", "sp2/a@t7"];
+		const sp2 = await foreignTower(flight, "sp2");
+		const others = [sessionOf(flight, "a", "t70"), sessionOf(flight, "ab", "t7"), sessionOf(flight, "a", "t9"), `${sp2}/a@t7`];
 		for (let at = 0; at < others.length; at++) await claimTicket(flight, others[at], { title: `other ${at}` });
 		await fileTicket(flight, { place: BRAVO.main, label: BRAVO.label, title: "elsewhere" });
-		const merged = await claimTicket(flight, SESSION_NAME, { title: "merged" });
+		const merged = await claimTicket(flight, sessionOf(flight), { title: "merged" });
 		await self.tickets.postUpdate(merged, { state: "done", text: "finished", pull: PULL, branch: "feature/z" });
 		await ctrl.tickets.postUpdate(merged, { state: "closed", closed_as: "merged", text: "" });
 		expect(one).toBe(1);
@@ -102,8 +117,8 @@ describe("ticket: reading", () => {
 		const lines = [
 			"#6 [ready] six · last: released",
 			"#1 [new] one",
-			"#2 [claimed] two · held by sp1/a@t7 (you) · last: claimed",
-			"#3 [claimed] three · held by sp1/a@t7 (you) · branch feature/x · last: note",
+			`#2 [claimed] two · held by ${sessionOf(flight)} (you) · last: claimed`,
+			`#3 [claimed] three · held by ${sessionOf(flight)} (you) · branch feature/x · last: note`,
 			`#4 [done] four · branch feature/y · ${PULL} · last: done`,
 			"#5 [new] five · last: note",
 			"#7 [closed] seven · last: closed",
@@ -131,26 +146,27 @@ describe("ticket: reading", () => {
 			launched: NOW,
 			copy: { kind: "full" as const, path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" },
 		});
-		await flight.server!.admin.agents.upsertFlight(SPACE, "a", mkFlight("a", "t7", "Mend the roof"));
-		await flight.server!.admin.agents.upsertFlight(SPACE, "c", mkFlight("c", "t9", "Paint the door"));
-		const mine = await claimTicket(flight, SESSION_NAME, { title: "mine" });
-		const peer = await claimTicket(flight, "sp1/c@t9", { title: "peer" });
-		const earlier = await claimTicket(flight, "sp1/c@t8", { title: "earlier" });
-		const unlisted = await claimTicket(flight, "sp1/d@t3", { title: "unlisted" });
-		const foreign = await claimTicket(flight, "sp2/c@t9", { title: "foreign" });
+		await flight.server!.admin.agents.upsertFlight(flight.space, "a", mkFlight("a", "t7", "Mend the roof"));
+		await flight.server!.admin.agents.upsertFlight(flight.space, "c", mkFlight("c", "t9", "Paint the door"));
+		const sp2 = await foreignTower(flight, "sp2");
+		const mine = await claimTicket(flight, sessionOf(flight), { title: "mine" });
+		const peer = await claimTicket(flight, sessionOf(flight, "c", "t9"), { title: "peer" });
+		const earlier = await claimTicket(flight, sessionOf(flight, "c", "t8"), { title: "earlier" });
+		const unlisted = await claimTicket(flight, sessionOf(flight, "d", "t3"), { title: "unlisted" });
+		const foreign = await claimTicket(flight, `${sp2}/c@t9`, { title: "foreign" });
 		const lines = [
 			`#${mine} [claimed] mine · held by a (you) · Mend the roof · last: claimed`,
 			`#${peer} [claimed] peer · held by c · Paint the door · last: claimed`,
-			`#${earlier} [claimed] earlier · held by sp1/c@t8 · last: claimed`,
-			`#${unlisted} [claimed] unlisted · held by sp1/d@t3 · last: claimed`,
-			`#${foreign} [claimed] foreign · held by sp2/c@t9 · last: claimed`,
+			`#${earlier} [claimed] earlier · held by ${sessionOf(flight, "c", "t8")} · last: claimed`,
+			`#${unlisted} [claimed] unlisted · held by ${sessionOf(flight, "d", "t3")} · last: claimed`,
+			`#${foreign} [claimed] foreign · held by ${sp2}/c@t9 · last: claimed`,
 		];
 		expect(await flight.run("ticket", { op: "list" })).toEqual({ text: [LISTING, ...lines].join("\n") });
 		// The first line, above the agents'-text mark, keeps the session name; the title is below the mark.
 		const read = async (id: number): Promise<string[]> => (await flight.run("ticket", { op: "read", ticket: id })).text.split("\n");
 		const [first, second, third] = await read(peer);
-		expect([first, second, third]).toEqual([`Ticket #${peer} [claimed] in ${ALPHA.label}, filed by ${CONTROLLER_NAME} · held by sp1/c@t9`, AGENT_TEXT_MARK, "Held by: c · Paint the door"]);
-		expect((await read(mine)).slice(0, 3)).toEqual([`Ticket #${mine} [claimed] in ${ALPHA.label}, filed by ${CONTROLLER_NAME} · held by sp1/a@t7 (you)`, AGENT_TEXT_MARK, "Held by: a (you) · Mend the roof"]);
+		expect([first, second, third]).toEqual([`Ticket #${peer} [claimed] in ${ALPHA.label}, filed by ${controllerOf(flight)} · held by ${sessionOf(flight, "c", "t9")}`, AGENT_TEXT_MARK, "Held by: c · Paint the door"]);
+		expect((await read(mine)).slice(0, 3)).toEqual([`Ticket #${mine} [claimed] in ${ALPHA.label}, filed by ${controllerOf(flight)} · held by ${sessionOf(flight)} (you)`, AGENT_TEXT_MARK, "Held by: a (you) · Mend the roof"]);
 		expect((await read(earlier))[2]).toBe("Title: earlier");
 	});
 
@@ -169,7 +185,7 @@ describe("ticket: reading", () => {
 
 	test("the controller's list without a state leaves out the closed tickets, and state closed shows them", async () => {
 		const controller = await boot(CONTROLLER_ENV);
-		const ctrl = await asClient(controller, CONTROLLER_NAME);
+		const ctrl = await asClient(controller, controllerOf(controller));
 		const first = await fileTicket(controller, { title: "kept" });
 		const second = await fileTicket(controller, { title: "shut" });
 		await ctrl.tickets.postUpdate(second, { state: "closed", closed_as: "merged", text: "" });
@@ -179,15 +195,16 @@ describe("ticket: reading", () => {
 
 	test("the controller lists its tower's place under its label, filtering by state and leaving out other places", async () => {
 		const controller = await boot(CONTROLLER_ENV);
-		const ctrl = await asClient(controller, CONTROLLER_NAME);
+		const ctrl = await asClient(controller, controllerOf(controller));
 		await fileTicket(controller, { title: "alpha one" });
 		const ready = await fileTicket(controller, { title: "alpha ready" });
 		await fileTicket(controller, { place: BRAVO.main, label: "bravo", title: "bravo one", by: "human" });
-		await fileTicket(controller, { place: "/e", label: "e", title: "echo one", by: "sp2/x@t1" });
+		const sp2 = await foreignTower(controller, "sp2", "/e");
+		await fileTicket(controller, { place: "/e", label: "e", title: "echo one", by: `${sp2}/x@t1` });
 		await ctrl.tickets.postUpdate(ready, { state: "ready", text: "" });
-		const held = await claimTicket(controller, SESSION_NAME, { title: "alpha two" });
+		const held = await claimTicket(controller, sessionOf(controller), { title: "alpha two" });
 
-		const all = [LISTING, "r:", `#${ready} [ready] alpha ready · last: promoted`, "#1 [new] alpha one", `#${held} [claimed] alpha two · held by sp1/a@t7 · last: claimed`];
+		const all = [LISTING, "r:", `#${ready} [ready] alpha ready · last: promoted`, "#1 [new] alpha one", `#${held} [claimed] alpha two · held by ${sessionOf(controller)} · last: claimed`];
 		expect(await controller.run("ticket", { op: "list" })).toEqual({ text: all.join("\n") });
 		expect(await controller.run("ticket", { op: "list", state: "ready" })).toEqual({ text: [LISTING, "r:", `#${ready} [ready] alpha ready · last: promoted`].join("\n") });
 		expect(await controller.run("ticket", { op: "list", state: "new" })).toEqual({ text: [LISTING, "r:", "#1 [new] alpha one"].join("\n") });
@@ -195,15 +212,24 @@ describe("ticket: reading", () => {
 	});
 
 	test("read shows a ticket of any place with its facts in order, the body, then its log in the order it was written with its notes among it by time: each log entry as one line, each note's body quoted line by line", async () => {
-		const sessions = [[await boot(CONTROLLER_ENV), CONTROLLER_NAME], [await boot(SERVER_FLIGHT_ENV), SESSION_NAME], [await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_FLIGHT: "b-2", HC_TERMINAL_ID: "t3" }), "sp1/b-2@t3"]] as const;
+		const [ctrlRig, flightARig, flightBRig] = [
+			await boot(CONTROLLER_ENV),
+			await boot(SERVER_FLIGHT_ENV),
+			await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_FLIGHT: "b-2", HC_TERMINAL_ID: "t3" }),
+		];
+		const sessions = [[ctrlRig, controllerOf(ctrlRig)], [flightARig, sessionOf(flightARig)], [flightBRig, sessionOf(flightBRig, "b-2", "t3")]] as const;
 		for (const [rig, self] of sessions) {
 			// A holder is marked as the session itself when it is, by its whole name: not by flight, terminal or a prefix of the name.
 			const you = (holder: string): string => (holder === self ? " (you)" : "");
-			const ctrl = await asClient(rig, CONTROLLER_NAME);
-			const pilotA = await asClient(rig, SESSION_NAME);
-			const everything = await fileTicket(rig, { place: BRAVO.main, label: "o", by: "sp3/z@t1", body: "Line one  \n\n  indented\r\nLast" });
+			const ctrlName = controllerOf(rig);
+			const selfName = sessionOf(rig);
+			const sp2 = await foreignTower(rig, "sp2", BRAVO.main);
+			const sp3 = await foreignTower(rig, "sp3", BRAVO.main);
+			const ctrl = await asClient(rig, ctrlName);
+			const pilotA = await asClient(rig, selfName);
+			const everything = await fileTicket(rig, { place: BRAVO.main, label: "o", by: `${sp3}/z@t1`, body: "Line one  \n\n  indented\r\nLast" });
 			await ctrl.tickets.postUpdate(everything, { state: "ready", text: "" });
-			const pilotB = await asClient(rig, "sp2/a@t7", BRAVO.main);
+			const pilotB = await asClient(rig, `${sp2}/a@t7`, BRAVO.main);
 			await pilotB.tickets.postUpdate(everything, { state: "claimed", text: "" });
 			// Distinct millisecond timestamps on the external server process so notes sort after their preceding transitions.
 			await Bun.sleep(2);
@@ -220,13 +246,16 @@ describe("ticket: reading", () => {
 			const held = await claimTicket(rig);
 			const pulled = await claimTicket(rig);
 			await pilotA.tickets.postUpdate(pulled, { state: "done", text: "x", pull: PULL, branch: "feature/p" });
-			const other = await claimTicket(rig, "sp1/b-2@t3");
-			const lookalike = await claimTicket(rig, "sp1/a@t70");
-			const longer = await claimTicket(rig, "sp1/ab@t7");
+			const otherName = sessionOf(rig, "b-2", "t3");
+			const lookalikeName = sessionOf(rig, "a", "t70");
+			const longerName = sessionOf(rig, "ab", "t7");
+			const other = await claimTicket(rig, otherName);
+			const lookalike = await claimTicket(rig, lookalikeName);
+			const longer = await claimTicket(rig, longerName);
 
 			expect((await rig.run("ticket", { op: "read", ticket: everything })).text).toBe(
 				[
-					"Ticket #1 [closed] in o, filed by sp3/z@t1 · closed as merged",
+					`Ticket #1 [closed] in o, filed by ${sp3}/z@t1 · closed as merged`,
 					AGENT_TEXT_MARK,
 					"Title: Fix the parser",
 					"Branch: feature/x",
@@ -235,45 +264,46 @@ describe("ticket: reading", () => {
 					"| ",
 					"|   indented",
 					"| Last",
-					"filed by sp3/z@t1",
-					"promoted into the queue by controller:sp1",
-					"claimed by sp2/a@t7",
-					"note by sp2/a@t7:",
+					`filed by ${sp3}/z@t1`,
+					`promoted into the queue by ${ctrlName}`,
+					`claimed by ${sp2}/a@t7`,
+					`note by ${sp2}/a@t7:`,
 					"| step 1",
 					"| ",
 					"| step 2",
-					"note by sp2/a@t7:",
+					`note by ${sp2}/a@t7:`,
 					"| all done",
-					"reported done by sp2/a@t7",
-					"note by controller:sp1:",
+					`reported done by ${sp2}/a@t7`,
+					`note by ${ctrlName}:`,
 					"| keep it",
-					"closed as merged by controller:sp1",
+					`closed as merged by ${ctrlName}`,
 				].join("\n"),
 			);
-			expect((await rig.run("ticket", { op: "read", ticket: bare })).text).toBe(["Ticket #2 [new] in r, filed by controller:sp1", AGENT_TEXT_MARK, "Title: Fix the parser", "| Make it accept tabs.", "filed by controller:sp1"].join("\n"));
-			expect((await rig.run("ticket", { op: "read", ticket: dropped })).text).toStartWith("Ticket #3 [closed] in r, filed by controller:sp1 · closed as dropped\n");
-			expect((await rig.run("ticket", { op: "read", ticket: held })).text).toStartWith(`Ticket #4 [claimed] in r, filed by controller:sp1 · held by sp1/a@t7${you(SESSION_NAME)}\n`);
-			expect((await rig.run("ticket", { op: "read", ticket: pulled })).text).toStartWith(`Ticket #5 [done] in r, filed by controller:sp1\n${AGENT_TEXT_MARK}\nTitle: Fix the parser\nBranch: feature/p\nPull request: ${PULL}\n| Make it accept tabs.\n`);
-			expect((await rig.run("ticket", { op: "read", ticket: other })).text).toStartWith(`Ticket #${other} [claimed] in r, filed by controller:sp1 · held by sp1/b-2@t3${you("sp1/b-2@t3")}\n`);
-			expect((await rig.run("ticket", { op: "read", ticket: lookalike })).text).toStartWith(`Ticket #${lookalike} [claimed] in r, filed by controller:sp1 · held by sp1/a@t70\n`);
-			expect((await rig.run("ticket", { op: "read", ticket: longer })).text).toStartWith(`Ticket #${longer} [claimed] in r, filed by controller:sp1 · held by sp1/ab@t7\n`);
+			expect((await rig.run("ticket", { op: "read", ticket: bare })).text).toBe([`Ticket #2 [new] in r, filed by ${ctrlName}`, AGENT_TEXT_MARK, "Title: Fix the parser", "| Make it accept tabs.", `filed by ${ctrlName}`].join("\n"));
+			expect((await rig.run("ticket", { op: "read", ticket: dropped })).text).toStartWith(`Ticket #3 [closed] in r, filed by ${ctrlName} · closed as dropped\n`);
+			expect((await rig.run("ticket", { op: "read", ticket: held })).text).toStartWith(`Ticket #4 [claimed] in r, filed by ${ctrlName} · held by ${selfName}${you(selfName)}\n`);
+			expect((await rig.run("ticket", { op: "read", ticket: pulled })).text).toStartWith(`Ticket #5 [done] in r, filed by ${ctrlName}\n${AGENT_TEXT_MARK}\nTitle: Fix the parser\nBranch: feature/p\nPull request: ${PULL}\n| Make it accept tabs.\n`);
+			expect((await rig.run("ticket", { op: "read", ticket: other })).text).toStartWith(`Ticket #${other} [claimed] in r, filed by ${ctrlName} · held by ${otherName}${you(otherName)}\n`);
+			expect((await rig.run("ticket", { op: "read", ticket: lookalike })).text).toStartWith(`Ticket #${lookalike} [claimed] in r, filed by ${ctrlName} · held by ${lookalikeName}\n`);
+			expect((await rig.run("ticket", { op: "read", ticket: longer })).text).toStartWith(`Ticket #${longer} [claimed] in r, filed by ${ctrlName} · held by ${longerName}\n`);
 			expect(await rig.run("ticket", { op: "read", ticket: 99 })).toEqual(refused("not found on the airport server"));
 		}
 	});
 
 	test("read prints the first line of a log entry's text on its line and quotes any further line below it", async () => {
 		const flight = await boot(SERVER_FLIGHT_ENV);
-		const ctrl = await asClient(flight, CONTROLLER_NAME);
-		const id = await claimTicket(flight, "sp1/b@t3");
-		await ctrl.tickets.releaseAll({ holder: "sp1/b@t3", reason: "the flight could not be told: hc send failed\nsecond line\n\nlast" });
+		const ctrl = await asClient(flight, controllerOf(flight));
+		const holder = sessionOf(flight, "b", "t3");
+		const id = await claimTicket(flight, holder);
+		await ctrl.tickets.releaseAll({ holder, reason: "the flight could not be told: hc send failed\nsecond line\n\nlast" });
 		const lines = (await flight.run("ticket", { op: "read", ticket: id })).text.split("\n");
-		expect(lines.slice(-5)).toEqual(["claimed by sp1/b@t3", "released by controller:sp1: the flight could not be told: hc send failed", "| second line", "| ", "| last"]);
+		expect(lines.slice(-5)).toEqual([`claimed by ${holder}`, `released by ${controllerOf(flight)}: the flight could not be told: hc send failed`, "| second line", "| ", "| last"]);
 	});
 
 	test("read quotes a ticket's text, a note and a log entry's further lines at every line break an agent can write, as one line each", async () => {
 		const flight = await boot(SERVER_FLIGHT_ENV);
-		const ctrl = await asClient(flight, CONTROLLER_NAME);
-		const self = await asClient(flight, SESSION_NAME);
+		const ctrl = await asClient(flight, controllerOf(flight));
+		const self = await asClient(flight, sessionOf(flight));
 		const id = await fileTicket(flight, { body: "one\ntwo\r\nthree\rfour\vfive\u000csix\u0085seven\u2028eight\u2029nine" });
 		await ctrl.tickets.postUpdate(id, { state: "ready", text: "" });
 		await self.tickets.postUpdate(id, { state: "claimed", text: "" });
@@ -281,16 +311,16 @@ describe("ticket: reading", () => {
 		await Bun.sleep(2);
 		await self.tickets.postUpdate(id, { state: "claimed", text: "a\u2028b" });
 		await Bun.sleep(2);
-		await ctrl.tickets.releaseAll({ holder: SESSION_NAME, reason: "first\u2029second" });
+		await ctrl.tickets.releaseAll({ holder: sessionOf(flight), reason: "first\u2029second" });
 		const lines = (await flight.run("ticket", { op: "read", ticket: id })).text.split("\n");
 		expect(lines.slice(3, 12)).toEqual(["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"].map(word => `| ${word}`));
-		expect(lines.slice(-6)).toEqual(["claimed by sp1/a@t7", "note by sp1/a@t7:", "| a", "| b", "released by controller:sp1: first", "| second"]);
+		expect(lines.slice(-6)).toEqual([`claimed by ${sessionOf(flight)}`, `note by ${sessionOf(flight)}:`, "| a", "| b", `released by ${controllerOf(flight)}: first`, "| second"]);
 	});
 
 	test("a list shows a ticket below its parent, indented, in the listing's order among its siblings, and the parent says how many of all its tickets are closed, listed or not", async () => {
 		for (const [env, heading] of [[CONTROLLER_ENV, ["r:"]], [SERVER_FLIGHT_ENV, []]] as const) {
 			const rig = await boot(env);
-			const ctrl = await asClient(rig, CONTROLLER_NAME);
+			const ctrl = await asClient(rig, controllerOf(rig));
 			const parent = await fileTicket(rig, { title: "parent" });
 			const first = await fileTicket(rig, { title: "first", parent });
 			const second = await fileTicket(rig, { title: "second", parent });
@@ -320,17 +350,18 @@ describe("ticket: reading", () => {
 
 	test("read shows the parent of a ticket after its title, and the tickets under a ticket after its text and before its log and notes, inside the text that is information", async () => {
 		for (const rig of [await boot(CONTROLLER_ENV), await boot(SERVER_FLIGHT_ENV)]) {
-			const ctrl = await asClient(rig, CONTROLLER_NAME);
+			const ctrlName = controllerOf(rig);
+			const ctrl = await asClient(rig, ctrlName);
 			const parent = await fileTicket(rig, { title: "parent", body: "Whole." });
 			const child = await fileTicket(rig, { title: "child", parent });
 			const other = await fileTicket(rig, { title: "other", parent });
 			await ctrl.tickets.postUpdate(other, { state: "closed", closed_as: "dropped", text: "" });
 			await ctrl.tickets.postUpdate(parent, { state: "new", text: "keep it" });
 			expect((await rig.run("ticket", { op: "read", ticket: parent })).text).toBe(
-				[`Ticket #${parent} [new] in r, filed by controller:sp1`, AGENT_TEXT_MARK, "Title: parent", "| Whole.", "Under it:", `#${child} [new] child`, `#${other} [closed] other`, "filed by controller:sp1", "note by controller:sp1:", "| keep it"].join("\n"),
+				[`Ticket #${parent} [new] in r, filed by ${ctrlName}`, AGENT_TEXT_MARK, "Title: parent", "| Whole.", "Under it:", `#${child} [new] child`, `#${other} [closed] other`, `filed by ${ctrlName}`, `note by ${ctrlName}:`, "| keep it"].join("\n"),
 			);
 			expect((await rig.run("ticket", { op: "read", ticket: child })).text).toBe(
-				[`Ticket #${child} [new] in r, filed by controller:sp1`, AGENT_TEXT_MARK, "Title: child", `under #${parent}: parent`, "| Make it accept tabs.", "filed by controller:sp1"].join("\n"),
+				[`Ticket #${child} [new] in r, filed by ${ctrlName}`, AGENT_TEXT_MARK, "Title: child", `under #${parent}: parent`, "| Make it accept tabs.", `filed by ${ctrlName}`].join("\n"),
 			);
 		}
 	});
@@ -338,7 +369,7 @@ describe("ticket: reading", () => {
 	test("list names the first three tickets a ticket waits for that are not closed and counts the rest, read names each with its state below the marking line after the parent, and a ticket that waits for none shows nothing", async () => {
 		for (const env of [CONTROLLER_ENV, SERVER_FLIGHT_ENV]) {
 			const rig = await boot(env);
-			const ctrl = await asClient(rig, CONTROLLER_NAME);
+			const ctrl = await asClient(rig, controllerOf(rig));
 			const first = await fileTicket(rig, { title: "first" });
 			const second = await fileTicket(rig, { title: "second" });
 			const shut = await fileTicket(rig, { title: "shut" });
@@ -349,7 +380,7 @@ describe("ticket: reading", () => {
 			await ctrl.tickets.updateMetadata(waiting, { waits_for: [first, second, shut] });
 			await ctrl.tickets.postUpdate(shut, { state: "closed", closed_as: "dropped", text: "" });
 			await ctrl.tickets.postUpdate(second, { state: "ready", text: "" });
-			await (await asClient(rig, "sp1/x@t9")).tickets.postUpdate(second, { state: "claimed", text: "" });
+			await (await asClient(rig, sessionOf(rig, "x", "t9"))).tickets.postUpdate(second, { state: "claimed", text: "" });
 
 			const listed = (await rig.run("ticket", { op: "list" })).text.split("\n");
 			expect(listed).toContain(`  #${waiting} [new] waiting · waits for #${first}, #${second}`);
@@ -364,13 +395,13 @@ describe("ticket: reading", () => {
 	test("list shows a ticket's labels after its parent when that is not listed and before what it waits for, the first three and then +N more; a ticket with none shows nothing", async () => {
 		for (const env of [CONTROLLER_ENV, SERVER_FLIGHT_ENV]) {
 			const rig = await boot(env);
-			const ctrl = await asClient(rig, CONTROLLER_NAME);
+			const ctrl = await asClient(rig, controllerOf(rig));
 			const many = await fileTicket(rig, { title: "many" });
 			const few = await fileTicket(rig, { title: "few" });
 			const none = await fileTicket(rig, { title: "none" });
 			await ctrl.tickets.updateMetadata(many, { labels: ["a", "b", "c", "d", "e"] });
 			await ctrl.tickets.updateMetadata(few, { labels: ["bug", "idea"] });
-			const parent = await claimTicket(rig, "sp1/x@t9", { title: "parent" });
+			const parent = await claimTicket(rig, sessionOf(rig, "x", "t9"), { title: "parent" });
 			const child = await fileTicket(rig, { title: "child", parent });
 			await ctrl.tickets.updateMetadata(child, { labels: ["bug"], waits_for: [few] });
 			const listed = (await rig.run("ticket", { op: "list", state: "new" })).text.split("\n");
@@ -384,12 +415,13 @@ describe("ticket: reading", () => {
 	test("list ends with the labels in use in the places it lists, each with its colour and its tickets that are not closed, leaving out a label only closed tickets have or only a place it does not list has, also when no ticket is listed; with none in use it has no such line", async () => {
 		for (const env of [CONTROLLER_ENV, SERVER_FLIGHT_ENV]) {
 			const rig = await boot(env);
-			const ctrl = await asClient(rig, CONTROLLER_NAME);
+			const ctrl = await asClient(rig, controllerOf(rig));
 			expect((await rig.run("ticket", { op: "list" })).text).toBe("No tickets.");
 			const first = await fileTicket(rig, { title: "first" });
 			const second = await fileTicket(rig, { title: "second" });
 			expect((await rig.run("ticket", { op: "list" })).text.split("\n").at(-1)).toBe(`#${second} [new] second`);
-			const abroad = await fileTicket(rig, { place: BRAVO.main, label: "o", by: "sp2/z@t1" });
+			const sp2 = await foreignTower(rig, "sp2", BRAVO.main);
+			const abroad = await fileTicket(rig, { place: BRAVO.main, label: "o", by: `${sp2}/z@t1` });
 			await ctrl.tickets.updateMetadata(first, { labels: ["bug"] });
 			await ctrl.tickets.updateMetadata(second, { labels: ["idea"] });
 			await ctrl.tickets.updateMetadata(abroad, { labels: ["other"] });
@@ -407,7 +439,7 @@ describe("ticket: reading", () => {
 	test("list shows at most 20 labels in use: the 20 on the most open tickets, ties by name, in the order of their names, then how many more", async () => {
 		for (const env of [CONTROLLER_ENV, SERVER_FLIGHT_ENV]) {
 			const rig = await boot(env);
-			const ctrl = await asClient(rig, CONTROLLER_NAME);
+			const ctrl = await asClient(rig, controllerOf(rig));
 			const names = Array.from({ length: 25 }, (_, n) => `l${String(n).padStart(2, "0")}`);
 			// The last five labels are on a second ticket too: they are among the 20, and the first fifteen of the others with them.
 			for (const name of [...names, ...names.slice(20)]) {
@@ -423,7 +455,7 @@ describe("ticket: reading", () => {
 	test("read shows every label on a line below the marking line, after the parent and before what the ticket waits for, and a ticket with none shows no labels line", async () => {
 		for (const env of [CONTROLLER_ENV, SERVER_FLIGHT_ENV]) {
 			const rig = await boot(env);
-			const ctrl = await asClient(rig, CONTROLLER_NAME);
+			const ctrl = await asClient(rig, controllerOf(rig));
 			const parent = await fileTicket(rig, { title: "parent" });
 			const waited = await fileTicket(rig, { title: "waited" });
 			const tagged = await fileTicket(rig, { title: "tagged", parent });

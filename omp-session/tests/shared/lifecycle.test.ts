@@ -7,7 +7,7 @@ import * as path from "node:path";
 import type { Build } from "../../../core/host/build.ts";
 import { footerNotice } from "../../shared/lifecycle.ts";
 import { gitSandbox } from "../../../testing/world.ts";
-import { ALPHA, NOW, SPACE, CONTROLLER_ENV, SERVER_FLIGHT_ENV, TOWER_NAME, OLD_NAME, STARTED, INSTALLED, NOTICE, type Timer, type Ctx, type Rig, boot, closeRigs } from "../../../testing/extension-rig.ts";
+import { ALPHA, NOW, CONTROLLER_ENV, SERVER_FLIGHT_ENV, TOWER_NAME, OLD_NAME, STARTED, INSTALLED, NOTICE, type Timer, type Ctx, type Rig, boot, closeRigs } from "../../../testing/extension-rig.ts";
 
 gitSandbox();
 afterEach(closeRigs);
@@ -37,12 +37,12 @@ describe("session names", () => {
 		expect(marks(controller)).toEqual([{ type: "custom", customType: "airport-name", data: { name: TOWER_NAME } }]);
 
 		const home = await boot(CONTROLLER_ENV);
-		await home.server!.admin.agents.updateTower(SPACE, { label: "~" });
+		await home.server!.admin.agents.updateTower(home.space, { label: "~" });
 		await home.fire("session_start");
 		expect(home.session.name).toBe("\u{f084b} TOWER: HOME");
 
 		const named = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_FLIGHT: "linnet-41" });
-		await named.server!.admin.agents.upsertFlight(SPACE, "linnet-41", flightRecord("linnet-41", "Reading a transcript"));
+		await named.server!.admin.agents.upsertFlight(named.space, "linnet-41", flightRecord("linnet-41", "Reading a transcript"));
 		await named.fire("session_start");
 		expect(named.session.name).toBe("\u{f001d} LINNET-41: Reading a transcript");
 	});
@@ -79,7 +79,7 @@ describe("session names", () => {
 		expect(await named(CONTROLLER_ENV, { entries: [] }, () => {}, undefined, { tower: false })).toBeUndefined();
 		expect(await named(CONTROLLER_ENV, { entries: [] }, rig => rig.server!.running.stop())).toBeUndefined();
 		expect(await named(SERVER_FLIGHT_ENV, { entries: [] }, async rig => {
-			await rig.server!.admin.agents.upsertFlight(SPACE, "b", flightRecord("b"));
+			await rig.server!.admin.agents.upsertFlight(rig.space, "b", flightRecord("b"));
 		})).toBeUndefined();
 	}, 15_000);
 });
@@ -99,7 +99,7 @@ describe("the /park command", () => {
 		let index = 0;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			if (url.endsWith(`/api/v1/machine/towers/${SPACE}/flights/a/park`)) {
+			if (url.endsWith(`/api/v1/machine/towers/${rig.space}/flights/a/park`)) {
 				seen.push({ url, method: init?.method });
 				return responses[index++]!();
 			}
@@ -108,7 +108,7 @@ describe("the /park command", () => {
 		try {
 			for (let i = 0; i < responses.length; i++) await park.handler("", rig.ctx());
 			await park.handler("", rig.ctx({ agent: { kind: "sub" } }));
-			expect(seen).toEqual(Array(responses.length).fill({ url: `${rig.server!.running.url}/api/v1/machine/towers/${SPACE}/flights/a/park`, method: "POST" }));
+			expect(seen).toEqual(Array(responses.length).fill({ url: `${rig.server!.running.url}/api/v1/machine/towers/${rig.space}/flights/a/park`, method: "POST" }));
 			expect(rig.notifications).toEqual([
 				["parked t7: its tab is gone", "info"],
 				["t7 is in no tab: nothing to park\uFFFD", "warning"],
