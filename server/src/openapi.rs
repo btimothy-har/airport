@@ -267,7 +267,7 @@ mod paths {
     #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/flights", params(("tower_id" = String, Path)), request_body = NewFlightRequest, responses((status = 201, body = NewFlightResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 500, body = ErrorResponse), (status = 502, body = ErrorResponse), (status = 503, body = ErrorResponse)))]
     pub async fn machine_new_flight() {}
 
-    #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", params(("tower_id" = String, Path), ("flight_id" = String, Path)), responses((status = 200, body = StartFlightResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", params(("tower_id" = String, Path), ("flight_id" = String, Path)), responses((status = 200, body = StartFlightResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 502, body = ErrorResponse), (status = 503, body = ErrorResponse)))]
     pub async fn machine_start_flight() {}
 
     #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", params(("tower_id" = String, Path), ("flight_id" = String, Path)), responses((status = 200, body = CloseFlightResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 502, body = ErrorResponse), (status = 503, body = ErrorResponse)))]
@@ -570,6 +570,10 @@ mod tests {
                 "post",
                 "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/close",
             ),
+            (
+                "post",
+                "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/start",
+            ),
         ];
         let mut tested = 0;
         for (template, item) in doc["paths"].as_object().expect("paths") {
@@ -628,7 +632,7 @@ mod tests {
                 tested += 1;
             }
         }
-        assert_eq!(tested, 4);
+        assert_eq!(tested, 3);
         let _ = std::fs::remove_dir_all(&home);
     }
 

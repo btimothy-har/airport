@@ -1,10 +1,10 @@
 use crate::agents::require_tower_access;
 use crate::auth::{AuthUser, TokenRole};
-use crate::contract::{api_error, not_implemented};
+use crate::contract::api_error;
 use crate::machine::open_tower;
 use crate::machine::park;
 use crate::machine::sessions::{MachineSessionsQuery, handle_list_sessions};
-use crate::machine::{assign, close, messages, new_flight, plans};
+use crate::machine::{assign, close, messages, new_flight, plans, start_flight};
 use crate::routes::AppState;
 use axum::{
     Router,
@@ -23,7 +23,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route(
             "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/start",
-            post(start_flight),
+            post(start_flight::start_flight),
         )
         .route(
             "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/close",
@@ -93,16 +93,6 @@ pub(super) fn require_tower_session(auth: &AuthUser, tower_id: &str) -> Result<(
         ));
     }
     Ok(())
-}
-
-pub async fn start_flight(
-    auth: AuthUser,
-    Path((tower_id, _flight_id)): Path<(String, String)>,
-) -> Response {
-    if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
-        return resp;
-    }
-    not_implemented().await
 }
 
 pub async fn list_sessions(

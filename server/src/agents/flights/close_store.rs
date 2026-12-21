@@ -135,6 +135,72 @@ pub(crate) fn settle_and_delete_flight(
     })
 }
 
+pub(crate) struct RestartSettlement {
+    pub released_tickets: Vec<i64>,
+    pub ended_sessions: Vec<(String, String)>,
+    pub events: Vec<ServerEvent>,
+}
+
+/// Atomically marks the flight's old session ended (if not already ended) and releases its held
+/// tickets with `"the flight was started again"` in one `Immediate` transaction.
+pub(crate) fn settle_session_for_restart(
+    store: &Store,
+    tower_id: &str,
+    flight_id: &str,
+    old_terminal: &str,
+) -> Result<RestartSettlement, StoreError> {
+    let cfg = store.cfg();
+    let now = now_ms();
+    let own_key = flight_session_key(tower_id, flight_id, old_terminal);
+    store.with_conn(|conn| {
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(internal)?;
+        let mut stmt = tx
+            .prepare(&format!(
+                "UPDATE sessions
+                 SET presence = 'ended', ended_reason = 'process_gone',
+                     presence_changed_at = ?3
+                 WHERE tower_id = ?1 AND key = ?2 AND presence != 'ended'
+                 RETURNING {SESSION_COLS}"
+            ))
+            .map_err(internal)?;
+        let ended_rows = stmt
+            .query_map(params![tower_id, &own_key, now], row_to_session)
+            .map_err(internal)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(internal)?;
+        drop(stmt);
+
+        let mut events = Vec::new();
+        let mut ended_sessions = Vec::new();
+        for row in &ended_rows {
+            events.push(insert_presence_event(&tx, cfg, tower_id, row, now)?);
+            ended_sessions.push((row.key.clone(), row.run_id.clone()));
+        }
+        let (tickets, ticket_evs) = release_tickets_for_holder_tx(
+            &tx,
+            cfg,
+            &own_key,
+            "airport",
+            "the flight was started again",
+            Some(tower_id),
+            now,
+        )?;
+        let mut released_tickets: Vec<i64> = tickets.into_iter().map(|t| t.id).collect();
+        released_tickets.sort_unstable();
+        released_tickets.dedup();
+        events.extend(ticket_evs);
+
+        tx.commit().map_err(internal)?;
+        Ok(RestartSettlement {
+            released_tickets,
+            ended_sessions,
+            events,
+        })
+    })
+}
+
 /// Lists open, unclaimed ticket ids in `place_key` still assigned to `terminal`.
 pub(crate) fn open_assigned_tickets(
     store: &Store,

@@ -1,0 +1,263 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../testing/server.ts";
+import {
+	cleanupStandIns,
+	hdrs,
+	isolatedEnv,
+	makeGitWorktree,
+	post,
+	putFlight,
+	readJson,
+	runGit,
+	startStandIn,
+	type StartFlightResponse,
+} from "./machine-start-flight-fixture.ts";
+
+afterEach(async () => {
+	await cleanupTestServers();
+	await cleanupStandIns();
+});
+
+describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () => {
+	test("enforces auth, preconditions, 503 when disconnected, and refuses running or starting flights", async () => {
+		const home = mkHome();
+		const { repo, wt } = makeGitWorktree(home, "wt-pre");
+		const srv = await startServer(home, isolatedEnv(home));
+		const human = srv.humanToken;
+		expect((await post(`${srv.url}/api/v1/towers`, human, { id: "tw1", place_key: repo, place_path: repo })).status).toBe(201);
+		await putFlight(srv, "tw1", repo, "hawk-1", "t1", wt);
+		const pilotTok = (await mintTokenFile(srv, { role: "pilot", tower_id: "tw1", flight_id: "hawk-1", terminal_key: "t1" })).token;
+		const otherCtrl = (await mintTokenFile(srv, { role: "controller", tower_id: "tw2", flight_id: null, terminal_key: "controller:tw2" })).token;
+
+		const url = `${srv.url}/api/v1/machine/towers/tw1/flights/hawk-1/start`;
+		expect((await fetch(url, { method: "POST" })).status).toBe(401);
+		expect((await post(url, pilotTok)).status).toBe(403);
+		expect((await post(url, otherCtrl)).status).toBe(403);
+		const disc = await post(url, human);
+		expect(disc.status).toBe(503);
+		expect((await readJson<{ error: string }>(disc)).error).toBe("herdr_unavailable");
+		expect((await readJson<{ flights: Array<{ id: string; terminal: string }> }>(await fetch(`${srv.url}/api/v1/towers/tw1/flights`, { headers: hdrs(human) }))).flights).toEqual([
+			expect.objectContaining({ id: "hawk-1", terminal: "t1" }),
+		]);
+		expect(fs.existsSync(wt)).toBe(true);
+
+		const home2 = mkHome();
+		const { repo: repo2, wt: wt2 } = makeGitWorktree(home2, "wt-run");
+		const standIn = await startStandIn(home2, [
+			{ address: "t1", state: "live", status: { app: "omp", state: "idle" } },
+			{ address: "t2", state: "live", status: null },
+			{ address: "t3", state: "live", status: { app: "omp", state: "idle" } },
+		]);
+		const srv2 = await startServer(home2, isolatedEnv(home2, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
+		await standIn.waitConnected();
+		const h2 = srv2.humanToken;
+		expect((await post(`${srv2.url}/api/v1/towers`, h2, { id: "tw1", place_key: repo2, place_path: repo2 })).status).toBe(201);
+		const endedPlace = fs.mkdtempSync(path.join(home2, "ended-"));
+		expect((await post(`${srv2.url}/api/v1/towers`, h2, { id: "tw2", place_key: endedPlace, place_path: endedPlace })).status).toBe(201);
+		expect((await post(`${srv2.url}/api/v1/towers/tw2/end`, h2, {})).status).toBe(200);
+
+		const missTower = await post(`${srv2.url}/api/v1/machine/towers/missing/flights/hawk-1/start`, h2);
+		expect(missTower.status).toBe(404);
+		expect((await readJson<{ message: string }>(missTower)).message).toBe("tower 'missing' not found");
+		const missFlight = await post(`${srv2.url}/api/v1/machine/towers/tw1/flights/missing/start`, h2);
+		expect(missFlight.status).toBe(404);
+		expect((await readJson<{ message: string }>(missFlight)).message).toBe("no flight missing");
+		const ended = await post(`${srv2.url}/api/v1/machine/towers/tw2/flights/hawk-1/start`, h2);
+		expect(ended.status).toBe(409);
+		expect((await readJson<{ message: string }>(ended)).message).toBe("tower 'tw2' has ended");
+
+		await putFlight(srv2, "tw1", repo2, "hawk-1", "t1", wt2);
+		await post(`${srv2.url}/api/v1/towers/tw1/sessions`, h2, { key: "tw1/hawk-1@t1", terminal: "t1", run_id: "r1", worktree: wt2 });
+		await putFlight(srv2, "tw1", repo2, "owl-2", "t2", wt2, { launched: Date.now() });
+		await putFlight(srv2, "tw1", repo2, "jay-3", "t3", wt2);
+		await post(`${srv2.url}/api/v1/towers/tw1/sessions`, h2, { key: "tw1/jay-3@t3", terminal: "t3", run_id: "r3", worktree: "" });
+
+		for (const [flightId, term] of [["hawk-1", "t1"], ["owl-2", "t2"], ["jay-3", "t3"]] as const) {
+			const res = await post(`${srv2.url}/api/v1/machine/towers/tw1/flights/${flightId}/start`, h2);
+			expect(res.status).toBe(409);
+			expect((await readJson<{ message: string }>(res)).message).toBe(`flight ${flightId} is already running as ${term}`);
+		}
+		expect(standIn.calls).toEqual([]);
+	}, 15_000);
+
+	test("continues existing standard and custom copies under SettlingGuard, releases claimed and blocked tickets only for the ended session, and reports assigned tickets", async () => {
+		const home = mkHome();
+		const { repo, wt } = makeGitWorktree(home, "wt-cont");
+		const otherRepo = path.join(home, "other-repo");
+		fs.mkdirSync(otherRepo, { recursive: true });
+		const customDir = path.join(home, "custom-copy");
+		fs.mkdirSync(customDir, { recursive: true });
+
+		const standIn = await startStandIn(
+			home,
+			[{ address: "t1", state: "finished" }, { address: "t2", state: "finished" }],
+			{ emitEndedOnKill: true },
+		);
+		const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
+		await standIn.waitConnected();
+		const human = srv.humanToken;
+		expect((await post(`${srv.url}/api/v1/towers`, human, { id: "tw1", place_key: repo, place_path: repo })).status).toBe(201);
+		expect((await post(`${srv.url}/api/v1/towers`, human, { id: "tw2", place_key: otherRepo, place_path: otherRepo })).status).toBe(201);
+		await putFlight(srv, "tw1", repo, "hawk-1", "t1", wt);
+		await putFlight(srv, "tw1", repo, "owl-2", "t2", customDir, { custom: "custom-cmd" });
+		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: "tw1", flight_id: null, terminal_key: "controller:tw1" })).token;
+		const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: "tw1", flight_id: "hawk-1", terminal_key: "t1" })).token;
+		const earlierPilot = (await mintTokenFile(srv, { role: "pilot", tower_id: "tw1", flight_id: "hawk-1", terminal_key: "t0" })).token;
+		const otherTowerPilot = (await mintTokenFile(srv, { role: "pilot", tower_id: "tw2", flight_id: "hawk-1", terminal_key: "t1" })).token;
+		await post(`${srv.url}/api/v1/towers/tw1/sessions`, human, { key: "tw1/hawk-1@t1", terminal: "t1", run_id: "r1", worktree: wt });
+
+		const held = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "held", body: "b" }));
+		await post(`${srv.url}/api/v1/tickets/${held.id}/updates`, human, { state: "ready", text: "go" });
+		await post(`${srv.url}/api/v1/tickets/${held.id}/updates`, pilot, { state: "claimed", text: "mine" });
+
+		const blocked = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "blocked", body: "b" }));
+		await post(`${srv.url}/api/v1/tickets/${blocked.id}/updates`, human, { state: "ready", text: "go" });
+		await post(`${srv.url}/api/v1/tickets/${blocked.id}/updates`, pilot, { state: "claimed", text: "mine" });
+		await post(`${srv.url}/api/v1/tickets/${blocked.id}/updates`, pilot, { state: "blocked", text: "waiting" });
+
+		const earlierHeld = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "earlier", body: "b" }));
+		await post(`${srv.url}/api/v1/tickets/${earlierHeld.id}/updates`, human, { state: "ready", text: "go" });
+		await post(`${srv.url}/api/v1/tickets/${earlierHeld.id}/updates`, earlierPilot, { state: "claimed", text: "earlier" });
+
+		const otherHeld = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: otherRepo, place_label: "o", title: "other", body: "b" }));
+		await post(`${srv.url}/api/v1/tickets/${otherHeld.id}/updates`, human, { state: "ready", text: "go" });
+		await post(`${srv.url}/api/v1/tickets/${otherHeld.id}/updates`, otherTowerPilot, { state: "claimed", text: "other" });
+
+		const assigned = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "assigned", body: "b" }));
+		await post(`${srv.url}/api/v1/tickets/${assigned.id}/updates`, human, { state: "ready", text: "go" });
+		expect((await fetch(`${srv.url}/api/v1/tickets/${assigned.id}/assignment`, { method: "PUT", headers: hdrs(human), body: JSON.stringify({ terminal_key: "t1" }) })).status).toBe(200);
+
+		const res = await post(`${srv.url}/api/v1/machine/towers/tw1/flights/hawk-1/start`, ctrl);
+		expect(res.status).toBe(200);
+		const body = await readJson<StartFlightResponse>(res);
+		expect(body.remade_copy).toBe(false);
+		expect(body.released_tickets).toEqual([held.id, blocked.id]);
+		expect(body.unclaimed_assigned_tickets).toEqual([assigned.id]);
+		expect(body.flight.terminal).toBe("tnew1");
+		expect(body.flight.copy.path).toBe(wt);
+		expect(body.text).toContain(`started hawk-1 again as tnew1 in ${wt}`);
+		expect(body.text).toContain(`Back in the queue: #${held.id}, #${blocked.id}`);
+		expect(body.text).toContain(`Assigned to its earlier session and not claimed: #${assigned.id}: assign them again`);
+
+		const runCall = standIn.calls.find(c => c.method === "terminal.run");
+		expect(((runCall?.params?.argv as string[] | undefined) ?? []).join(" ")).toContain("--continue");
+
+		for (const id of [held.id, blocked.id]) {
+			const view = await readJson<{ ticket: { state: string }; updates: Array<{ text: string }> }>(
+				await fetch(`${srv.url}/api/v1/tickets/${id}`, { headers: hdrs(human) }),
+			);
+			expect(view.ticket.state).toBe("ready");
+			expect(view.updates.at(-1)?.text).toBe("the flight was started again");
+		}
+		for (const id of [earlierHeld.id, otherHeld.id]) {
+			const view = await readJson<{ ticket: { state: string } }>(
+				await fetch(`${srv.url}/api/v1/tickets/${id}`, { headers: hdrs(human) }),
+			);
+			expect(view.ticket.state).toBe("claimed");
+		}
+
+		const sessions = await readJson<{ sessions: Array<{ key: string; presence: string }> }>(
+			await fetch(`${srv.url}/api/v1/towers/tw1/sessions`, { headers: hdrs(human) }),
+		);
+		expect(sessions.sessions.find(s => s.key === "tw1/hawk-1@t1")?.presence).toBe("ended");
+
+		const customRes = await post(`${srv.url}/api/v1/machine/towers/tw1/flights/owl-2/start`, human);
+		expect(customRes.status).toBe(200);
+		const customBody = await readJson<StartFlightResponse>(customRes);
+		expect(customBody.remade_copy).toBe(false);
+		expect(customBody.flight.copy.path).toBe(customDir);
+	}, 20_000);
+
+	test("remakes a missing copy from the default branch before teardown and leaves old state untouched when copy creation fails", async () => {
+		const home = mkHome();
+		const { repo, wt } = makeGitWorktree(home, "wt-gone");
+		fs.rmSync(wt, { recursive: true, force: true });
+		const customWtRoot = path.join(home, "custom-wts");
+		fs.mkdirSync(customWtRoot, { recursive: true });
+
+		const standIn = await startStandIn(home, [{ address: "t1", state: "finished" }]);
+		const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
+		await standIn.waitConnected();
+		const human = srv.humanToken;
+		expect((await post(`${srv.url}/api/v1/towers`, human, { id: "tw1", place_key: repo, place_path: repo })).status).toBe(201);
+		expect((await fetch(`${srv.url}/api/v1/places`, {
+			method: "PUT",
+			headers: hdrs(human),
+			body: JSON.stringify({ folder: repo, worktree_folder: customWtRoot, extra_paths: [] }),
+		})).status).toBe(200);
+		await putFlight(srv, "tw1", repo, "hawk-1", "t1", wt);
+
+		const res = await post(`${srv.url}/api/v1/machine/towers/tw1/flights/hawk-1/start`, human);
+		expect(res.status).toBe(200);
+		const body = await readJson<StartFlightResponse>(res);
+		expect(body.remade_copy).toBe(true);
+		expect(body.flight.copy.path).not.toBe(wt);
+		expect(body.flight.copy.path.startsWith(fs.realpathSync(customWtRoot))).toBe(true);
+		expect(fs.existsSync(path.join(body.flight.copy.path, ".git"))).toBe(true);
+		expect(body.flight.copy.branch.startsWith("wt/")).toBe(true);
+		expect(body.flight.copy.base).toBe("refs/heads/main");
+		expect(runGit(body.flight.copy.path, "rev-parse", "--abbrev-ref", "HEAD")).toBe(body.flight.copy.branch);
+		expect(body.text).toContain(`Its working copy ${wt} was gone: made ${body.flight.copy.path}; the branches stay in the repository`);
+		const runCall = standIn.calls.find(c => c.method === "terminal.run");
+		expect(((runCall?.params?.argv as string[] | undefined) ?? []).join(" ")).not.toContain("--continue");
+
+		const brokenRepo = path.join(home, "not-a-repo");
+		fs.mkdirSync(brokenRepo, { recursive: true });
+		await putFlight(srv, "tw1", brokenRepo, "wren-2", "t2", path.join(home, "missing-wt"));
+		const wrenTok = (await mintTokenFile(srv, { role: "pilot", tower_id: "tw1", flight_id: "wren-2", terminal_key: "t2" })).token;
+		const tk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "keep", body: "b" }));
+		await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, human, { state: "ready", text: "go" });
+		await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, wrenTok, { state: "claimed", text: "mine" });
+
+		const callsBefore = standIn.calls.length;
+		const failRes = await post(`${srv.url}/api/v1/machine/towers/tw1/flights/wren-2/start`, human);
+		expect(failRes.status).toBe(502);
+		expect((await readJson<{ error: string }>(failRes)).error).toBe("worktree_failed");
+		expect(standIn.calls.length).toBe(callsBefore);
+		expect((await readJson<{ ticket: { state: string } }>(await fetch(`${srv.url}/api/v1/tickets/${tk.id}`, { headers: hdrs(human) }))).ticket.state).toBe("claimed");
+	}, 20_000);
+
+	test("refuses a shared worktree before teardown with exact same-tower words and redacts other-tower names for controller callers", async () => {
+		const home = mkHome();
+		const { repo, wt } = makeGitWorktree(home, "wt-shared");
+		const repoOther = path.join(home, "other-repo");
+		fs.mkdirSync(repoOther, { recursive: true });
+		const standIn = await startStandIn(home, [
+			{ address: "t1", state: "finished" },
+			{ address: "t2", state: "live", status: { app: "omp", state: "idle" } },
+			{ address: "t3", state: "live", status: { app: "omp", state: "idle" } },
+		]);
+		const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
+		await standIn.waitConnected();
+		const human = srv.humanToken;
+		expect((await post(`${srv.url}/api/v1/towers`, human, { id: "tw1", place_key: repo, place_path: repo })).status).toBe(201);
+		expect((await post(`${srv.url}/api/v1/towers`, human, { id: "tw2", place_key: repoOther, place_path: repoOther, repo_label: "secret-tower" })).status).toBe(201);
+		await putFlight(srv, "tw1", repo, "hawk-1", "t1", wt);
+		await putFlight(srv, "tw1", repo, "owl-2", "t2", wt);
+		await putFlight(srv, "tw2", repoOther, "jay-3", "t3", wt);
+		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: "tw1", flight_id: null, terminal_key: "controller:tw1" })).token;
+
+		await post(`${srv.url}/api/v1/towers/tw1/sessions`, human, { key: "tw1/owl-2@t2", terminal: "t2", run_id: "r2", worktree: wt });
+		const sameTowerRes = await post(`${srv.url}/api/v1/machine/towers/tw1/flights/hawk-1/start`, ctrl);
+		expect(sameTowerRes.status).toBe(409);
+		expect((await readJson<{ message: string }>(sameTowerRes)).message).toBe(
+			`flight hawk-1: its worktree ${wt} is the worktree of owl-2 (t2): bring it to the user`,
+		);
+
+		expect((await fetch(`${srv.url}/api/v1/towers/tw1/sessions?prefix=tw1/owl-2@t2`, { method: "DELETE", headers: hdrs(human) })).status).toBe(204);
+		await post(`${srv.url}/api/v1/towers/tw2/sessions`, human, { key: "tw2/jay-3@t3", terminal: "t3", run_id: "r3", worktree: wt });
+
+		const ctrlRes = await post(`${srv.url}/api/v1/machine/towers/tw1/flights/hawk-1/start`, ctrl);
+		expect(ctrlRes.status).toBe(409);
+		const ctrlBody = await readJson<{ message: string }>(ctrlRes);
+		expect(ctrlBody.message).toBe(`flight hawk-1: its worktree ${wt} is the worktree of a flight of another tower: bring it to the user`);
+		expect(ctrlBody.message).not.toContain("secret-tower");
+
+		const humanRes = await post(`${srv.url}/api/v1/machine/towers/tw1/flights/hawk-1/start`, human);
+		expect(humanRes.status).toBe(409);
+		expect((await readJson<{ message: string }>(humanRes)).message).toContain("jay-3 of the secret-tower tower (t3)");
+		expect(standIn.calls).toEqual([]);
+	}, 15_000);
+});
