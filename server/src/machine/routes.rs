@@ -1,8 +1,9 @@
 use crate::agents::require_tower_access;
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::{api_error, not_implemented};
-use crate::machine::messages;
+use crate::machine::park;
 use crate::machine::sessions::{MachineSessionsQuery, handle_list_sessions};
+use crate::machine::{assign, messages, plans};
 use crate::routes::AppState;
 use axum::{
     Router,
@@ -33,7 +34,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route(
             "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/park",
-            post(park_flight),
+            post(park::park_flight),
         )
         .route(
             "/api/v1/machine/towers/{tower_id}/sessions",
@@ -45,11 +46,11 @@ pub fn routes() -> Router<AppState> {
         )
         .route(
             "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/assign",
-            post(assign_flight),
+            post(assign::assign_flight),
         )
         .route(
             "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/plan-answer",
-            post(answer_plan),
+            post(plans::answer_plan),
         )
 }
 
@@ -64,7 +65,7 @@ fn require_human(auth: &AuthUser) -> Result<(), Response> {
     ))
 }
 
-fn require_human_or_own_flight(
+pub(super) fn require_human_or_own_flight(
     auth: &AuthUser,
     tower_id: &str,
     flight_id: &str,
@@ -149,16 +150,6 @@ pub async fn close_flight(
     not_implemented().await
 }
 
-pub async fn park_flight(
-    auth: AuthUser,
-    Path((tower_id, flight_id)): Path<(String, String)>,
-) -> Response {
-    if let Err(resp) = require_human_or_own_flight(&auth, &tower_id, &flight_id) {
-        return resp;
-    }
-    not_implemented().await
-}
-
 pub async fn list_sessions(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -169,24 +160,4 @@ pub async fn list_sessions(
         return resp;
     }
     handle_list_sessions(state, tower_id, query).await
-}
-
-pub async fn assign_flight(
-    auth: AuthUser,
-    Path((tower_id, _flight_id)): Path<(String, String)>,
-) -> Response {
-    if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
-        return resp;
-    }
-    not_implemented().await
-}
-
-pub async fn answer_plan(
-    auth: AuthUser,
-    Path((tower_id, _flight_id)): Path<(String, String)>,
-) -> Response {
-    if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
-        return resp;
-    }
-    not_implemented().await
 }

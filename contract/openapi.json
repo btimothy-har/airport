@@ -901,7 +901,7 @@
               }
             }
           },
-          "501": {
+          "503": {
             "description": "",
             "content": {
               "application/json": {
@@ -1077,7 +1077,17 @@
               }
             }
           },
-          "501": {
+          "502": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
             "description": "",
             "content": {
               "application/json": {
@@ -1166,16 +1176,6 @@
             }
           },
           "409": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
             "description": "",
             "content": {
               "application/json": {
@@ -5728,7 +5728,7 @@
               "string",
               "null"
             ],
-            "maxLength": 4000
+            "maxLength": 2000
           }
         }
       },

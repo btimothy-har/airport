@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { type AirportClient, createClient } from "../../client/index.ts";
 import { cleanupCliFixtures, createCliFixture, describeCli } from "../../testing/cli-spec.ts";
+import type { HerdrStandIn } from "../../testing/herdr-standin.ts";
 
 afterEach(cleanupCliFixtures);
 
@@ -49,7 +50,7 @@ async function createClaimedTicket(ctrl: AirportClient, pilot: AirportClient, pl
 	return ticket;
 }
 
-async function connectLiveSession(client: AirportClient, space: string, id: string, term: string, opts: { worktree?: string; omp?: string; activity?: "working" | "idle" | "blocked" | "error" } = {}) {
+async function connectLiveSession(client: AirportClient, space: string, id: string, term: string, opts: { worktree?: string; omp?: string; activity?: "working" | "idle" | "blocked" | "error"; herdr?: HerdrStandIn } = {}) {
 	const key = `${space}/${id}@${term}`;
 	await client.agents.registerSession(space, { key, terminal: term });
 	const stream = client.events({
@@ -66,19 +67,16 @@ async function connectLiveSession(client: AirportClient, space: string, id: stri
 			omp_session_id: opts.omp,
 		});
 	}
-	if (opts.activity) {
-		await client.http.request({
-			method: "POST",
-			path: `/api/v1/towers/${encodeURIComponent(space)}/sessions/${encodeURIComponent(key)}/activity`,
-			body: { activity: opts.activity },
-		});
+	if (opts.herdr) {
+		opts.herdr.sendStarted(term, opts.activity ? { state: opts.activity } : null);
+		await Bun.sleep(40);
 	}
 	return stream;
 }
 
 describeCli("airport status", target => {
 	test("status reports server session states, out_of_contact hint, ticket holders, and worktree with zero hc calls", async () => {
-		const f = await createCliFixture({ server: true });
+		const f = await createCliFixture({ server: true, herdr: true });
 		const sp = f.world.space("sp1", f.repo);
 		const ctrlTerm = sp.tabs[0].terminals[0];
 		const [tLive, tPrev, tOoc, tEnded, tStart] = [
@@ -111,6 +109,7 @@ describeCli("airport status", target => {
 			worktree: wtOther,
 			omp: "omp-a",
 			activity: "working",
+			herdr: f.herdr,
 		});
 		try {
 			await oocPilot.agents.registerSession("sp1", { key: `sp1/ooc-4@${tOoc}`, terminal: tOoc });
@@ -172,7 +171,7 @@ describeCli("airport status", target => {
 	}, 30_000);
 
 	test("classifies server conditions (unregistered, blocked, error, held) and prints PLAN_MARK with --with-text", async () => {
-		const f = await createCliFixture({ server: true });
+		const f = await createCliFixture({ server: true, herdr: true });
 		const sp = f.world.space("sp1", f.repo);
 		const ctrlTerm = sp.tabs[0].terminals[0];
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
@@ -184,7 +183,7 @@ describeCli("airport status", target => {
 				const term = f.world.shell(f.repo);
 				await admin.agents.upsertFlight("sp1", id, makeFlight(f.repo, id, id, term));
 				const { client: pilot } = await mintClient(f.server!.url, admin, "pilot", "sp1", id, term);
-				const stream = await connectLiveSession(pilot, "sp1", id, term, { omp, activity });
+				const stream = await connectLiveSession(pilot, "sp1", id, term, { omp, activity, herdr: f.herdr });
 				streams.push(stream);
 				return { term, pilot };
 			};

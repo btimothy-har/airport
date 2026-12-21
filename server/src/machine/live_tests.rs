@@ -42,9 +42,11 @@ fn test_state() -> (AppState, std::path::PathBuf) {
             store,
             events_tx,
             crate::agents::towers::store::ClockConfig::default(),
+            HerdrFeed::new(),
         )),
         clock: crate::agents::towers::store::ClockConfig::default(),
         herdr: HerdrFeed::new(),
+        machine: Arc::new(crate::machine::MachineRuntime::for_tests()),
     };
     (state, dir)
 }

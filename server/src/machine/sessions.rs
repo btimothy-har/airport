@@ -1,10 +1,10 @@
 //! Read-only listing of earlier sessions of a tower's folder (`GET /api/v1/machine/towers/{tower_id}/sessions`).
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::Path;
 
 use airport_machine::flight_state::{flight_of_session, flight_session_key, tower_session_prefix};
-use airport_machine::host::{Env, ProcessEnv, user_home_from_env};
+use airport_machine::host::ProcessEnv;
 use airport_machine::sessions_format::{
     DEFAULT_SESSIONS, MAX_SESSIONS, SESSIONS_MARK, entry_lines, file_title, title_of,
 };
@@ -46,8 +46,9 @@ pub async fn handle_list_sessions(
     };
     let flight = query.flight.filter(|s| !s.is_empty());
     let store = state.store.clone();
+    let home = state.machine.airport_home.clone();
     match tokio::task::spawn_blocking(move || {
-        build_sessions(&store, &tower_id, flight.as_deref(), limit)
+        build_sessions(&store, &home, &tower_id, flight.as_deref(), limit)
     })
     .await
     {
@@ -63,18 +64,6 @@ fn bad_limit() -> Response {
         "bad_request",
         format!("sessions needs a limit of 1 to {MAX_SESSIONS}"),
     )
-}
-
-fn airport_home(env: &dyn Env) -> Result<PathBuf, StoreError> {
-    if let Some(h) = env.get("AIRPORT_HOME").filter(|s| !s.is_empty()) {
-        return Ok(PathBuf::from(h));
-    }
-    if let Some(xdg) = env.get("XDG_STATE_HOME").filter(|s| !s.is_empty()) {
-        return Ok(PathBuf::from(xdg).join("airport"));
-    }
-    user_home_from_env(env)
-        .map(|h| h.join(".local/state/airport"))
-        .ok_or_else(|| StoreError::Internal("HOME is not set".into()))
 }
 
 fn claimed_tickets_by_holder(store: &Store) -> Result<HashMap<String, Vec<i64>>, StoreError> {
@@ -98,6 +87,7 @@ fn claimed_tickets_by_holder(store: &Store) -> Result<HashMap<String, Vec<i64>>,
 
 fn build_sessions(
     store: &Store,
+    home: &Path,
     tower_id: &str,
     flight: Option<&str>,
     limit: usize,
@@ -105,8 +95,6 @@ fn build_sessions(
     let tower = store
         .get_tower(tower_id)?
         .ok_or_else(|| StoreError::NotFound(format!("tower '{tower_id}' not found")))?;
-    let home = airport_home(&ProcessEnv)?;
-
     let mut places = Vec::new();
     for t in store
         .list_all_towers()?

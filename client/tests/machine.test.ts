@@ -80,6 +80,7 @@ describe("machine client", () => {
 				method: "POST",
 				path: "/api/v1/machine/towers/t1/flights/falcon-10/park",
 				body: undefined,
+				error: AirportError,
 			},
 			{
 				name: "sendMessage",
@@ -95,6 +96,7 @@ describe("machine client", () => {
 				method: "POST",
 				path: "/api/v1/machine/towers/t1/flights/falcon-10/assign",
 				body: { ticket: 7, text: "go" },
+				error: AirportError,
 			},
 			{
 				name: "answerPlan",
@@ -102,6 +104,7 @@ describe("machine client", () => {
 				method: "POST",
 				path: "/api/v1/machine/towers/t1/flights/falcon-10/plan-answer",
 				body: { action: "approve", holds: 1, words: "ok" },
+				error: AirportError,
 			},
 		];
 

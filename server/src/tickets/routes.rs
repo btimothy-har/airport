@@ -205,55 +205,41 @@ struct AssignQuery {
     wait: Option<bool>,
 }
 
-async fn assign_ticket(
-    State(state): State<AppState>,
-    auth: AuthUser,
-    ApiPath(ticket_id): ApiPath<i64>,
-    ApiQuery(q): ApiQuery<AssignQuery>,
-    ApiJson(req): ApiJson<AssignTicketRequest>,
-) -> Response {
-    let caller = match store::resolve_caller(&state.store, &auth.identity) {
-        Ok(c) => c,
-        Err(e) => return map_err(e),
-    };
-    let wait = q.wait.unwrap_or(false);
-    let rec = match store::record_assignment(
+pub(crate) async fn assign_ticket_op(
+    state: &AppState,
+    auth: &AuthUser,
+    ticket_id: i64,
+    req: AssignTicketRequest,
+    wait: bool,
+) -> Result<AssignTicketResponse, Response> {
+    let caller = store::resolve_caller(&state.store, &auth.identity).map_err(map_err)?;
+    let rec = store::record_assignment(
         &state.store,
         &state.events_tx,
         &caller,
         ticket_id,
         req,
         wait,
-    ) {
-        Ok(r) => r,
-        Err(e) => return map_err(e),
-    };
+    )
+    .map_err(map_err)?;
     if !rec.recorded {
-        return (
-            StatusCode::OK,
-            Json(AssignTicketResponse {
-                recorded: false,
-                sent_back: false,
-                ticket: rec.ticket,
-                delivery_id: None,
-                delivery_outcome: None,
-            }),
-        )
-            .into_response();
+        return Ok(AssignTicketResponse {
+            recorded: false,
+            sent_back: false,
+            ticket: rec.ticket,
+            delivery_id: None,
+            delivery_outcome: None,
+        });
     }
 
     let Some(tower_id) = rec.delivery_tower_id else {
-        return (
-            StatusCode::OK,
-            Json(AssignTicketResponse {
-                recorded: true,
-                sent_back: rec.sent_back,
-                ticket: rec.ticket,
-                delivery_id: None,
-                delivery_outcome: None,
-            }),
-        )
-            .into_response();
+        return Ok(AssignTicketResponse {
+            recorded: true,
+            sent_back: rec.sent_back,
+            ticket: rec.ticket,
+            delivery_id: None,
+            delivery_outcome: None,
+        });
     };
 
     let deliv_req = CreateDeliveryRequest {
@@ -292,17 +278,14 @@ async fn assign_ticket(
     }
 
     let mut rb_guard = rec.rollback.map(|rb| RollbackAssignmentOnDrop {
-        state: &state,
+        state,
         caller: &caller,
         ticket_id,
         rb,
         armed: true,
     });
 
-    let deliv_resp = match create_delivery_op(&state, Some(&auth.token_id), deliv_req, wait).await {
-        Ok(r) => r,
-        Err(resp) => return resp, // Drop guard rolls back assignment automatically.
-    };
+    let deliv_resp = create_delivery_op(state, Some(&auth.token_id), deliv_req, wait).await?;
 
     if wait
         && matches!(
@@ -312,30 +295,18 @@ async fn assign_ticket(
     {
         let rolled = if let Some(mut g) = rb_guard.take() {
             g.armed = false;
-            match store::rollback_assignment(
-                &state.store,
-                &state.events_tx,
-                &caller,
-                ticket_id,
-                &g.rb,
-            ) {
-                Ok(t) => t,
-                Err(e) => return map_err(e),
-            }
+            store::rollback_assignment(&state.store, &state.events_tx, &caller, ticket_id, &g.rb)
+                .map_err(map_err)?
         } else {
             rec.ticket
         };
-        return (
-            StatusCode::OK,
-            Json(AssignTicketResponse {
-                recorded: false,
-                sent_back: false,
-                ticket: rolled,
-                delivery_id: Some(deliv_resp.delivery.id),
-                delivery_outcome: deliv_resp.outcome,
-            }),
-        )
-            .into_response();
+        return Ok(AssignTicketResponse {
+            recorded: false,
+            sent_back: false,
+            ticket: rolled,
+            delivery_id: Some(deliv_resp.delivery.id),
+            delivery_outcome: deliv_resp.outcome,
+        });
     }
 
     if let Some(g) = rb_guard.as_mut() {
@@ -344,17 +315,26 @@ async fn assign_ticket(
     let latest_ticket = store::get_ticket(&state.store, ticket_id)
         .map(|v| v.ticket)
         .unwrap_or(rec.ticket);
-    (
-        StatusCode::OK,
-        Json(AssignTicketResponse {
-            recorded: true,
-            sent_back: rec.sent_back,
-            ticket: latest_ticket,
-            delivery_id: Some(deliv_resp.delivery.id),
-            delivery_outcome: deliv_resp.outcome,
-        }),
-    )
-        .into_response()
+    Ok(AssignTicketResponse {
+        recorded: true,
+        sent_back: rec.sent_back,
+        ticket: latest_ticket,
+        delivery_id: Some(deliv_resp.delivery.id),
+        delivery_outcome: deliv_resp.outcome,
+    })
+}
+
+async fn assign_ticket(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    ApiPath(ticket_id): ApiPath<i64>,
+    ApiQuery(q): ApiQuery<AssignQuery>,
+    ApiJson(req): ApiJson<AssignTicketRequest>,
+) -> Response {
+    match assign_ticket_op(&state, &auth, ticket_id, req, q.wait.unwrap_or(false)).await {
+        Ok(resp) => (StatusCode::OK, Json(resp)).into_response(),
+        Err(resp) => resp,
+    }
 }
 
 async fn withdraw_ticket_assignment(
