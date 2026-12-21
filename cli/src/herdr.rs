@@ -198,7 +198,6 @@ mod tests {
         }
     }
 
-
     #[test]
     fn parses_hc_and_app_json_and_space_of() {
         let ls_json = r#"{"error":false,"terminals":[{"address":"t1","state":"live","status":"busy"},{"address":"t2","status":42},{"odd":true}]}"#;
