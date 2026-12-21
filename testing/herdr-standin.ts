@@ -1,7 +1,33 @@
 import * as net from "node:net";
 import * as path from "node:path";
 
-export type StandInTerminal = { address: string; state: "live" | "finished"; labels?: Record<string, string>; status?: { app?: string; state: string } | null; status_ms?: number | null };
+export type StandInTerminal = {
+	address: string;
+	state: "live" | "finished";
+	labels?: Record<string, string>;
+	argv?: string[];
+	cwd?: string;
+	pid?: number | null;
+	status?: { app?: string | null; state: string } | null;
+	omitStatus?: boolean;
+	status_ms?: number | null;
+	foreground?: { pid?: number | null; name: string; argv: string[]; cwd: string } | null;
+};
+
+export function wireTerminal(t: StandInTerminal): Record<string, unknown> {
+	const base: Record<string, unknown> = {
+		address: t.address,
+		state: t.state,
+		labels: t.labels ?? {},
+		argv: t.argv ?? [],
+		cwd: t.cwd ?? "/w",
+		pid: t.pid ?? null,
+		status_ms: t.status_ms ?? null,
+		foreground: t.foreground ?? null,
+	};
+	if (!t.omitStatus) base.status = t.status ?? null;
+	return base;
+}
 export type StandInRpcHandler = (
 	req: { id: number; method: string; params?: Record<string, unknown> },
 	reply: (result: unknown) => void,
@@ -27,7 +53,7 @@ export async function startHerdrStandIn(
 	const sockPath = path.join(home, "herdr.sock");
 	let nextTerms = initialTerms, seq = 0, connCount = 0, active: net.Socket | null = null;
 	const sockets: net.Socket[] = [];
-	const wire = (ts: StandInTerminal[]) => ts.map(t => ({ address: t.address, state: t.state, labels: t.labels ?? {}, argv: [], cwd: "/w", status: t.status ?? null, status_ms: t.status_ms ?? null }));
+	const wire = (ts: StandInTerminal[]) => ts.map(wireTerminal);
 	const send = (s: net.Socket, obj: unknown) => s.write(`${JSON.stringify(obj)}\n`);
 	const server = net.createServer(socket => {
 		sockets.push(socket);

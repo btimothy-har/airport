@@ -8,6 +8,7 @@ use crate::http::{
     TOKEN_FILE_ENV, Transport, UreqTransport, trimmed_env,
 };
 use crate::tower::folder_claim::{FolderClaimError, claim_folder};
+use airport_machine::claims::server_place_key;
 use airport_machine::controller::is_local_space_id;
 use airport_machine::host::atomic_symlink;
 use airport_machine::text::encode_segment;
@@ -17,8 +18,6 @@ use airport_protocol::{
     MintTokenResponse, TokenRole, Tower, TowerListResponse, UpdateTowerRequest,
 };
 use std::path::{Path, PathBuf};
-
-pub use airport_machine::claims::server_place_key;
 
 /// Resolved controller folder for a server tower, falling back to `place_path`.
 pub fn tower_folder(tower: &Tower) -> &str {

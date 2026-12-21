@@ -3,11 +3,11 @@
 use crate::agents::towers::store as towers_store;
 use crate::machine::live::tower_label;
 use crate::machine::open_tower_claims::{
-    ClaimTicket, OpenError, claim_before_open, ensure_folder_available, folder_place_key,
-    rollback_claim, server_place_key,
+    ClaimTicket, OpenError, claim_before_open, ensure_folder_available, rollback_claim,
 };
 use crate::routes::AppState;
 use crate::store::now_ms;
+use airport_machine::claims::{folder_place_key, server_place_key};
 use airport_machine::controller::{
     CONTROLLER_STARTING_MS, ControllerFolder, SpacePaths, controller_argv, is_own_shell,
     resolve_controller_folder, shell_line, write_role,

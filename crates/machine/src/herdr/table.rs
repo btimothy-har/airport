@@ -77,6 +77,7 @@ impl TerminalTable {
             } => {
                 if let Some(entry) = self.terminals.get_mut(&terminal) {
                     entry.status = status;
+                    entry.status_present = true;
                     entry.status_ms = status_ms;
                 }
             }

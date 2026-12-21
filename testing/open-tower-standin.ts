@@ -1,19 +1,14 @@
-import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as net from "node:net";
 import * as path from "node:path";
+import {
+	startHerdrStandIn,
+	wireTerminal,
+	type HerdrStandIn,
+	type StandInTerminal,
+} from "./herdr-standin.ts";
 
-export type StandInTerm = {
-	address: string;
-	state: "live" | "finished";
-	labels?: Record<string, string>;
-	argv?: string[];
-	cwd?: string;
-	pid?: number | null;
-	status?: { app?: string | null; state: string } | null;
-	omitStatus?: boolean;
-	foreground?: { pid?: number | null; name: string; argv: string[]; cwd: string } | null;
-};
+export { initGitRepo } from "./cli-spec.ts";
+export type { StandInTerminal as StandInTerm } from "./herdr-standin.ts";
 
 export type AppSpaceFixture = {
 	id: string;
@@ -23,112 +18,52 @@ export type AppSpaceFixture = {
 	tabs: Array<{ id: string; name: string; terminals: Array<{ terminal: string; pane: string }> }>;
 };
 
-const servers: net.Server[] = [];
-const sockets: net.Socket[] = [];
+const activeStandIns: HerdrStandIn[] = [];
 
 export async function cleanupStandIns() {
-	while (sockets.length) sockets.pop()!.destroy();
-	while (servers.length) {
-		const closed = Promise.withResolvers<void>();
-		servers.pop()!.close(() => closed.resolve());
-		await closed.promise;
-	}
+	while (activeStandIns.length) await activeStandIns.pop()!.close();
 }
 
-export async function startStandIn(home: string, initialTerms: StandInTerm[]) {
-	const sockPath = path.join(home, "herdr.sock");
-	const connected = Promise.withResolvers<void>();
-	const terms = new Map<string, StandInTerm>();
+export async function startStandIn(home: string, initialTerms: StandInTerminal[]) {
+	const terms = new Map<string, StandInTerminal>();
 	for (const t of initialTerms) terms.set(t.address, { labels: {}, argv: [], cwd: "/w", ...t });
 	const rpcLog: Array<{ method: string; params: Record<string, unknown> }> = [];
-	const subscriberSockets: net.Socket[] = [];
 
-	const wireOf = (t: StandInTerm) => {
-		const base: Record<string, unknown> = {
-			address: t.address,
-			state: t.state,
-			labels: t.labels ?? {},
-			argv: t.argv ?? [],
-			cwd: t.cwd ?? "/w",
-			pid: t.pid ?? null,
-			foreground: t.foreground ?? null,
-		};
-		if (!t.omitStatus) base.status = t.status ?? null;
-		return base;
-	};
-
-	const standIn = net.createServer(socket => {
-		sockets.push(socket);
-		let buf = "";
-		socket.on("data", chunk => {
-			buf += chunk.toString();
-			for (let nl = buf.indexOf("\n"); nl >= 0; nl = buf.indexOf("\n")) {
-				const line = buf.slice(0, nl).trim();
-				buf = buf.slice(nl + 1);
-				if (!line) continue;
-				const req = JSON.parse(line) as { id: number; method: string; params?: Record<string, unknown> };
-				const params = req.params ?? {};
-				if (req.method === "hello") {
-					socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { generation: 1, core: { id: "c1", name: "standin" } } })}\n`);
-				} else if (req.method === "events.subscribe") {
-					subscriberSockets.push(socket);
-					const all = [...terms.values()].map(wireOf);
-					socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { seq: 1, terminals: all } })}\n`);
-					connected.resolve();
-				} else if (req.method === "terminal.get") {
-					rpcLog.push({ method: req.method, params });
-					const addr = String(params.terminal ?? "");
-					const t = terms.get(addr);
-					if (t) {
-						socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: wireOf(t) })}\n`);
-					} else {
-						socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32000, message: "not found", data: { kind: "not_found" } } })}\n`);
-					}
-				} else if (req.method === "terminal.label") {
-					rpcLog.push({ method: req.method, params });
-					const addr = String(params.terminal ?? "");
-					const existing = terms.get(addr) ?? { address: addr, state: "live", labels: {}, argv: [], cwd: "/w" };
-					existing.labels = { ...(existing.labels ?? {}), ...(params.labels as Record<string, string>) };
-					terms.set(addr, existing);
-					socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: wireOf(existing) })}\n`);
-				} else if (req.method === "terminal.send") {
-					rpcLog.push({ method: req.method, params });
-					socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { turn: 1, status: null, started: true } })}\n`);
-				}
-			}
-		});
+	const herdr = await startHerdrStandIn(home, initialTerms, (req, reply, fail) => {
+		const params = req.params ?? {};
+		if (req.method === "terminal.get") {
+			rpcLog.push({ method: req.method, params });
+			const t = terms.get(String(params.terminal ?? ""));
+			if (t) reply(wireTerminal(t));
+			else fail("not_found", "not found");
+		} else if (req.method === "terminal.label") {
+			rpcLog.push({ method: req.method, params });
+			const addr = String(params.terminal ?? "");
+			const existing = terms.get(addr) ?? { address: addr, state: "live", labels: {}, argv: [], cwd: "/w" };
+			existing.labels = { ...(existing.labels ?? {}), ...(params.labels as Record<string, string>) };
+			terms.set(addr, existing);
+			reply(wireTerminal(existing));
+		} else if (req.method === "terminal.send") {
+			rpcLog.push({ method: req.method, params });
+			reply({ turn: 1, status: null, started: true });
+		}
 	});
-	servers.push(standIn);
-	const listening = Promise.withResolvers<void>();
-	standIn.once("error", listening.reject);
-	standIn.listen(sockPath, listening.resolve);
-	await listening.promise;
+	activeStandIns.push(herdr);
 
-	let seq = 2;
 	return {
-		sockPath,
+		sockPath: herdr.sockPath,
 		rpcLog,
-		waitConnected: () => connected.promise,
-		setTerminal(t: StandInTerm) {
+		waitConnected: () => herdr.waitConnected(1),
+		setTerminal(t: StandInTerminal) {
 			const merged = { labels: {}, argv: [], cwd: "/w", ...t };
 			terms.set(t.address, merged);
-			const wire = wireOf(merged);
-			for (const s of subscriberSockets) {
-				if (s.destroyed) continue;
-				const ev =
-					merged.state === "finished"
-						? { seq: seq++, type: "finished", terminal: merged.address, data: { reason: "exited", exit_code: 0 } }
-						: { seq: seq++, type: "created", terminal: merged.address, data: wire };
-				s.write(`${JSON.stringify({ jsonrpc: "2.0", method: "event", params: ev })}\n`);
+			if (merged.state === "finished") {
+				herdr.sendFinished(merged.address, "exited", 0);
+			} else {
+				herdr.sendStarted(merged.address, merged.status ? { app: merged.status.app ?? undefined, state: merged.status.state } : null);
 			}
 		},
 	};
-}
-
-export function initGitRepo(dir: string): string {
-	fs.mkdirSync(dir, { recursive: true });
-	execFileSync("git", ["init", "-q"], { cwd: dir });
-	return fs.realpathSync(dir);
 }
 
 export function makeInstallDir(home: string, withTemplate = true): string {

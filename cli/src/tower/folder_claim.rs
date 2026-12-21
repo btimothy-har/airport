@@ -5,8 +5,9 @@ use crate::auth::airport_home;
 use crate::guards;
 use crate::herdr::{self, TerminalInfo};
 use crate::http::{ClientError, HttpClient, ServerConfig, Transport, parse_error_response};
-use crate::places::{SERVER_OLDER_MESSAGE, folder_place_key, lexical_abs};
+use crate::places::SERVER_OLDER_MESSAGE;
 use crate::tower::tower_lock::{TOWER_LOCK_REFRESH_MS, TOWER_LOCK_STALE_MS, with_tower_lock};
+use airport_machine::claims::{folder_held_message_for, folder_place_key, lexical_abs};
 use airport_machine::controller::is_local_space_id;
 use airport_machine::herdr_app::AppSpace;
 use airport_machine::run::CommandRunner;
@@ -19,10 +20,6 @@ use airport_protocol::{
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
-
-pub use airport_machine::claims::{
-    CLAIM_IN_FLIGHT_MS, folder_held_by_tower_message, folder_held_message, folder_held_message_for,
-};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FolderClaimErrorKind {

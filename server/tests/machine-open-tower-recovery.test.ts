@@ -179,17 +179,16 @@ describe("POST /api/v1/machine/towers/open — adoption, relaunch, rollback, loc
 		for (let i = 0; i < 200 && !fs.existsSync(entered); i++) Atomics.wait(sab, 0, 0, 10);
 		expect(fs.existsSync(entered)).toBe(true);
 		expect((await listClaims()).some(c => c.tower_id === twId)).toBe(true);
-
 		// Abort HTTP client while tab.new is still running; end_tower must STILL wait on open_tower_lock.
 		ac.abort();
 		await openPromise;
-		let endResolved = false;
-		const endPromise = postJson(`${srv.url}/api/v1/towers/${twId}/end`, srv.humanToken, {}).then(r => {
-			endResolved = true;
-			return r;
-		});
-		Atomics.wait(sab, 0, 0, 100);
-		expect(endResolved).toBe(false);
+		const endPromise = postJson(`${srv.url}/api/v1/towers/${twId}/end`, srv.humanToken, {});
+		expect(
+			await Promise.race([
+				endPromise.then(() => "ended"),
+				Bun.sleep(300).then(() => "waiting"),
+			]),
+		).toBe("waiting");
 
 		fs.writeFileSync(release, "go");
 		const endRes = await endPromise;
