@@ -389,25 +389,16 @@ async fn ends_terminal_running_all_steps_ignoring_not_found_and_keeping_first_er
     let srv = tokio::spawn(async move {
         let mut seen = Vec::new();
         for [b1, b2, b3] in replies {
-            let m1 = reply(&l, 0, b1).await["method"]
-                .as_str()
-                .unwrap()
-                .to_owned();
-            let m2 = reply(&l, 0, b2).await["method"]
-                .as_str()
-                .unwrap()
-                .to_owned();
-            let m3 = reply(&l, 0, b3).await["method"]
-                .as_str()
-                .unwrap()
-                .to_owned();
-            seen.push([m1, m2, m3]);
+            let r1 = reply(&l, 0, b1).await;
+            let r2 = reply(&l, 0, b2).await;
+            let r3 = reply(&l, 0, b3).await;
+            seen.push([r1, r2, r3]);
         }
         seen
     });
 
     for (name, _, expected) in scenarios {
-        let res = c.end_terminal("t1", ms(500)).await;
+        let res = c.end_terminal("t1", ms(5000)).await;
         match expected {
             None => assert!(res.is_ok(), "{name}: {res:?}"),
             Some(exp) => assert!(
@@ -416,7 +407,12 @@ async fn ends_terminal_running_all_steps_ignoring_not_found_and_keeping_first_er
             ),
         }
     }
-    for methods in srv.await.unwrap() {
-        assert_eq!(methods, ["terminal.kill", "terminal.wait", "terminal.rm"]);
+    for [r1, r2, r3] in srv.await.unwrap() {
+        assert_eq!(r1["method"], "terminal.kill");
+        assert_eq!(r1["params"], json!({"terminal": "t1"}));
+        assert_eq!(r2["method"], "terminal.wait");
+        assert_eq!(r2["params"], json!({"terminal": "t1", "timeout": 5.0}));
+        assert_eq!(r3["method"], "terminal.rm");
+        assert_eq!(r3["params"], json!({"terminal": "t1"}));
     }
 }
