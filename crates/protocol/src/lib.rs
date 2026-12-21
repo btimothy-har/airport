@@ -91,8 +91,7 @@ pub enum TicketState {
 /// `filed` (initial creation), `note` (same-state text update), `promote` (`new -> ready`),
 /// `rerank` (`ready -> ready` with explicit `rank`), `claim` (claiming or unblocking own ticket),
 /// `takeover` (different session claiming a held ticket), `block` (`-> blocked`), `done` (`-> done`),
-/// `release` (holder letting go `-> ready`), `release_session_end` / `release_workspace_gone`
-/// (automatic `release-all` when a session ends or an earlier tower's workspace is gone),
+/// `release` (holder letting go `-> ready`), `release_session_end` (automatic `release-all` when a session ends),
 /// `return` (`done -> ready`), and `close` (`-> closed`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -108,7 +107,6 @@ pub enum TicketUpdateKind {
     Done,
     Release,
     ReleaseSessionEnd,
-    ReleaseWorkspaceGone,
     Return,
     Close,
 }

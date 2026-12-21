@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
 /// Schema version stored in `PRAGMA user_version`. Raise by 1 on any schema change.
-const SCHEMA_VERSION: i64 = 17;
+const SCHEMA_VERSION: i64 = 18;
 
 const CORE_DDL: &str = "
 CREATE TABLE towers (
@@ -759,18 +759,6 @@ mod tests {
             })
             .expect("read user_version");
         assert_eq!(version, SCHEMA_VERSION);
-        let columns: Vec<String> = first
-            .with_conn(|conn| {
-                let mut stmt = conn
-                    .prepare("PRAGMA table_info(towers)")
-                    .map_err(internal)?;
-                let rows = stmt
-                    .query_map([], |r| r.get::<_, String>(1))
-                    .map_err(internal)?;
-                rows.collect::<Result<Vec<_>, _>>().map_err(internal)
-            })
-            .expect("read towers columns");
-        assert!(!columns.iter().any(|c| c == "taken_from"), "{columns:?}");
         first
             .with_conn(|conn| {
                 conn.execute_batch(

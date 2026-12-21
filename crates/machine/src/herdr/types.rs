@@ -272,11 +272,13 @@ pub struct Snapshot {
 
 /// Typed events emitted by [`EventStream::next`].
 ///
-/// `Connected` is emitted once on the first connection; every subsequent reconnect emits
-/// `Reconnected`; `Missed` replaces the full picture when the subscriber fell behind.
+/// `Connected` is emitted once on the first connection; `Disconnected` is emitted once when an
+/// established stream drops before reconnecting; every subsequent reconnect emits `Reconnected`;
+/// `Missed` replaces the full picture when the subscriber fell behind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamEvent {
     Connected(Snapshot),
+    Disconnected,
     Reconnected(Snapshot),
     Missed(Snapshot),
     TerminalStarted(Terminal),

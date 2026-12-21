@@ -219,6 +219,9 @@ async fn run_stream_loop(
             {
                 return;
             }
+            if tx.send(StreamEvent::Disconnected).await.is_err() {
+                return;
+            }
         }
 
         tokio::select! {
