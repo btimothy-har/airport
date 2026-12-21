@@ -235,7 +235,6 @@ impl LaunchHarness {
                 path: self.worktree.to_string_lossy().into_owned(),
                 branch: format!("flight/{id}"),
                 base: "main".into(),
-                custom: None,
                 subfolder: None,
             },
         }

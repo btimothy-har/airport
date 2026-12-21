@@ -56,7 +56,6 @@ impl From<&WorkingCopy> for airport_protocol::WorkingCopyRecord {
             branch: copy.branch.clone(),
             base: copy.base.clone(),
             subfolder: copy.subfolder.clone(),
-            custom: None,
         }
     }
 }

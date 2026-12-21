@@ -30,7 +30,7 @@ async function putFlight(url: string, tok: string, towerId: string, flightId: st
 		effort: "med",
 		terminal: `term-${flightId}`,
 		launched: 1700000000000,
-		copy: { path: `/tmp/wt/${flightId}`, branch: `wt/${flightId}`, base: "refs/remotes/origin/main", custom: null },
+		copy: { path: `/tmp/wt/${flightId}`, branch: `wt/${flightId}`, base: "refs/remotes/origin/main" },
 	});
 	expect(r.status).toBe(200);
 }

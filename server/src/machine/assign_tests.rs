@@ -47,7 +47,6 @@ fn flight(id: &str, terminal: &str, launched: i64) -> FlightRecord {
             path: format!("/repo/wt-{id}"),
             branch: format!("wt/{id}"),
             base: "origin/main".into(),
-            custom: None,
             subfolder: None,
         },
     }

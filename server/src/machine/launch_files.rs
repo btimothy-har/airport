@@ -158,7 +158,6 @@ mod tests {
                 path: "/repo-wt".into(),
                 branch: "flight/falcon-10".into(),
                 base: "main".into(),
-                custom: None,
                 subfolder: None,
             },
         }

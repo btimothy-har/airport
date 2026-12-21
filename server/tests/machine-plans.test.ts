@@ -61,7 +61,7 @@ async function setupWithHeldPlan(holdKind: "request" | "failed") {
 	expect((await api(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/owl-1`, {
 		id: "owl-1", title: "owl-1", charter: "work", repo: { key: place, label: "repo", main: place, folder: null },
 		effort: "med", terminal: "t1", launched: Date.now(),
-		copy: { kind: "full", path: wt, branch: "wt/owl-1", base: "origin/main", custom: null },
+		copy: { kind: "full", path: wt, branch: "wt/owl-1", base: "origin/main" },
 	})).status).toBe(200);
 	expect((await api(srv, pilot, "POST", `/api/v1/towers/${towerId}/sessions`, {
 		key: `${towerId}/owl-1@t1`, terminal: "t1", worktree: wt, omp_session_id: "omp-owl-1",
@@ -156,7 +156,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/plan-answer
 		expect((await api(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/wren-2`, {
 			id: "wren-2", title: "wren-2", charter: "work", repo: { key: place, label: "repo", main: place, folder: null },
 			effort: "med", terminal: "t2", launched: Date.now(),
-			copy: { kind: "full", path: path.join(place, "wt-wren-2"), branch: "wt/wren-2", base: "origin/main", custom: null },
+			copy: { kind: "full", path: path.join(place, "wt-wren-2"), branch: "wt/wren-2", base: "origin/main" },
 		})).status).toBe(200);
 
 		const cases: Array<[string, string | null, string, Record<string, unknown>, number, string]> = [
