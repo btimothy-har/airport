@@ -124,3 +124,10 @@ pub fn repo_for(
         folder: None,
     }))
 }
+
+pub fn server_plain_place_text(dir: &Path) -> String {
+    format!(
+        "{} is plain omp, not an airport: it is not in a git repository with a main checkout. Put it in a git repository to make it one.",
+        dir.display()
+    )
+}

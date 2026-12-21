@@ -144,3 +144,43 @@ async fn record_failure_sets_still_running_when_kill_fails_and_missing_template_
     assert!(err.message.contains("FLIGHT_TEMPLATE.md"));
     assert!(log_no_tpl.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn terminal_run_transport_drop_sets_still_running_true() {
+    let h = LaunchHarness::new("run-drop", true);
+    let flight = h.flight("falcon-10", None);
+    let sock = h.dir.join("drop.sock");
+    let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+    tokio::spawn(async move {
+        let Ok((stream, _)) = listener.accept().await else {
+            return;
+        };
+        let (reader, mut writer) = stream.into_split();
+        let mut lines = tokio::io::AsyncBufReadExt::lines(tokio::io::BufReader::new(reader));
+        while let Ok(Some(line)) = lines.next_line().await {
+            let req: serde_json::Value = serde_json::from_str(&line).unwrap();
+            if req["method"].as_str() == Some("hello") {
+                let reply = serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": req["id"],
+                    "result": { "generation": 1, "core": { "id": "c1", "name": "test" } }
+                });
+                let mut bytes = serde_json::to_vec(&reply).unwrap();
+                bytes.push(b'\n');
+                let _ = tokio::io::AsyncWriteExt::write_all(&mut writer, &bytes).await;
+            } else {
+                // Drop the connection on terminal.run without replying.
+                break;
+            }
+        }
+    });
+    let client = HerdrClient::new(airport_machine::HerdrEndpoint::from_socket(sock));
+    let err = launch_flight(&h.state, &client, &h.tower, &flight, h.spec(), |_| Ok(()))
+        .await
+        .unwrap_err();
+    assert!(
+        err.still_running,
+        "transport error on terminal.run must set still_running = true"
+    );
+    assert!(err.message.contains("may still run") && err.message.contains("check Herdr"));
+}
