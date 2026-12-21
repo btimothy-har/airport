@@ -17,7 +17,7 @@ const LOG_LINES: Record<LogKind, (who: string, text: string) => string> = {
 };
 /** Every kind of log entry, for what has to name them all. */
 export const LOG_KINDS = Object.keys(LOG_LINES) as LogKind[];
-/** How a log entry reads, the one wording of each kind, its author shown by `name`. Only the first line of its text is in it: `ticket read` and `airport ticket` show any further line below it, and the board shows the first line only. */
+/** How a log entry reads, the one wording of each kind, its author shown by `name`. Only the first line of its text is in it: `ticket read` shows any further line below it. */
 export function logLine({ kind, author, text }: Pick<LogEntry, "kind" | "author" | "text">, name: (author: string) => string): string {
 	return LOG_LINES[kind](name(author), linesOf(text)[0]);
 }

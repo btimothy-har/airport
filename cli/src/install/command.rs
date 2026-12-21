@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 
 use crate::cli::CliIo;
 use crate::server_agent::resolve_path;
-use crate::ticket_format::option_of;
 use crate::version::{Build, build_text};
 use crate::{AirportError, auth};
 use airport_machine::run::{CommandRunner, RunOptions};
@@ -24,6 +23,20 @@ pub struct OldSessionsRequest<'a> {
     pub state_folder: &'a Path,
     pub install_dir: &'a Path,
     pub listing_url_file: Option<&'a Path>,
+}
+fn option_of(args: &[String], name: &str, from: usize) -> Result<Option<String>, AirportError> {
+    let mut at = from;
+    while at < args.len() {
+        if args[at] == name {
+            return args
+                .get(at + 1)
+                .cloned()
+                .ok_or_else(|| AirportError::new(format!("{name} needs a value")))
+                .map(Some);
+        }
+        at += 1;
+    }
+    Ok(None)
 }
 
 fn parse_install_args(args: &[String]) -> Result<(PathBuf, Option<PathBuf>), AirportError> {
@@ -279,7 +292,6 @@ mod tests {
         let io = CliIo {
             cwd: Some(&sb.root),
             user_home: Some(&sb.user_home),
-            columns: None,
         };
         let run = |srv: Option<&Path>,
                    lister: &dyn Fn(
@@ -332,7 +344,6 @@ mod tests {
         let io = CliIo {
             cwd: Some(&sb.root),
             user_home: Some(&sb.user_home),
-            columns: None,
         };
         let run_with_srv_home = |srv_home: &Path,
                                  lister: &dyn Fn(
@@ -417,7 +428,6 @@ mod tests {
         let io = CliIo {
             cwd: Some(&sb.root),
             user_home: Some(&sb.user_home),
-            columns: None,
         };
         let out = run_install_with(
             &sb.home,

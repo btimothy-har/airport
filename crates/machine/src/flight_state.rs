@@ -203,4 +203,11 @@ mod tests {
         assert!(!may_take("sp1/a@t2", "sp1/b@t9", &["a", "b"]));
         assert!(!may_take("sp1/a@t2", "sp2/c@t9", &["a", "b"]));
     }
+
+    #[test]
+    fn extracts_terminal_after_last_at_sign() {
+        assert_eq!(terminal_of_session("sp1/owl-1@t9"), Some("t9"));
+        assert_eq!(terminal_of_session("sp1/a@b@t9"), Some("t9"));
+        assert_eq!(terminal_of_session("controller:sp1"), None);
+    }
 }

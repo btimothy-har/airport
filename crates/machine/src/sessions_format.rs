@@ -18,7 +18,7 @@ static INVISIBLE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[\p{Default_Ignorable_Code_Point}\p{Cf}\u{E0000}-\u{E007F}]").expect("regex")
 });
 
-pub fn local_tm(at_ms: i64) -> libc::tm {
+fn local_tm(at_ms: i64) -> libc::tm {
     let secs = at_ms.div_euclid(1_000) as libc::time_t;
     let mut tm = std::mem::MaybeUninit::<libc::tm>::zeroed();
     // SAFETY: `localtime_r` writes into stack-allocated `tm`; fallback zeroed `tm` is valid.
@@ -28,7 +28,7 @@ pub fn local_tm(at_ms: i64) -> libc::tm {
     }
 }
 
-pub fn stamp(at_ms: i64) -> String {
+fn stamp(at_ms: i64) -> String {
     let tm = local_tm(at_ms);
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}",

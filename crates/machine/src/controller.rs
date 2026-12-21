@@ -376,4 +376,95 @@ mod tests {
         assert_eq!(at_plain.label, "plain");
         assert!(at_plain.repo.is_none());
     }
+
+    #[test]
+    fn resolve_controller_folder_covers_git_main_checkout_linked_worktree_and_git_error() {
+        let tmp = TempDir::new("git-cases");
+        let home = tmp.0.join("home");
+        let repo_dir = tmp.0.join("alpha");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(repo_dir.join(".git")).unwrap();
+        let repo_s = repo_dir.display().to_string();
+        let git_common = repo_dir.join(".git").display().to_string();
+
+        // 1. FakeRunner git main checkout -> folder, repo.key, repo.main, repo.folder == None.
+        let fake_git = FakeRunner(move |prog: &str, args: &[&str], _: Option<&Path>| {
+            assert_eq!(prog, "git");
+            match args {
+                ["rev-parse", "--git-common-dir"] => CommandOutput {
+                    code: 0,
+                    stdout: format!("{git_common}\n"),
+                    stderr: String::new(),
+                },
+                ["worktree", "list", "--porcelain"] => CommandOutput {
+                    code: 0,
+                    stdout: format!("worktree {repo_s}\nHEAD abc\nbranch refs/heads/main\n"),
+                    stderr: String::new(),
+                },
+                other => panic!("unexpected git args: {other:?}"),
+            }
+        });
+        let resolved =
+            resolve_controller_folder(repo_dir.to_str().unwrap(), &fake_git, &home).unwrap();
+        assert_eq!(resolved.folder, repo_dir.display().to_string());
+        assert_eq!(resolved.label, "alpha");
+        let r = resolved.repo.expect("repo");
+        assert_eq!(r.key, repo_dir.join(".git").display().to_string());
+        assert_eq!(r.main, repo_dir.display().to_string());
+        assert_eq!(r.folder, None);
+
+        // 2. Non-'not a git repository' git failure -> exact `git cannot read <dir>: <first line>`.
+        let bad_git = FakeRunner(|_: &str, _: &[&str], _: Option<&Path>| CommandOutput {
+            code: 128,
+            stdout: String::new(),
+            stderr: "fatal: detected dubious ownership in repository at '/x'\nsecond line\n".into(),
+        });
+        let err =
+            resolve_controller_folder(repo_dir.to_str().unwrap(), &bad_git, &home).unwrap_err();
+        assert_eq!(
+            err,
+            format!(
+                "git cannot read {}: fatal: detected dubious ownership in repository at '/x'",
+                repo_dir.display()
+            )
+        );
+
+        // 3. Real git linked worktree resolves to its main checkout.
+        let main_repo = tmp.0.join("main-repo");
+        let linked_wt = tmp.0.join("linked-wt");
+        fs::create_dir_all(&main_repo).unwrap();
+        let sys = crate::run::SystemRunner;
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["config", "user.email", "t@t"],
+            &["config", "user.name", "t"],
+            &[
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "init",
+            ],
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "feat-1",
+                linked_wt.to_str().unwrap(),
+            ],
+        ] {
+            let mut full = vec!["-C", main_repo.to_str().unwrap()];
+            full.extend_from_slice(args);
+            assert_eq!(sys.run("git", &full, RunOptions::default()).code, 0);
+        }
+        let cf_wt = resolve_controller_folder(linked_wt.to_str().unwrap(), &sys, &home).unwrap();
+        assert_eq!(cf_wt.folder, main_repo.display().to_string());
+        let r_wt = cf_wt.repo.expect("linked worktree repo");
+        assert_eq!(r_wt.main, main_repo.display().to_string());
+        assert_eq!(r_wt.key, main_repo.join(".git").display().to_string());
+        assert_eq!(r_wt.folder, None);
+    }
 }
