@@ -28,7 +28,6 @@ async function startStandIn(home: string, initialTerms: StandInTerm[]) {
 	let seq = 0;
 	let connCount = 0;
 	let activeSocket: net.Socket | null = null;
-	const waiters: Array<{ target: number; resolve: () => void }> = [];
 	const wire = (terms: StandInTerm[]) => terms.map(t => ({ ...t, labels: {}, argv: [], cwd: "/w" }));
 	const writeJson = (s: net.Socket, obj: unknown) => s.write(`${JSON.stringify(obj)}\n`);
 
@@ -49,9 +48,6 @@ async function startStandIn(home: string, initialTerms: StandInTerm[]) {
 					connCount += 1;
 					seq += 1;
 					writeJson(socket, { jsonrpc: "2.0", id: req.id, result: { seq, terminals: wire(nextTerms) } });
-					for (let i = waiters.length - 1; i >= 0; i -= 1) {
-						if (connCount >= waiters[i]!.target) waiters.splice(i, 1)[0]!.resolve();
-					}
 				}
 			}
 		});
@@ -60,7 +56,7 @@ async function startStandIn(home: string, initialTerms: StandInTerm[]) {
 	servers.push(standIn);
 	return {
 		sockPath,
-		waitConnected: (n = 1) => (connCount >= n ? Promise.resolve() : new Promise<void>(r => waiters.push({ target: n, resolve: r }))),
+		waitConnected: (n = 1) => waitUntil(`stand-in connection ${n}`, async () => connCount >= n),
 		sendEvent: (terminal: string, type: string, data: Record<string, unknown>) =>
 			writeJson(activeSocket!, { jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type, data } }),
 		sendMissed: (terms: StandInTerm[]) =>
@@ -137,7 +133,7 @@ describe("Herdr feed automatic reconciliation", () => {
 
 		const tk1 = await holdTicket(srv.url, tok, pilot1, "/tmp/p1", "claimed", { terminal_key: "p1", seen_holder: "t1/f1@p1" });
 		const tk2 = await holdTicket(srv.url, tok, pilot1, "/tmp/p1", "blocked", { terminal_key: "p2", seen_holder: "t1/f1@p1" });
-		const tkOrphan = await holdTicket(srv.url, tok, pilotOrphan, "/tmp/p1", "claimed");
+		const tkOrphan = await holdTicket(srv.url, tok, pilotOrphan, "/tmp/p1", "blocked");
 		const tk3 = await holdTicket(srv.url, tok, pilot2, "/tmp/p1", "claimed", { terminal_key: "p2", seen_holder: "t1/f1@p2" });
 		const tk4 = await holdTicket(srv.url, tok, pilot3, "/tmp/p1", "claimed");
 
@@ -229,8 +225,6 @@ describe("Herdr feed automatic reconciliation", () => {
 			holdTicket(srv.url, tok, p3, "/tmp/p1", "claimed"),
 			holdTicket(srv.url, tok, po, "/tmp/p1", "claimed"),
 		]);
-
-		standIn.sendEvent("c1", "status", { status: null, status_ms: Date.now() });
 		standIn.setNextSnapshot([{ address: "p1", state: "live" }, { address: "p2", state: "finished" }, { address: "c1", state: "live" }]);
 		standIn.dropClient();
 		await standIn.waitConnected(2);

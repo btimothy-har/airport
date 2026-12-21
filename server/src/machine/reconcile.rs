@@ -57,7 +57,6 @@ fn release_tx(
     Ok((released.into_iter().map(|t| t.id).collect(), evs))
 }
 struct SessionCandidate {
-    tower_id: String,
     key: String,
     terminal: String,
     run_id: String,
@@ -70,7 +69,7 @@ pub fn reconcile_terminal_ended(deps: &ReconcileDeps, terminal: &str) -> Result<
     if !deps.feed.is_terminal_gone(terminal) {
         return Ok(());
     }
-    reconcile_matching(deps, now_ms(), |t| t == terminal)
+    reconcile_matching(deps, |t| t == terminal)
 }
 
 /// Reconciles all active towers (`towers.ended_at IS NULL`) against the current connected
@@ -79,37 +78,43 @@ pub fn reconcile_snapshot(deps: &ReconcileDeps) -> Result<(), StoreError> {
     let Some(live_terminals) = deps.feed.live_terminals_snapshot() else {
         return Ok(());
     };
-    reconcile_matching(deps, now_ms(), |t| {
+    reconcile_matching(deps, |t| {
         !t.starts_with("controller:") && !live_terminals.contains(t)
     })
 }
 
 fn reconcile_matching(
     deps: &ReconcileDeps,
-    cutoff_ms: i64,
     matches_term: impl Fn(&str) -> bool,
 ) -> Result<(), StoreError> {
+    let cutoff_ms = now_ms();
     let mut first_err: Option<StoreError> = None;
     for tower_id in active_tower_ids(&deps.store)? {
         let candidates = deps.store.with_conn(|conn| {
             let mut stmt = conn
                 .prepare(
-                    "SELECT tower_id, key, terminal, run_id, presence_changed_at
+                    "SELECT key, terminal, run_id, presence_changed_at
                      FROM sessions WHERE tower_id = ?1 AND presence != 'ended'
                      ORDER BY key ASC",
                 )
                 .map_err(internal)?;
-            stmt.query_map(params![&tower_id], row_to_candidate)
-                .map_err(internal)?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(internal)
+            stmt.query_map(params![&tower_id], |r| {
+                Ok(SessionCandidate {
+                    key: r.get(0)?,
+                    terminal: r.get(1)?,
+                    run_id: r.get(2)?,
+                    presence_changed_at: r.get(3)?,
+                })
+            })
+            .map_err(internal)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(internal)
         })?;
         for c in candidates {
             if !matches_term(&c.terminal) || c.presence_changed_at.is_some_and(|t| t > cutoff_ms) {
                 continue;
             }
-            if let Err(e) =
-                end_session_and_release(deps, &c.tower_id, &c.key, &c.terminal, &c.run_id)
+            if let Err(e) = end_session_and_release(deps, &tower_id, &c.key, &c.terminal, &c.run_id)
                 && first_err.is_none()
             {
                 first_err = Some(e);
@@ -124,15 +129,6 @@ fn reconcile_matching(
         }
     }
     first_err.map_or(Ok(()), Err)
-}
-fn row_to_candidate(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionCandidate> {
-    Ok(SessionCandidate {
-        tower_id: r.get(0)?,
-        key: r.get(1)?,
-        terminal: r.get(2)?,
-        run_id: r.get(3)?,
-        presence_changed_at: r.get(4)?,
-    })
 }
 
 fn active_tower_ids(store: &Store) -> Result<Vec<String>, StoreError> {
@@ -158,19 +154,18 @@ fn find_orphan_holders(
             .prepare(
                 "SELECT DISTINCT holder FROM tickets
                  WHERE holder IS NOT NULL AND state IN ('claimed', 'blocked')
+                   AND instr(holder, ?1) = 1
                  ORDER BY holder ASC",
             )
             .map_err(internal)?;
         let holders = stmt
-            .query_map([], |r| r.get::<_, String>(0))
+            .query_map(params![prefix], |r| r.get::<_, String>(0))
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
         Ok(holders
             .into_iter()
-            .filter(|h| {
-                h.starts_with(&prefix) && h.rsplit_once('@').is_some_and(|(_, t)| term_matches(t))
-            })
+            .filter(|h| h.rsplit_once('@').is_some_and(|(_, t)| term_matches(t)))
             .collect())
     })
 }
@@ -578,6 +573,78 @@ mod tests {
 
         blocker.execute_batch("ROLLBACK;").unwrap();
         assert!(handle.join().unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reconcile_snapshot_spares_newer_sessions_spans_towers_and_continues_past_faults() {
+        let (dir, deps, _rx) = setup();
+        deps.store
+            .with_conn(|c| {
+                c.execute(
+                    "INSERT INTO towers(id, place_key, place_path, created_at) VALUES ('t2', '/p2', '/p2', 1)",
+                    [],
+                )
+                .map_err(internal)
+            })
+            .unwrap();
+        reg(&deps, "t1/a@p1", "p1", "ra");
+        reg(&deps, "t1/b@p1", "p1", "rb");
+        reg(&deps, "t1/new@p9", "p9", "rnew");
+        register_session(
+            &deps.store,
+            &deps.events_tx,
+            "t2",
+            RegisterSessionRequest {
+                key: "t2/f@p1".into(),
+                terminal: "p1".into(),
+                run_id: Some("rt2".into()),
+                worktree: None,
+                omp_session_id: None,
+            },
+        )
+        .unwrap();
+        let tid_a = seed_ticket(&deps, "t1/a@p1", None);
+        let tid_b = seed_ticket(&deps, "t1/b@p1", None);
+        let tid_new = seed_ticket(&deps, "t1/new@p9", None);
+        let future = now_ms() + 60_000;
+        deps.store
+            .with_conn(|c| {
+                c.execute(
+                    "UPDATE sessions SET presence_changed_at = ?1 WHERE key = 't1/new@p9'",
+                    params![future],
+                )
+                .map_err(internal)?;
+                c.execute_batch(
+                    "CREATE TRIGGER abort_a BEFORE UPDATE ON tickets WHEN OLD.holder = 't1/a@p1' BEGIN SELECT RAISE(ABORT, 'fault'); END;",
+                )
+                .map_err(internal)
+            })
+            .unwrap();
+        deps.feed
+            .apply_for_test(snap("p_live", TerminalState::Live));
+
+        assert!(reconcile_snapshot(&deps).is_err());
+        let s1 = list_sessions(&deps.store, "t1", None).unwrap();
+        assert_ne!(
+            s1.iter().find(|s| s.key == "t1/a@p1").unwrap().presence,
+            SessionPresence::Ended
+        );
+        assert_eq!(
+            s1.iter().find(|s| s.key == "t1/b@p1").unwrap().presence,
+            SessionPresence::Ended
+        );
+        assert_ne!(
+            s1.iter().find(|s| s.key == "t1/new@p9").unwrap().presence,
+            SessionPresence::Ended
+        );
+        assert_eq!(
+            list_sessions(&deps.store, "t2", None).unwrap()[0].presence,
+            SessionPresence::Ended
+        );
+        assert_eq!(ticket_state(&deps, tid_a).0, "claimed");
+        assert_eq!(ticket_state(&deps, tid_b).0, "ready");
+        assert_eq!(ticket_state(&deps, tid_new).0, "claimed");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
