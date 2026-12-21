@@ -42,6 +42,7 @@ fn test_state() -> (AppState, std::path::PathBuf) {
             store,
             events_tx,
             crate::agents::towers::store::ClockConfig::default(),
+            HerdrFeed::new(),
         )),
         clock: crate::agents::towers::store::ClockConfig::default(),
         herdr: HerdrFeed::new(),

@@ -805,7 +805,6 @@ pub fn report_activity(
                 row_to_session,
             )
             .map_err(internal)?;
-        clear_condition_marks(&tx, tower_id, session_key, &["idle", "blocked", "error"])?;
         tx.commit().map_err(internal)?;
         Ok(updated)
     })

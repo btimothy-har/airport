@@ -297,7 +297,13 @@ pub async fn get_controller_inbox(
         return resp;
     }
     let include_status = query.include_status.unwrap_or(false);
-    match store::get_controller_inbox(&state.store, &tower_id, state.clock, include_status) {
+    match store::get_controller_inbox(
+        &state.store,
+        &tower_id,
+        state.clock,
+        &state.herdr,
+        include_status,
+    ) {
         Ok(inbox) => (StatusCode::OK, Json(inbox)).into_response(),
         Err(e) => map_err(e),
     }
@@ -319,6 +325,7 @@ pub async fn get_tower_status(
         &state.store,
         &tower_id,
         state.clock,
+        &state.herdr,
         include_place,
         pilot_flight_id,
     ) {
@@ -340,7 +347,7 @@ pub async fn mark_inbox_read(
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
-    match store::mark_inbox_read(&state.store, &tower_id, state.clock, req) {
+    match store::mark_inbox_read(&state.store, &tower_id, state.clock, &state.herdr, req) {
         Ok(counts) => {
             state.inbox_notifier.notify_tower(&tower_id);
             (StatusCode::OK, Json(counts)).into_response()

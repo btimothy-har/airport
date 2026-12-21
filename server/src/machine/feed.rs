@@ -630,6 +630,7 @@ mod tests {
             Arc::clone(&store),
             events_tx,
             crate::agents::towers::store::ClockConfig::default(),
+            Arc::clone(&feed),
         ));
         let log = RequestLog::open(&dir, crate::log::LogConfig::default());
         let (shutdown_tx, shutdown_rx) = watch::channel(false);

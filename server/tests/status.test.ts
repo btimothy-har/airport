@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { testServerEnv } from "../../testing/server.ts";
+import { type HerdrStandIn, startHerdrStandIn } from "../../testing/herdr-standin.ts";
 
 interface TowerStatusResponse {
 	tower_id: string;
@@ -42,6 +43,8 @@ const temps: string[] = [];
 const procs: Bun.Subprocess[] = [];
 const aborters: AbortController[] = [];
 
+const standIns: HerdrStandIn[] = [];
+
 afterEach(async () => {
 	while (aborters.length) aborters.pop()!.abort();
 	while (procs.length) {
@@ -53,6 +56,7 @@ afterEach(async () => {
 			// Best-effort cleanup.
 		}
 	}
+	while (standIns.length) await standIns.pop()!.close();
 	while (temps.length) fs.rmSync(temps.pop()!, { recursive: true, force: true });
 });
 
@@ -193,7 +197,16 @@ async function waitForPresence(
 describe("read-only tower status endpoint", () => {
 	test("returns complete flights, activity, conditions, plans, holds, assigned, and queue with zero DB writes and no machine-only conditions", async () => {
 		const home = mkHome();
-		const { url, humanToken } = await startServer(home, { AIRPORT_PRESENCE_GRACE_MS: "80" });
+		const standIn = await startHerdrStandIn(home, [
+			{ address: "p1", state: "live", status: { state: "working" }, status_ms: Date.now() },
+			{ address: "p2", state: "live" },
+		]);
+		standIns.push(standIn);
+		const { url, humanToken } = await startServer(home, {
+			AIRPORT_PRESENCE_GRACE_MS: "80",
+			AIRPORT_HERDR_SOCKET: standIn.sockPath,
+		});
+		await standIn.waitConnected(1);
 		await createTower(url, humanToken, "t1", "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", "t1");
 		const pilot1 = await mintToken(url, humanToken, "pilot", "t1", "f1", "p1");
@@ -229,10 +242,6 @@ describe("read-only tower status endpoint", () => {
 		});
 		await openSse(url, pilot1, `?tower_id=t1&session_key=${encodeURIComponent("t1/f1@p1")}&run_id=r1`);
 		await waitForPresence(url, humanToken, "t1", "t1/f1@p1", "live");
-		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1/activity`, pilot1, {
-			method: "POST",
-			body: JSON.stringify({ activity: "working", run_id: "r1" }),
-		});
 		const plan = await req<{ id: number }>(`${url}/api/v1/plans`, pilot1, {
 			method: "POST",
 			body: JSON.stringify({

@@ -460,6 +460,7 @@ mod tests {
             std::sync::Arc::clone(&store),
             events_tx.clone(),
             crate::agents::towers::store::ClockConfig::default(),
+            crate::machine::HerdrFeed::new(),
         ));
         let router = crate::routes::build_router(crate::routes::AppState {
             store,

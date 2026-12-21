@@ -506,10 +506,12 @@ mod tests {
         let log = RequestLog::open(&blocking_file, LogConfig::default());
         let (events_tx, _) = broadcast::channel(8);
         let (shutdown_tx, _) = watch::channel(false);
+        let herdr = crate::machine::HerdrFeed::new();
         let inbox_notifier = std::sync::Arc::new(crate::agents::towers::InboxNotifier::new(
             std::sync::Arc::clone(&store),
             events_tx.clone(),
             crate::agents::towers::store::ClockConfig::default(),
+            std::sync::Arc::clone(&herdr),
         ));
         let app = build_router(AppState {
             store,
@@ -522,7 +524,7 @@ mod tests {
             presence: crate::connections::PresenceConfig::default(),
             inbox_notifier,
             clock: crate::agents::towers::store::ClockConfig::default(),
-            herdr: crate::machine::HerdrFeed::new(),
+            herdr,
             machine: std::sync::Arc::new(crate::machine::MachineRuntime::for_tests()),
         });
 
