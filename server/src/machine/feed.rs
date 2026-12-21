@@ -1,7 +1,10 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
-use airport_machine::{HerdrClient, HerdrEndpoint, StreamEvent, TerminalTable};
+use airport_machine::{
+    HerdrClient, HerdrEndpoint, StreamEvent, Terminal, TerminalState, TerminalTable,
+};
 use tokio::sync::watch;
 
 use crate::log::RequestLog;
@@ -23,6 +26,47 @@ impl HerdrFeed {
     pub fn read_table<R>(&self, f: impl FnOnce(&TerminalTable) -> R) -> R {
         let guard = self.table.read().unwrap_or_else(|e| e.into_inner());
         f(&guard)
+    }
+
+    /// Returns `true` iff `terminal` is a Herdr address, the feed is connected, and `terminal` is
+    /// absent or `Finished` (never `Live` or `Other`), read atomically under one table lock.
+    pub fn is_terminal_gone(&self, terminal: &str) -> bool {
+        if terminal.starts_with("controller:") {
+            return false;
+        }
+        self.read_table(|t| {
+            t.is_connected()
+                && matches!(
+                    t.get(terminal),
+                    None | Some(Terminal {
+                        state: TerminalState::Finished,
+                        ..
+                    })
+                )
+        })
+    }
+
+    /// Copies the set of live terminal addresses while connected; returns `None` when disconnected.
+    pub fn live_terminals_snapshot(&self) -> Option<HashSet<String>> {
+        self.read_table(|t| {
+            if !t.is_connected() {
+                return None;
+            }
+            Some(
+                t.terminals()
+                    .filter(|term| term.state == TerminalState::Live)
+                    .map(|term| term.address.clone())
+                    .collect(),
+            )
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn apply_for_test(&self, ev: StreamEvent) {
+        self.table
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .apply(ev);
     }
 
     /// Reads the explicit socket path from `AIRPORT_HERDR_SOCKET`. Never resolves from `HC_*`,
