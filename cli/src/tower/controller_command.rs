@@ -2,8 +2,8 @@
 
 use crate::AirportError;
 use crate::herdr::hc_json;
-use crate::tower::types::AppSpace;
 use airport_machine::controller::{ControllerFolder, resolve_controller_folder};
+use airport_machine::herdr_app::AppSpace;
 use airport_machine::run::CommandRunner;
 use serde::Deserialize;
 use std::path::Path;

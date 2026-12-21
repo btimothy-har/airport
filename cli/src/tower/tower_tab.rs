@@ -12,12 +12,12 @@ use crate::tower::folder_claim::{
     list_folder_claims, read_live_terminals, release_folder_claim, revoke_controller_token,
 };
 use crate::tower::tower_store::{TowerClient, server_place_key, tower_folder};
-use crate::tower::types::{AppSpace, AppTab, SpacesResponse};
 use airport_machine::Clock;
 use airport_machine::controller::{
     CONTROLLER_STARTING_MS, SpacePaths, controller_argv, is_own_shell, shell_line, write_role,
 };
 use airport_machine::copies::real;
+use airport_machine::herdr_app::{AppSpace, AppTab, SpacesResponse};
 use airport_machine::run::CommandRunner;
 use airport_protocol::{ControllerRecord, Tower};
 use serde::{Deserialize, Serialize};

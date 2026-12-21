@@ -4,11 +4,11 @@ use super::give_tower::{
 };
 use super::tower_lock::TOWER_LOCK_WAIT_MS;
 use super::tower_tab::TowerTabContext;
-use super::types::AppSpace;
 use crate::http::RawResponse;
 use crate::places::SERVER_OLDER_MESSAGE;
 use crate::test_support::FakeHttp;
 use airport_machine::controller::CONTROLLER_TEMPLATE;
+use airport_machine::herdr_app::AppSpace;
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_machine::{Clock, SystemClock};
 use airport_protocol::{ControllerRecord, Tower};

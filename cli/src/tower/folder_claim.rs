@@ -9,8 +9,8 @@ use crate::http::{
 };
 use crate::places::{SERVER_OLDER_MESSAGE, folder_place_key, lexical_abs};
 use crate::tower::tower_lock::{TOWER_LOCK_REFRESH_MS, TOWER_LOCK_STALE_MS, with_tower_lock};
-use crate::tower::types::AppSpace;
 use airport_machine::controller::is_local_space_id;
+use airport_machine::herdr_app::AppSpace;
 use airport_machine::run::CommandRunner;
 use airport_machine::{Clock, Env};
 use airport_protocol::{

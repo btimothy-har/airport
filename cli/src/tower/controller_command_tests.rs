@@ -2,7 +2,7 @@ use super::controller_command::controller_folder;
 use super::tower_lock::{
     TOWER_LOCK_STALE_MS, TOWER_LOCK_WAIT_MS, take_tower_lock, with_tower_lock,
 };
-use super::types::{AppSpace, AppTab, AppTerminal};
+use airport_machine::herdr_app::{AppSpace, AppTab, AppTerminal};
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_machine::{Clock, SystemClock};
 use std::cell::Cell;

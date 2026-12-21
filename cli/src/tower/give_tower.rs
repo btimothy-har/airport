@@ -13,9 +13,9 @@ use crate::tower::tower_tab::{
     EnsureOutcome, FolderClaimContext, TowerTabContext, ensure_controller, ensure_tower_panes,
     fresh_space, known_map, tower_tab,
 };
-use crate::tower::types::SpacesResponse;
 use airport_machine::controller::CONTROLLER_TEMPLATE;
 use airport_machine::copies::real;
+use airport_machine::herdr_app::SpacesResponse;
 use airport_machine::run::CommandRunner;
 use airport_machine::{Clock, Env};
 use airport_protocol::{API_VERSION, HealthResponse};
