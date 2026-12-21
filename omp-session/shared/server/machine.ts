@@ -10,7 +10,7 @@ type MachineDomain = Pick<
 	"sendMessage" | "listMachineSessions" | "assignFlight" | "answerPlan" | "parkFlight" | "closeFlight" | "newFlight" | "startFlight"
 >;
 
-/** Machine route JSON refusals (400/403/404/409 and Herdr/launch failures) carry program refusal words with no other session's free text. */
+/** Machine route JSON refusals (400/403/404/409 and Herdr/worktree/launch failures) carry server refusal words passed through `scrub`. */
 function machineRefusalMessage(error: ClientError): string {
 	if (
 		error.code !== "http_error" &&
