@@ -95,7 +95,6 @@ pub(super) fn require_tower_session(auth: &AuthUser, tower_id: &str) -> Result<(
     Ok(())
 }
 
-
 pub async fn new_flight(auth: AuthUser, Path(tower_id): Path<String>) -> Response {
     if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
         return resp;
