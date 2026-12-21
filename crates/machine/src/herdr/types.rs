@@ -123,7 +123,7 @@ impl ReconnectPolicy {
 /// Time limits for Herdr core RPC calls and event-feed silence (floored at 10 ms).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timeouts {
-    /// Bound on connect + `hello` + request (both label calls and `events.subscribe`).
+    /// Bound on connect + `hello` + request for one-shot RPCs and `events.subscribe`; `wait_terminal` adds it to its wait timeout.
     pub request: Duration,
     /// Bound on silence on an established event feed before treating it as lost.
     /// Herdr core sends `heartbeat` every 15 s, so the default is 45 s (three intervals).

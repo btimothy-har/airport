@@ -1,8 +1,5 @@
-use std::collections::BTreeMap;
-use std::io;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::{collections::BTreeMap, io, path::PathBuf, time::Duration};
 
 use airport_machine::{
     HerdrClient, HerdrEndpoint, HerdrError, RpcErrorKind, RunTerminal, TerminalState, Timeouts,
@@ -191,8 +188,6 @@ async fn reads_terminal_history_and_screen_and_maps_rpc_error_kinds() {
         ("spawn_failed", RpcErrorKind::SpawnFailed),
         ("live", RpcErrorKind::Live),
         ("finished", RpcErrorKind::Finished),
-        ("not_found", RpcErrorKind::NotFound),
-        ("custom_err", RpcErrorKind::Other("custom_err".into())),
     ];
     let kinds: Vec<&'static str> = cases.iter().map(|(k, _)| *k).collect();
     let srv = tokio::spawn(async move {

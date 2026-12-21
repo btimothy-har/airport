@@ -95,26 +95,23 @@ impl HerdrClient {
         Ok(Terminal::from(raw).labels)
     }
 
-    pub(crate) fn request_timeout(&self) -> Duration {
-        self.timeouts.effective_request()
-    }
-
     pub(crate) async fn call<T: DeserializeOwned>(
         &self,
         method: &str,
         params: Value,
     ) -> Result<T, HerdrError> {
-        self.call_with_timeout(method, params, self.request_timeout())
+        self.call_with_headroom(method, params, Duration::ZERO)
             .await
     }
 
-    pub(crate) async fn call_with_timeout<T: DeserializeOwned>(
+    pub(crate) async fn call_with_headroom<T: DeserializeOwned>(
         &self,
         method: &str,
         params: Value,
-        timeout: Duration,
+        extra: Duration,
     ) -> Result<T, HerdrError> {
-        tokio::time::timeout(timeout, async {
+        let deadline = extra.saturating_add(self.timeouts.effective_request());
+        tokio::time::timeout(deadline, async {
             let (mut r, mut w, _) = connect_and_hello(&self.endpoint).await?;
             rpc_call(&mut r, &mut w, 2, method, params).await
         })

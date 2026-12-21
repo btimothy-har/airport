@@ -50,13 +50,9 @@ pub struct WaitOutcome {
     pub terminal: String,
     pub ended: bool,
     pub reason: WaitReason,
-    #[serde(default)]
     pub exit_code: Option<i32>,
-    #[serde(default)]
     pub signal: Option<i32>,
-    #[serde(default)]
     pub status: Option<String>,
-    #[serde(default)]
     pub turn: u64,
 }
 
@@ -65,7 +61,6 @@ pub struct ReadOutput {
     pub text: String,
     pub complete: bool,
     pub how: String,
-    #[serde(default)]
     pub why: Option<String>,
 }
 
@@ -117,13 +112,12 @@ impl HerdrClient {
         timeout: Duration,
     ) -> Result<WaitOutcome, HerdrError> {
         validate_terminal(terminal)?;
-        let deadline = timeout.saturating_add(self.request_timeout());
         let params = json!({ "terminal": terminal, "timeout": timeout.as_secs_f64() });
-        self.call_with_timeout("terminal.wait", params, deadline)
+        self.call_with_headroom("terminal.wait", params, timeout)
             .await
     }
 
-    /// Reads text from `terminal` via `terminal.read` (`lines: 0` = screen only; finished = history).
+    /// Reads text from `terminal` via `terminal.read` (`lines: 0` on live terminals to avoid mouse-wheel scroll input, see docs/refs/traps.md; finished terminals return retained history).
     pub async fn read_terminal(
         &self,
         terminal: &str,
