@@ -19,8 +19,6 @@ On `PATH`:
 
 Releases are currently paused. For a first install, open Herdr and run from a checkout of this repository:
 
-Already running an airport installed from a release? Follow [Switching from an older airport](docs/switching-from-an-older-airport.md) before running `make airport SERVER=1`.
-
 ```sh
 make airport SERVER=1
 ```
@@ -59,13 +57,12 @@ All of them, with their output and refusals, are in [Commands](docs/commands.md)
 
 ## Upgrade, uninstall, problems
 
-- Pull the repository and run `make airport` (`make airport SERVER=1` to rebuild `airport-server` as well), then type `/restart` in each controller while its input box is empty, and end each flight's omp and start the flight again with `airport start <flight>`. A session that is not restarted keeps running the files it started with. Already running an airport installed from a release? Follow [Switching from an older airport](docs/switching-from-an-older-airport.md) before running `make airport SERVER=1` (running plain `make airport` over a local-mode release install stops with `airport install: a server binary is needed: pass --server <path> (or run make airport SERVER=1)`).
+- Pull the repository and run `make airport` (`make airport SERVER=1` to rebuild `airport-server` as well), then type `/restart` in each controller while its input box is empty, and end each flight's omp and start the flight again with `airport start <flight>`. A session that is not restarted keeps running the files it started with.
 - Uninstalling means removing the files the install wrote; the list is in [Install, upgrade and uninstall](docs/install-and-upgrade.md#uninstall).
 - Questions and problems: open an issue at <https://github.com/btimothy-har/airport/issues>.
 
 ## Reading further
 
-- [Switching from an older airport](docs/switching-from-an-older-airport.md): moving from a local-mode release to server mode, and when you can go back.
 - [Towers](docs/towers.md): when a workspace gets one, and how it is restored on demand.
 - [The controller](docs/controller.md) and [what it is told](docs/controller-updates.md).
 - [Flights](docs/flights.md): how they start, where they work and how they end.
