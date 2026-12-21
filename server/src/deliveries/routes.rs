@@ -431,6 +431,7 @@ mod tests {
             inbox_notifier,
             clock: crate::agents::towers::store::ClockConfig::default(),
             herdr: crate::machine::HerdrFeed::new(),
+            machine: Arc::new(crate::machine::MachineRuntime::for_tests()),
         };
         let ctrl = AuthUser {
             token_id: "tok_ctrl".into(),

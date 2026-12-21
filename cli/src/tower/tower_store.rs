@@ -97,48 +97,27 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
         &self.home
     }
 
-    pub fn load_tower(&self, space: &str) -> Result<Option<Tower>, FolderClaimError> {
-        let path = format!("/api/v1/towers/{}", encode_segment(space));
-        match self.admin.request_json::<Tower>("GET", &path, true) {
-            Ok(t) => Ok(Some(t)),
-            Err(e) if e.status == 404 => Ok(None),
-            Err(e) => Err(e.into()),
-        }
-    }
-
     pub fn list_towers(&self) -> Result<Vec<Tower>, FolderClaimError> {
         let resp: TowerListResponse = self.admin.request_json("GET", "/api/v1/towers", true)?;
         Ok(resp.towers)
     }
 
-    pub fn ensure_tower_exists(&self, base: &Tower) -> Result<(), FolderClaimError> {
-        let place_key = server_place_key(base);
+    pub fn find_tower_by_place(&self, place_key: &str) -> Result<Option<Tower>, FolderClaimError> {
+        let path = format!("/api/v1/towers?place_key={}", encode_segment(place_key));
+        let resp: TowerListResponse = self.admin.request_json("GET", &path, true)?;
+        Ok(resp.towers.into_iter().next())
+    }
+
+    pub fn create_tower(&self, base: &Tower) -> Result<Tower, FolderClaimError> {
         let req = CreateTowerRequest {
-            id: Some(base.id.clone()),
-            place_key: place_key.clone(),
+            id: None,
+            place_key: server_place_key(base),
             place_path: base.place_path.clone(),
-            repo_label: Some(tower_label(base).unwrap_or(&base.place_path).to_string()),
-            controller_terminal_key: Some(format!("controller:{}", base.id)),
+            repo_label: base.repo_label.clone(),
+            controller_terminal_key: None,
             workspace_id: None,
         };
-        match self
-            .admin
-            .post_json::<_, Tower>("/api/v1/towers", &req, true)
-        {
-            Ok(_) => Ok(()),
-            Err(e) if e.status == 409 => {
-                let path = format!("/api/v1/towers/{}", encode_segment(&base.id));
-                let existing: Tower = self.admin.request_json("GET", &path, true)?;
-                if existing.place_key != place_key {
-                    return Err(FolderClaimError::other(format!(
-                        "tower {} already exists for folder {}, not {place_key}",
-                        base.id, existing.place_key
-                    )));
-                }
-                Ok(())
-            }
-            Err(e) => Err(e.into()),
-        }
+        Ok(self.admin.post_json("/api/v1/towers", &req, true)?)
     }
 
     pub fn ensure_controller_token(&self, space: &str) -> Result<PathBuf, FolderClaimError> {
@@ -187,8 +166,7 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
         base: &Tower,
         controller: &ControllerRecord,
     ) -> Result<(), FolderClaimError> {
-        self.ensure_tower_exists(base)?;
-        let path = format!("/api/v1/towers/{}", encode_segment(space));
+        let path = format!("/api/v1/towers/{}", encode_segment(&base.id));
         let req = UpdateTowerRequest {
             label: Some(tower_label(base).unwrap_or(&base.place_path).to_string()),
             folder: Some(tower_folder(base).to_string()),

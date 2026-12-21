@@ -214,12 +214,11 @@ fn run_tickets_and_scratchpad_enforce_workspace_tower_and_flag_spelling_without_
     );
     assert!(bg0.join().unwrap().is_empty());
 
-    // Workspace with no tower yet: empty workspace query + 404 fallback, no writes.
-    let (url404, bg404) = spawn_http(2, |method, path| {
+    // Workspace with no tower yet: empty workspace query, no writes.
+    let (url404, bg404) = spawn_http(1, |method, path| {
         assert_eq!(method, "GET");
         match path {
             "/api/v1/towers?workspace_id=sp1" => (200, r#"{"towers":[]}"#.to_string()),
-            "/api/v1/towers/sp1" => (404, r#"{"code":"not_found","message":"no tower"}"#.into()),
             other => panic!("unexpected path {other}"),
         }
     });
@@ -232,10 +231,7 @@ fn run_tickets_and_scratchpad_enforce_workspace_tower_and_flag_spelling_without_
     let err404 = run_tickets(&[], &env_sp1, &FixedHcRunner { space: "sp1" }, None).unwrap_err();
     assert_eq!(err404.message, "this workspace has no tower yet");
     let calls404: Vec<String> = bg404.join().unwrap().into_iter().map(|(_, p)| p).collect();
-    assert_eq!(
-        calls404,
-        ["/api/v1/towers?workspace_id=sp1", "/api/v1/towers/sp1"]
-    );
+    assert_eq!(calls404, ["/api/v1/towers?workspace_id=sp1"]);
 
     // --Closed (wrong case) is NOT treated as --closed and keeps open-state filters.
     let tower_json = r#"{"towers":[{"id":"tw_abc","place_key":"/repos/alpha","place_path":"/repos/alpha","repo_label":"alpha","label":null,"reports_enabled":true,"created_at":1,"updated_at":1,"workspace_id":"sp1"}]}"#;

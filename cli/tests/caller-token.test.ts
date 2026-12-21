@@ -33,7 +33,7 @@ async function setupTower(f: CliFixture) {
 	const sp = f.world.space("sp1", f.repo);
 	const ctrlTerm = sp.tabs[0].terminals[0];
 	const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-	await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+	await admin.agents.createTower({ id: "sp1", workspace_id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
 	await admin.agents.updateTower("sp1", {
 		label: "alpha", folder: f.repo, space_folder: f.repo,
 		repo: { key: f.placeKey, label: "alpha", main: f.repo },
@@ -245,16 +245,15 @@ describeCli("caller-token selection", target => {
 			port: 0,
 			fetch(req) {
 				const pathname = new URL(req.url).pathname;
-				if (req.method === "GET" && pathname === "/api/v1/towers") return Response.json({ towers: [] });
-				if (req.method === "GET" && pathname === "/api/v1/towers/sp1") {
-					return Response.json({
-						id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha",
-						label: "alpha", folder: f.repo, space_folder: f.repo, reports_enabled: false,
-						repo: { key: f.placeKey, label: "alpha", main: f.repo },
-						controller: { terminal: ctrlTerm, tab: sp.tabs[0].id, since: 1000, launched: 1000 },
-						created_at: 1000, updated_at: 1000,
-					});
-				}
+				const tower = {
+					id: "sp1", workspace_id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha",
+					label: "alpha", folder: f.repo, space_folder: f.repo, reports_enabled: false,
+					repo: { key: f.placeKey, label: "alpha", main: f.repo },
+					controller: { terminal: ctrlTerm, tab: sp.tabs[0].id, since: 1000, launched: 1000 },
+					created_at: 1000, updated_at: 1000,
+				};
+				if (req.method === "GET" && pathname === "/api/v1/towers") return Response.json({ towers: [tower] });
+				if (req.method === "GET" && pathname === "/api/v1/towers/sp1") return Response.json(tower);
 				if (req.method === "GET" && pathname === "/api/v1/towers/sp1/flights") return Response.json({ flights: [] });
 				if (req.method === "GET" && pathname === "/api/v1/tickets") return Response.json({ tickets: [] });
 				if (req.method === "GET" && pathname === "/api/v1/places/resolve") return Response.json({ place: null });
