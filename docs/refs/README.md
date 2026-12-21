@@ -7,7 +7,10 @@
 | File | Read it before changing |
 |---|---|
 | [layout-core.md](layout-core.md) | shared types and server-mapping helpers, `core/host/`, `core/format/` |
-| [`cli/src/`](../../cli/src/) | the tower, the flight operations |
+| [`server/src/machine/`](../../server/src/machine/) | flight and tower machine operations (opening towers, launching/closing/parking flights, assigning, messaging) |
+| [`server/src/agents/`](../../server/src/agents/) | tower, flight, and session records |
+| [`server/src/message_board/`](../../server/src/message_board/) | message board data and routes |
+| [`cli/src/`](../../cli/src/) | `airport` CLI entry points (`open`, `tower`, `place`, `install`, `server-agent`, `version`) |
 | [`crates/machine/src/`](../../crates/machine/src/) | Herdr core connection, host env/clock seams, text sanitizers, subprocess runner, git working copies, local omp transcript readers |
 | [layout-install.md](layout-install.md) | checkout install, server login agent, extras |
 | [layout-omp-session.md](layout-omp-session.md) | the omp extensions, the flight plan engine, the reporter |

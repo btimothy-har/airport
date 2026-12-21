@@ -102,8 +102,8 @@ export function statusText(view: StatusView): string {
 	if (view.flights.some(({ plan }) => plan !== undefined)) lines.push(PLAN_MARK);
 	for (const { flight, session, activity, worktree, omp, sessionFile, condition, plan, holds, given } of view.flights) {
 		const elsewhere = !!worktree && worktree !== flight.copy.path;
-		lines.push(`- ${flight.id} [${session}] ${flight.title}`, `  repo ${flight.repo.label}${flight.effort ? `, effort ${EFFORT_SHOWN[flight.effort]}` : ""}, terminal ${flight.terminal}${activity ? ` (${activity})` : ""}${elsewhere ? `, worktree ${worktree}` : ""}${omp ? `, omp session ${omp}` : ""}`);
-		if (sessionFile) lines.push(`  session file ${sessionFile}`);
+		lines.push(`- ${flight.id} [${session}] ${flight.title}`, `  repo ${flight.repo.label}${flight.effort ? `, effort ${EFFORT_SHOWN[flight.effort]}` : ""}, terminal ${flight.terminal}${activity ? ` (${activity})` : ""}${elsewhere ? `, worktree ${promptLine(worktree)}` : ""}${omp ? `, omp session ${promptLine(omp)}` : ""}`);
+		if (sessionFile) lines.push(`  session file ${promptLine(sessionFile)}`);
 		const kindSuffix = flight.copy.kind === "partial" ? " (partial)" : "";
 		const subSuffix = flight.copy.subfolder ? `, subfolder ${flight.copy.subfolder}` : "";
 		lines.push(`  working copy ${flight.copy.path}${kindSuffix}${flight.copy.branch ? `, branch ${flight.copy.branch}` : ""}${subSuffix}`);

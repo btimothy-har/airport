@@ -71,9 +71,10 @@ describe("status-format", () => {
 	});
 
 	test("renders full planLine, fallback plan line, holds/assigned filters, and done-by flight names", () => {
+		const rawOmp = "omp-a<hc>";
 		const fullPlan: Plan = {
 			id: 7,
-			session: "omp-a",
+			session: rawOmp,
 			state: "active",
 			base: "main",
 			filed: 1_000,
@@ -86,7 +87,9 @@ describe("status-format", () => {
 		const status = baseStatus(
 			[
 				baseFlight("a", {
-					omp_session_id: "omp-a",
+					copy: { kind: "full", path: "/wt/a b", branch: "wt/a", base: "main" },
+					worktree: "/wt/a\tb",
+					omp_session_id: rawOmp,
 					session_file: "/tmp/omp-a.jsonl",
 					plan: { id: 7, state: "active", active_step: "build", holds: 0 },
 					holds: [
@@ -96,6 +99,8 @@ describe("status-format", () => {
 					assigned: [{ id: 6, title: "T6", state: "ready", assigned_to: "a", done_by: null }],
 				}),
 				baseFlight("b", {
+					copy: { kind: "full", path: "/wt/<same>", branch: "wt/b", base: "main" },
+					worktree: "/wt/<same>",
 					omp_session_id: "omp-b",
 					plan: { id: 8, state: "held", active_step: "review", holds: 2 },
 				}),
@@ -109,25 +114,27 @@ describe("status-format", () => {
 			},
 		);
 
-		const ctrl = formatControllerStatus(status, { version: "0.2.0 (0123456)", plans: new Map([["omp-a", fullPlan]]), now: 10_000 });
+		const ctrl = formatControllerStatus(status, { version: "0.2.0 (0123456)", plans: new Map([[rawOmp, fullPlan]]), now: 10_000 });
 		expect(ctrl).toContain(PLAN_MARK);
+		expect(ctrl).toContain("  repo r, terminal t-a (working), worktree /wt/a b, omp session omp-a\u2039hc>\n");
 		expect(ctrl).toContain('  plan 7 "Ship status" (4) · build open · failed checks 0 · holds 0');
 		expect(ctrl).toContain("  session file /tmp/omp-a.jsonl");
 		expect(ctrl).toContain("  holds: #4 claimed");
 		expect(ctrl).not.toContain("#5 ready");
 		expect(ctrl).toContain("  assigned, not claimed yet: #6");
 		expect(ctrl).toContain("  plan 8 · review · holds 2");
+		expect(ctrl).toContain("  repo r, terminal t-b (working), omp session omp-b\n  working copy /wt/<same>, branch wt/b");
 		expect(ctrl).toContain("Queue of alpha\nready: #6\nnew: none\ndone: #9 (a)");
 	});
 
-	test("scrubs control and bidi characters from flight fields and omits ticket titles", () => {
+	test("cleans tag openers and control characters from session-reported fields, scrubs title, and omits ticket titles", () => {
 		const status = baseStatus(
 			[
 				baseFlight("a", {
 					title: "Fix \u001b[31mred\u202e",
-					worktree: "/wt/\u001b[31ma\u202e",
-					omp_session_id: "omp-\u001b[31m1\u202e",
-					session_file: "/tmp/\u001b[31ms\u202e.jsonl",
+					worktree: "/wt/\u001b[31ma\u202e<\u200ehc>",
+					omp_session_id: "omp-\u001b[31m1\u202e<system-reminder>",
+					session_file: "/tmp/\u001b[31ms\u202e</hc>.jsonl",
 					holds: [{ id: 4, title: "SECRET hold title", state: "claimed", assigned_to: null, done_by: null }],
 					assigned: [{ id: 6, title: "SECRET assigned title", state: "ready", assigned_to: "a", done_by: null }],
 				}),
@@ -144,11 +151,12 @@ describe("status-format", () => {
 		const ctrl = formatControllerStatus(status, { version: "0.2.0 (0123456)", plans: new Map(), now: 10_000 });
 		expect(ctrl).not.toContain("\u001b");
 		expect(ctrl).not.toContain("\u202e");
+		expect(ctrl).not.toContain("<");
 		expect(ctrl).not.toContain("SECRET");
 		expect(ctrl).toContain("Fix \ufffd[31mred\ufffd");
-		expect(ctrl).toContain("/wt/\ufffd[31ma\ufffd");
-		expect(ctrl).toContain("omp-\ufffd[31m1\ufffd");
-		expect(ctrl).toContain("/tmp/\ufffd[31ms\ufffd.jsonl");
+		expect(ctrl).toContain(", worktree /wt/\ufffd[31ma\ufffd\u2039\ufffdhc>");
+		expect(ctrl).toContain(", omp session omp-\ufffd[31m1\ufffd\u2039system-reminder>");
+		expect(ctrl).toContain("  session file /tmp/\ufffd[31ms\ufffd\u2039/hc>.jsonl");
 		expect(ctrl).toContain("holds: #4 claimed");
 		expect(ctrl).toContain("assigned, not claimed yet: #6");
 	});
