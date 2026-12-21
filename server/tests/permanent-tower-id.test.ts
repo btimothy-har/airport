@@ -46,12 +46,12 @@ test("creating a tower without an ID mints one and enforces unique active places
 	expect(await withKey.json()).toHaveProperty("controller_terminal_key", "custom-key");
 });
 
-test("serve refuses a v16 database without changing its bytes", () => {
+test("serve refuses a database of another schema version without changing its bytes", () => {
 	const home = mkHome();
 	const dbPath = join(home, "airport.db");
 	const db = new Database(dbPath);
 	try {
-		db.exec("CREATE TABLE towers (id TEXT PRIMARY KEY); INSERT INTO towers VALUES ('old-tower'); PRAGMA user_version = 16;");
+		db.exec("CREATE TABLE towers (id TEXT PRIMARY KEY); INSERT INTO towers VALUES ('other-tower'); PRAGMA user_version = 16;");
 	} finally {
 		db.close();
 	}

@@ -728,6 +728,32 @@ mod tests {
     }
 
     #[test]
+    fn nonempty_zero_version_database_is_refused_without_modifying_file() {
+        let home = temp_dir("ver-0-nonempty");
+        let db_path = home.join("airport.db");
+        {
+            let conn = Connection::open(&db_path).expect("open db");
+            conn.execute_batch(
+                "CREATE TABLE sentinel (id INTEGER PRIMARY KEY);
+                 INSERT INTO sentinel VALUES (1);",
+            )
+            .expect("seed db");
+        }
+        let before = fs::read(&db_path).expect("read before");
+        let err = match Store::open_for_test(&db_path, &home, StoreConfig::default()) {
+            Ok(_) => panic!("non-empty user_version 0 database must be refused"),
+            Err(err) => err,
+        };
+        assert_eq!(
+            err,
+            "refusing to initialize non-empty database with user_version 0"
+        );
+        assert_eq!(fs::read(&db_path).expect("read after"), before);
+        assert!(!home.join("human-token").exists());
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
     fn open_initializes_v17_and_reports_existing_on_reopen() {
         let home = temp_dir("created-flag");
         let db_path = home.join("airport.db");
