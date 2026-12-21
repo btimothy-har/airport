@@ -83,7 +83,6 @@ fn raw(status: u16, body: &str) -> RawResponse {
 }
 
 #[test]
-#[test]
 fn sessions_on_old_files_covers_store_order_missing_term_mismatches_role_rewrite_and_readonly_hc() {
     let tmp = TempRoot::new("old-files");
     let install = tmp.0.join("install");

@@ -7,7 +7,6 @@ pub mod herdr;
 pub mod http;
 pub mod install;
 pub mod keys;
-pub mod ops;
 pub mod places;
 pub mod server_agent;
 pub mod tower;
