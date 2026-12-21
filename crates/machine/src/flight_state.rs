@@ -38,7 +38,7 @@ pub fn session_state_of_parts(
 /// The Git worktree root holding `dir`: walks up from `real(dir)` to the nearest folder
 /// containing a `.git` entry (file or directory), else `real(dir)`. A missing path is returned
 /// as given.
-pub fn worktree_root(dir: &Path) -> PathBuf {
+fn worktree_root(dir: &Path) -> PathBuf {
     if !dir.exists() {
         return dir.to_path_buf();
     }
@@ -209,5 +209,63 @@ mod tests {
         assert_eq!(terminal_of_session("sp1/owl-1@t9"), Some("t9"));
         assert_eq!(terminal_of_session("sp1/a@b@t9"), Some("t9"));
         assert_eq!(terminal_of_session("controller:sp1"), None);
+    }
+
+    #[test]
+    fn resolves_worktree_root_and_is_main_for_git_folder_and_custom_flights() {
+        use airport_protocol::{PlaceRef, WorkingCopyKind, WorkingCopyRecord};
+        use std::fs;
+        let sample = |repo: &Path, custom: Option<&str>, folder: Option<bool>| FlightRecord {
+            id: "owl-1".into(),
+            title: "Task".into(),
+            charter: "Ship it".into(),
+            repo: PlaceRef {
+                key: repo.display().to_string(),
+                label: "repo".into(),
+                main: repo.display().to_string(),
+                folder,
+            },
+            effort: None,
+            terminal: "t1".into(),
+            launched: 0,
+            copy: WorkingCopyRecord {
+                kind: WorkingCopyKind::Full,
+                path: repo.display().to_string(),
+                branch: "wt/1".into(),
+                base: "main".into(),
+                subfolder: None,
+                custom: custom.map(String::from),
+            },
+        };
+        let base = std::env::temp_dir().join(format!("airport-fs-wt-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let repo = base.join("repo");
+        let sub = repo.join("a/b");
+        let wt = base.join("wt");
+        let wt_sub = wt.join("pkg");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        fs::create_dir_all(&sub).unwrap();
+        fs::create_dir_all(&wt_sub).unwrap();
+        fs::write(wt.join(".git"), "gitdir: ../repo/.git/worktrees/wt\n").unwrap();
+
+        let real_repo = real(&repo);
+        let real_wt = real(&wt);
+        assert_eq!(worktree_root(&sub), real_repo);
+        assert_eq!(worktree_root(&wt_sub), real_wt);
+        let missing = base.join("does-not-exist");
+        assert_eq!(worktree_root(&missing), missing);
+
+        let git_f = sample(&repo, None, None);
+        assert!(is_main(&git_f, &sub));
+        assert!(!is_main(&git_f, &wt_sub));
+        assert_eq!(normalize_worktree(&git_f, &wt_sub), real_wt);
+
+        // Custom-command and folder flights compare exact real paths rather than walking up.
+        let custom_f = sample(&repo, Some("custom"), None);
+        assert!(!is_main(&custom_f, &sub));
+        assert!(is_main(&custom_f, &repo));
+        let folder_f = sample(&repo, None, Some(true));
+        assert!(!is_main(&folder_f, &sub));
+        let _ = fs::remove_dir_all(&base);
     }
 }

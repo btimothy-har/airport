@@ -20,7 +20,7 @@ pub const BIRDS: [&str; 47] = [
 ];
 
 pub const FLIGHT_TEMPLATE: &str = "prompts/templates/FLIGHT_TEMPLATE.md";
-pub const REPO_RESTART: &str = "Your session ended and was started again. Your worktree holds your earlier work: check `git status` and `git log`. The tickets you had claimed went back to the queue: wait for the controller.";
+const REPO_RESTART: &str = "Your session ended and was started again. Your worktree holds your earlier work: check `git status` and `git log`. The tickets you had claimed went back to the queue: wait for the controller.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LaunchRestart {
@@ -106,7 +106,7 @@ pub fn flight_role(template: &str, flight: &FlightRecord, tower_label: &str) -> 
     out
 }
 
-pub fn flight_charter(flight: &FlightRecord, restart: Option<&LaunchRestart>) -> String {
+fn flight_charter(flight: &FlightRecord, restart: Option<&LaunchRestart>) -> String {
     let prefix = match restart {
         Some(LaunchRestart::Continued) => format!("{REPO_RESTART}\n\n"),
         Some(LaunchRestart::Remade { was }) => format!(
@@ -199,16 +199,16 @@ pub fn try_lock_at(dir: &Path, stale: Duration, now: SystemTime) -> io::Result<O
 pub const LAUNCH_GAP_MS: i64 = 5_000;
 pub const LAUNCH_LOCK_STALE: Duration = Duration::from_secs(30);
 pub const LAUNCH_LOCK_WAIT_MS: i64 = 60_000;
-pub const LAUNCH_LOCK_POLL_MS: u64 = 50;
+const LAUNCH_LOCK_POLL_MS: u64 = 50;
 
-pub fn write_settled_file(settled_file: &Path, now_ms: i64) {
+fn write_settled_file(settled_file: &Path, now_ms: i64) {
     let temp = settled_file.with_extension(format!("{}.new", std::process::id()));
     if write_file_0600(&temp, &format!("{now_ms}\n")).is_ok() {
         let _ = fs::rename(&temp, settled_file);
     }
 }
 
-pub fn settled_wait_ms(settled_file: &Path, gap: Duration, now_ms: i64) -> u64 {
+fn settled_wait_ms(settled_file: &Path, gap: Duration, now_ms: i64) -> u64 {
     let gap_ms = i64::try_from(gap.as_millis()).unwrap_or(i64::MAX);
     if gap_ms <= 0 {
         return 0;

@@ -6,7 +6,6 @@ use crate::http::{
 };
 use crate::server_agent::resolve_path;
 use airport_machine::Env;
-use airport_machine::controller::is_local_space_id;
 use std::path::{Path, PathBuf};
 
 /// Matches TS `Boolean(env.AIRPORT_FLIGHT)`: non-empty, untrimmed.
@@ -132,50 +131,6 @@ impl ServerConfig {
         }
         self.person_token_client(env)
     }
-
-    pub fn controller_client(
-        &self,
-        env: &dyn Env,
-        space: &str,
-    ) -> Result<HttpClient, AirportError> {
-        if let Some(client) = self.session_token_client(env)? {
-            return Ok(client);
-        }
-        if !is_local_space_id(space) {
-            return Err(AirportError::new(format!(
-                "not a local workspace id: {space}"
-            )));
-        }
-        let link = airport_home(env)?
-            .join("spaces")
-            .join(space)
-            .join("controller.token");
-        if link.exists() {
-            return Ok(self.client(link));
-        }
-        let body = serde_json::json!({
-            "role": "controller",
-            "tower_id": space,
-            "flight_id": null,
-            "terminal_key": format!("controller:{space}"),
-        });
-        let minted: serde_json::Value = self
-            .admin_client(env)?
-            .post_json("/api/v1/tokens", &body, true)
-            .map_err(|e| AirportError::new(e.message))?;
-        let target = minted["token_file"]
-            .as_str()
-            .ok_or_else(|| AirportError::new("mint response missing token_file"))?;
-        let target_path = Path::new(target);
-        if !target_path.is_absolute() {
-            return Err(AirportError::new(
-                "server returned a non-absolute token_file path",
-            ));
-        }
-        airport_machine::host::atomic_symlink(target_path, &link)
-            .map_err(|e| AirportError::new(e.to_string()))?;
-        Ok(self.client(link))
-    }
 }
 
 /// Looks up the user's home directory from `HOME` or the system passwd database.
@@ -213,15 +168,14 @@ mod tests {
     use super::*;
     use crate::http::{SERVER_URL_ENV, SERVER_URL_FILE_ENV};
     use airport_machine::env_of;
-    use std::{fs, io};
+    use std::fs;
     fn pick(pairs: &[(&str, &str)], role: &str) -> PathBuf {
         let e = env_of(pairs);
         let c = ServerConfig::require_from_env(&e).unwrap();
         let client = match role {
             "admin" => c.admin_client(&e),
             "caller" => c.caller_client(&e, "sp1"),
-            "person" => c.person_token_client(&e),
-            _ => c.controller_client(&e, "sp1"),
+            _ => c.person_token_client(&e),
         };
         client.unwrap().token_file().unwrap().to_path_buf()
     }
@@ -244,46 +198,17 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("airport-auth-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("xdg/airport")).unwrap();
-        let [uf, old_hu, fl, ct, mi] =
-            ["server-url", "human-token", "f", "c", "m"].map(|n| dir.join(n));
+        let [uf, old_hu, fl, ct] = ["server-url", "human-token", "f", "c"].map(|n| dir.join(n));
         let hu = dir.join("xdg/airport/human-token");
         for (p, v) in [
             (&hu, "human"),
             (&old_hu, "stale-server-home-human"),
             (&fl, "flight"),
             (&ct, "ctrl"),
-            (&mi, "minted"),
         ] {
             fs::write(p, v).unwrap();
         }
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        fs::write(&uf, format!("http://{}", l.local_addr().unwrap())).unwrap();
-        let ms = mi.to_str().unwrap().to_string();
-        let srv = std::thread::spawn(move || {
-            let mut captured = Vec::new();
-            for reply_tok in [ms.as_str(), "relative/token"] {
-                let (mut s, _) = l.accept().unwrap();
-                let mut br = io::BufReader::new(s.try_clone().unwrap());
-                let (mut head, mut cl) = (String::new(), 0usize);
-                loop {
-                    let mut line = String::new();
-                    if io::BufRead::read_line(&mut br, &mut line).unwrap() == 0 || line == "\r\n" {
-                        break;
-                    }
-                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                        cl = v.trim().parse().unwrap_or(0);
-                    }
-                    head.push_str(&line);
-                }
-                let mut body = vec![0u8; cl];
-                io::Read::read_exact(&mut br, &mut body).unwrap();
-                let b = format!(r#"{{"token_file":"{reply_tok}"}}"#);
-                let r = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{b}", b.len());
-                let _ = io::Write::write_all(&mut s, r.as_bytes());
-                captured.push((head, String::from_utf8(body).unwrap()));
-            }
-            captured
-        });
+        fs::write(&uf, "http://127.0.0.1:9").unwrap();
         fn s(p: &Path) -> &str {
             p.to_str().unwrap()
         }
@@ -344,7 +269,6 @@ mod tests {
             ("AIRPORT_HOME", s(&h)),
         ];
         assert_eq!(pick(&flt, "caller"), fl);
-        assert_eq!(pick(&flt, "ctrl"), fl);
         assert_eq!(pick(&flt, "admin"), fl);
         assert_eq!(pick(&flt, "person"), hu);
 
@@ -358,7 +282,6 @@ mod tests {
         let cfg_flt = ServerConfig::require_from_env(&env_of(&flt_no_tok)).unwrap();
         for res in [
             cfg_flt.caller_client(&env_of(&flt_no_tok), "sp1"),
-            cfg_flt.controller_client(&env_of(&flt_no_tok), "sp1"),
             cfg_flt.admin_client(&env_of(&flt_no_tok)),
         ] {
             assert_eq!(
@@ -374,8 +297,8 @@ mod tests {
             (ADMIN_TOKEN_FILE_ENV, s(&hu)),
         ];
         assert_eq!(
-            (pick(&sp, "caller"), pick(&sp, "ctrl"), pick(&sp, "admin")),
-            (ct.clone(), ct.clone(), ct.clone())
+            (pick(&sp, "caller"), pick(&sp, "admin")),
+            (ct.clone(), ct.clone())
         );
         let wrong_sp = [
             (SERVER_URL_FILE_ENV, u),
@@ -385,43 +308,10 @@ mod tests {
             ("XDG_CONFIG_HOME", s(&xdg)),
         ];
         assert_eq!(
-            (
-                pick(&wrong_sp, "caller"),
-                pick(&wrong_sp, "ctrl"),
-                pick(&wrong_sp, "admin")
-            ),
-            (ct.clone(), ct.clone(), ct)
+            (pick(&wrong_sp, "caller"), pick(&wrong_sp, "admin")),
+            (ct.clone(), ct)
         );
 
-        let bad = ServerConfig::require_from_env(&env_of(&base)).unwrap();
-        for id in ["../x", "remote/sp1"] {
-            let msg = bad
-                .controller_client(&env_of(&base), id)
-                .err()
-                .unwrap()
-                .message;
-            assert!(msg.contains("not a local workspace id"));
-        }
-
-        let link = h.join("spaces/sp1/controller.token");
-        assert_eq!(pick(&base, "ctrl"), link);
-        assert_eq!(fs::read_link(&link).unwrap(), mi);
-
-        // Second mint (for sp2) receives a relative token_file and must be refused.
-        let rel_err = bad.controller_client(&env_of(&base), "sp2").err().unwrap();
-        assert_eq!(
-            rel_err.message,
-            "server returned a non-absolute token_file path"
-        );
-        let captured = srv.join().unwrap();
-        let (head, raw) = &captured[0];
-        let lo = head.to_ascii_lowercase();
-        assert!(lo.contains("\r\nauthorization: bearer human\r\n"));
-        let body: serde_json::Value = serde_json::from_str(raw).unwrap();
-        assert_eq!(
-            body,
-            serde_json::json!({"role":"controller","tower_id":"sp1","flight_id":null,"terminal_key":"controller:sp1"})
-        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

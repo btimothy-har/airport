@@ -107,7 +107,7 @@ describeCli("caller-token selection", target => {
 		expect(openTowerRes.code).toBe(1);
 		expect(openTowerRes.stderr).toContain("human token required");
 
-		// Real server refuses pilot token on POST /api/v1/tokens directly (cli `new` hits places/resolve 403 earlier).
+		// Real server refuses pilot token on POST /api/v1/tokens directly.
 		const pilotTok = fs.readFileSync(pilotMint.token_file, "utf8").trim();
 		const mintResp = await fetch(`${f.server!.url}/api/v1/tokens`, {
 			method: "POST",

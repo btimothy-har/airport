@@ -299,11 +299,7 @@ fn controller_session_without_token_file_fails_closed_with_zero_requests() {
         let rec = RecordingHttp::with_responses(Vec::new());
         let env = make_env(&rec.url);
         let cfg = ServerConfig::require_from_env(&env).unwrap();
-        for res in [
-            cfg.caller_client(&env, "sp1"),
-            cfg.admin_client(&env),
-            cfg.controller_client(&env, "sp1"),
-        ] {
+        for res in [cfg.caller_client(&env, "sp1"), cfg.admin_client(&env)] {
             assert_eq!(res.err().unwrap().message, expected);
         }
         assert_reqs(rec, "", None);
