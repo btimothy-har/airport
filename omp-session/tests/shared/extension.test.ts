@@ -248,18 +248,11 @@ describe("the environment", () => {
 		expect(await controller.run("ticket", { op: "file", title: "t", text: "b" })).toEqual({ text: "filed #1" });
 		expect((await controller.server!.admin.tickets.get(1)).ticket).toMatchObject({ place_key: ALPHA.main, filed_by: CONTROLLER_NAME });
 		expect(await controller.run("ticket", { op: "claim", ticket: 1 })).toEqual(refused("a controller cannot claim"));
-		await controller.run("flight", { op: "start", flight: "a" });
-		expect(controller.calls().at(-1)?.args).toEqual(["start", "a"]);
+		expect((await controller.run("flight", { op: "start", flight: "a" })).isError).toBe(true);
+		expect(controller.calls()).toEqual([]);
 	});
 
-	test("git and the airport program are started with the process's environment as it is at the call, the airport program without OMPCODE", async () => {
-		const controller = await polling();
-		process.env.HC_PROBE = "at the first call";
-		await controller.run("flight", { op: "start", flight: "a" });
-		process.env.HC_PROBE = "at the second call";
-		await controller.run("flight", { op: "start", flight: "a" });
-		expect(controller.calls().map(call => [call.env.OMPCODE, call.env.HC_PROBE])).toEqual([["unset", "at the first call"], ["unset", "at the second call"]]);
-
+	test("git is started with the process's environment as it is at the call", async () => {
 		const flight = await boot(SERVER_FLIGHT_ENV);
 		const work = makeRepo(flight.dir, "work");
 		const id = (await flight.server!.admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Fix the parser", body: "Make it accept tabs." })).id;
@@ -294,8 +287,7 @@ describe("what holds whatever the operation", () => {
 		await admin.tickets.postUpdate(id, { state: "done", text: "SECRET done", pull: "SECRET pull" });
 		const updates = await controller.run("flight", { op: "updates" });
 		expect(updates.text).not.toContain("SECRET");
-		controller.program({ out: "flight a is working" });
-		expect(await controller.run("flight", { op: "start", flight: "a" })).toEqual({ text: "flight a is working" });
+		expect((await controller.run("flight", { op: "start", flight: "a" })).text).not.toContain("SECRET");
 		const statusOut = await controller.run("flight", { op: "status" });
 		expect(statusOut.isError).toBeUndefined();
 		expect(statusOut.text).toContain(`done: #${id}`);
@@ -342,7 +334,7 @@ describe("what holds whatever the operation", () => {
 			await step("controller flight sessions", "nothing", () => controller.run("flight", { op: "sessions" }));
 			await step("controller flight status", "nothing", () => controller.run("flight", { op: "status" }));
 			const controllerFlight = [{ op: "new", flight: "a", title: "t", charter: "c" }, { op: "start", flight: "a" }, { op: "close", flight: "a" }];
-			for (const params of controllerFlight) await step(`controller flight ${params.op}`, "airport", () => controller.run("flight", params));
+			for (const params of controllerFlight) await step(`controller flight ${params.op}`, "nothing", () => controller.run("flight", params));
 			await step("controller flight watch", "nothing", () => controller.run("flight", { op: "watch", seconds: 10 }));
 			const controllerTicket: [object, string][] = [
 				[{ op: "list" }, "nothing"],
