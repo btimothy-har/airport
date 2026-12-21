@@ -177,8 +177,8 @@ describe("agents client", () => {
 		fs.writeFileSync(sessionFile, '{"type":"session"}\n');
 		const srv = await startServer(home, { PI_CODING_AGENT_DIR: agentDir });
 		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
-		await admin.agents.createTower({ id: "t1", place_key: "/tmp/t1", place_path: "/tmp/t1" });
-		await admin.agents.upsertFlight("t1", "a", {
+		const t1 = (await admin.agents.createTower({ place_key: "/tmp/t1", place_path: "/tmp/t1" })).id;
+		await admin.agents.upsertFlight(t1, "a", {
 			id: "a",
 			title: "Parser",
 			charter: "work",
@@ -187,15 +187,15 @@ describe("agents client", () => {
 			launched: 1_000,
 			copy: { path: "/tmp/wt-a", branch: "wt/a", base: "main" },
 		});
-		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: "t1", flight_id: "a", terminal_key: "t7" });
+		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: t1, flight_id: "a", terminal_key: "t7" });
 		const pilot = createClient({ baseUrl: srv.url, tokenFile: pilotMint.token_file });
-		await pilot.agents.registerSession("t1", { key: "t1/a@t7", terminal: "t7" });
-		await pilot.agents.updateSession("t1", "t1/a@t7", { terminal: "t7", omp_session_id: "omp-status-1" });
+		await pilot.agents.registerSession(t1, { key: `${t1}/a@t7`, terminal: "t7" });
+		await pilot.agents.updateSession(t1, `${t1}/a@t7`, { terminal: "t7", omp_session_id: "omp-status-1" });
 
-		const adminStatus = await admin.agents.getTowerStatus("t1");
+		const adminStatus = await admin.agents.getTowerStatus(t1);
 		expect(adminStatus.flights[0]?.session_file).toBe(sessionFile);
 
-		const pilotStatus = await pilot.agents.getTowerStatus("t1");
+		const pilotStatus = await pilot.agents.getTowerStatus(t1);
 		expect(pilotStatus.flights[0]?.session_file).toBeUndefined();
 	});
 });

@@ -386,24 +386,14 @@ impl Store {
         req: CreateTowerRequest,
         events_tx: &broadcast::Sender<ServerEvent>,
     ) -> Result<Tower, StoreError> {
-        let (id, controller_terminal_key) = match req.id {
-            Some(raw) => {
-                crate::identifiers::validate_tower_identifier("tower id", &raw)
-                    .map_err(StoreError::BadRequest)?;
-                (raw.trim().to_string(), req.controller_terminal_key)
-            }
-            None => {
-                let id = mint_tower_id()?;
-                let controller_terminal_key = req
-                    .controller_terminal_key
-                    .or_else(|| Some(format!("controller:{id}")));
-                (id, controller_terminal_key)
-            }
-        };
+        let id = mint_tower_id()?;
+        let controller_terminal_key = req
+            .controller_terminal_key
+            .or_else(|| Some(format!("controller:{id}")));
         let place_path = req.place_path.trim().to_string();
-        if id.is_empty() || place_path.is_empty() {
+        if place_path.is_empty() {
             return Err(StoreError::BadRequest(
-                "id and place_path must be non-empty".into(),
+                "place_path must be non-empty".into(),
             ));
         }
         let place_key = crate::identifiers::validate_place_key("place_key", &req.place_key)

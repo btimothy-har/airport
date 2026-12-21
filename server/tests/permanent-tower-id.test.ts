@@ -8,12 +8,13 @@ const BIN = process.env.AIRPORT_SERVER_BIN ?? resolve(import.meta.dir, "../../ta
 
 afterEach(cleanupTestServers);
 
-test("creating a tower without an ID mints one and enforces unique active places", async () => {
+test("creating a tower always mints an ID, refuses requests carrying id, and enforces unique active places", async () => {
 	const { url, humanToken } = await startServer(mkHome());
-	const create = (place: string, fields: { id?: string; controller_terminal_key?: string } = {}) =>
+	const hdrs = { authorization: `Bearer ${humanToken}`, "content-type": "application/json" };
+	const create = (place: string, fields: Record<string, unknown> = {}) =>
 		fetch(`${url}/api/v1/towers`, {
 			method: "POST",
-			headers: { authorization: `Bearer ${humanToken}`, "content-type": "application/json" },
+			headers: hdrs,
 			body: JSON.stringify({ place_key: place, place_path: place, ...fields }),
 		});
 
@@ -27,37 +28,32 @@ test("creating a tower without an ID mints one and enforces unique active places
 	const samePlace = await create("/work/project");
 	expect(samePlace.status).toBe(409);
 	expect(await samePlace.json()).toHaveProperty("message", "an active tower already exists for place '/work/project'");
-	const sameId = await create("/work/another", { id: tower.id });
-	expect(sameId.status).toBe(409);
-	expect(await sameId.json()).toHaveProperty("message", `tower '${tower.id}' already exists`);
 
-	for (const id of ["bad/id", " "]) {
-		const invalid = await create("/work/another", { id });
-		expect(invalid.status).toBe(400);
+	for (const id of [tower.id, "sp-explicit", null]) {
+		const refused = await create("/work/with-id", { id });
+		expect(refused.status).toBe(400);
+		const err = (await refused.json()) as { error: string; message: string };
+		expect(err.error).toBe("bad_request");
+		expect(err.message).toContain("unknown field `id`");
 	}
-
-	const explicitNoKey = await create("/work/explicit", { id: "sp-explicit" });
-	expect(explicitNoKey.status).toBe(201);
-	expect(await explicitNoKey.json()).toMatchObject({ id: "sp-explicit", controller_terminal_key: null });
 
 	const withKey = await create("/work/another", { controller_terminal_key: "custom-key" });
 	expect(withKey.status).toBe(201);
-	expect(await withKey.json()).toHaveProperty("controller_terminal_key", "custom-key");
+	const withKeyTower = (await withKey.json()) as { id: string; controller_terminal_key: string };
+	expect(withKeyTower.id).toMatch(/^tw_[0-9a-f]{16}$/);
+	expect(withKeyTower.controller_terminal_key).toBe("custom-key");
+
+	const listed = (await (await fetch(`${url}/api/v1/towers`, { headers: hdrs })).json()) as { towers: Array<{ id: string }> };
+	expect(listed.towers.map(t => t.id).sort()).toEqual([tower.id, withKeyTower.id].sort());
 });
 
-test("create tower rejects '.', '..', padded dots, and backslashes in id and workspace_id while allowing non-traversal dots", async () => {
+test("create tower rejects '.', '..', padded dots, and backslashes in workspace_id while allowing non-traversal dots", async () => {
 	const { url, humanToken } = await startServer(mkHome());
 	const hdrs = { authorization: `Bearer ${humanToken}`, "content-type": "application/json" };
 	const postTower = (body: Record<string, unknown>) =>
 		fetch(`${url}/api/v1/towers`, { method: "POST", headers: hdrs, body: JSON.stringify(body) });
 
-	for (const id of [".", "..", " . ", " .. ", "a\\b", "\\"]) {
-		const res = await postTower({ id, place_key: "/work/bad", place_path: "/work/bad" });
-		expect(res.status).toBe(400);
-		const err = (await res.json()) as { error: string };
-		expect(err.error).toBe("bad_request");
-	}
-	for (const workspace_id of [".", "..", " .. ", "a\\b"]) {
+	for (const workspace_id of [".", "..", " . ", " .. ", "a\\b", "\\"]) {
 		const res = await postTower({ place_key: "/work/bad-ws", place_path: "/work/bad-ws", workspace_id });
 		expect(res.status).toBe(400);
 		const err = (await res.json()) as { error: string };
@@ -66,10 +62,10 @@ test("create tower rejects '.', '..', padded dots, and backslashes in id and wor
 	const before = (await (await fetch(`${url}/api/v1/towers`, { headers: hdrs })).json()) as { towers: unknown[] };
 	expect(before.towers).toEqual([]);
 
-	const ok = await postTower({ id: "tw.1", place_key: "/work/dot-ok", place_path: "/work/dot-ok" });
+	const ok = await postTower({ place_key: "/work/dot-ok", place_path: "/work/dot-ok", workspace_id: "ws.1" });
 	expect(ok.status).toBe(201);
-	const after = (await (await fetch(`${url}/api/v1/towers`, { headers: hdrs })).json()) as { towers: Array<{ id: string }> };
-	expect(after.towers.map(t => t.id)).toEqual(["tw.1"]);
+	const after = (await (await fetch(`${url}/api/v1/towers`, { headers: hdrs })).json()) as { towers: Array<{ workspace_id: string | null }> };
+	expect(after.towers.map(t => t.workspace_id)).toEqual(["ws.1"]);
 });
 
 async function workspaceFixture() {
@@ -83,8 +79,8 @@ async function workspaceFixture() {
 	}
 	return {
 		server, request,
-		create: (id: string, workspace_id?: string | null, place = `/work/${id}`) =>
-			request("/towers", "POST", { id, place_key: place, place_path: place, workspace_id }),
+		create: (slug: string, workspace_id?: string | null, place = `/work/${slug}`) =>
+			request("/towers", "POST", { place_key: place, place_path: place, workspace_id }),
 		patch: (id: string, body: object, token?: string) => request(`/towers/${id}`, "PATCH", body, token),
 		mint: (role: "controller" | "pilot", tower_id: string) => mintTokenFile(server, {
 			role, tower_id, terminal_key: "terminal", flight_id: role === "pilot" ? "flight" : null,
@@ -105,20 +101,26 @@ test("create trims workspace IDs and rejects an active duplicate", async () => {
 test.each([" ", "bad/id"])("create and patch reject invalid workspace ID %j", async (workspace_id) => {
 	const { create, patch } = await workspaceFixture();
 	expect((await create("first", workspace_id)).status).toBe(400);
-	expect((await create("first")).status).toBe(201);
-	expect((await patch("first", { workspace_id })).status).toBe(400);
+	const firstRes = await create("first");
+	expect(firstRes.status).toBe(201);
+	const firstId = ((await firstRes.json()) as { id: string }).id;
+	expect((await patch(firstId, { workspace_id })).status).toBe(400);
 });
 
 test("tower list filters intersect and omit ended towers, which do not reserve their workspace", async () => {
 	const { server, create, request } = await workspaceFixture();
-	expect((await create("ended", "ws-one", "/work/shared")).status).toBe(201);
+	const endedRes = await create("ended", "ws-one", "/work/shared");
+	expect(endedRes.status).toBe(201);
+	const endedId = ((await endedRes.json()) as { id: string }).id;
 	using db = new Database(join(server.home, "airport.db"));
-	db.run("UPDATE towers SET ended_at = 1 WHERE id = 'ended'");
-	expect((await create("first", "ws-one", "/work/shared")).status).toBe(201);
+	db.run("UPDATE towers SET ended_at = 1 WHERE id = ?", [endedId]);
+	const firstRes = await create("first", "ws-one", "/work/shared");
+	expect(firstRes.status).toBe(201);
+	const firstId = ((await firstRes.json()) as { id: string }).id;
 	expect((await create("second", "ws-two")).status).toBe(201);
 	for (const [query, ids] of [
-		["?place_key=%2Fwork%2Fshared", ["first"]],
-		["?workspace_id=ws-one", ["first"]],
+		["?place_key=%2Fwork%2Fshared", [firstId]],
+		["?workspace_id=ws-one", [firstId]],
 		["?place_key=%2Fwork%2Fshared&workspace_id=ws-two", []],
 	] as const) {
 		const response = await request(`/towers${query}`);
@@ -129,17 +131,19 @@ test("tower list filters intersect and omit ended towers, which do not reserve t
 
 test.each(["controller", "pilot"] as const)("a %s can only list its own tower and cannot patch workspace attachment", async (role) => {
 	const { create, mint, patch, request } = await workspaceFixture();
-	expect((await create("own", "ws-own")).status).toBe(201);
+	const ownRes = await create("own", "ws-own");
+	expect(ownRes.status).toBe(201);
+	const ownId = ((await ownRes.json()) as { id: string }).id;
 	expect((await create("other", "ws-other")).status).toBe(201);
-	const { token } = await mint(role, "own");
-	for (const [workspace, ids] of [["ws-own", ["own"]], ["ws-other", []]] as const) {
+	const { token } = await mint(role, ownId);
+	for (const [workspace, ids] of [["ws-own", [ownId]], ["ws-other", []]] as const) {
 		const response = await request(`/towers?workspace_id=${workspace}`, "GET", undefined, token);
 		expect(response.status).toBe(200);
 		expect((await response.json()).towers.map((tower: { id: string }) => tower.id)).toEqual(ids);
 	}
 	if (role === "controller") {
 		for (const body of [{ workspace_id: "new" }, { workspace_id: null }]) {
-			const res = await patch("own", body, token);
+			const res = await patch(ownId, body, token);
 			expect(res.status).toBe(403);
 			expect(await res.json()).toHaveProperty("message", "only human tokens can change workspace_id");
 		}
@@ -148,14 +152,16 @@ test.each(["controller", "pilot"] as const)("a %s can only list its own tower an
 
 test("human patches set, replace, and clear a workspace, leaving it alone when omitted", async () => {
 	const { create, patch } = await workspaceFixture();
-	expect((await create("first", null)).status).toBe(201);
+	const firstRes = await create("first", null);
+	expect(firstRes.status).toBe(201);
+	const firstId = ((await firstRes.json()) as { id: string }).id;
 	for (const [body, expected] of [
 		[{ workspace_id: "one" }, "one"],
 		[{ label: "First" }, "one"],
 		[{ workspace_id: " two " }, "two"],
 		[{ workspace_id: null }, null],
 	] as const) {
-		const response = await patch("first", body);
+		const response = await patch(firstId, body);
 		expect(response.status).toBe(200);
 		expect(await response.json()).toHaveProperty("workspace_id", expected);
 	}
@@ -164,33 +170,37 @@ test("human patches set, replace, and clear a workspace, leaving it alone when o
 test("patching to another active tower's workspace returns a conflict", async () => {
 	const { create, patch } = await workspaceFixture();
 	expect((await create("first", "ws-one")).status).toBe(201);
-	expect((await create("second", "ws-two")).status).toBe(201);
-	const response = await patch("second", { workspace_id: "ws-one" });
+	const secondRes = await create("second", "ws-two");
+	expect(secondRes.status).toBe(201);
+	const secondId = ((await secondRes.json()) as { id: string }).id;
+	const response = await patch(secondId, { workspace_id: "ws-one" });
 	expect(response.status).toBe(409);
 	expect(await response.json()).toHaveProperty("message", "an active tower is already attached to workspace 'ws-one'");
 });
 
 test.each(["release", "unconditional release", "revoke"])("claim %s detaches the workspace and makes it available to another tower", async (action) => {
 	const { create, mint, request } = await workspaceFixture();
-	expect((await create("holder", "ws-one")).status).toBe(201);
-	const holder = await mint("controller", "holder");
-	const other = await mint("controller", "holder");
-	const claimPath = "/towers/holder/claim";
+	const holderRes = await create("holder", "ws-one");
+	expect(holderRes.status).toBe(201);
+	const holderId = ((await holderRes.json()) as { id: string }).id;
+	const holder = await mint("controller", holderId);
+	const other = await mint("controller", holderId);
+	const claimPath = `/towers/${holderId}/claim`;
 	expect((await request(claimPath, "POST", undefined, holder.token)).status).toBe(200);
 	const conflict = await request(claimPath, "POST", undefined, other.token);
 	expect(conflict.status).toBe(409);
 	const conflictBody = await conflict.json();
-	expect(conflictBody).toHaveProperty("claim", { place_key: "/work/holder", tower_id: "holder", workspace_id: "ws-one" });
+	expect(conflictBody).toHaveProperty("claim", { place_key: "/work/holder", tower_id: holderId, workspace_id: "ws-one" });
 	expect(conflictBody.message).toContain("(workspace ws-one)");
 	if (action === "unconditional release") {
 		expect((await request(claimPath, "DELETE")).status).toBe(204);
 	} else {
 		const path = action === "release" ? `${claimPath}?expected_token_id=` : "/tokens/";
 		expect((await request(path + other.tokenId, "DELETE")).status).toBe(204);
-		expect(await (await request("/towers/holder")).json()).toHaveProperty("workspace_id", "ws-one");
+		expect(await (await request(`/towers/${holderId}`)).json()).toHaveProperty("workspace_id", "ws-one");
 		expect((await request(path + holder.tokenId, "DELETE")).status).toBe(204);
 	}
-	expect(await (await request("/towers/holder")).json()).toHaveProperty("workspace_id", null);
+	expect(await (await request(`/towers/${holderId}`)).json()).toHaveProperty("workspace_id", null);
 	expect((await create("next", "ws-one")).status).toBe(201);
 });
 
@@ -216,30 +226,34 @@ test("serve refuses a database of another schema version without changing its by
 
 test("ending a tower enforces auth and flights, cleans state atomically, is idempotent, and blocks writes", async () => {
 	const { server, request, create, patch, mint } = await workspaceFixture();
-	expect((await create("t1", "ws-one", "/work/repo")).status).toBe(201);
-	expect((await create("t2", null, "/work/other")).status).toBe(201);
-	const ctrl = await mint("controller", "t1");
-	const pilot = await mint("pilot", "t1");
-	const otherPilot = await mint("pilot", "t2");
-	const t2Ctrl = await mint("controller", "t2");
+	const t1Res = await create("t1", "ws-one", "/work/repo");
+	expect(t1Res.status).toBe(201);
+	const t1 = ((await t1Res.json()) as { id: string }).id;
+	const t2Res = await create("t2", null, "/work/other");
+	expect(t2Res.status).toBe(201);
+	const t2 = ((await t2Res.json()) as { id: string }).id;
+	const ctrl = await mint("controller", t1);
+	const pilot = await mint("pilot", t1);
+	const otherPilot = await mint("pilot", t2);
+	const t2Ctrl = await mint("controller", t2);
 
-	expect((await request("/towers/t1/end", "POST", undefined, ctrl.token)).status).toBe(403);
-	expect((await request("/towers/t1/end", "POST", undefined, pilot.token)).status).toBe(403);
+	expect((await request(`/towers/${t1}/end`, "POST", undefined, ctrl.token)).status).toBe(403);
+	expect((await request(`/towers/${t1}/end`, "POST", undefined, pilot.token)).status).toBe(403);
 	expect((await request("/towers/missing/end", "POST")).status).toBe(404);
 
-	expect((await request("/towers/t1/claim", "POST", undefined, ctrl.token)).status).toBe(200);
-	expect((await patch("t1", { controller: { terminal: "p1", tab: "tab1", since: 1, launched: 1 } })).status).toBe(200);
-	expect((await request("/towers/t1/sessions", "POST", { key: "controller:t1", terminal: "p1" }, ctrl.token)).status).toBe(201);
+	expect((await request(`/towers/${t1}/claim`, "POST", undefined, ctrl.token)).status).toBe(200);
+	expect((await patch(t1, { controller: { terminal: "p1", tab: "tab1", since: 1, launched: 1 } })).status).toBe(200);
+	expect((await request(`/towers/${t1}/sessions`, "POST", { key: `controller:${t1}`, terminal: "p1" }, ctrl.token)).status).toBe(201);
 	const flightBody = {
 		id: "owl-10", title: "Live", charter: "Work", terminal: "p2", launched: 1,
 		repo: { key: "/work/repo", label: "repo", main: "/work/repo" },
 		copy: { path: "/tmp/wt", branch: "wt/owl-10", base: "main" },
 	};
-	expect((await request("/towers/t1/flights/owl-10", "PUT", flightBody)).status).toBe(200);
+	expect((await request(`/towers/${t1}/flights/owl-10`, "PUT", flightBody)).status).toBe(200);
 
-	const withFlights = await request("/towers/t1/end", "POST");
+	const withFlights = await request(`/towers/${t1}/end`, "POST");
 	expect(withFlights.status).toBe(409);
-	expect(await withFlights.json()).toHaveProperty("message", "tower 't1' still has 1 flight(s): close them before ending the tower");
+	expect(await withFlights.json()).toHaveProperty("message", `tower '${t1}' still has 1 flight(s): close them before ending the tower`);
 
 	const claimTicket = async (place: string, title: string, holderToken: string) => {
 		const made = (await (await request("/tickets", "POST", { place_key: place, place_label: place, title, body: "b" })).json()) as { id: number };
@@ -252,16 +266,16 @@ test("ending a tower enforces auth and flights, cleans state atomically, is idem
 	const blockedId = await claimTicket("/work/repo", "Blocked", pilot.token);
 	expect((await request(`/tickets/${blockedId}/updates`, "POST", { state: "blocked", text: "waiting" }, pilot.token)).status).toBe(201);
 	const otherId = await claimTicket("/work/other", "Other", otherPilot.token);
-	expect((await request("/towers/t1/flights/owl-10", "DELETE")).status).toBe(204);
+	expect((await request(`/towers/${t1}/flights/owl-10`, "DELETE")).status).toBe(204);
 
-	const sseRes = await fetch(`${server.url}/api/v1/events?tower_id=t1`, {
+	const sseRes = await fetch(`${server.url}/api/v1/events?tower_id=${t1}`, {
 		headers: { authorization: `Bearer ${ctrl.token}` },
 		signal: AbortSignal.timeout(3000),
 	});
 	expect(sseRes.status).toBe(200);
 	const sseReader = sseRes.body!.getReader();
 
-	const ended = await request("/towers/t1/end", "POST");
+	const ended = await request(`/towers/${t1}/end`, "POST");
 	expect(ended.status).toBe(200);
 	const endBody = (await ended.json()) as { tower: { ended_at: number | null; workspace_id: string | null; controller: unknown }; ended: boolean; released_tickets: number[] };
 	expect(endBody.ended).toBe(true);
@@ -276,29 +290,29 @@ test("ending a tower enforces auth and flights, cleans state atomically, is idem
 	expect(existsSync(ctrl.tokenFile)).toBe(false);
 	expect(existsSync(pilot.tokenFile)).toBe(false);
 	expect(await (await request("/folder-claims?place_key=%2Fwork%2Frepo")).json()).toEqual({ claims: [] });
-	expect(await (await request("/towers/t1/sessions")).json()).toMatchObject({ sessions: [{ presence: "ended", ended_reason: "process_gone" }] });
+	expect(await (await request(`/towers/${t1}/sessions`)).json()).toMatchObject({ sessions: [{ presence: "ended", ended_reason: "process_gone" }] });
 	expect(await (await request(`/tickets/${orphanId}`)).json()).toMatchObject({ ticket: { state: "ready", holder: null }, updates: expect.arrayContaining([expect.objectContaining({ kind: "release_session_end", author: "human", text: "tower ended" })]) });
 	for (const id of [controllerHeldId, blockedId]) {
 		expect(await (await request(`/tickets/${id}`)).json()).toMatchObject({ ticket: { state: "ready", holder: null } });
 	}
 	expect(await (await request(`/tickets/${otherId}`)).json()).toMatchObject({ ticket: { state: "claimed" } });
 
-	const repeat = await request("/towers/t1/end", "POST");
+	const repeat = await request(`/towers/${t1}/end`, "POST");
 	expect(repeat.status).toBe(200);
 	expect(await repeat.json()).toMatchObject({ ended: false, released_tickets: [], tower: { ended_at: endBody.tower.ended_at } });
 
-	expect((await patch("t1", { label: "x" })).status).toBe(409);
-	expect((await request("/towers/t1/flights/owl-10", "PUT", flightBody)).status).toBe(409);
-	expect((await request("/towers/t1/sessions", "POST", { key: "controller:t1", terminal: "p1" })).status).toBe(409);
-	expect((await request("/tokens", "POST", { role: "controller", tower_id: "t1", terminal_key: "controller:t1" })).status).toBe(409);
+	expect((await patch(t1, { label: "x" })).status).toBe(409);
+	expect((await request(`/towers/${t1}/flights/owl-10`, "PUT", flightBody)).status).toBe(409);
+	expect((await request(`/towers/${t1}/sessions`, "POST", { key: `controller:${t1}`, terminal: "p1" })).status).toBe(409);
+	expect((await request("/tokens", "POST", { role: "controller", tower_id: t1, terminal_key: `controller:${t1}` })).status).toBe(409);
 	const delivery = await request("/deliveries", "POST", {
-		tower_id: "t1", terminal_key: "controller:t1", kind: "workspace_send_now", sender: "human",
+		tower_id: t1, terminal_key: `controller:${t1}`, kind: "workspace_send_now", sender: "human",
 		payload: { channel_id: 1, message_ids: [10] },
 	});
 	expect(delivery.status).toBe(409);
-	expect(await delivery.json()).toHaveProperty("message", "tower 't1' has ended");
+	expect(await delivery.json()).toHaveProperty("message", `tower '${t1}' has ended`);
 	const db = new Database(join(server.home, "airport.db"));
-	try { db.run("UPDATE towers SET ended_at = 1 WHERE id = 't2'"); } finally { db.close(); }
-	expect((await request("/towers/t2/claim", "POST", undefined, t2Ctrl.token)).status).toBe(409);
+	try { db.run("UPDATE towers SET ended_at = 1 WHERE id = ?", [t2]); } finally { db.close(); }
+	expect((await request(`/towers/${t2}/claim`, "POST", undefined, t2Ctrl.token)).status).toBe(409);
 	expect((await create("t1-next", "ws-one", "/work/repo")).status).toBe(201);
 });

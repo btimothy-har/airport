@@ -160,10 +160,9 @@ pub struct FolderClaimConflictResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct CreateTowerRequest {
-    #[serde(default)]
-    pub id: Option<String>,
     pub place_key: String,
     pub place_path: String,
     #[serde(default)]

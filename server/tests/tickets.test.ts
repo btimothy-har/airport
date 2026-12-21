@@ -747,7 +747,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		// Create a third tower t1b in its own place whose controller still cannot close a ticket held by t1.
 		const t1bRes = await api<{ id: string }>(w.url, "/api/v1/towers", "POST", bearer(w.humanToken), {
 			place_key: "/work/repo-t1b",
-			place_label: "Repo T1B",
+			repo_label: "Repo T1B",
 			place_path: "/tmp/t1b",
 		});
 		expect(t1bRes.status).toBe(201);
