@@ -28,8 +28,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start rollb
 		const standIn = await startStandIn(
 			home,
 			[
-				{ address: "t1", state: "live", status: { app: "omp", state: "idle" } },
-				{ address: "t2", state: "live", status: { app: "omp", state: "idle" } },
+				{ address: "t1", state: "live", labels: { "airport.tower": "tw1", "airport.flight": "hawk-1" }, status: { app: "omp", state: "idle" } },
+				{ address: "t2", state: "live", labels: { "airport.tower": "tw1", "airport.flight": "owl-2" }, status: { app: "omp", state: "idle" } },
 			],
 			{ failKill: { terminal: "t2", kind: "unavailable" } },
 		);
@@ -95,8 +95,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start rollb
 		expect(exitRes.status).toBe(502);
 		const exitBody = await readJson<{ error: string; message: string }>(exitRes);
 		expect(exitBody.error).toBe("launch_failed");
-		expect(exitBody.message).toContain("flight hawk-1 did not start (exit 1): crash in the worktree of ghost");
-		expect(exitBody.message).toContain(`Back in the queue: #${tk.id}`);
+		expect(exitBody.message).toBe(`flight hawk-1 did not start (exit 1)\nBack in the queue: #${tk.id}`);
+		expect(exitBody.message).not.toContain("crash in the worktree of ghost");
 		expect(fs.existsSync(wt)).toBe(true);
 		expect((await readJson<{ ticket: { state: string } }>(await fetch(`${srv.url}/api/v1/tickets/${tk.id}`, { headers: hdrs(human) }))).ticket.state).toBe("ready");
 		const flightsRollback = await readJson<{ flights: Array<{ id: string; terminal: string }> }>(await fetch(`${srv.url}/api/v1/towers/tw1/flights`, { headers: hdrs(human) }));
@@ -127,8 +127,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start rollb
 		const { repo, wt } = makeGitWorktree(home, "wt-conc");
 		let standInRef!: HerdrStandIn;
 		const standIn = await startStandIn(home, [{ address: "t1", state: "finished" }], {
-			onRun: (_params, address) => {
-				standInRef.sendStarted(address, { app: "omp", state: "idle" });
+			onRun: (params, address) => {
+				standInRef.sendStarted(address, { app: "omp", state: "idle" }, Date.now(), params.labels as Record<string, string>);
 			},
 		});
 		standInRef = standIn.standIn;
@@ -212,8 +212,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start rollb
 		const standIn3 = await startStandIn(
 			home3,
 			[
-				{ address: "t1", state: "finished" },
-				{ address: "t2", state: "live", status: { app: "omp", state: "idle" } },
+				{ address: "t1", state: "finished", labels: { "airport.tower": "tw1", "airport.flight": "hawk-1" } },
+				{ address: "t2", state: "live", labels: { "airport.tower": "tw2", "airport.flight": "jay-2" }, status: { app: "omp", state: "idle" } },
 			],
 			{
 				onRun: async (_params, address) => {

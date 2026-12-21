@@ -39,6 +39,21 @@ pub(crate) fn session_state_of_terminal(
     )
 }
 
+/// Returns the live-table entry for `flight`'s terminal only when its labels still name
+/// `(tower_id, flight_id)` (`airport.tower` and `airport.flight`). Any entry at that address with
+/// missing or different labels is treated as gone (`None`).
+pub(crate) fn flight_terminal<'a>(
+    live: &'a HashMap<String, Terminal>,
+    tower_id: &str,
+    flight_id: &str,
+    terminal: &str,
+) -> Option<&'a Terminal> {
+    live.get(terminal).filter(|t| {
+        t.labels.get("airport.tower").map(String::as_str) == Some(tower_id)
+            && t.labels.get("airport.flight").map(String::as_str) == Some(flight_id)
+    })
+}
+
 pub(crate) fn read_live_terminals(state: &AppState) -> Result<HashMap<String, Terminal>, Response> {
     state
         .herdr
@@ -105,15 +120,14 @@ pub(crate) fn others_in_worktree(
             let Some(wt) = row.worktree.as_deref().filter(|w| !w.is_empty()) else {
                 continue;
             };
+            let who = flight_of_session(&row.key);
             if row.key.starts_with(&own_prefix)
                 || normalize_worktree(flight, Path::new(wt)) != target
-                || !live
-                    .get(&row.terminal)
+                || !flight_terminal(live, &t.id, who, &row.terminal)
                     .is_some_and(|i| i.state == TerminalState::Live)
             {
                 continue;
             }
-            let who = flight_of_session(&row.key);
             out.push(if row.key.starts_with(&own_space) {
                 format!("{who} ({})", row.terminal)
             } else if !reveal_other_towers {
@@ -140,7 +154,11 @@ pub(crate) fn live_flight<'a>(
 ) -> Result<(&'a FlightRecord, HashMap<String, Terminal>), Response> {
     let flight = flight_of(flights, id)?;
     let live = read_live_terminals(state)?;
-    match session_state_of_terminal(live.get(&flight.terminal), flight.launched, now_ms()) {
+    match session_state_of_terminal(
+        flight_terminal(&live, &tower.id, &flight.id, &flight.terminal),
+        flight.launched,
+        now_ms(),
+    ) {
         SessionState::Ended => {
             let tail = if from_flight {
                 "send it to the controller instead"
