@@ -803,7 +803,7 @@
               }
             }
           },
-          "501": {
+          "503": {
             "description": "",
             "content": {
               "application/json": {

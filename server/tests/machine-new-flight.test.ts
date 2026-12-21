@@ -54,7 +54,7 @@ function initRepo(dir: string, withCommit = true) {
 
 async function startHerdr(
 	sockPath: string,
-	handler: (method: string, params: Record<string, unknown>) => Record<string, unknown>,
+	handler: (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>> | Record<string, unknown>,
 ) {
 	const srv = net.createServer(socket => {
 		sockets.push(socket);
@@ -66,13 +66,15 @@ async function startHerdr(
 				buf = buf.slice(nl + 1);
 				if (!line) continue;
 				const req = JSON.parse(line) as { id: number; method: string; params?: Record<string, unknown> };
-				const res =
-					req.method === "hello"
-						? { result: { generation: 1, core: { id: "c1", name: "standin" } } }
-						: req.method === "events.subscribe"
-							? { result: { seq: 1, terminals: [] } }
-							: handler(req.method, req.params ?? {});
-				socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, ...res })}\n`);
+				void (async () => {
+					const res =
+						req.method === "hello"
+							? { result: { generation: 1, core: { id: "c1", name: "standin" } } }
+							: req.method === "events.subscribe"
+								? { result: { seq: 1, terminals: [] } }
+								: await handler(req.method, req.params ?? {});
+					socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, ...res })}\n`);
+				})();
 			}
 		});
 	});
@@ -89,12 +91,13 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		dirs.push(home);
 		const fakeUserHome = path.join(home, "userhome");
 		const installDir = path.join(home, "install");
-		const airportHome = path.join(home, "airport");
 		fs.mkdirSync(path.join(installDir, "prompts/templates"), { recursive: true });
 		fs.writeFileSync(path.join(installDir, "prompts/templates/FLIGHT_TEMPLATE.md"), "Role {{flight}} in {{tower}}");
 		fs.mkdirSync(fakeUserHome, { recursive: true });
 
 		const repoA = initRepo(path.join(home, "repo-a"));
+		const repoASub = path.join(repoA, "sub");
+		fs.mkdirSync(repoASub, { recursive: true });
 		const repoB = initRepo(path.join(home, "repo-b"));
 		const repoEmpty = initRepo(path.join(home, "repo-empty"), false);
 
@@ -104,15 +107,14 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		let activeRuns = 0;
 		let sawRunOverlap = false;
 		let raceHook: (() => Promise<void>) | null = null;
-		await startHerdr(sockPath, method => {
+		const runParams: Record<string, unknown>[] = [];
+		await startHerdr(sockPath, async (method, params) => {
 			if (method === "terminal.run") {
 				seq += 1;
 				activeRuns += 1;
 				if (activeRuns > 1) sawRunOverlap = true;
-				if (mode === "slow") {
-					const until = Date.now() + 150;
-					while (Date.now() < until) {}
-				}
+				runParams.push(params);
+				if (mode === "slow") await Bun.sleep(150);
 				activeRuns -= 1;
 				return { result: { address: `t_${seq}`, state: "live", labels: {}, cwd: repoA, pid: 100 + seq } };
 			}
@@ -126,9 +128,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 				if (mode === "race" && raceHook) {
 					const hook = raceHook;
 					raceHook = null;
-					void hook();
-					const until = Date.now() + 120;
-					while (Date.now() < until) {}
+					await hook();
 				}
 				return { result: { terminal: `t_${seq}`, ended: false, reason: "timeout", turn: 1 } };
 			}
@@ -147,7 +147,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 			AIRPORT_HERDR_SOCKET: sockPath,
 			AIRPORT_LAUNCH_WAIT_MS: "20",
 			AIRPORT_LAUNCH_GAP_MS: "0",
-			AIRPORT_LAUNCH_LOCK_WAIT_MS: "500",
 		});
 		const human = createClient({ baseUrl: srv.url, token: srv.humanToken });
 		const tower = await human.agents.createTower({ place_key: repoA, place_path: repoA, repo_label: "repo-a" });
@@ -158,7 +157,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		await human.agents.updateTower(endedTower.id, { repo: { key: repoB, label: "repo-b", main: repoB } });
 		await human.agents.endTower(endedTower.id);
 
-		// Seed a stale session row for falcon-10 to verify it is cleared before launch.
 		await human.agents.registerSession(tower.id, { key: `${tower.id}/falcon-10@t_old`, terminal: "t_old" });
 
 		const postNew = (tid: string, body: Record<string, unknown>, token = srv.humanToken) =>
@@ -172,32 +170,47 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 			return fs.existsSync(wtRoot) ? fs.readdirSync(wtRoot, { recursive: true }) : [];
 		};
 
-		// Happy path with explicit id, worktree creation, and 201 Created.
+		// Happy path: explicit id, worktree launch cwd, stored charter/effort/repo, 201 Created.
 		const createdRes = await postNew(tower.id, { id: "falcon-10", title: "  Fix\nbug  ", charter: "Do it", effort: "lo" });
 		expect(createdRes.status).toBe(201);
 		const created: NewFlightResponse = await createdRes.json();
 		expect(created.flight.id).toBe("falcon-10");
 		expect(created.flight.title).toBe("Fix bug");
+		expect(created.flight.charter).toBe("Do it");
+		expect(created.flight.effort).toBe("lo");
+		expect(created.flight.repo.main).toBe(repoA);
 		expect(created.flight.terminal).toBe("t_1");
 		expect(created.flight.launched).toBeGreaterThan(0);
+		expect(created.flight.copy.path).not.toBe(repoA);
 		expect(fs.existsSync(created.flight.copy.path)).toBe(true);
+		expect(runParams[0].cwd).toBe(created.flight.copy.path);
+		expect(runParams[0].labels).toEqual({
+			"airport.tower": tower.id,
+			"airport.role": "flight",
+			"airport.flight": "falcon-10",
+		});
 		expect(created.text).toBe("started falcon-10 · Fix bug as t_1");
 		const listed = await human.agents.listFlights(tower.id);
 		expect(listed.map(f => f.id)).toContain("falcon-10");
 		const staleRows = await human.agents.listSessions(tower.id, `${tower.id}/falcon-10@`);
 		expect(staleRows.some(s => s.terminal === "t_old")).toBe(false);
 
-		// Auto-picked callsign avoids existing flight and open-ticket holder.
-		const pilotOwl = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "owl-3", terminal_key: "t0" });
-		const pilotOwlClient = createClient({ baseUrl: srv.url, token: pilotOwl.token });
+		// Own-tower controller is also permitted (201 Created).
+		const ownCtrl = await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null, terminal_key: `controller:${tower.id}` });
+		const ctrlRes = await postNew(tower.id, { id: "ctrl-1", title: "Ctrl", charter: "From ctrl" }, ownCtrl.token);
+		expect(ctrlRes.status).toBe(201);
+
+		// Auto-picked callsign avoids existing flights and open-ticket holder.
+		const pilotHeron = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "heron-13", terminal_key: "t0" });
+		const pilotHeronClient = createClient({ baseUrl: srv.url, token: pilotHeron.token });
 		const tk = await human.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Held", body: "b" });
 		await human.tickets.postUpdate(tk.id, { state: "ready", text: "r" });
-		await pilotOwlClient.tickets.postUpdate(tk.id, { state: "claimed", text: "c" });
+		await pilotHeronClient.tickets.postUpdate(tk.id, { state: "claimed", text: "c" });
 
 		const auto = await human.machine.newFlight(tower.id, { title: "Auto", charter: "Go" });
-		expect(auto.flight.id).toMatch(/^[a-z]+-[0-9]{1,2}$/);
+		expect(auto.flight.id).toMatch(/^[a-z]+-[0-9]{2}$/);
 		expect(auto.flight.id).not.toBe("falcon-10");
-		expect(auto.flight.id).not.toBe("owl-3");
+		expect(auto.flight.id).not.toBe("heron-13");
 		expect(fs.existsSync(auto.flight.copy.path)).toBe(true);
 
 		// Validation (400) and conflict (409) errors create no flight row or worktree.
@@ -205,13 +218,17 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		const wtsBeforeErrors = listWts();
 		for (const [tid, body, substr] of [
 			[tower.id, { id: "BAD_ID", title: "T", charter: "C" }, "must match"],
+			[tower.id, { id: "9lives", title: "T", charter: "C" }, "must match"],
+			[tower.id, { id: "a".repeat(25), title: "T", charter: "C" }, "must match"],
 			[tower.id, { id: "tower", title: "T", charter: "C" }, "is a word of the airport"],
 			[tower.id, { title: "   ", charter: "C" }, "title must be one line of 1-80 characters"],
 			[tower.id, { title: "a".repeat(81), charter: "C" }, "title must be one line of 1-80 characters"],
 			[tower.id, { title: "T", charter: "   " }, "charter must be 1-8000 characters"],
 			[tower.id, { title: "T", charter: "a".repeat(8001) }, "charter must be 1-8000 characters"],
+			[tower.id, { title: "T", charter: "C", effort: "bogus" }, "unknown variant"],
 			[tower.id, { title: "T", charter: "C", repo: path.join(home, "missing") }, "names no folder, or a bare repository"],
 			[tower.id, { title: "T", charter: "C", repo: repoB }, "a tower works in its own folder"],
+			[tower.id, { title: "T", charter: "C", repo: repoASub }, "a tower works in its own folder"],
 			[emptyTower.id, { id: "wren-2", title: "T", charter: "C" }, "has no commit to start from"],
 		] as const) {
 			const r = await postNew(tid, body);
@@ -222,7 +239,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		}
 		for (const [tid, body, substr] of [
 			[tower.id, { id: "falcon-10", title: "T", charter: "C" }, "flight falcon-10 exists already"],
-			[tower.id, { id: "owl-3", title: "T", charter: "C" }, "a closed flight of this tower had that name and still holds open tickets"],
+			[tower.id, { id: "heron-13", title: "T", charter: "C" }, "a closed flight of this tower had that name and still holds open tickets"],
 			[endedTower.id, { id: "wren-1", title: "T", charter: "C" }, "has ended"],
 		] as const) {
 			const r = await postNew(tid, body);
@@ -254,7 +271,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		const wtsBeforeRace = listWts();
 		mode = "race";
 		raceHook = async () => {
-			await fetch(`${srv.url}/api/v1/towers/${tower.id}/flights/race-1`, {
+			const putRes = await fetch(`${srv.url}/api/v1/towers/${tower.id}/flights/race-1`, {
 				method: "PUT",
 				headers: { authorization: `Bearer ${srv.humanToken}`, "content-type": "application/json" },
 				body: JSON.stringify({
@@ -267,6 +284,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 					copy: { kind: "full", path: repoA, branch: "b", base: "main" },
 				}),
 			});
+			expect(putRes.ok).toBe(true);
 		};
 		const rRace = await postNew(tower.id, { id: "race-1", title: "Race", charter: "Go" });
 		expect(rRace.status).toBe(409);
@@ -291,17 +309,18 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		const stillBody: ErrorBody = await rStill.json();
 		expect(stillBody.message).toContain("may still run");
 		expect(listWts().length).toBeGreaterThan(beforeWts.length);
-		// Authorization matrix: unauth 401, pilot 403, other controller 403.
+
+		// Authorization matrix (including malformed body rejected with 403 before JSON parse).
 		const otherCtrl = await mintTokenFile(srv, { role: "controller", tower_id: "tw_other", flight_id: null, terminal_key: "controller:tw_other" });
-		for (const [hdrs, want] of [
-			[{ "content-type": "application/json" }, 401],
-			[{ authorization: `Bearer ${pilotOwl.token}`, "content-type": "application/json" }, 403],
-			[{ authorization: `Bearer ${otherCtrl.token}`, "content-type": "application/json" }, 403],
+		for (const [hdrs, rawBody, want] of [
+			[{ "content-type": "application/json" }, JSON.stringify({ title: "T", charter: "C" }), 401],
+			[{ authorization: `Bearer ${pilotHeron.token}`, "content-type": "application/json" }, "not-json", 403],
+			[{ authorization: `Bearer ${otherCtrl.token}`, "content-type": "application/json" }, JSON.stringify({ title: "T", charter: "C" }), 403],
 		] as const) {
 			const r = await fetch(`${srv.url}/api/v1/machine/towers/${tower.id}/flights`, {
 				method: "POST",
 				headers: hdrs,
-				body: JSON.stringify({ title: "T", charter: "C" }),
+				body: rawBody,
 			});
 			expect(r.status).toBe(want);
 		}
