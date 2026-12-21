@@ -255,7 +255,7 @@ where
         .get(&claim.tower_id)
         .and_then(|e| e.tower.as_ref())
         .and_then(crate::ops::workspace_of);
-    if space_id.is_some() && (space_id == Some(claim.tower_id.as_str()) || space_id == holder_ws) {
+    if space_id.is_some() && space_id == holder_ws {
         return Ok(Some(claim.token_id.clone()));
     }
     if is_claim_stale(claim, known, spaces, resolve_live().as_ref(), now_ms) {

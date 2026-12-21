@@ -215,18 +215,27 @@ fn ensure_folder_available_uses_cas_on_stale_and_refuses_live_holder() {
     assert_eq!(err.kind, FolderClaimErrorKind::FolderClaimed);
     assert_eq!(err.message, folder_held_message("sp1", "/repos/alpha"));
 
-    // Own tower claim succeeds with no release.
-    let own = FakeHttp::new(&[raw(200, body)]);
+    // Own tower claim (held under a tw_ id attached to this workspace) succeeds with no release.
+    let tw_body = r#"{"claims":[{"place_key":"/repos/alpha","tower_id":"tw_0000000000000001","token_id":"tok1","claimed_at":10000}]}"#;
+    let mut tw_known = known_ctrl("tw_0000000000000001", "t1");
+    tw_known
+        .get_mut("tw_0000000000000001")
+        .unwrap()
+        .tower
+        .as_mut()
+        .unwrap()
+        .workspace_id = Some("sp1".into());
+    let own = FakeHttp::new(&[raw(200, tw_body)]);
     let res = ensure_folder_available(
         &own.client(),
         "/repos/alpha",
         Some("sp1"),
         &[],
-        &empty,
+        &tw_known,
         || panic!("unexpected live read"),
         100_000,
     );
-    assert!(res.is_ok());
+    assert_eq!(res.unwrap(), Some("tok1".to_string()));
     assert_eq!(own.calls().len(), 1);
 }
 
