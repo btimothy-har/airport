@@ -1,5 +1,6 @@
 //! Folder claims, stale-claim release, and `airport tower release [<folder>]`.
 
+use crate::AirportError;
 use crate::auth::{airport_home, is_local_space_id};
 use crate::guards;
 use crate::herdr::{self, TerminalInfo};
@@ -8,8 +9,8 @@ use crate::http::{
 };
 use crate::places::{SERVER_OLDER_MESSAGE, folder_place_key, lexical_abs};
 use crate::tower::types::AppSpace;
-use crate::{AirportError, Clock, Env};
 use airport_machine::run::CommandRunner;
+use airport_machine::{Clock, Env};
 use airport_protocol::{FolderClaim, FolderClaimConflictResponse, FolderClaimListResponse, Tower};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

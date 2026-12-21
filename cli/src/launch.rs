@@ -1,6 +1,7 @@
 //! Flight launch helpers (role/charter rendering, terminal naming, pilot tokens, and cross-tower
 //! launch lock).
 
+use crate::AirportError;
 use crate::auth::{
     airport_home, atomic_symlink, is_flight_env, user_home_with_override, user_shell,
 };
@@ -15,8 +16,8 @@ use crate::http::{
     ServerConfig, TOKEN_FILE_ENV, encode_segment,
 };
 use crate::text::escape_braces;
-use crate::{AirportError, Clock, Env};
 use airport_machine::run::CommandRunner;
+use airport_machine::{Clock, Env};
 use airport_protocol::{
     FlightEffort, FlightRecord, MintTokenRequest, MintTokenResponse, ReleaseAllTicketsRequest,
     ReleaseAllTicketsResponse, SessionListResponse, TokenRole, Tower,
@@ -601,8 +602,8 @@ mod gap_tests;
 mod tests {
     use super::*;
     use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV};
-    use crate::test_env::env_of;
     use crate::test_support::{FakeClock, spawn_http};
+    use airport_machine::env_of;
     use std::time::UNIX_EPOCH;
 
     fn temp_dir(tag: &str) -> PathBuf {

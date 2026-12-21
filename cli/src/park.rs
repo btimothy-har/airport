@@ -1,7 +1,8 @@
 //! `airport park`.
 
+use crate::AirportError;
 use crate::herdr::{app_json, hc_json};
-use crate::{AirportError, Env};
+use airport_machine::Env;
 use airport_machine::run::CommandRunner;
 
 pub fn run_park(runner: &dyn CommandRunner, env: &dyn Env) -> Result<String, AirportError> {

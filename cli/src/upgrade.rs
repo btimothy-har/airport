@@ -6,8 +6,8 @@ pub const PAUSED_MESSAGE: &str =
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::SystemClock;
     use crate::cli::run_cli;
+    use airport_machine::SystemClock;
     use airport_machine::run::SystemRunner;
     use std::collections::HashMap;
 

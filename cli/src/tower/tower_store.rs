@@ -1,5 +1,6 @@
 //! Concrete HTTP client for tower lifecycle and claims.
 
+use crate::AirportError;
 use crate::auth::{airport_home, atomic_symlink, is_local_space_id};
 use crate::flight_state::tower_label;
 use crate::http::{
@@ -8,7 +9,7 @@ use crate::http::{
 };
 use crate::places::folder_place_key;
 use crate::tower::folder_claim::{FolderClaimError, claim_folder};
-use crate::{AirportError, Clock, Env, SystemClock};
+use airport_machine::{Clock, Env, SystemClock};
 use airport_protocol::{
     ControllerRecord, CreateTowerRequest, FlightListResponse, FlightRecord, MintTokenRequest,
     MintTokenResponse, TokenRole, Tower, TowerListResponse, UpdateTowerRequest,
@@ -231,7 +232,7 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
 mod tests {
     use super::*;
     use crate::http::{SERVER_HOME_ENV, SERVER_URL_ENV};
-    use crate::test_env::env_of;
+    use airport_machine::env_of;
     use std::fs;
 
     #[test]

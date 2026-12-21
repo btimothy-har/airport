@@ -1,9 +1,10 @@
+use crate::AirportError;
 use crate::flight_state::tower_label;
 use crate::herdr::space_of;
 use crate::http::{ServerConfig, encode_segment};
 use crate::ticket_format::{option_of, stamp};
 use crate::ticket_views::{lines_of, push_wrapped};
-use crate::{AirportError, Env};
+use airport_machine::Env;
 use airport_machine::run::CommandRunner;
 use airport_protocol::{ScratchpadEntry, ScratchpadListResponse, Tower};
 

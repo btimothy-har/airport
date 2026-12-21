@@ -6,9 +6,9 @@ use super::tower_tab::{
     open_controller, rollback_claim, tower_tab,
 };
 use super::types::{AppSpace, AppTab, AppTerminal};
-use crate::Clock;
 use crate::http::RawResponse;
 use crate::test_support::FakeHttp;
+use airport_machine::Clock;
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_protocol::{ControllerRecord, Tower};
 use std::cell::Cell;

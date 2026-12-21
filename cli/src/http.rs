@@ -1,4 +1,5 @@
-use crate::{AirportError, Clock, Env, SystemClock};
+use crate::AirportError;
+use airport_machine::{Clock, Env, SystemClock};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::fs;
@@ -532,7 +533,7 @@ pub fn parse_error_response(status: u16, reason: &str, body: &str) -> ClientErro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_env::env_of;
+    use airport_machine::env_of;
     use airport_protocol::HealthResponse;
     use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;

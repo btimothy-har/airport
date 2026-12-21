@@ -1,8 +1,8 @@
 use super::open::*;
-use crate::test_env::env_of;
 use crate::tower::folder_claim::FolderClaimError;
-use crate::{Clock, Env};
+use airport_machine::env_of;
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
+use airport_machine::{Clock, Env};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

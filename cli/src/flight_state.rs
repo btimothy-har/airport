@@ -1,10 +1,11 @@
 //! Flight session liveness classifier and terminal helpers.
 
+use crate::AirportError;
 use crate::copies::real;
 use crate::herdr::{TerminalInfo, hc_json, live_terminals};
 use crate::http::{HttpClient, encode_segment};
 use crate::ticket_format::flight_of_session;
-use crate::{AirportError, Clock};
+use airport_machine::Clock;
 use airport_machine::run::CommandRunner;
 use airport_protocol::{
     FlightRecord, SessionListResponse, SessionRecord, TicketListResponse, Tower, TowerListResponse,
