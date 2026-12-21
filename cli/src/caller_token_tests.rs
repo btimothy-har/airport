@@ -5,7 +5,7 @@ use crate::http::{
 use crate::launch::{mint_flight_token, revoke_flight_token};
 use crate::new_flight::{NewFlightInput, create};
 use crate::test_support::{FakeClock, RecordingHttp, init_git_repo, run_git_isolated};
-use crate::{ops, scratchpad, ticket_views};
+use crate::ops;
 use airport_machine::env_of;
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_machine::text::encode_segment;
@@ -164,9 +164,6 @@ impl Fx {
     fn enc(&self) -> String {
         encode_segment(&self.key())
     }
-    fn open_q(&self) -> String {
-        format!("/api/v1/tickets?place={}&{OPEN}", self.enc())
-    }
 
     fn mint(&self, id: &str, term: &str) -> String {
         format!(
@@ -196,13 +193,6 @@ impl Fx {
             .map(|&(i, t, w)| self.flight(i, t, w))
             .collect();
         format!(r#"{{"flights":[{}]}}"#, inner.join(","))
-    }
-
-    fn ticket(&self) -> String {
-        format!(
-            r#"{{"id":99999,"place_key":{:?},"place_label":"repo","title":"task","body":"body","state":"ready","rank":1,"filed_by":"controller","holder":null,"assigned_to":null,"claimed_at":null,"branch":null,"pull":null,"closed_as":null,"parent":null,"created_at":1,"updated_at":1}}"#,
-            self.key()
-        )
     }
 
     fn env(&self, url: &str, mode: &str) -> HashMap<String, String> {
@@ -242,7 +232,6 @@ impl Fx {
         let io = CliIo {
             cwd: Some(&repo),
             user_home: Some(&self.0),
-            columns: None,
         };
         let clk = FakeClock::new(10_000);
         let res = run_cli_with_io(&args, &env, Some(&inst), &self.1, &clk, io);
@@ -320,17 +309,13 @@ fn controller_lifecycle_commands_carry_controller_token() {
 }
 
 #[test]
-fn controller_ops_and_views_carry_controller_token_and_park_refuses() {
+fn controller_ops_carry_controller_token_and_park_refuses() {
     let f = Fx::new(
         "ctrl-ops",
         r#"{"address":"t-1","state":"live","status":"idle"}"#,
         false,
     );
-    let (tj, enc, oq) = (f.tower(), f.enc(), f.open_q());
-    let t = f.ticket();
-    let tv = format!(
-        r#"{{"ticket":{t},"updates":[],"labels":[],"waits_for":[],"waited_on_by":[],"sessions":[],"children":[]}}"#
-    );
+    let (tj, enc) = (f.tower(), f.enc());
     let rq = format!("/api/v1/places/resolve?folder={enc}");
     let st_json = format!(
         r#"{{"tower_id":"sp1","label":"alpha","place_key":"{pk}","place_path":"{repo}","server_commit":"abc1234","controller_presence":"live","flights":[],"queue":{{"ready":[],"fresh":[],"done":[]}}}}"#,
@@ -343,21 +328,6 @@ fn controller_ops_and_views_carry_controller_token_and_park_refuses() {
     let s_ps = format!("GET /api/v1/towers/sp1; GET {rq}");
     f.ok("ctrl", "status", &r_st, s_st);
     f.ok("ctrl", "place show", &[&tj, PN], &s_ps);
-
-    // tickets, ticket, scratchpad
-    let s_ts = format!("GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/flights; GET {oq}");
-    let s_t = "GET /api/v1/towers/sp1/flights; GET /api/v1/tickets/99999";
-    let s_p = "GET /api/v1/towers/sp1; GET /api/v1/towers/sp1/scratchpad?all=true";
-    f.call("ctrl", &[&tj, F0, T0], &s_ts, |e| {
-        ticket_views::run_tickets(&[], e, &f.1, None)
-    });
-    f.call("ctrl", &[F0, &tv], s_t, |e| {
-        ticket_views::run_ticket(&["99999".into()], e, &f.1, None)
-    });
-    f.call("ctrl", &[&tj, r#"{"entries":[],"more":0}"#], s_p, |e| {
-        scratchpad::run_scratchpad(&[], e, &f.1, None)
-    });
-
     // park in controller session: refused with 0 HTTP requests
     let res = f.cli("ctrl", "park", &[], "");
     assert_eq!(res.code, 1);
@@ -448,7 +418,6 @@ fn controller_session_without_token_file_fails_closed_with_zero_requests() {
             let io = CliIo {
                 cwd: Some(&repo),
                 user_home: Some(&f.0),
-                columns: None,
             };
             let res = run_cli_with_io(&args, &env, Some(&inst), &f.1, &clk, io);
             assert_eq!(res.code, 1, "{cmd} ({tok_val:?}) should fail");

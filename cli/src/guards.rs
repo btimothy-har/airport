@@ -32,16 +32,6 @@ pub fn refuse_change_in_agent_shell(op: &str, env: &dyn Env) -> Result<(), Airpo
     Ok(())
 }
 
-/// A session must get agents' text only through the `ticket` tool, which marks it as theirs.
-pub fn refuse_in_session(env: &dyn Env) -> Result<(), AirportError> {
-    if non_empty(env, "AIRPORT_ROLE") {
-        return Err(AirportError::new(
-            "airport sessions read tickets with the ticket tool",
-        ));
-    }
-    Ok(())
-}
-
 /// Person-only commands refused in an airport session or an omp agent's shell.
 pub fn refuse_as_agent(env: &dyn Env, refusal: &str) -> Result<(), AirportError> {
     if non_empty(env, "AIRPORT_ROLE") || non_empty(env, "OMPCODE") {
@@ -87,10 +77,6 @@ mod tests {
         );
 
         let flight_role = env_of(&[("AIRPORT_ROLE", "flight")]);
-        assert_eq!(
-            refuse_in_session(&flight_role).unwrap_err().message,
-            "airport sessions read tickets with the ticket tool"
-        );
         assert!(refuse_server_agent_in_session("status", &flight_role).is_ok());
         for action in ["on", "off", "restart"] {
             assert_eq!(
@@ -109,6 +95,5 @@ mod tests {
         }
         let blank = env_of(&[("AIRPORT_ROLE", ""), ("OMPCODE", "")]);
         assert!(refuse_as_agent(&blank, "person only").is_ok());
-        assert!(refuse_in_session(&blank).is_ok());
     }
 }

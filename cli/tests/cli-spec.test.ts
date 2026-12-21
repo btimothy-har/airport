@@ -2,42 +2,11 @@ import { afterEach, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createClient } from "../../client/index.ts";
-import { AGENT_TEXT_MARK } from "../../core/store/tickets/types.ts";
 import { cleanupCliFixtures, createCliFixture, describeCli } from "../../testing/cli-spec.ts";
 
 afterEach(cleanupCliFixtures);
 
 describeCli("airport CLI behaviour specs", target => {
-	test("tickets and ticket mark agent text, with read-only listing and argument and role guards", async () => {
-		const f = await createCliFixture({ server: true });
-		const sp = f.world.space("sp1", f.repo);
-		const terminal = sp.tabs[0].terminals[0];
-
-		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ workspace_id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-		const ticket = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Ready one", body: "about ready" });
-
-		const listed = await f.run(target, ["tickets"], { env: { HC_TERMINAL_ID: terminal, OMPCODE: "1" } });
-		expect(listed.code).toBe(0);
-		expect(listed.stdout).toStartWith(`${AGENT_TEXT_MARK}\n`);
-		expect(f.world.ran("hc", "ls")).toEqual([]);
-
-		const marked = await f.run(target, ["ticket", `${ticket.id}`], { env: { HC_TERMINAL_ID: "missing-term", OMPCODE: "1" } });
-		expect(marked.code).toBe(0);
-		expect(marked.stdout).toStartWith(`${AGENT_TEXT_MARK}\n`);
-
-		expect(await f.run(target, ["ticket", "99999"])).toEqual({ code: 1, stdout: "", stderr: "no ticket #99999\n" });
-		expect(await f.run(target, ["ticket", "bad"])).toEqual({ code: 1, stdout: "", stderr: "ticket needs a ticket number\n" });
-
-		f.world.calls.length = 0;
-		expect(await f.run(target, ["tickets"], { env: { HC_TERMINAL_ID: terminal, AIRPORT_ROLE: "flight" } })).toEqual({
-			code: 1,
-			stdout: "",
-			stderr: "airport sessions read tickets with the ticket tool\n",
-		});
-		expect(f.world.calls).toEqual([]);
-	});
-
 	test("place set, list, show, remove, controller default show, warnings, clears, and role refusals", async () => {
 		const f = await createCliFixture({ server: true });
 		const sub = path.join(f.repo, "areas", "team-a");
@@ -164,18 +133,6 @@ describeCli("airport CLI behaviour specs", target => {
 			code: 1,
 			stdout: "",
 			stderr: "airport place show runs in a terminal of yours or a controller's session, not in a flight's session\n",
-		});
-	});
-
-	test("scratchpad accepts an explicit space without a tower and refuses agent shells", async () => {
-		const f = await createCliFixture({ server: true });
-		const scoped = await f.run(target, ["scratchpad", "--space", "sp-unknown"]);
-		expect(scoped.code).toBe(0);
-
-		expect(await f.run(target, ["scratchpad"], { env: { OMPCODE: "1" } })).toEqual({
-			code: 1,
-			stdout: "",
-			stderr: "the scratchpad is the controller's tool: a person reads it with airport scratchpad in a terminal of their own\n",
 		});
 	});
 });

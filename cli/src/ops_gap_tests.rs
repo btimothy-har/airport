@@ -112,15 +112,6 @@ fn mk_tower(id: &str, ws: Option<&str>, ended: Option<i64>) -> serde_json::Value
     })
 }
 
-fn with_ok<R>(bodies: &[&str], f: impl FnOnce(&HttpClient) -> R) -> (R, Vec<String>) {
-    let rec = RecordingHttp::with_responses(bodies.iter().map(|b| (200, (*b).into())).collect());
-    let out = f(&HttpClient::new(
-        crate::http::BaseUrl::Static(rec.url.clone()),
-        None,
-    ));
-    (out, rec.finish().into_iter().map(|(_, p, _)| p).collect())
-}
-
 #[test]
 fn session_tower_id_workspace_of_and_resolution_rules() {
     for (r, f, s, want) in [
@@ -146,24 +137,4 @@ fn session_tower_id_workspace_of_and_resolution_rules() {
         let t: Tower = serde_json::from_value(mk_tower(id, ws, None)).unwrap();
         assert_eq!(workspace_of(&t), want);
     }
-    let tw = mk_tower("tw_abc", Some("ws-1"), None).to_string();
-    let tw_list = format!(r#"{{"towers":[{tw}]}}"#);
-    let empty = r#"{"towers":[]}"#;
-
-    let (t, p) = with_ok(&[&tw_list], |c| resolve_tower_by_ref(c, "ws-1").unwrap().id);
-    assert_eq!(
-        (t.as_str(), p),
-        ("tw_abc", vec!["/api/v1/towers?workspace_id=ws-1".into()])
-    );
-    let (t, p) = with_ok(&[empty, &tw], |c| {
-        resolve_tower_by_ref(c, "tw_abc").unwrap().id
-    });
-    assert_eq!(t, "tw_abc");
-    assert_eq!(
-        p,
-        [
-            "/api/v1/towers?workspace_id=tw_abc",
-            "/api/v1/towers/tw_abc"
-        ]
-    );
 }

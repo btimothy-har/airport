@@ -14,13 +14,10 @@ pub mod ops;
 pub mod park;
 pub mod places;
 pub mod plan_format;
-pub mod scratchpad;
 pub mod server_agent;
 pub mod start_flight;
 pub mod status;
 pub mod text;
-pub mod ticket_format;
-pub mod ticket_views;
 pub mod tower;
 pub mod version;
 
@@ -43,26 +40,6 @@ impl From<airport_machine::copies::CopyError> for AirportError {
     fn from(error: airport_machine::copies::CopyError) -> Self {
         Self::new(error.message)
     }
-}
-
-#[cfg(unix)]
-fn stdout_columns() -> Option<usize> {
-    unsafe {
-        if libc::isatty(libc::STDOUT_FILENO) == 0 {
-            return None;
-        }
-        let mut ws: libc::winsize = std::mem::zeroed();
-        if libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut ws) == 0 && ws.ws_col > 0 {
-            Some(ws.ws_col as usize)
-        } else {
-            None
-        }
-    }
-}
-
-#[cfg(not(unix))]
-fn stdout_columns() -> Option<usize> {
-    None
 }
 
 fn wait_any_key() {
@@ -107,7 +84,6 @@ pub fn run_process() -> ExitCode {
         cli::CliIo {
             cwd: cwd.as_deref(),
             user_home: user_home.as_deref(),
-            columns: stdout_columns(),
         },
     );
     let mut stdout = io::stdout().lock();
@@ -137,9 +113,6 @@ pub(crate) mod test_support;
 
 #[cfg(test)]
 mod arg_parsing_tests;
-
-#[cfg(test)]
-mod views_scrubbing_tests;
 
 #[cfg(test)]
 mod never_lose_work_tests;

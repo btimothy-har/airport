@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 
 use crate::cli::CliIo;
 use crate::server_agent::resolve_path;
-use crate::ticket_format::option_of;
 use crate::version::{Build, build_text};
 use crate::{AirportError, auth};
 use airport_machine::run::{CommandRunner, RunOptions};
@@ -24,6 +23,20 @@ pub struct OldSessionsRequest<'a> {
     pub state_folder: &'a Path,
     pub install_dir: &'a Path,
     pub listing_url_file: Option<&'a Path>,
+}
+fn option_of(args: &[String], name: &str, from: usize) -> Result<Option<String>, AirportError> {
+    let mut at = from;
+    while at < args.len() {
+        if args[at] == name {
+            return args
+                .get(at + 1)
+                .cloned()
+                .ok_or_else(|| AirportError::new(format!("{name} needs a value")))
+                .map(Some);
+        }
+        at += 1;
+    }
+    Ok(None)
 }
 
 fn parse_install_args(args: &[String]) -> Result<(PathBuf, Option<PathBuf>), AirportError> {
@@ -279,7 +292,6 @@ mod tests {
         let io = CliIo {
             cwd: Some(&sb.root),
             user_home: Some(&sb.user_home),
-            columns: None,
         };
         let run = |srv: Option<&Path>,
                    lister: &dyn Fn(
@@ -332,7 +344,6 @@ mod tests {
         let io = CliIo {
             cwd: Some(&sb.root),
             user_home: Some(&sb.user_home),
-            columns: None,
         };
         let run_with_srv_home = |srv_home: &Path,
                                  lister: &dyn Fn(
@@ -417,7 +428,6 @@ mod tests {
         let io = CliIo {
             cwd: Some(&sb.root),
             user_home: Some(&sb.user_home),
-            columns: None,
         };
         let out = run_install_with(
             &sb.home,
@@ -536,5 +546,17 @@ mod tests {
             Some(sb.home.to_string_lossy().as_ref())
         );
         assert!(role.exists());
+    }
+
+    #[test]
+    fn option_of_finds_flag_value_and_rejects_missing_value() {
+        let v = |s: &[&str]| s.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            option_of(&v(&["/herdr", "--server", "/bin/srv"]), "--server", 1),
+            Ok(Some("/bin/srv".into()))
+        );
+        assert_eq!(option_of(&v(&["/herdr"]), "--server", 1), Ok(None));
+        let err = option_of(&v(&["/herdr", "--server"]), "--server", 1).unwrap_err();
+        assert_eq!(err.message, "--server needs a value");
     }
 }
