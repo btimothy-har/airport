@@ -380,6 +380,26 @@ pub fn server_agent<R: CommandRunner, T: Transport, C: Clock>(
                 SERVER_HERDR_SOCKET_ENV.into(),
                 herdr_socket.to_string_lossy().into_owned(),
             );
+            let ap_home = if let Some(explicit) = trimmed(ctx.env, "AIRPORT_HOME") {
+                resolve_path(ctx.cwd, Path::new(&explicit))
+            } else if let Some(xdg) = trimmed(ctx.env, "XDG_STATE_HOME") {
+                resolve_path(ctx.cwd, &Path::new(&xdg).join("airport"))
+            } else {
+                resolve_path(ctx.cwd, &ctx.user_home.join(".local/state/airport"))
+            };
+            plist_env.insert(
+                "AIRPORT_HOME".into(),
+                ap_home.to_string_lossy().into_owned(),
+            );
+            if let Some(path_val) = trimmed(ctx.env, "PATH") {
+                plist_env.insert("PATH".into(), path_val);
+            }
+            for key in ["HERDR_APP_HOME", "PI_CODING_AGENT_DIR"] {
+                if let Some(val) = trimmed(ctx.env, key) {
+                    let resolved = resolve_path(ctx.cwd, Path::new(&val));
+                    plist_env.insert(key.into(), resolved.to_string_lossy().into_owned());
+                }
+            }
             let plist = render_agent_plist(&cfg.label, &bin, &srv_home, &plist_env);
             replace_file(&cfg.plist_path, &plist)
                 .map_err(|e| io_fail("write", &cfg.plist_path, e))?;

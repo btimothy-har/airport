@@ -624,6 +624,7 @@ mod tests {
             events_tx: events_tx.clone(),
             connections: crate::connections::ConnectionRegistry::new(),
             feed: Arc::clone(&feed),
+            machine: Arc::new(crate::machine::MachineRuntime::for_tests()),
         };
         let notifier = Arc::new(InboxNotifier::new(
             Arc::clone(&store),

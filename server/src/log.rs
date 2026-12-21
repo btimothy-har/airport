@@ -523,6 +523,7 @@ mod tests {
             inbox_notifier,
             clock: crate::agents::towers::store::ClockConfig::default(),
             herdr: crate::machine::HerdrFeed::new(),
+            machine: std::sync::Arc::new(crate::machine::MachineRuntime::for_tests()),
         });
 
         let req = Request::builder()

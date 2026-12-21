@@ -271,14 +271,23 @@ async fn serve() -> Result<(), String> {
         .spawn_event_watcher(events_tx.subscribe(), shutdown_tx.subscribe());
     let clock_task = Arc::clone(&inbox_notifier).spawn_clock_loop(shutdown_tx.subscribe());
     let herdr = airport_server::machine::HerdrFeed::new();
+    let herdr_socket = airport_server::machine::HerdrFeed::socket_from_env();
+    let machine = Arc::new(airport_server::machine::MachineRuntime::from_env(
+        &airport_machine::host::ProcessEnv,
+        home.clone(),
+        url_file_contents.trim_end().to_string(),
+        herdr_socket.clone(),
+        std::env::current_exe().ok().as_deref(),
+    ));
     let reconcile_deps = airport_server::machine::reconcile::ReconcileDeps {
         store: Arc::clone(&store),
         events_tx: events_tx.clone(),
         connections: Arc::clone(&connections),
         feed: Arc::clone(&herdr),
+        machine: Arc::clone(&machine),
     };
     let herdr_task = herdr.spawn(
-        airport_server::machine::HerdrFeed::socket_from_env(),
+        herdr_socket,
         shutdown_tx.subscribe(),
         request_log.clone(),
         Some((reconcile_deps, Arc::clone(&inbox_notifier))),
@@ -295,6 +304,7 @@ async fn serve() -> Result<(), String> {
         inbox_notifier,
         clock,
         herdr,
+        machine,
     });
     let serve_result = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal(
