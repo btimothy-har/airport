@@ -5,7 +5,7 @@ import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { createClient } from "../../../client/index.ts";
 import { mintTokenFile } from "../../../testing/server.ts";
 import { gitSandbox } from "../../../testing/world.ts";
-import { ALPHA, CONTROLLER_ENV, SPACE, boot, refused, closeRigs } from "../../../testing/extension-rig.ts";
+import { ALPHA, CONTROLLER_ENV, boot, refused, closeRigs } from "../../../testing/extension-rig.ts";
 
 gitSandbox();
 afterEach(closeRigs);
@@ -15,7 +15,7 @@ describe("flightplan: the controller's tool", () => {
 	test("show reads the flight's session and plan from the server and formats it through planShowText without running the CLI", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const admin = controller.server!.admin;
-		await admin.agents.upsertFlight(SPACE, "a", {
+		await admin.agents.upsertFlight(controller.space, "a", {
 			id: "a",
 			title: "Build plan",
 			charter: "Ship it",
@@ -27,10 +27,10 @@ describe("flightplan: the controller's tool", () => {
 		expect(await controller.run("flightplan", { op: "show", flight: "missing" })).toEqual(refused("no flight missing"));
 		expect(await controller.run("flightplan", { op: "show", flight: "a" })).toEqual(refused("flight a has no flight plan"));
 
-		const pilotMint = await mintTokenFile(controller.server!.running, { role: "pilot", tower_id: SPACE, flight_id: "a", terminal_key: "t7" });
+		const pilotMint = await mintTokenFile(controller.server!.running, { role: "pilot", tower_id: controller.space, flight_id: "a", terminal_key: "t7" });
 		const pilot = createClient({ baseUrl: controller.server!.running.url, token: pilotMint.token });
-		await pilot.agents.registerSession(SPACE, { key: `${SPACE}/a@t7`, terminal: "t7" });
-		await pilot.agents.updateSession(SPACE, `${SPACE}/a@t7`, { terminal: "t7", omp_session_id: "omp-plan-1" });
+		await pilot.agents.registerSession(controller.space, { key: `${controller.space}/a@t7`, terminal: "t7" });
+		await pilot.agents.updateSession(controller.space, `${controller.space}/a@t7`, { terminal: "t7", omp_session_id: "omp-plan-1" });
 		await pilot.plans.create({
 			omp_session_id: "omp-plan-1",
 			objectives: ["Ship parser"],
@@ -57,7 +57,7 @@ describe("flightplan: the controller's tool", () => {
 		let next: () => Response = () => new Response(JSON.stringify({ plan: {}, delivered: true, text: "answered" }), { status: 200, headers: { "content-type": "application/json" } });
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			if (url.endsWith(`/api/v1/machine/towers/${SPACE}/flights/a/plan-answer`)) {
+			if (url.endsWith(`/api/v1/machine/towers/${controller.space}/flights/a/plan-answer`)) {
 				seen.push({ url, method: init?.method, body: typeof init?.body === "string" ? init.body : undefined });
 				return next();
 			}
@@ -73,7 +73,7 @@ describe("flightplan: the controller's tool", () => {
 			for (const [params] of asked) expect(await controller.run("flightplan", params)).toEqual({ text: "answered" });
 			expect(seen).toEqual(
 				asked.map(([, body]) => ({
-					url: `${controller.server!.running.url}/api/v1/machine/towers/${SPACE}/flights/a/plan-answer`,
+					url: `${controller.server!.running.url}/api/v1/machine/towers/${controller.space}/flights/a/plan-answer`,
 					method: "POST",
 					body: JSON.stringify(body),
 				})),

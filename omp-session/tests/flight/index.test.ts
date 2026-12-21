@@ -34,7 +34,6 @@ type Call = { block?: true; reason?: string; input?: { tasks?: { task: string }[
 /** The registration's schema builders are opaque: params go straight to `execute`. */
 const OPAQUE_ZOD = new Proxy({}, { get: function chain(): unknown { return new Proxy(() => {}, { get: chain, apply: () => new Proxy({}, { get: chain }) }); } });
 
-const SPACE = "sp";
 const SESSION = "omp-session";
 const STATUS = "airport.flightplan.status";
 const OBJECTIVE = "Parse minutes";
@@ -114,16 +113,16 @@ async function world(steps?: NewStep[], objective = OBJECTIVE) {
 
 	const server = await startServer(mkHome());
 	const admin = createClient({ baseUrl: server.url, token: server.humanToken });
-	await admin.agents.createTower({ id: SPACE, place_key: repo, place_path: repo, repo_label: "repo" });
-	const pilotToken = await mintTokenFile(server, { role: "pilot", tower_id: SPACE, flight_id: "a", terminal_key: "t1" });
-	const controllerToken = await mintTokenFile(server, { role: "controller", tower_id: SPACE, terminal_key: "t0" });
+	const space = (await admin.agents.createTower({ place_key: repo, place_path: repo, repo_label: "repo" })).id;
+	const pilotToken = await mintTokenFile(server, { role: "pilot", tower_id: space, flight_id: "a", terminal_key: "t1" });
+	const controllerToken = await mintTokenFile(server, { role: "controller", tower_id: space, terminal_key: "t0" });
 	const pilotStore = openSessionStore({ [SERVER_URL_ENV]: server.url, [TOKEN_FILE_ENV]: pilotToken.tokenFile });
 	const controllerStore = openSessionStore({ [SERVER_URL_ENV]: server.url, [TOKEN_FILE_ENV]: controllerToken.tokenFile });
 	const personStore = openSessionStore({ [SERVER_URL_ENV]: server.url, [TOKEN_FILE_ENV]: server.humanTokenFile });
 	const storeFor = (by: Who) => (by === "controller" ? controllerStore : by === "person" ? personStore : pilotStore);
-	await pilotStore.registerSession(SPACE, { key: `${SPACE}/a@t1`, terminal: "t1" });
-	await pilotStore.identifySession(SPACE, `${SPACE}/a@t1`, "t1", SESSION);
-	const plans = sessionPlans(pilotStore, SPACE);
+	await pilotStore.registerSession(space, { key: `${space}/a@t1`, terminal: "t1" });
+	await pilotStore.identifySession(space, `${space}/a@t1`, "t1", SESSION);
+	const plans = sessionPlans(pilotStore, space);
 	if (steps !== undefined) {
 		const filed = await plans.file(SESSION, { objectives: [objective], tickets: [1], base: "main", steps: [...steps, REVIEW] });
 		if (!("plan" in filed)) throw new Error(`refused: ${filed.why}`);
@@ -177,7 +176,7 @@ async function world(steps?: NewStep[], objective = OBJECTIVE) {
 	};
 	/** An act made straight on the store, to set a plan up. */
 	const act = async (step: Act, by: Who = "pilot"): Promise<Plan> => {
-		const done = await storeFor(by).planAct(SPACE, SESSION, step, by);
+		const done = await storeFor(by).planAct(space, SESSION, step, by);
 		if (!("plan" in done)) throw new Error(`refused: ${done.why}`);
 		return done.plan;
 	};
@@ -401,9 +400,8 @@ describe("the entry", () => {
 	test("/flightplan resume and stop call the server with only the person token: pilot and controller tokens are refused with 403, missing token is refused, and person token succeeds via XDG fallback or explicit env", async () => {
 		const home = mkHome();
 		const srv = await startServer(home);
-		const space = "tw_fp_entry";
 		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
-		await admin.agents.createTower({ id: space, place_key: home, place_path: home, repo_label: "r" });
+		const space = (await admin.agents.createTower({ place_key: home, place_path: home, repo_label: "r" })).id;
 		const pilotMint = await mintTokenFile(srv, { role: "pilot", tower_id: space, flight_id: "a", terminal_key: "t1" });
 		const ctrlMint = await mintTokenFile(srv, { role: "controller", tower_id: space, terminal_key: `controller:${space}` });
 		const humanFile = path.join(tempDir("fp-human-"), "human-token");

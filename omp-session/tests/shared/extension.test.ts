@@ -9,7 +9,7 @@ import { DELIVERY_MS } from "../../../core/store/deliveries.ts";
 import { AirportError } from "../../../core/store/store.ts";
 import { openSessionStore } from "../../shared/store.ts";
 import { gitSandbox } from "../../../testing/world.ts";
-import { SPACE, CONTROLLER_NAME, SESSION_NAME, LISTING, ALPHA, BRAVO, CONTROLLER_ENV, FLIGHT_ENV, SERVER_FLIGHT_ENV, ROLE_VARS, WORK_TOOLS, TICKET_OPS, FLIGHT_OPS, CRITICAL, type Rig, boot, refused, sorted, unchanged, makeRepo, polling, REPORT, operations, scriptReporter, summaryFile, closeRigs } from "../../../testing/extension-rig.ts";
+import { SPACE, LISTING, ALPHA, BRAVO, CONTROLLER_ENV, FLIGHT_ENV, SERVER_FLIGHT_ENV, ROLE_VARS, WORK_TOOLS, TICKET_OPS, FLIGHT_OPS, CRITICAL, type Rig, boot, refused, sorted, unchanged, makeRepo, polling, REPORT, operations, scriptReporter, summaryFile, closeRigs } from "../../../testing/extension-rig.ts";
 
 gitSandbox();
 afterEach(closeRigs);
@@ -230,13 +230,14 @@ describe("the environment", () => {
 		const flight = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_MAIN: main });
 		for (const name of ROLE_VARS) process.env[name] = name === "AIRPORT_ROLE" ? "controller" : "changed";
 		await flight.fire("session_start");
-		const sessions = await flight.server!.admin.agents.listSessions(SPACE, SESSION_NAME);
-		expect(sessions.find(s => s.key === SESSION_NAME)).toMatchObject({ key: SESSION_NAME, terminal: "t7", worktree: flight.dir, omp_session_id: "omp-1" });
+		const sessionName = `${flight.space}/a@t7`;
+		const sessions = await flight.server!.admin.agents.listSessions(flight.space, sessionName);
+		expect(sessions.find(s => s.key === sessionName)).toMatchObject({ key: sessionName, terminal: "t7", worktree: flight.dir, omp_session_id: "omp-1" });
 		expect(await flight.run("ticket", { op: "file", title: "t", text: "b" })).toEqual({ text: "filed #1: the controller decides when it is ready" });
-		expect((await flight.server!.admin.tickets.get(1)).ticket).toMatchObject({ place_key: ALPHA.main, place_label: ALPHA.label, filed_by: SESSION_NAME });
+		expect((await flight.server!.admin.tickets.get(1)).ticket).toMatchObject({ place_key: ALPHA.main, place_label: ALPHA.label, filed_by: sessionName });
 		await flight.server!.admin.tickets.postUpdate(1, { state: "ready", text: "" });
 		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
-		expect((await flight.run("ticket", { op: "list" })).text).toBe(`${LISTING}\n#1 [claimed] t · held by ${SESSION_NAME} (you) · last: claimed`);
+		expect((await flight.run("ticket", { op: "list" })).text).toBe(`${LISTING}\n#1 [claimed] t · held by ${sessionName} (you) · last: claimed`);
 		expect(await flight.fire("tool_call", { toolName: "bash" }, flight.ctx({ cwd: main }))).toMatchObject({ block: true });
 		unchanged(await flight.fire("tool_call", { toolName: "bash" }, flight.ctx({ cwd: flight.dir })));
 	});
@@ -245,7 +246,7 @@ describe("the environment", () => {
 		const controller = await polling();
 		for (const name of ROLE_VARS) process.env[name] = name === "AIRPORT_ROLE" ? "flight" : "changed";
 		expect(await controller.run("ticket", { op: "file", title: "t", text: "b" })).toEqual({ text: "filed #1" });
-		expect((await controller.server!.admin.tickets.get(1)).ticket).toMatchObject({ place_key: ALPHA.main, filed_by: CONTROLLER_NAME });
+		expect((await controller.server!.admin.tickets.get(1)).ticket).toMatchObject({ place_key: ALPHA.main, filed_by: `controller:${controller.space}` });
 		expect(await controller.run("ticket", { op: "claim", ticket: 1 })).toEqual(refused("a controller cannot claim"));
 		expect((await controller.run("flight", { op: "start", flight: "a" })).isError).toBe(true);
 	});
@@ -277,7 +278,7 @@ describe("what holds whatever the operation", () => {
 	test("no text a flight wrote reaches the model through the flight tool or the poll's message, which name flights and ticket numbers only", async () => {
 		const controller = await polling();
 		const admin = controller.server!.admin;
-		await admin.agents.markInboxRead(SPACE, { cursor: 0, conditions: [] });
+		await admin.agents.markInboxRead(controller.space, { cursor: 0, conditions: [] });
 		const id = (await admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "SECRET title", body: "SECRET body" })).id;
 		await admin.tickets.postUpdate(id, { state: "ready", text: "" });
 		await admin.tickets.postUpdate(id, { state: "claimed", text: "" });
@@ -375,9 +376,9 @@ describe("what holds whatever the operation", () => {
 	});
 
 	test("a flight writes only in its own name and the controller only in its own, in every operation", async () => {
-		for (const env of [SERVER_FLIGHT_ENV, { ...SERVER_FLIGHT_ENV, AIRPORT_FLIGHT: "b-2", HC_TERMINAL_ID: "t3", AIRPORT_SPACE: "sp2" }]) {
+		for (const env of [SERVER_FLIGHT_ENV, { ...SERVER_FLIGHT_ENV, AIRPORT_FLIGHT: "b-2", HC_TERMINAL_ID: "t3" }]) {
 			const flight = await boot(env);
-			const name = `${env.AIRPORT_SPACE}/${env.AIRPORT_FLIGHT}@${env.HC_TERMINAL_ID}`;
+			const name = `${flight.space}/${env.AIRPORT_FLIGHT}@${env.HC_TERMINAL_ID}`;
 			for (const title of ["one", "two", "three"]) expect((await flight.run("ticket", { op: "file", title, text: "b", repo: BRAVO.main })).text).toStartWith("filed #");
 			// The controller's promotion is the one entry a flight does not write.
 			for (const ticket of [1, 2, 3]) await flight.server!.admin.tickets.postUpdate(ticket, { state: "ready", text: "" });
@@ -398,7 +399,7 @@ describe("what holds whatever the operation", () => {
 		await controller.run("ticket", { op: "close", ticket: 2, as: "dropped" });
 		const views = await Promise.all([1, 2].map(id => controller.server!.admin.tickets.get(id)));
 		const authors = new Set(views.flatMap(v => [v.ticket.filed_by, ...v.updates.map(u => u.author)]));
-		expect(authors).toEqual(new Set([CONTROLLER_NAME]));
+		expect(authors).toEqual(new Set([`controller:${controller.space}`]));
 		expect(views.map(v => [v.ticket.holder, v.updates.map(u => u.state)])).toEqual([[null, ["new", "new", "ready"]], [null, ["new", "ready", "closed"]]]);
 	});
 });

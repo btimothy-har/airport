@@ -30,7 +30,6 @@ type Params = Record<string, unknown>;
 /** The registration's schema builders are opaque: params go straight to `execute`. */
 const OPAQUE_ZOD = new Proxy({}, { get: function chain(): unknown { return new Proxy(() => {}, { get: chain, apply: () => new Proxy({}, { get: chain }) }); } });
 
-const SPACE = "sp";
 const SESSION = "omp-session";
 const STEPS: NewStep[] = [
 	{ id: "build", kind: "build", goal: "Add parseMinutes", criteria: ['parseMinutes("5m") is 300'] },
@@ -95,16 +94,16 @@ async function world({ steps = STEPS, agents = [CHECKER], plans }: { steps?: New
 
 	const server = await startServer(mkHome());
 	const admin = createClient({ baseUrl: server.url, token: server.humanToken });
-	await admin.agents.createTower({ id: SPACE, place_key: repo, place_path: repo, repo_label: "repo" });
-	const pilotToken = await mintTokenFile(server, { role: "pilot", tower_id: SPACE, flight_id: "a", terminal_key: "t1" });
-	const controllerToken = await mintTokenFile(server, { role: "controller", tower_id: SPACE, terminal_key: "t0" });
+	const space = (await admin.agents.createTower({ place_key: repo, place_path: repo, repo_label: "repo" })).id;
+	const pilotToken = await mintTokenFile(server, { role: "pilot", tower_id: space, flight_id: "a", terminal_key: "t1" });
+	const controllerToken = await mintTokenFile(server, { role: "controller", tower_id: space, terminal_key: "t0" });
 	const pilotStore = openSessionStore({ [SERVER_URL_ENV]: server.url, [TOKEN_FILE_ENV]: pilotToken.tokenFile });
 	const controllerStore = openSessionStore({ [SERVER_URL_ENV]: server.url, [TOKEN_FILE_ENV]: controllerToken.tokenFile });
 	const personStore = openSessionStore({ [SERVER_URL_ENV]: server.url, [TOKEN_FILE_ENV]: server.humanTokenFile });
 	const storeFor = (by: Who) => (by === "controller" ? controllerStore : by === "person" ? personStore : pilotStore);
-	await pilotStore.registerSession(SPACE, { key: `${SPACE}/a@t1`, terminal: "t1" });
-	await pilotStore.identifySession(SPACE, `${SPACE}/a@t1`, "t1", SESSION);
-	const pilotPlans = sessionPlans(pilotStore, SPACE);
+	await pilotStore.registerSession(space, { key: `${space}/a@t1`, terminal: "t1" });
+	await pilotStore.identifySession(space, `${space}/a@t1`, "t1", SESSION);
+	const pilotPlans = sessionPlans(pilotStore, space);
 	if (steps !== null) {
 		const filed = await pilotPlans.file(SESSION, { objectives: ["Parse minutes"], tickets: [1], base: "main", steps });
 		if (!("plan" in filed)) throw new Error(`refused: ${filed.why}`);
@@ -131,7 +130,7 @@ async function world({ steps = STEPS, agents = [CHECKER], plans }: { steps?: New
 	};
 	/** An act made straight on the store, to set a plan up. */
 	const act = async (step: Act, by: Who = "pilot"): Promise<Plan> => {
-		const done = await storeFor(by).planAct(SPACE, SESSION, step, by);
+		const done = await storeFor(by).planAct(space, SESSION, step, by);
 		if (!("plan" in done)) throw new Error(`refused: ${done.why}`);
 		return done.plan;
 	};

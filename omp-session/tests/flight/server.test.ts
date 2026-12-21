@@ -7,7 +7,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import type { AckMode, Delivery, ServerEvent } from "../../../client/index.ts";
+import { createClient, type AckMode, type Delivery, type ServerEvent } from "../../../client/index.ts";
 import { assignText } from "../../../core/format/text.ts";
 import { SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
 import { AirportError } from "../../../core/store/store.ts";
@@ -246,7 +246,7 @@ describe("flight server mailbox", () => {
 		const ctrl = await mintController(rig);
 
 		const created = await ctrl.deliveries.create({
-			tower_id: SPACE,
+			tower_id: rig.space,
 			terminal_key: "t7",
 			kind: "direct",
 			sender: "controller",
@@ -290,7 +290,7 @@ describe("flight server mailbox", () => {
 		);
 
 		// Real server message-board mention path builds the board payload itself.
-		const topic = await ctrl.messageBoard.createTopic(SPACE, { title: "Seam", text: "heads up @a", mentions: ["a"] });
+		const topic = await ctrl.messageBoard.createTopic(rig.space, { title: "Seam", text: "heads up @a", mentions: ["a"] });
 		await until("board delivery to be handed to omp", () => rig.sent.length === 2);
 		expect(String(rig.sent[1][0])).toMatch(
 			new RegExp(`^\\[from the controller on message board topic #${topic.id} \\(message [0-9a-f]{12}\\)\\]\nTopic: Seam\n\nheads up @a\n\\[end of message [0-9a-f]{12}\\]$`),
@@ -298,7 +298,7 @@ describe("flight server mailbox", () => {
 
 		// Peer pilot direct delivery while busy queues aside and acks `queued_aside`.
 		const peerDirect = await peer.deliveries.create({
-			tower_id: SPACE,
+			tower_id: rig.space,
 			terminal_key: "t7",
 			kind: "direct",
 			sender: "b",
@@ -318,14 +318,14 @@ describe("flight server mailbox", () => {
 		const ctrl = await mintController(rig);
 
 		const refused = await human.deliveries.create({
-			tower_id: SPACE,
+			tower_id: rig.space,
 			terminal_key: "t7",
 			kind: "workspace_send_now",
 			sender: "human",
 			payload: { text: "from web" },
 		});
 		const valid = await ctrl.deliveries.create({
-			tower_id: SPACE,
+			tower_id: rig.space,
 			terminal_key: "t7",
 			kind: "direct",
 			sender: "controller",
@@ -338,7 +338,7 @@ describe("flight server mailbox", () => {
 		const notices: [string, string][] = [];
 		const mailbox = createServerMailbox({
 			pi: { sendUserMessage: (...args: unknown[]) => { sent.push(args); return new Promise<void>(() => {}); } } as unknown as ExtensionAPI,
-			space: SPACE,
+			space: rig.space,
 			terminal: "t7",
 			store: {
 				...realStore,
@@ -379,14 +379,14 @@ describe("flight server mailbox", () => {
 		else rig.queue = () => (calls++ === 0 ? failFirst() : Promise.resolve());
 
 		const first = await ctrl.deliveries.create({
-			tower_id: SPACE,
+			tower_id: rig.space,
 			terminal_key: "t7",
 			kind: "direct",
 			sender: "controller",
 			payload: "first",
 		});
 		const second = await ctrl.deliveries.create({
-			tower_id: SPACE,
+			tower_id: rig.space,
 			terminal_key: "t7",
 			kind: "direct",
 			sender: "controller",
@@ -412,14 +412,14 @@ describe("flight server mailbox", () => {
 		const ctrl = await mintController(rig);
 
 		const d1 = await ctrl.deliveries.create({
-			tower_id: SPACE,
+			tower_id: rig.space,
 			terminal_key: "t7",
 			kind: "direct",
 			sender: "controller",
 			payload: "withdrawn-mid-drain",
 		});
 		const d2 = await ctrl.deliveries.create({
-			tower_id: SPACE,
+			tower_id: rig.space,
 			terminal_key: "t7",
 			kind: "direct",
 			sender: "controller",
@@ -433,7 +433,7 @@ describe("flight server mailbox", () => {
 		const notices: [string, string][] = [];
 		const mailbox = createServerMailbox({
 			pi: { sendUserMessage: (...args: unknown[]) => { sent.push(args); return Promise.resolve(); } } as unknown as ExtensionAPI,
-			space: SPACE,
+			space: rig.space,
 			terminal: "t7",
 			store: {
 				...realStore,
@@ -470,21 +470,21 @@ describe("flight server mailbox", () => {
 		const ctrl = await mintController(rig);
 
 		const d1 = await ctrl.deliveries.create({
-			tower_id: SPACE,
+			tower_id: rig.space,
 			terminal_key: "t7",
 			kind: "direct",
 			sender: "controller",
 			payload: "first",
 		});
 		const d2 = await ctrl.deliveries.create({
-			tower_id: SPACE,
+			tower_id: rig.space,
 			terminal_key: "t7",
 			kind: "direct",
 			sender: "controller",
 			payload: "second",
 		});
 		const d3 = await ctrl.deliveries.create({
-			tower_id: SPACE,
+			tower_id: rig.space,
 			terminal_key: "t7",
 			kind: "direct",
 			sender: "controller",
@@ -521,13 +521,13 @@ describe("flight server mailbox", () => {
 		const running = await startServer(mkHome());
 		const urlFile = path.join(running.home, "dynamic.url");
 		fs.writeFileSync(urlFile, "http://127.0.0.1:1\n");
-		const rig = await boot({ ...SERVER_FLIGHT_ENV, [SERVER_URL_FILE_ENV]: urlFile }, { server: { running } });
-		await rig.server!.admin.agents.createTower({
-			id: SPACE,
+		const admin = createClient({ baseUrl: running.url, token: running.humanToken });
+		const towerId = (await admin.agents.createTower({
 			place_key: ALPHA.main,
 			place_path: ALPHA.main,
 			repo_label: ALPHA.label,
-		});
+		})).id;
+		const rig = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId, [SERVER_URL_FILE_ENV]: urlFile }, { server: { running } });
 		const ctrl = await mintController(rig);
 
 		await rig.fire("session_start");
@@ -537,7 +537,7 @@ describe("flight server mailbox", () => {
 		);
 
 		const created = await ctrl.deliveries.create({
-			tower_id: SPACE,
+			tower_id: rig.space,
 			terminal_key: "t7",
 			kind: "direct",
 			sender: "controller",
@@ -765,11 +765,11 @@ describe("flight plan check rule against the server", () => {
 		const rig = await startedServer();
 		const store = openSessionStore({ [SERVER_URL_FILE_ENV]: rig.server!.running.urlFile, [TOKEN_FILE_ENV]: rig.server!.tokenFile });
 		const session = "omp-check-rule-e2e";
-		const sessionKey = `${SPACE}/a@t7`;
-		await store.registerSession(SPACE, { key: sessionKey, terminal: "t7" });
-		await store.identifySession(SPACE, sessionKey, "t7", session);
+		const sessionKey = `${rig.space}/a@t7`;
+		await store.registerSession(rig.space, { key: sessionKey, terminal: "t7" });
+		await store.identifySession(rig.space, sessionKey, "t7", session);
 		const filed = await store.planFile(
-			SPACE,
+			rig.space,
 			session,
 			{
 				objectives: ["Ship check rule"],
@@ -782,10 +782,10 @@ describe("flight plan check rule against the server", () => {
 			},
 		);
 		expect("plan" in filed).toBe(true);
-		await store.planAct(SPACE, session, { do: "start", id: "build" }, "pilot");
-		await store.planAct(SPACE, session, { do: "end", id: "build", result: "try 1", commits: ["sha1"] }, "pilot");
+		await store.planAct(rig.space, session, { do: "start", id: "build" }, "pilot");
+		await store.planAct(rig.space, session, { do: "end", id: "build", result: "try 1", commits: ["sha1"] }, "pilot");
 		await store.planAct(
-			SPACE,
+			rig.space,
 			session,
 			{
 				do: "verdict",
@@ -803,7 +803,7 @@ describe("flight plan check rule against the server", () => {
 			"checker",
 		);
 		const retried = await store.planAct(
-			SPACE,
+			rig.space,
 			session,
 			{
 				do: "end",
@@ -820,7 +820,7 @@ describe("flight plan check rule against the server", () => {
 			expect(retried.plan.steps[0].checks[0].findings[1].answer).toEqual({ disposition: "declined", reason: "out of scope" });
 		}
 		const passed = await store.planAct(
-			SPACE,
+			rig.space,
 			session,
 			{
 				do: "verdict",
