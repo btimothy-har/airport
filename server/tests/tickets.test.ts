@@ -1,3 +1,5 @@
+import { Database } from "bun:sqlite";
+import * as path from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import type { components } from "../../client/schema.d.ts";
 import {
@@ -85,14 +87,14 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			expect(created.body.state).toBe("new");
 			expect(created.body.title).toBe("Fix parser");
 			expect(created.body.body).toBe("Details");
-			expect(created.body.filed_by).toBe("controller:t1");
+			expect(created.body.filed_by).toBe(`controller:${w.t1}`);
 			expect(created.body.holder).toBeNull();
 			expect(created.body.assigned_to).toBeNull();
 			expect(created.body.rank).toBeNull();
 
 			const ev = await sse.nextEvent();
 			expect(ev.type).toBe("ticket_created");
-			expect(ev.tower_id).toBe("t1");
+			expect(ev.tower_id).toBe(w.t1);
 			expect(ev.data as TicketCreatedEventData).toEqual({
 				ticket_id: 1,
 				state: "new",
@@ -103,7 +105,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			expect(view.status).toBe(200);
 			expect(view.body.updates).toHaveLength(1);
 			expect(view.body.updates[0]?.state).toBe("new");
-			expect(view.body.updates[0]?.author).toBe("controller:t1");
+			expect(view.body.updates[0]?.author).toBe(`controller:${w.t1}`);
 			expect(view.body.updates[0]?.text).toBe("filed");
 			expect(view.body.labels.map(l => l.name)).toEqual(["bug", "p1"]);
 			const validColours = ["red", "green", "yellow", "blue", "magenta", "cyan"];
@@ -119,7 +121,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			expect(promoted.status).toBe(201);
 			const updEv = await sse.nextEvent();
 			expect(updEv.type).toBe("ticket_updated");
-			expect(updEv.tower_id).toBe("t1");
+			expect(updEv.tower_id).toBe(w.t1);
 			expect(updEv.data as TicketUpdatedEventData).toEqual({
 				ticket_id: 1,
 				state: "ready",
@@ -300,7 +302,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			text: "keep scope tight",
 		});
 		expect(noteByCtrl.status).toBe(201);
-		expect(noteByCtrl.body.ticket.holder).toBe("t1/f1@term1");
+		expect(noteByCtrl.body.ticket.holder).toBe(`${w.t1}/f1@term1`);
 		expect(noteByCtrl.body.ticket.claimed_at).toBe(claimedAt);
 
 		// Blocked ticket is also held: controller cannot bounce to ready (409), and unblock preserves claimed_at.
@@ -330,7 +332,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		// Same-flight second session takes over
 		const takeover = await postUpdate(w.url, w.pilot1a2, child.id, { state: "claimed", text: "continuing" });
 		expect(takeover.status).toBe(201);
-		expect(takeover.body.ticket.holder).toBe("t1/f1@term1b");
+		expect(takeover.body.ticket.holder).toBe(`${w.t1}/f1@term1b`);
 
 		// blocked -> claimed -> done -> re-claim -> release -> claim -> done
 		expect((await postUpdate(w.url, w.pilot1a2, child.id, { state: "blocked", text: "waiting" })).status).toBe(201);
@@ -410,7 +412,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		const sse = await openSse(w.url, w.ctrl1, "ticket_updated");
 		try {
 			const res = await api<ReleaseAllTicketsResponse>(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
-				holder: "t1/f1@term1",
+				holder: `${w.t1}/f1@term1`,
 				reason: "session exited",
 			});
 			expect(res.status).toBe(200);
@@ -428,7 +430,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			const ev1 = await sse.nextEvent();
 			const ev2 = await sse.nextEvent();
 			expect([ev1.type, ev2.type]).toEqual(["ticket_updated", "ticket_updated"]);
-			expect([ev1.tower_id, ev2.tower_id]).toEqual(["t1", "t1"]);
+			expect([ev1.tower_id, ev2.tower_id]).toEqual([w.t1, w.t1]);
 			expect([ev1.data as TicketUpdatedEventData, ev2.data as TicketUpdatedEventData]).toEqual([
 				{ ticket_id: t1.id, state: "ready", update_id: v1.body.updates.at(-1)!.id },
 				{ ticket_id: t2.id, state: "ready", update_id: v2.body.updates.at(-1)!.id },
@@ -440,22 +442,31 @@ describe("tickets lifecycle HTTP behaviour", () => {
 
 	test("release-all rejects another tower whose ID shares a prefix and releases only its own holder", async () => {
 		const s = await startServer();
-		await mkTower(s.url, s.humanToken, "a", "/work/demo-a");
-		await mkTower(s.url, s.humanToken, "ab", "/work/demo-ab");
+		const tA = await mkTower(s.url, s.humanToken, "/work/demo-a");
+		const tABOrig = await mkTower(s.url, s.humanToken, "/work/demo-ab");
+		const tAB = `${tA}x`;
+		const db = new Database(path.join(s.home, "airport.db"));
+		try {
+			db.exec("PRAGMA foreign_keys = OFF;");
+			db.query("UPDATE controller_state SET tower_id = ?1 WHERE tower_id = ?2").run(tAB, tABOrig);
+			db.query("UPDATE towers SET id = ?1 WHERE id = ?2").run(tAB, tABOrig);
+		} finally {
+			db.close();
+		}
 		const ctrlA = await mintToken(s.url, s.humanToken, {
 			role: "controller",
-			tower_id: "a",
+			tower_id: tA,
 			terminal_key: "ctrl-a",
 		});
 		const pilotA = await mintToken(s.url, s.humanToken, {
 			role: "pilot",
-			tower_id: "a",
+			tower_id: tA,
 			flight_id: "f1",
 			terminal_key: "p",
 		});
 		const pilotAB = await mintToken(s.url, s.humanToken, {
 			role: "pilot",
-			tower_id: "ab",
+			tower_id: tAB,
 			flight_id: "f1",
 			terminal_key: "p",
 		});
@@ -472,23 +483,23 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			"/api/v1/tickets/release-all",
 			"POST",
 			bearer(ctrlA),
-			{ holder: "ab/f1@p", reason: "cross-tower release" },
+			{ holder: `${tAB}/f1@p`, reason: "cross-tower release" },
 		);
 		expect(crossRes.status).toBe(403);
 
 		const afterCrossA = await api<TicketView>(s.url, `/api/v1/tickets/${ticketA.id}`, "GET", bearer(ctrlA));
 		const afterCrossAB = await api<TicketView>(s.url, `/api/v1/tickets/${ticketAB.id}`, "GET", bearer(ctrlA));
 		expect(afterCrossA.body.ticket.state).toBe("claimed");
-		expect(afterCrossA.body.ticket.holder).toBe("a/f1@p");
+		expect(afterCrossA.body.ticket.holder).toBe(`${tA}/f1@p`);
 		expect(afterCrossAB.body.ticket.state).toBe("claimed");
-		expect(afterCrossAB.body.ticket.holder).toBe("ab/f1@p");
+		expect(afterCrossAB.body.ticket.holder).toBe(`${tAB}/f1@p`);
 
 		const ownRes = await api<ReleaseAllTicketsResponse>(
 			s.url,
 			"/api/v1/tickets/release-all",
 			"POST",
 			bearer(ctrlA),
-			{ holder: "a/f1@p", reason: "own release" },
+			{ holder: `${tA}/f1@p`, reason: "own release" },
 		);
 		expect(ownRes.status).toBe(200);
 		expect(ownRes.body.tickets.map(t => t.id)).toEqual([ticketA.id]);
@@ -500,7 +511,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(afterOwnA.body.ticket.state).toBe("ready");
 		expect(afterOwnA.body.ticket.holder).toBeNull();
 		expect(afterOwnAB.body.ticket.state).toBe("claimed");
-		expect(afterOwnAB.body.ticket.holder).toBe("ab/f1@p");
+		expect(afterOwnAB.body.ticket.holder).toBe(`${tAB}/f1@p`);
 	});
 
 	test("places endpoint returns newest label overall and earliest label per filed_by", async () => {
@@ -542,8 +553,8 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect((await api(w.url, `/api/v1/tickets/${t.id}`, "GET", bearer(w.pilot2))).status).toBe(200);
 		// Pilots are still refused cross-place writes and cross-tower list; controllers are refused cross-tower list.
 		expect((await postUpdate(w.url, w.pilot2, t.id, { state: "claimed", text: "cross" })).status).toBe(403);
-		expect((await api(w.url, "/api/v1/tickets?tower_id=t1", "GET", bearer(w.ctrl2))).status).toBe(403);
-		expect((await api(w.url, "/api/v1/tickets?tower_id=t1", "GET", bearer(w.pilot2))).status).toBe(403);
+		expect((await api(w.url, `/api/v1/tickets?tower_id=${w.t1}`, "GET", bearer(w.ctrl2))).status).toBe(403);
+		expect((await api(w.url, `/api/v1/tickets?tower_id=${w.t1}`, "GET", bearer(w.pilot2))).status).toBe(403);
 		expect(
 			(
 				await api(w.url, "/api/v1/tickets", "POST", bearer(w.pilot1a), {
@@ -592,7 +603,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(
 			(
 				await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.pilot1a), {
-					holder: "t1/f1@term1",
+					holder: `${w.t1}/f1@term1`,
 					reason: "nope",
 				})
 			).status,
@@ -600,7 +611,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(
 			(
 				await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl2), {
-					holder: "t1/f1@term1",
+					holder: `${w.t1}/f1@term1`,
 					reason: "cross tower",
 				})
 			).status,
@@ -643,7 +654,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			bearer(w.ctrl1),
 			{
 				terminal_key: "term2",
-				seen_holder: "t1/f1@term1",
+				seen_holder: `${w.t1}/f1@term1`,
 				text: "take over from ended session",
 			},
 		);
@@ -665,7 +676,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(assignOwn.body.ticket.assigned_to).toBe("term1");
 		// Release everything held by t1/f1@term1.
 		const relRes = await api<{ tickets: Ticket[] }>(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
-			holder: "t1/f1@term1",
+			holder: `${w.t1}/f1@term1`,
 			reason: "session ended",
 		});
 		expect(relRes.status).toBe(200);
@@ -675,7 +686,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		// Second flight (pilot1b on term2) can claim the reassigned ticket.
 		const claimRes = await postUpdate(w.url, w.pilot1b, tReassigned.id, { state: "claimed", text: "taking over" });
 		expect(claimRes.status).toBe(201);
-		expect(claimRes.body.ticket.holder).toBe("t1/f2@term2");
+		expect(claimRes.body.ticket.holder).toBe(`${w.t1}/f2@term2`);
 	});
 
 	test("updates and list_tickets record explicit kind for all 12 kinds without previous_state", async () => {
@@ -706,7 +717,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		};
 		const releaseAll = async (tok: string, reason: string) => {
 			await post(w.pilot1a, { state: "claimed", text: "" }, "claim");
-			expect((await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(tok), { holder: "t1/f1@term1", reason })).status).toBe(200);
+			expect((await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(tok), { holder: `${w.t1}/f1@term1`, reason })).status).toBe(200);
 			expect((await getListed(t.id)).latest_update?.kind).toBe("release_session_end");
 		};
 
@@ -734,19 +745,16 @@ describe("tickets lifecycle HTTP behaviour", () => {
 	test("closing a held ticket succeeds for the holding tower's controller and any human, and is refused for another tower's controller", async () => {
 		const w = await setupWorld();
 		// Create a third tower t1b in its own place whose controller still cannot close a ticket held by t1.
-		expect(
-			(
-				await api(w.url, "/api/v1/towers", "POST", bearer(w.humanToken), {
-					id: "t1b",
-					place_key: "/work/repo-t1b",
-					place_label: "Repo T1B",
-					place_path: "/tmp/t1b",
-				})
-			).status,
-		).toBe(201);
+		const t1bRes = await api<{ id: string }>(w.url, "/api/v1/towers", "POST", bearer(w.humanToken), {
+			place_key: "/work/repo-t1b",
+			place_label: "Repo T1B",
+			place_path: "/tmp/t1b",
+		});
+		expect(t1bRes.status).toBe(201);
+		const t1b = t1bRes.body.id;
 		const ctrl1b = await mintToken(w.url, w.humanToken, {
 			role: "controller",
-			tower_id: "t1b",
+			tower_id: t1b,
 			terminal_key: "ctrl1b",
 		});
 
@@ -828,7 +836,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		await postUpdate(w.url, w.pilot1a, t1.id, { state: "claimed", text: "start" });
 		const preDoneAssign = await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), {
 			terminal_key: "term1b",
-			seen_holder: "t1/f1@term1",
+			seen_holder: `${w.t1}/f1@term1`,
 			text: "handover",
 		});
 		expect(preDoneAssign.status).toBe(200);
@@ -864,7 +872,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect((await postUpdate(w.url, w.pilot1a, t1.id, { state: "claimed", text: "wrong flight" })).status).toBe(409);
 		const claimed = await postUpdate(w.url, w.pilot1b, t1.id, { state: "claimed", text: "taking over" });
 		expect(claimed.status).toBe(201);
-		expect(claimed.body.ticket.holder).toBe("t1/f2@term2");
+		expect(claimed.body.ticket.holder).toBe(`${w.t1}/f2@term2`);
 		expect(claimed.body.ticket.assigned_to).toBeNull();
 
 		// Human may return a done ticket to ready.
@@ -877,7 +885,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		// Closing a claimed ticket clears holder, claimed_at, and assigned_to.
 		const preCloseAssign = await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), {
 			terminal_key: "term1",
-			seen_holder: "t1/f2@term2",
+			seen_holder: `${w.t1}/f2@term2`,
 			text: "queued handover",
 		});
 		expect(preCloseAssign.status).toBe(200);
@@ -972,7 +980,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		// Another terminal of the same flight claiming with empty text is a real takeover, not a no-op.
 		const takeover = await postUpdate(w.url, w.pilot1a2, t.id, { state: "claimed", text: "  " });
 		expect(takeover.status).toBe(201);
-		expect(takeover.body.ticket.holder).toBe("t1/f1@term1b");
+		expect(takeover.body.ticket.holder).toBe(`${w.t1}/f1@term1b`);
 		expect(takeover.body.update.id).not.toBe(claimed.body.update.id);
 	});
 
@@ -984,7 +992,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		await postUpdate(w.url, w.pilot1a, t.id, { state: "blocked", text: "waiting" });
 		const preAssign = await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), {
 			terminal_key: "term1b",
-			seen_holder: "t1/f1@term1",
+			seen_holder: `${w.t1}/f1@term1`,
 		});
 		expect(preAssign.status).toBe(200);
 		expect(preAssign.body).toMatchObject({ recorded: true, ticket: { assigned_to: "term1b" } });
@@ -996,7 +1004,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 
 		const listed = await api<TicketListResponse>(w.url, "/api/v1/tickets", "GET", bearer(w.ctrl1));
 		expect(listed.status).toBe(200);
-		expect(listed.body.tickets.find(item => item.ticket.id === t.id)?.done_by).toBe("t1/f1@term1");
+		expect(listed.body.tickets.find(item => item.ticket.id === t.id)?.done_by).toBe(`${w.t1}/f1@term1`);
 	});
 
 	test("update text rejects more than 8000 characters with 400", async () => {
