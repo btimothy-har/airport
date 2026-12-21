@@ -91,17 +91,15 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		expect(standIn.calls).toEqual([]);
 	}, 15_000);
 
-	test("continues existing standard and custom copies under SettlingGuard, releases claimed and blocked tickets only for the ended session, and reports assigned tickets", async () => {
+	test("continues existing copy under SettlingGuard, releases claimed and blocked tickets only for the ended session, and reports assigned tickets", async () => {
 		const home = mkHome();
 		const { repo, wt } = makeGitWorktree(home, "wt-cont");
 		const otherRepo = path.join(home, "other-repo");
 		fs.mkdirSync(otherRepo, { recursive: true });
-		const customDir = path.join(home, "custom-copy");
-		fs.mkdirSync(customDir, { recursive: true });
 
 		const standIn = await startStandIn(
 			home,
-			[{ address: "t1", state: "finished" }, { address: "t2", state: "finished" }],
+			[{ address: "t1", state: "finished" }],
 			{ emitEndedOnKill: true },
 		);
 		const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
@@ -110,7 +108,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		const tw1 = await createTower(srv, human, { place_key: repo, place_path: repo });
 		const tw2 = await createTower(srv, human, { place_key: otherRepo, place_path: otherRepo });
 		await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
-		await putFlight(srv, tw1, repo, "owl-2", "t2", customDir, { custom: "custom-cmd" });
 		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null, terminal_key: `controller:${tw1}` })).token;
 		const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "hawk-1", terminal_key: "t1" })).token;
 		const earlierPilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "hawk-1", terminal_key: "t0" })).token;
@@ -171,12 +168,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 			await fetch(`${srv.url}/api/v1/towers/${tw1}/sessions`, { headers: hdrs(human) }),
 		);
 		expect(sessions.sessions.find(s => s.key === `${tw1}/hawk-1@t1`)?.presence).toBe("ended");
-
-		const customRes = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/owl-2/start`, human);
-		expect(customRes.status).toBe(200);
-		const customBody = await readJson<StartFlightResponse>(customRes);
-		expect(customBody.remade_copy).toBe(false);
-		expect(customBody.flight.copy.path).toBe(customDir);
 	}, 20_000);
 
 	test("remakes a missing copy from the default branch before teardown and leaves old state untouched when copy creation fails", async () => {

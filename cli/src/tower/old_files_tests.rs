@@ -102,7 +102,6 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
             branch: "b".into(),
             base: "main".into(),
             subfolder: None,
-            custom: None,
         },
     };
     let role3 = SpacePaths::new(&home, "sp3").unwrap().role;

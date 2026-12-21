@@ -116,7 +116,7 @@ export async function putFlight(
 	id: string,
 	terminal: string,
 	copyPath: string,
-	opts: { custom?: string | null; launched?: number } = {},
+	opts: { launched?: number } = {},
 ) {
 	const res = await fetch(`${srv.url}/api/v1/towers/${towerId}/flights/${id}`, {
 		method: "PUT",
@@ -129,7 +129,7 @@ export async function putFlight(
 			effort: "med",
 			terminal,
 			launched: opts.launched ?? Date.now() - 600_000,
-			copy: { kind: "full", path: copyPath, branch: `wt/${id}`, base: "main", custom: opts.custom ?? null },
+			copy: { kind: "full", path: copyPath, branch: `wt/${id}`, base: "main" },
 		}),
 	});
 	expect(res.status).toBe(200);

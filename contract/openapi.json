@@ -10119,12 +10119,6 @@
           "branch": {
             "type": "string"
           },
-          "custom": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "kind": {
             "$ref": "#/components/schemas/WorkingCopyKind"
           },

@@ -120,12 +120,7 @@ pub async fn start_flight(
         ));
     }
 
-    let is_custom = flight.copy.custom.as_deref().is_some_and(|c| !c.is_empty());
-    let probe = if is_custom {
-        PathBuf::from(&flight.copy.path)
-    } else {
-        Path::new(&flight.copy.path).join(".git")
-    };
+    let probe = Path::new(&flight.copy.path).join(".git");
     let worktree = probe.exists().then(|| PathBuf::from(&flight.copy.path));
     let reveal_other_towers = auth.identity.role == TokenRole::Human;
 

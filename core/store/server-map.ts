@@ -36,7 +36,6 @@ export function toFlight(rec: FlightRecord): Flight {
 			branch: rec.copy.branch,
 			base: rec.copy.base,
 			...(rec.copy.subfolder ? { subfolder: rec.copy.subfolder } : {}),
-			...(rec.copy.custom ? { custom: rec.copy.custom } : {}),
 		},
 	};
 }

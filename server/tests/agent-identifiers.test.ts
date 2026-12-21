@@ -106,7 +106,7 @@ function sampleFlight(id: string): FlightRecord {
 		effort: "med",
 		terminal: `term-${id}`,
 		launched: 1700000000000,
-		copy: { path: `/tmp/wt/${id}`, branch: `wt/${id}`, base: "refs/remotes/origin/main", custom: null },
+		copy: { path: `/tmp/wt/${id}`, branch: `wt/${id}`, base: "refs/remotes/origin/main" },
 	};
 }
 

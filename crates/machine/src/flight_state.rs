@@ -59,11 +59,9 @@ fn worktree_root(dir: &Path) -> PathBuf {
 }
 
 /// The folder used to compare `dir` against `flight`: Git worktree root for Git repository
-/// flights, exact real path for custom-command copies and folder places.
+/// flights, exact real path for folder places.
 pub fn normalize_worktree(flight: &FlightRecord, dir: &Path) -> PathBuf {
-    if flight.copy.custom.as_deref().is_some_and(|s| !s.is_empty())
-        || flight.repo.folder == Some(true)
-    {
+    if flight.repo.folder == Some(true) {
         real(dir)
     } else {
         worktree_root(dir)
@@ -212,10 +210,10 @@ mod tests {
     }
 
     #[test]
-    fn resolves_worktree_root_and_is_main_for_git_folder_and_custom_flights() {
+    fn resolves_worktree_root_and_is_main_for_git_and_folder_flights() {
         use airport_protocol::{PlaceRef, WorkingCopyKind, WorkingCopyRecord};
         use std::fs;
-        let sample = |repo: &Path, custom: Option<&str>, folder: Option<bool>| FlightRecord {
+        let sample = |repo: &Path, folder: Option<bool>| FlightRecord {
             id: "owl-1".into(),
             title: "Task".into(),
             charter: "Ship it".into(),
@@ -234,7 +232,6 @@ mod tests {
                 branch: "wt/1".into(),
                 base: "main".into(),
                 subfolder: None,
-                custom: custom.map(String::from),
             },
         };
         let base = std::env::temp_dir().join(format!("airport-fs-wt-{}", std::process::id()));
@@ -255,7 +252,7 @@ mod tests {
         let missing = base.join("does-not-exist");
         assert_eq!(worktree_root(&missing), missing);
 
-        let git_f = sample(&repo, None, None);
+        let git_f = sample(&repo, None);
         assert!(is_main(&git_f, &sub));
         assert!(!is_main(&git_f, &wt_sub));
         assert_eq!(normalize_worktree(&git_f, &wt_sub), real_wt);
@@ -265,23 +262,21 @@ mod tests {
         std::os::unix::fs::symlink(&repo, &main_link).unwrap();
         assert!(is_main(&git_f, &main_link));
         assert!(is_main(&git_f, Path::new(&format!("{}/", repo.display()))));
-        let linked_f = sample(&main_link, None, None);
+        let linked_f = sample(&main_link, None);
         assert!(is_main(&linked_f, &sub));
         let gone_a = base.join("gone-a");
         let gone_b = base.join("gone-b");
-        let gone_f = sample(&gone_a, None, None);
+        let gone_f = sample(&gone_a, None);
         assert!(is_main(&gone_f, &gone_a));
         assert!(!is_main(&gone_f, &gone_b));
         assert!(!is_main(
-            &sample(&base.join("absent/repo"), None, None),
+            &sample(&base.join("absent/repo"), None),
             &base.join("absent/REPO")
         ));
-        // Custom-command and folder flights compare exact real paths rather than walking up.
-        let custom_f = sample(&repo, Some("custom"), None);
-        assert!(!is_main(&custom_f, &sub));
-        assert!(is_main(&custom_f, &repo));
-        let folder_f = sample(&repo, None, Some(true));
+        // Folder flights compare exact real paths rather than walking up.
+        let folder_f = sample(&repo, Some(true));
         assert!(!is_main(&folder_f, &sub));
+        assert!(is_main(&folder_f, &repo));
         let _ = fs::remove_dir_all(&base);
     }
 
