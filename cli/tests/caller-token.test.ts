@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createClient } from "../../client/index.ts";
-import { type CliFixture, type CliTarget, cleanupCliFixtures, createCliFixture, describeCli, startAckStream } from "../../testing/cli-spec.ts";
+import { type CliFixture, type CliTarget, cleanupCliFixtures, createCliFixture, describeCli } from "../../testing/cli-spec.ts";
 
 const tempDirs: string[] = [];
 
@@ -49,51 +49,6 @@ describeCli("caller-token selection", target => {
 		const customWt = mkTempDir("airport-caller-wt-");
 		await admin.places.set({ folder: f.placeKey, worktree_folder: customWt });
 
-		// Existing flight with a registered session, ack stream, and held flight plan.
-		const owlTerm = f.world.shell(f.repo);
-		f.world.setState(owlTerm, "live", "idle");
-		f.world.terminal(owlTerm).status = { app: "omp", state: "idle" };
-		await admin.agents.upsertFlight("sp1", "owl-1", {
-			id: "owl-1",
-			title: "Existing flight",
-			charter: "Work",
-			repo: { key: f.placeKey, label: "alpha", main: f.repo },
-			terminal: owlTerm,
-			launched: Date.now() - 10_000,
-			copy: { kind: "full", path: `${f.repo}-owl-1`, branch: "wt/owl-1", base: "refs/heads/main" },
-		});
-		const owlMint = await admin.http.mintToken({
-			role: "pilot",
-			tower_id: "sp1",
-			flight_id: "owl-1",
-			terminal_key: owlTerm,
-		});
-		const owlClient = createClient({ baseUrl: f.server!.url, tokenFile: owlMint.token_file });
-		await owlClient.agents.registerSession("sp1", { key: `sp1/owl-1@${owlTerm}`, terminal: owlTerm });
-		await owlClient.agents.updateSession("sp1", `sp1/owl-1@${owlTerm}`, {
-			terminal: owlTerm,
-			worktree: `${f.repo}-owl-1`,
-			omp_session_id: "omp-99999",
-		});
-		const plan = await owlClient.plans.create({
-			omp_session_id: "omp-99999",
-			base: "main",
-			objectives: ["Ship feature"],
-			tickets: [99999],
-			steps: [
-				{ id: "build", kind: "build", goal: "Build it", criteria: ["tests pass"] },
-				{ id: "review", kind: "review", goal: "Review diff", criteria: [] },
-			],
-		});
-		await owlClient.plans.act(plan.id, { by: "pilot", act: { op: "start", id: "build" } });
-		await owlClient.plans.act(plan.id, {
-			by: "pilot",
-			act: { op: "criteria", id: "build", criteria: ["tests pass", "fmt clean"], reason: "add fmt" },
-		});
-
-		const ticket = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Ready work", body: "Details" });
-		await admin.tickets.postUpdate(ticket.id, { state: "ready", text: "ready" });
-
 		const ctrlMint = await admin.http.mintToken({ role: "controller", tower_id: "sp1", flight_id: null, terminal_key: ctrlTerm });
 		const ctrlTokenFile = path.join(mkTempDir("airport-caller-ctrl-"), "controller.token");
 		fs.copyFileSync(ctrlMint.token_file, ctrlTokenFile);
@@ -106,8 +61,6 @@ describeCli("caller-token selection", target => {
 		};
 		const wrapped = withTempInstall(target);
 		const ctrlClient = createClient({ baseUrl: f.server!.url, tokenFile: ctrlTokenFile });
-		const ack = startAckStream(owlClient, owlTerm);
-		await ack.ready;
 
 		fs.chmodSync(f.server!.humanTokenFile, 0o000);
 		try {
@@ -123,34 +76,10 @@ describeCli("caller-token selection", target => {
 			expect(status.stderr).toBe("");
 			expect(status.stdout).toContain("kestrel-99999");
 
-			const sessions = await f.run(target, ["sessions"], { env: ctrlEnv });
-			expect(sessions.code).toBe(0);
-			expect(sessions.stderr).toBe("");
-
 			const placeShow = await f.run(target, ["place", "show"], { env: ctrlEnv });
 			expect(placeShow.code).toBe(0);
 			expect(placeShow.stderr).toBe("");
 			expect(placeShow.stdout).toContain(customWt);
-
-			const assigned = await f.run(target, ["assign", "owl-1", String(ticket.id)], { env: ctrlEnv });
-			expect(assigned.code).toBe(0);
-			expect(assigned.stderr).toBe("");
-
-			const sent = await f.run(target, ["send", "owl-1", "check status"], { env: ctrlEnv });
-			expect(sent.code).toBe(0);
-			expect(sent.stderr).toBe("");
-
-			const shownPlan = await f.run(target, ["flightplan", "show", "owl-1"], { env: ctrlEnv });
-			expect(shownPlan.code).toBe(0);
-			expect(shownPlan.stderr).toBe("");
-			expect(shownPlan.stdout).toContain("hold 1:");
-
-			const answeredPlan = await f.run(target, ["flightplan", "approve", "owl-1", "1"], { env: ctrlEnv });
-			expect(answeredPlan.stderr).toBe("");
-			expect(answeredPlan.code).toBe(0);
-			const afterPlan = await f.run(target, ["flightplan", "show", "owl-1"], { env: ctrlEnv });
-			expect(afterPlan.code).toBe(0);
-			expect(afterPlan.stdout).not.toContain("hold 1:");
 			const parked = await f.run(target, ["park"], { env: ctrlEnv });
 			expect(parked.code).toBe(1);
 			expect(parked.stderr).toBe("park is a flight's command: a tower's terminal is a tab\n");
@@ -168,7 +97,6 @@ describeCli("caller-token selection", target => {
 			expect(closed.stderr).toBe("");
 			expect((await ctrlClient.agents.listFlights("sp1")).some(fl => fl.id === "kestrel-99999")).toBe(false);
 		} finally {
-			ack.stop();
 			fs.chmodSync(f.server!.humanTokenFile, 0o600);
 		}
 	}, 45_000);

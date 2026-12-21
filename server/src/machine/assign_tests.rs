@@ -88,6 +88,7 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
         flight("owl-1", "t1", now),
         flight("wren-2", "t2", now),
         flight("lark-3", "t3", now - 200_000),
+        flight("hawk-4", "t4", now - 50_000),
     ];
     let owl = &flights[0];
     let live: HashMap<String, Terminal> = [
@@ -100,9 +101,18 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
             term("t2", TerminalState::Live, Some(StatusState::Working)),
         ),
         ("t3".into(), term("t3", TerminalState::Finished, None)),
+        ("t4".into(), term("t4", TerminalState::Live, None)),
         (
             "t9".into(),
             term("t9", TerminalState::Live, Some(StatusState::Idle)),
+        ),
+        (
+            "t-closed-done".into(),
+            term("t-closed-done", TerminalState::Finished, None),
+        ),
+        (
+            "t-other-done".into(),
+            term("t-other-done", TerminalState::Finished, None),
         ),
     ]
     .into_iter()
@@ -111,8 +121,24 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
     for (label, tk) in [
         ("unheld", ticket(TicketState::Ready, None)),
         (
+            "done live",
+            ticket(TicketState::Done, Some("tw_1/wren-2@t2")),
+        ),
+        (
+            "done ended",
+            ticket(TicketState::Done, Some("tw_1/lark-3@t3")),
+        ),
+        (
+            "done closed live",
+            ticket(TicketState::Done, Some("tw_1/gone-9@t9")),
+        ),
+        (
             "own flight",
             ticket(TicketState::Claimed, Some("tw_1/owl-1@t1")),
+        ),
+        (
+            "own earlier",
+            ticket(TicketState::Claimed, Some("tw_1/owl-1@t0")),
         ),
         (
             "ended claimed",
@@ -124,7 +150,19 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
         ),
         (
             "unlisted finished",
-            ticket(TicketState::Claimed, Some("tw_1/gone-8@t8")),
+            ticket(TicketState::Claimed, Some("tw_1/gone-8@t-closed-done")),
+        ),
+        (
+            "unlisted gone",
+            ticket(TicketState::Claimed, Some("tw_1/gone-8@t-missing")),
+        ),
+        (
+            "other tower finished",
+            ticket(TicketState::Claimed, Some("tw_2/crow-5@t-other-done")),
+        ),
+        (
+            "other tower gone",
+            ticket(TicketState::Claimed, Some("tw_2/crow-5@t-missing")),
         ),
     ] {
         assert!(
@@ -137,6 +175,31 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
         (
             "live holder",
             ticket(TicketState::Claimed, Some("tw_1/wren-2@t2")),
+            "ask its pilot to let it go",
+        ),
+        (
+            "claimed starting",
+            ticket(TicketState::Claimed, Some("tw_1/hawk-4@t4")),
+            "ask its pilot to let it go",
+        ),
+        (
+            "blocked live",
+            ticket(TicketState::Blocked, Some("tw_1/wren-2@t2")),
+            "ask its pilot to let it go",
+        ),
+        (
+            "blocked starting",
+            ticket(TicketState::Blocked, Some("tw_1/hawk-4@t4")),
+            "ask its pilot to let it go",
+        ),
+        (
+            "ready ended listed",
+            ticket(TicketState::Ready, Some("tw_1/lark-3@t3")),
+            "the session of flight lark-3 has ended: close that flight, or start it again on the user's yes",
+        ),
+        (
+            "other listed earlier",
+            ticket(TicketState::Claimed, Some("tw_1/wren-2@t-earlier")),
             "ask its pilot to let it go",
         ),
         (
@@ -155,16 +218,62 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
         assert!(msg.contains(needle), "{label}: {msg}");
     }
 
-    assert!(
-        rival_warning_suffix("tw_1", &flights, owl, Some("tw_1/wren-2@t2"), &live, now)
-            .contains("it was assigned to wren-2 too")
-    );
     assert_eq!(
-        rival_warning_suffix("tw_1", &flights, owl, Some("tw_1/lark-3@t3"), &live, now),
+        rival_warning_suffix("tw_1", &flights, owl, None, &live, now),
         ""
     );
     assert_eq!(
         rival_warning_suffix("tw_1", &flights, owl, Some("tw_1/owl-1@t1"), &live, now),
         ""
     );
+    assert_eq!(
+        rival_warning_suffix("tw_1", &flights, owl, Some("tw_1/owl-1@t0"), &live, now),
+        ""
+    );
+    assert!(
+        rival_warning_suffix("tw_1", &flights, owl, Some("tw_1/wren-2@t2"), &live, now)
+            .contains("it was assigned to wren-2 too")
+    );
+    assert!(
+        rival_warning_suffix("tw_1", &flights, owl, Some("tw_1/hawk-4@t4"), &live, now)
+            .contains("it was assigned to hawk-4 too")
+    );
+    assert_eq!(
+        rival_warning_suffix("tw_1", &flights, owl, Some("tw_1/lark-3@t3"), &live, now),
+        ""
+    );
+    assert_eq!(
+        rival_warning_suffix("tw_1", &flights, owl, Some("tw_1/gone-9@t9"), &live, now),
+        ""
+    );
+    assert_eq!(
+        rival_warning_suffix("tw_1", &flights, owl, Some("tw_2/crow-5@t9"), &live, now),
+        ""
+    );
+}
+
+#[tokio::test]
+async fn format_assign_response_reports_unrecorded_closed_and_claimed_races() {
+    for (label, tk, expected) in [
+        (
+            "closed meanwhile",
+            ticket(TicketState::Closed, None),
+            "#99999 was not assigned to owl-1 and nothing was sent: it was closed meanwhile",
+        ),
+        (
+            "claimed by another",
+            ticket(TicketState::Claimed, Some("tw_1/wren-2@t2")),
+            "#99999 was not assigned to owl-1 and nothing was sent: tw_1/wren-2@t2 holds it now",
+        ),
+    ] {
+        let res = AssignTicketResponse {
+            recorded: false,
+            sent_back: false,
+            ticket: tk,
+            delivery_id: None,
+            delivery_outcome: None,
+        };
+        let msg = err_msg(format_assign_response(&res, "owl-1", 99999, "").unwrap_err()).await;
+        assert_eq!(msg, expected, "{label}");
+    }
 }

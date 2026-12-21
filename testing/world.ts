@@ -244,11 +244,6 @@ export class World {
 		return this.calls.filter(call => call[0] === "herdr-app" && call[1] === "do").map(call => call[2]);
 	}
 
-	/** Every `hc send` call so far. */
-	sent(): string[][] {
-		return this.calls.filter(call => call[0] === "hc" && call[1] === "send");
-	}
-
 	/** Every call so far that starts with `prefix`: `ran("hc", "kill")`, `ran("git")`. */
 	ran(...prefix: string[]): string[][] {
 		return this.calls.filter(call => prefix.every((word, index) => call[index] === word));

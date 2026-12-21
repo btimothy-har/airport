@@ -112,7 +112,7 @@ pub fn may_take(taker: &str, holder: &str, flights: &[&str]) -> bool {
     holder.starts_with(&taker[..=slash]) && !flights.contains(&flight_of_session(holder))
 }
 
-pub fn may_have_arrived_message(flight_id: &str) -> String {
+fn may_have_arrived_message(flight_id: &str) -> String {
     format!(
         "flight {flight_id} took the message but did not confirm it: it may have arrived; check its status before you send it again"
     )
@@ -147,5 +147,60 @@ pub fn wait_outcome_error(
             "flight {flight_id}'s session could not take the message: not delivered; {tail}"
         )),
         _ => Err(may_have_arrived_message(flight_id)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wait_outcome_error_maps_all_outcomes_and_both_tails() {
+        let may_have_arrived = "flight a took the message but did not confirm it: it may have arrived; check its status before you send it again";
+        assert!(is_delivered(Some(WaitOutcome::IdleStarted)));
+        assert!(is_delivered(Some(WaitOutcome::QueuedAside)));
+        assert!(!is_delivered(Some(WaitOutcome::Withdrawn)));
+        assert!(!is_delivered(Some(WaitOutcome::Failed)));
+        assert!(!is_delivered(Some(WaitOutcome::Unconfirmed)));
+        assert!(!is_delivered(None));
+
+        assert!(wait_outcome_error(Some(WaitOutcome::IdleStarted), "a", false).is_ok());
+        assert!(wait_outcome_error(Some(WaitOutcome::QueuedAside), "a", true).is_ok());
+        assert_eq!(
+            wait_outcome_error(Some(WaitOutcome::Withdrawn), "a", false).unwrap_err(),
+            "flight a did not take the message within 5 s: it was withdrawn and will not arrive; try again shortly, or bring it to the user"
+        );
+        assert_eq!(
+            wait_outcome_error(Some(WaitOutcome::Withdrawn), "a", true).unwrap_err(),
+            "flight a did not take the message within 5 s: it was withdrawn and will not arrive; send it to the controller instead"
+        );
+        assert_eq!(
+            wait_outcome_error(Some(WaitOutcome::Failed), "a", false).unwrap_err(),
+            "flight a's session could not take the message: not delivered; try again shortly, or bring it to the user"
+        );
+        assert_eq!(
+            wait_outcome_error(Some(WaitOutcome::Failed), "a", true).unwrap_err(),
+            "flight a's session could not take the message: not delivered; send it to the controller instead"
+        );
+        assert_eq!(
+            wait_outcome_error(Some(WaitOutcome::Unconfirmed), "a", false).unwrap_err(),
+            may_have_arrived
+        );
+        assert_eq!(
+            wait_outcome_error(Some(WaitOutcome::Unconfirmed), "a", true).unwrap_err(),
+            may_have_arrived
+        );
+        assert_eq!(
+            wait_outcome_error(None, "a", false).unwrap_err(),
+            may_have_arrived
+        );
+    }
+
+    #[test]
+    fn may_take_allows_same_flight_or_unlisted_same_tower_only() {
+        assert!(may_take("sp1/a@t2", "sp1/a@t1", &["a", "b"]));
+        assert!(may_take("sp1/a@t2", "sp1/closed@t9", &["a", "b"]));
+        assert!(!may_take("sp1/a@t2", "sp1/b@t9", &["a", "b"]));
+        assert!(!may_take("sp1/a@t2", "sp2/c@t9", &["a", "b"]));
     }
 }
