@@ -99,15 +99,6 @@ pub fn refuse_as_agent(env: &dyn Env, refusal: &str) -> Result<(), AirportError>
     Ok(())
 }
 
-pub fn refuse_upgrade_in_session(env: &dyn Env) -> Result<(), AirportError> {
-    if non_empty(env, "AIRPORT_ROLE") {
-        return Err(AirportError::new(
-            "airport upgrade runs in a terminal of yours, not in a controller's or flight's session",
-        ));
-    }
-    Ok(())
-}
-
 pub fn refuse_server_agent_in_session(action: &str, env: &dyn Env) -> Result<(), AirportError> {
     if matches!(action, "on" | "off" | "restart") && non_empty(env, "AIRPORT_ROLE") {
         return Err(AirportError::new(
@@ -207,6 +198,5 @@ mod tests {
         let blank = env_of(&[("AIRPORT_ROLE", ""), ("OMPCODE", "")]);
         assert!(refuse_as_agent(&blank, "person only").is_ok());
         assert!(refuse_in_session(&blank).is_ok());
-        assert!(refuse_upgrade_in_session(&blank).is_ok());
     }
 }

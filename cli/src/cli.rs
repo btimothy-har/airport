@@ -2,13 +2,13 @@ use crate::server_agent::{ServerAgentAction, run_server_agent_process};
 use crate::{
     AirportError, board, check, close_flight, delivery, flightplan, guards, messages, new_flight,
     ops, page, park, places, scratchpad, sessions, start_flight, status, ticket_views, tower,
-    upgrade, version,
+    version,
 };
 use airport_machine::run::CommandRunner;
 use airport_machine::{Clock, Env};
 use std::path::Path;
 
-pub const USAGE: &str = "usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | check [--dry-run] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tower release [<folder>] | place set|list|show|remove ... | install <herdr home> [--server <path>] | server-agent <on|off|restart|status> | upgrade | park | version";
+pub const USAGE: &str = "usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | check [--dry-run] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tower release [<folder>] | place set|list|show|remove ... | install <herdr home> [--server <path>] | server-agent <on|off|restart|status> | park | version";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CliOutput {
@@ -47,21 +47,6 @@ pub fn run_cli_with_io(
     let Some((cmd, tail)) = rest.split_first() else {
         return usage_error();
     };
-    if cmd == "upgrade" {
-        // Accident guard, not a barrier: AIRPORT_ROLE can be unset by a session.
-        if let Err(err) = guards::refuse_upgrade_in_session(env) {
-            return CliOutput {
-                code: 1,
-                stdout: Vec::new(),
-                stderr: vec![err.message],
-            };
-        }
-        return CliOutput {
-            code: 1,
-            stdout: Vec::new(),
-            stderr: vec![upgrade::PAUSED_MESSAGE.to_string()],
-        };
-    }
 
     match dispatch(cmd.as_str(), tail, env, install_dir, runner, clock, io) {
         Some(Ok(stdout)) => CliOutput {
@@ -364,11 +349,6 @@ mod tests {
                 &["airport", "scratchpad"],
                 &[("OMPCODE", "1")],
                 "the scratchpad is the controller's tool: a person reads it with airport scratchpad in a terminal of their own",
-            ),
-            (
-                &["airport", "upgrade"],
-                &[("AIRPORT_ROLE", "controller")],
-                "airport upgrade runs in a terminal of yours, not in a controller's or flight's session",
             ),
             (
                 &["airport", "server-agent", "on", "extra"],
