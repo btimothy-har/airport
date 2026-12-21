@@ -271,10 +271,17 @@ async fn serve() -> Result<(), String> {
         .spawn_event_watcher(events_tx.subscribe(), shutdown_tx.subscribe());
     let clock_task = Arc::clone(&inbox_notifier).spawn_clock_loop(shutdown_tx.subscribe());
     let herdr = airport_server::machine::HerdrFeed::new();
+    let reconcile_deps = airport_server::machine::reconcile::ReconcileDeps {
+        store: Arc::clone(&store),
+        events_tx: events_tx.clone(),
+        connections: Arc::clone(&connections),
+        feed: Arc::clone(&herdr),
+    };
     let herdr_task = herdr.spawn(
         airport_server::machine::HerdrFeed::socket_from_env(),
         shutdown_tx.subscribe(),
         request_log.clone(),
+        Some(reconcile_deps),
     );
     let app = build_router(AppState {
         store,
