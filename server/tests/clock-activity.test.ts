@@ -141,7 +141,7 @@ async function putFlight(
 			effort: "med",
 			terminal,
 			launched,
-			copy: { kind: "full", path: `/work/wt/${id}`, branch: `feat/${id}`, base: "refs/remotes/origin/main", custom: null },
+			copy: { kind: "full", path: `/work/wt/${id}`, branch: `feat/${id}`, base: "refs/remotes/origin/main" },
 		}),
 	});
 	expect(res.status).toBe(200);

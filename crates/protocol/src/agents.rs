@@ -38,8 +38,6 @@ pub struct WorkingCopyRecord {
     pub base: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subfolder: Option<String>,
-    #[serde(default)]
-    pub custom: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

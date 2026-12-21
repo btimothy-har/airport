@@ -225,7 +225,7 @@ describe("pushed controller inbox unread count", () => {
 						effort: "med",
 						terminal: "p1",
 						launched: 1000,
-						copy: { kind: "full", path: "/work/wt/f1", branch: "feat/x", base: "refs/remotes/origin/main", custom: null },
+						copy: { kind: "full", path: "/work/wt/f1", branch: "feat/x", base: "refs/remotes/origin/main" },
 					}),
 				})
 			).status,
@@ -414,7 +414,7 @@ describe("pushed controller inbox unread count", () => {
 				effort: "med",
 				terminal: "p9",
 				launched: Date.now(),
-				copy: { kind: "full", path: "/work/wt/f9", branch: "feat/y", base: "refs/remotes/origin/main", custom: null },
+				copy: { kind: "full", path: "/work/wt/f9", branch: "feat/y", base: "refs/remotes/origin/main" },
 			}),
 		});
 		expect(putF9.status).toBe(200);

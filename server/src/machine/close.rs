@@ -160,14 +160,6 @@ pub async fn close_flight(
             ),
             None,
         )
-    } else if flight.copy.custom.as_deref().is_some_and(|c| !c.is_empty()) {
-        (
-            format!(
-                "Its working copy stays at {}: its place has no clean command",
-                flight.copy.path
-            ),
-            None,
-        )
     } else {
         let copy_repo = Repo {
             main: PathBuf::from(&flight.repo.main),

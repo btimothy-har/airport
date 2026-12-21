@@ -149,7 +149,7 @@ async function putFlight(baseUrl: string, token: string, towerId: string, id: st
 					effort: "med",
 					terminal,
 					launched: Date.now(),
-					copy: { kind: "full", path: `/work/wt/${id}`, branch: `feat/${id}`, base: "refs/remotes/origin/main", custom: null },
+					copy: { kind: "full", path: `/work/wt/${id}`, branch: `feat/${id}`, base: "refs/remotes/origin/main" },
 				}),
 			})
 		).status,

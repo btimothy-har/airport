@@ -104,7 +104,7 @@ function sampleFlight(id: string, overrides: Partial<FlightRecord> = {}): Flight
 		effort: "med",
 		terminal: `term-${id}`,
 		launched: 1700000000000,
-		copy: { kind: "full", path: `/tmp/wt/${id}`, branch: `wt/${id}`, base: "refs/remotes/origin/main", custom: null },
+		copy: { kind: "full", path: `/tmp/wt/${id}`, branch: `wt/${id}`, base: "refs/remotes/origin/main" },
 		...overrides,
 	};
 }
@@ -281,7 +281,7 @@ describe("agents flights endpoints", () => {
 				"blank copy.base",
 				"falcon-10",
 				sampleFlight("falcon-10", {
-					copy: { path: "/tmp/wt/f", branch: "wt/f", base: "   ", custom: null },
+					copy: { path: "/tmp/wt/f", branch: "wt/f", base: "   " },
 				}),
 			],
 		];

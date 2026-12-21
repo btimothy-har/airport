@@ -131,7 +131,7 @@ async function putFlight(baseUrl: string, token: string, towerId: string, id: st
 			effort: "med",
 			terminal: "p1",
 			launched: 1000,
-			copy: { kind: "full", path: `/work/wt/${id}`, branch: "feat/x", base: "refs/remotes/origin/main", custom: null },
+			copy: { kind: "full", path: `/work/wt/${id}`, branch: "feat/x", base: "refs/remotes/origin/main" },
 		}),
 	});
 	expect(res.status).toBe(200);

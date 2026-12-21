@@ -458,7 +458,6 @@ mod tests {
                 branch: "wt/1".into(),
                 base: "main".into(),
                 subfolder: None,
-                custom: None,
             },
         };
         assert_eq!(

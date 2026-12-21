@@ -85,10 +85,10 @@ function makeGitWorktree(home: string, wtName: string) {
 	git(repo, "add", ".");
 	git(repo, "commit", "-m", "init");
 	git(repo, "worktree", "add", "-b", `wt/${wtName}`, wt, "main");
-	return { repo, wt };
+	return { repo, wt, git };
 }
 
-async function putFlight(srv: RunningServer, towerId: string, repo: string, id: string, terminal: string, copyPath: string, custom: string | null = null) {
+async function putFlight(srv: RunningServer, towerId: string, repo: string, id: string, terminal: string, copyPath: string) {
 	const res = await fetch(`${srv.url}/api/v1/towers/${towerId}/flights/${id}`, {
 		method: "PUT",
 		headers: hdrs(srv.humanToken),
@@ -100,7 +100,7 @@ async function putFlight(srv: RunningServer, towerId: string, repo: string, id: 
 			effort: "med",
 			terminal,
 			launched: Date.now(),
-			copy: { kind: "full", path: copyPath, branch: `wt/${id}`, base: "main", custom },
+			copy: { kind: "full", path: copyPath, branch: `wt/${id}`, base: "main" },
 		}),
 	});
 	expect(res.status).toBe(200);
@@ -244,11 +244,12 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		expect((await readJson<{ flights: unknown[] }>(await fetch(`${srv.url}/api/v1/towers/${tw1}/flights`, { headers: hdrs(human) }))).flights).toEqual([]);
 	});
 
-	test("leaves working copy for shared/custom copies, isolates sibling flights, accepts NotFound, and returns 409 on CAS conflict", async () => {
+	test("leaves working copy for shared copies, isolates sibling flights, accepts NotFound, and returns 409 on CAS conflict", async () => {
 		const home = mkHome();
-		const { repo, wt } = makeGitWorktree(home, "wt-shared");
-		const customDir = path.join(home, "custom-copy");
-		fs.mkdirSync(customDir, { recursive: true });
+		const { repo, wt, git } = makeGitWorktree(home, "wt-shared");
+		const wtJay = path.join(home, "wt-jay");
+		git(repo, "worktree", "add", "-b", "wt/jay-3", wtJay, "main");
+		const wtWren = path.join(home, "wt-wren");
 		let srv!: RunningServer;
 		let tw1 = "";
 		const standIn = await startStandIn(
@@ -257,7 +258,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 			{
 				notFound: ["t3"],
 				onKill: async term => {
-					if (term === "t4") await putFlight(srv, tw1, repo, "wren-4", "t9", customDir, "custom-cmd");
+					if (term === "t4") await putFlight(srv, tw1, repo, "wren-4", "t9", wtWren);
 				},
 			},
 		);
@@ -275,8 +276,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		]);
 		await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
 		await putFlight(srv, tw1, repo, "owl-2", "t2", wt);
-		await putFlight(srv, tw1, repo, "jay-3", "t3", customDir, "custom-cmd");
-		await putFlight(srv, tw1, repo, "wren-4", "t4", customDir, "custom-cmd");
+		await putFlight(srv, tw1, repo, "jay-3", "t3", wtJay);
+		await putFlight(srv, tw1, repo, "wren-4", "t4", wtWren);
 		const owlTok = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "owl-2", terminal_key: "t2" })).token;
 		const wrenTok = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "wren-4", terminal_key: "t9" })).token;
 		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/owl-2@t2`, terminal: "t2", run_id: "r2", worktree: wt });
@@ -294,10 +295,9 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		const owlSess = (await readJson<{ sessions: Array<{ key: string; presence: string }> }>(await fetch(`${srv.url}/api/v1/towers/${tw1}/sessions`, { headers: hdrs(human) }))).sessions.find(s => s.key === `${tw1}/owl-2@t2`);
 		expect(owlSess?.presence).not.toBe("ended");
 
-		const custom = await readJson<CloseFlightResponse>(await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/jay-3/close`, human));
-		expect(custom.patch_path).toBeUndefined();
-		expect(custom.text).toContain(`Its working copy stays at ${customDir}: its place has no clean command`);
-		expect(fs.existsSync(customDir)).toBe(true);
+		const notFoundClose = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/jay-3/close`, human);
+		expect(notFoundClose.status).toBe(200);
+		expect(fs.existsSync(wtJay)).toBe(false);
 
 		const cas = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/wren-4/close`, human);
 		expect(cas.status).toBe(409);

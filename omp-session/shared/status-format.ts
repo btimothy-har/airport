@@ -51,7 +51,6 @@ export function formatControllerStatus(
 					branch: f.copy.branch,
 					base: f.copy.base,
 					...(f.copy.subfolder ? { subfolder: f.copy.subfolder } : {}),
-					...(f.copy.custom ? { custom: f.copy.custom } : {}),
 				},
 			},
 			session: sessionState(f),

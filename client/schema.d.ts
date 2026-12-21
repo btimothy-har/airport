@@ -2184,7 +2184,6 @@ export interface components {
         WorkingCopyRecord: {
             base: string;
             branch: string;
-            custom?: string | null;
             kind?: components["schemas"]["WorkingCopyKind"];
             path: string;
             subfolder?: string | null;

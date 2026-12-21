@@ -735,7 +735,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 				effort: "med",
 				terminal,
 				launched: 1000,
-				copy: { path: "/tmp/wt", branch: "wt/a", base: "main", custom: null },
+				copy: { path: "/tmp/wt", branch: "wt/a", base: "main" },
 			});
 			expect(r.status).toBe(200);
 		};

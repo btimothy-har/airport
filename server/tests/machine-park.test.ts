@@ -95,7 +95,7 @@ async function setupTower(srv: RunningServer, flights: Array<[string, string]>):
 				effort: "med",
 				terminal,
 				launched: Date.now(),
-				copy: { kind: "full", path: path.join(place, `wt-${id}`), branch: `wt/${id}`, base: "origin/main", custom: null },
+				copy: { kind: "full", path: path.join(place, `wt-${id}`), branch: `wt/${id}`, base: "origin/main" },
 			}),
 		});
 		expect(res.status).toBe(200);

@@ -23,7 +23,7 @@ const addFlight = async (rig: Rig, id = "a", title = "Work on auth", terminal = 
 		effort: "med",
 		terminal,
 		launched: 1000,
-		copy: { kind: "full", path: `/work/wt/${id}`, branch: `feat/${id}`, base: "refs/remotes/origin/main", custom: null },
+		copy: { kind: "full", path: `/work/wt/${id}`, branch: `feat/${id}`, base: "refs/remotes/origin/main" },
 	});
 };
 

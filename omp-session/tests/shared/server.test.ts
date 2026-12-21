@@ -1450,7 +1450,7 @@ describe("omp-session against the server", () => {
 				repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
 				terminal: "t7",
 				launched: 1_000,
-				copy: { path: wtPath, branch: "wt/a", base: "main", custom: "custom" },
+				copy: { path: wtPath, branch: "wt/a", base: "main" },
 			});
 			await admin.agents.upsertFlight(towerId, "b", {
 				id: "b",
@@ -1459,7 +1459,7 @@ describe("omp-session against the server", () => {
 				repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
 				terminal: "t8",
 				launched: 1_000,
-				copy: { path: path.join(home, "wt-b"), branch: "wt/b", base: "main", custom: "custom" },
+				copy: { path: path.join(home, "wt-b"), branch: "wt/b", base: "main" },
 			});
 
 			const flightA = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId }, { server: { running: srv } });

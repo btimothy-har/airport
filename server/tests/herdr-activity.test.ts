@@ -24,7 +24,7 @@ async function openSse(url: string, tok: string, qs: string) {
 	return events;
 }
 async function addFlight(url: string, human: string, tower: string, flight: string, term: string, pilotTok: string) {
-	await fetch(`${url}/api/v1/towers/${tower}/flights/${flight}`, { method: "PUT", headers: hdrs(human), body: JSON.stringify({ id: flight, title: flight, charter: "c", effort: "med", terminal: term, launched: Date.now(), repo: { key: "/p1/.git", label: "p1", main: "/p1", folder: null }, copy: { kind: "full", path: `/wt/${flight}`, branch: `feat/${flight}`, base: "refs/remotes/origin/main", custom: null } }) });
+	await fetch(`${url}/api/v1/towers/${tower}/flights/${flight}`, { method: "PUT", headers: hdrs(human), body: JSON.stringify({ id: flight, title: flight, charter: "c", effort: "med", terminal: term, launched: Date.now(), repo: { key: "/p1/.git", label: "p1", main: "/p1", folder: null }, copy: { kind: "full", path: `/wt/${flight}`, branch: `feat/${flight}`, base: "refs/remotes/origin/main" } }) });
 	await post(`${url}/api/v1/towers/${tower}/sessions`, human, { key: `${tower}/${flight}@${term}`, terminal: term, run_id: `r_${flight}` });
 	await openSse(url, pilotTok, `?tower_id=${tower}&session_key=${encodeURIComponent(`${tower}/${flight}@${term}`)}&run_id=r_${flight}`);
 	await waitUntil(`${flight} live`, async () => (await getJson<TowerStatus>(`${url}/api/v1/towers/${tower}/status`, human)).flights.find(f => f.id === flight)?.presence === "live");

@@ -69,7 +69,6 @@ fn flight(id: &str, terminal: &str, main: &Path, launched: i64) -> FlightRecord 
             path: main.join(format!("wt-{id}")).to_string_lossy().into(),
             branch: format!("wt/{id}"),
             base: "origin/main".into(),
-            custom: None,
             subfolder: None,
         },
     }

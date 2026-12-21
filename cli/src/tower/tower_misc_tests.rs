@@ -136,7 +136,6 @@ fn sessions_on_old_files_covers_store_order_missing_term_mismatches_role_rewrite
             branch: "b".into(),
             base: "main".into(),
             subfolder: None,
-            custom: None,
         },
     };
 

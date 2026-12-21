@@ -107,7 +107,7 @@ async function setupTower(herdr?: FakeTerm[]) {
 		setLabels?.(terminal, { "airport.tower": towerId, "airport.flight": id });
 		const r = await api(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/${id}`, {
 			id, title: id, charter: "work", repo: { key: place, label: "repo", main: place, folder: null },
-			effort: "med", terminal, launched, copy: { kind: "full", path: path.join(place, `wt-${id}`), branch: `wt/${id}`, base: "origin/main", custom: null },
+			effort: "med", terminal, launched, copy: { kind: "full", path: path.join(place, `wt-${id}`), branch: `wt/${id}`, base: "origin/main" },
 		});
 		expect(r.status).toBe(200);
 	};
