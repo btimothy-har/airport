@@ -206,9 +206,6 @@ pub async fn end_tower(
                     let _ = std::fs::remove_file(path);
                 }
             }
-            for key in res.ended_session_keys {
-                state.connections.cancel_timer(&tower_id, &key);
-            }
             (StatusCode::OK, Json(res.response)).into_response()
         }
         Err(e) => map_err(e),

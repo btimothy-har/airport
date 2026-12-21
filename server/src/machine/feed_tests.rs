@@ -269,7 +269,7 @@ async fn clear_activity_marks_active_towers_only_and_logs_errors_without_stallin
                  INSERT INTO flight_conditions(tower_id, flight_terminal, condition)
                    VALUES ('t1', 'f1@p1', 'idle'), ('t1', 'f1@p1', 'blocked'),
                           ('t1', 'f1@p1', 'error'), ('t1', 'f1@p1', 'held'),
-                          ('t1', 'f1@p1', 'out_of_contact'), ('t1', 'f2@p2', 'idle'),
+                          ('t1', 'f1@p1', 'ended'), ('t1', 'f2@p2', 'idle'),
                           ('t_old', 'fo@p1', 'idle');",
             )
             .map_err(crate::store::internal)
@@ -289,8 +289,8 @@ async fn clear_activity_marks_active_towers_only_and_logs_errors_without_stallin
     assert_eq!(
         remaining,
         vec![
+            ("t1".into(), "f1@p1".into(), "ended".into()),
             ("t1".into(), "f1@p1".into(), "held".into()),
-            ("t1".into(), "f1@p1".into(), "out_of_contact".into()),
             ("t1".into(), "f2@p2".into(), "idle".into()),
             ("t_old".into(), "fo@p1".into(), "idle".into()),
         ]

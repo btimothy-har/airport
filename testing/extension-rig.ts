@@ -296,6 +296,7 @@ export async function boot(
 		["shared/server", "tickets.ts"],
 		["shared/server", "news.ts"],
 		["shared/server", "board.ts"],
+		["shared/server", "machine.ts"],
 		["shared", "lifecycle.ts"],
 		["shared", "airport-process.ts"],
 		["shared", "tool-reply.ts"],

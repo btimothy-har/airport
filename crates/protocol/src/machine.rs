@@ -43,23 +43,6 @@ pub struct OpenTowerResponse {
     pub text: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct ReconcileTowerRequest {
-    #[serde(default)]
-    pub dry_run: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct ReconcileTowerResponse {
-    pub dry_run: bool,
-    pub checked_flights: i64,
-    pub ended_sessions: Vec<String>,
-    pub released_tickets: Vec<i64>,
-    pub text: String,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct NewFlightRequest {
@@ -213,14 +196,10 @@ mod tests {
 
     #[test]
     fn machine_requests_apply_defaults_and_omit_none_fields() {
-        let reconcile: ReconcileTowerRequest = serde_json::from_str("{}").expect("empty object");
-        assert!(!reconcile.dry_run);
-
         let empty_open: OpenTowerRequest = serde_json::from_str("{}").expect("empty open");
         assert_eq!(empty_open.workspace_id, None);
         assert_eq!(empty_open.folder, None);
         assert!(empty_open.restore);
-
         let open = OpenTowerRequest {
             workspace_id: None,
             folder: Some("/work/repo".into()),

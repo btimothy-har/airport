@@ -5,7 +5,7 @@ import { cleanupTestServers, mintTokenFile, mkHome, recordFetch, startServer } f
 afterEach(cleanupTestServers);
 
 describe("machine client", () => {
-	test("all ten machine calls send exact paths, queries, and JSON bodies to the real server and map 501/403 errors", async () => {
+	test("all machine calls send exact paths, queries, and JSON bodies to the real server and map 501/403 errors", async () => {
 		const srv = await startServer(mkHome());
 		const ownCtrl = await mintTokenFile(srv, {
 			role: "controller",
@@ -41,20 +41,6 @@ describe("machine client", () => {
 				error: AirportError,
 			},
 			{
-				name: "reconcileTower (default empty body)",
-				call: () => ctrlClient.machine.reconcileTower("t1"),
-				method: "POST",
-				path: "/api/v1/machine/towers/t1/reconcile",
-				body: {},
-			},
-			{
-				name: "reconcileTower (dry_run)",
-				call: () => ctrlClient.machine.reconcileTower("t1", { dry_run: true }),
-				method: "POST",
-				path: "/api/v1/machine/towers/t1/reconcile",
-				body: { dry_run: true },
-			},
-			{
 				name: "newFlight",
 				call: () => ctrlClient.machine.newFlight("t1", { title: "Build", charter: "Do the work" }),
 				method: "POST",
@@ -74,6 +60,7 @@ describe("machine client", () => {
 				method: "POST",
 				path: "/api/v1/machine/towers/t1/flights/falcon-10/close",
 				body: undefined,
+				error: AirportError,
 			},
 			{
 				name: "parkFlight",

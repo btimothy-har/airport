@@ -1,15 +1,16 @@
 /**
  * Server-backed `SessionStore`: opens one `AirportClient` from `ServerConfig`
  * (re-reading the token file per request so `/new` or token rotation picks up
- * fresh credentials) and composes the seven per-domain modules.
+ * fresh credentials) and composes the eight per-domain modules.
  */
-import { ClientError, createClient, type FetchLike, readUrlFile } from "../../../client/index.ts";
+import { ClientError, createClient, readUrlFile } from "../../../client/index.ts";
 import { scrub } from "../../../core/format/text.ts";
 import type { ServerConfig } from "../../../core/host/server-env.ts";
 import { AirportError } from "../../../core/store/store.ts";
 import type { SessionStore, SessionStoreOptions } from "../store.ts";
 import { serverBoard } from "./board.ts";
 import { serverDeliveries } from "./deliveries.ts";
+import { serverMachine } from "./machine.ts";
 import { serverNews } from "./news.ts";
 import { serverPlans } from "./plans.ts";
 import { serverScratchpad } from "./scratchpad.ts";
@@ -21,8 +22,9 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
  * Fixed program words shown to a model for a server/client error, chosen by code/status alone — never the server's raw message.
  *
  * Exceptions: a flight plan refusal (`why`, 400/409), a scratchpad rule refusal (400/404/409), a ticket rule refusal
- * (400/403/409), and a message board rule refusal (400/403/409) carry the server's own rule text passed through `scrub(...)`.
- * Scratchpad, ticket, and board refusals echo no agent text; plan refusals may quote the caller's own step IDs.
+ * (400/403/409), a message board rule refusal (400/403/409), and a machine refusal (400/403/404/409 or
+ * `herdr_unavailable`) carry the server's own rule text passed through `scrub(...)`. Scratchpad, ticket, board, and
+ * machine refusals echo no agent text; plan refusals may quote the caller's own step IDs.
  */
 export function fixedServerErrorMessage(error: ClientError): string {
 	switch (error.code) {
@@ -66,33 +68,14 @@ export function sessionAirportError(error: unknown): never {
 	if (error instanceof ClientError) throw new AirportError(fixedServerErrorMessage(error), error.code);
 	throw error;
 }
-function isEventStream(headers: HeadersInit | undefined): boolean {
-	if (!headers) return false;
-	const accept = new Headers(headers).get("accept");
-	return accept !== null && accept.toLowerCase().includes("text/event-stream");
-}
-
-/** Wraps `fetch` with a per-request deadline for request/response calls while leaving `text/event-stream` SSE connections untimed. */
-export function timedFetch(timeoutMs: number): FetchLike {
-	return (input, init) => {
-		if (isEventStream(init?.headers)) return fetch(input, init);
-		const timeout = AbortSignal.timeout(timeoutMs);
-		const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
-		return fetch(input, { ...init, signal }).catch(error => {
-			if (timeout.aborted && !init?.signal?.aborted) {
-				throw new ClientError("server request timed out", 0, "network_error", { cause: error });
-			}
-			throw error;
-		});
-	};
-}
 
 export function serverSessionStore(config: ServerConfig, options?: SessionStoreOptions): SessionStore {
 	const timeoutMs = options?.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
 	const client = createClient({
 		baseUrl: config.url ?? readUrlFile(config.urlFile!),
 		tokenFile: config.tokenFile,
-		fetch: timedFetch(timeoutMs),
+		fetch: (input, init) => globalThis.fetch(input, init),
+		timeoutMs,
 	});
 	return {
 		...serverTowers(client),
@@ -102,6 +85,7 @@ export function serverSessionStore(config: ServerConfig, options?: SessionStoreO
 		...serverTickets(client),
 		...serverNews(client),
 		...serverBoard(client),
+		...serverMachine(client),
 		async serverCommit() {
 			try {
 				const res = await client.http.health();

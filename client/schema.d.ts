@@ -324,22 +324,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/machine/towers/{tower_id}/reconcile": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["machine_reconcile_tower"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/machine/towers/{tower_id}/sessions": {
         parameters: {
             query?: never;
@@ -932,54 +916,6 @@ export interface paths {
         patch: operations["update_session"];
         trace?: never;
     };
-    "/api/v1/towers/{tower_id}/sessions/{session_key}/activity": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["report_session_activity"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/towers/{tower_id}/sessions/{session_key}/ended": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["ended_session"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/towers/{tower_id}/sessions/{session_key}/goodbye": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["goodbye_session"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/towers/{tower_id}/status": {
         parameters: {
             query?: never;
@@ -1358,9 +1294,6 @@ export interface components {
             delivery_id: number;
             state: components["schemas"]["DeliveryState"];
         };
-        EndSessionRequest: {
-            run_id?: string | null;
-        };
         EndTowerResponse: {
             ended: boolean;
             released_tickets: number[];
@@ -1396,8 +1329,6 @@ export interface components {
             title: string;
         };
         FlightView: components["schemas"]["FlightRecord"] & {
-            /** Format: int64 */
-            grace_until?: number | null;
             presence?: null | components["schemas"]["SessionPresence"];
             /** Format: int64 */
             presence_changed_at?: number | null;
@@ -1437,7 +1368,7 @@ export interface components {
             status: string;
         };
         /** @enum {string} */
-        InboxCondition: "ended" | "out_of_contact" | "blocked" | "error" | "unregistered" | "held" | "idle";
+        InboxCondition: "ended" | "blocked" | "error" | "unregistered" | "held" | "idle";
         InboxConditionEntry: {
             condition: components["schemas"]["InboxCondition"];
             flight_terminal: string;
@@ -1874,17 +1805,6 @@ export interface components {
             setup_command?: string | null;
             worktree_folder?: string | null;
         };
-        ReconcileTowerRequest: {
-            dry_run?: boolean;
-        };
-        ReconcileTowerResponse: {
-            /** Format: int64 */
-            checked_flights: number;
-            dry_run: boolean;
-            ended_sessions: string[];
-            released_tickets: number[];
-            text: string;
-        };
         RegisterSessionRequest: {
             key: string;
             omp_session_id?: string | null;
@@ -1898,10 +1818,6 @@ export interface components {
         };
         ReleaseAllTicketsResponse: {
             tickets: components["schemas"]["Ticket"][];
-        };
-        ReportSessionActivityRequest: {
-            activity: components["schemas"]["SessionActivity"];
-            run_id?: string | null;
         };
         ResolvePlaceSettingsResponse: {
             place?: null | components["schemas"]["PlaceSettings"];
@@ -1966,16 +1882,14 @@ export interface components {
         /** @enum {string} */
         SessionActivity: "working" | "idle" | "blocked" | "error";
         /** @enum {string} */
-        SessionEndedReason: "goodbye" | "process_gone";
+        SessionEndedReason: "process_gone";
         SessionListResponse: {
             sessions: components["schemas"]["SessionRecord"][];
         };
         /** @enum {string} */
-        SessionPresence: "live" | "out_of_contact" | "ended";
+        SessionPresence: "live" | "ended";
         SessionPresenceEventData: {
             ended_reason?: null | components["schemas"]["SessionEndedReason"];
-            /** Format: int64 */
-            grace_until?: number | null;
             presence: components["schemas"]["SessionPresence"];
             run_id: string;
             session_key: string;
@@ -1989,12 +1903,7 @@ export interface components {
             worktree?: string | null;
         };
         SessionView: {
-            activity?: null | components["schemas"]["SessionActivity"];
-            /** Format: int64 */
-            activity_changed_at?: number | null;
             ended_reason?: null | components["schemas"]["SessionEndedReason"];
-            /** Format: int64 */
-            grace_until?: number | null;
             key: string;
             omp_session_id?: string | null;
             presence: components["schemas"]["SessionPresence"];
@@ -2187,8 +2096,6 @@ export interface components {
             condition?: null | components["schemas"]["InboxCondition"];
             copy: components["schemas"]["WorkingCopyRecord"];
             effort?: null | components["schemas"]["FlightEffort"];
-            /** Format: int64 */
-            grace_until?: number | null;
             /** Format: int64 */
             hold_number?: number | null;
             holds: components["schemas"]["TowerStatusTicketRef"][];
@@ -3124,7 +3031,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            501: {
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3380,63 +3295,6 @@ export interface operations {
                 };
             };
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    machine_reconcile_tower: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                tower_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ReconcileTowerRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReconcileTowerResponse"];
-                };
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5790,164 +5648,6 @@ export interface operations {
                 };
             };
             501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    report_session_activity: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                tower_id: string;
-                session_key: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ReportSessionActivityRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionView"];
-                };
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    ended_session: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                tower_id: string;
-                session_key: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": null | components["schemas"]["EndSessionRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionView"];
-                };
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    goodbye_session: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                tower_id: string;
-                session_key: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": null | components["schemas"]["EndSessionRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionView"];
-                };
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -4,7 +4,7 @@ use crate::contract::{api_error, not_implemented};
 use crate::machine::open_tower;
 use crate::machine::park;
 use crate::machine::sessions::{MachineSessionsQuery, handle_list_sessions};
-use crate::machine::{assign, messages, plans};
+use crate::machine::{assign, close, messages, plans};
 use crate::routes::AppState;
 use axum::{
     Router,
@@ -18,10 +18,6 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/machine/towers/open", post(open_tower::open_tower))
         .route(
-            "/api/v1/machine/towers/{tower_id}/reconcile",
-            post(reconcile_tower),
-        )
-        .route(
             "/api/v1/machine/towers/{tower_id}/flights",
             post(new_flight),
         )
@@ -31,7 +27,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route(
             "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/close",
-            post(close_flight),
+            post(close::close_flight),
         )
         .route(
             "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/park",
@@ -99,12 +95,6 @@ pub(super) fn require_tower_session(auth: &AuthUser, tower_id: &str) -> Result<(
     Ok(())
 }
 
-pub async fn reconcile_tower(auth: AuthUser, Path(tower_id): Path<String>) -> Response {
-    if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
-        return resp;
-    }
-    not_implemented().await
-}
 
 pub async fn new_flight(auth: AuthUser, Path(tower_id): Path<String>) -> Response {
     if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
@@ -114,16 +104,6 @@ pub async fn new_flight(auth: AuthUser, Path(tower_id): Path<String>) -> Respons
 }
 
 pub async fn start_flight(
-    auth: AuthUser,
-    Path((tower_id, _flight_id)): Path<(String, String)>,
-) -> Response {
-    if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
-        return resp;
-    }
-    not_implemented().await
-}
-
-pub async fn close_flight(
     auth: AuthUser,
     Path((tower_id, _flight_id)): Path<(String, String)>,
 ) -> Response {

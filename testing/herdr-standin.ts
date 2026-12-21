@@ -2,17 +2,28 @@ import * as net from "node:net";
 import * as path from "node:path";
 
 export type StandInTerminal = { address: string; state: "live" | "finished"; status?: { app?: string; state: string } | null; status_ms?: number | null };
+export type StandInRpcHandler = (
+	req: { id: number; method: string; params?: Record<string, unknown> },
+	reply: (result: unknown) => void,
+	fail: (kind: string, message: string) => void,
+) => void;
+
 export interface HerdrStandIn {
 	sockPath: string;
 	waitConnected(attempt?: number, timeoutMs?: number): Promise<void>;
 	sendStarted(terminal: string, status?: { app?: string; state: string } | null, statusMs?: number | null): void;
 	sendStatus(terminal: string, status: { app?: string; state: string } | null, statusMs?: number | null): void;
+	sendFinished(terminal: string, reason?: string, exitCode?: number): void;
 	setNextSnapshot(terms: StandInTerminal[]): void;
 	dropClient(): void;
 	close(): Promise<void>;
 }
 
-export async function startHerdrStandIn(home: string, initialTerms: StandInTerminal[]): Promise<HerdrStandIn> {
+export async function startHerdrStandIn(
+	home: string,
+	initialTerms: StandInTerminal[],
+	onRpc?: StandInRpcHandler,
+): Promise<HerdrStandIn> {
 	const sockPath = path.join(home, "herdr.sock");
 	let nextTerms = initialTerms, seq = 0, connCount = 0, active: net.Socket | null = null;
 	const sockets: net.Socket[] = [];
@@ -20,7 +31,6 @@ export async function startHerdrStandIn(home: string, initialTerms: StandInTermi
 	const send = (s: net.Socket, obj: unknown) => s.write(`${JSON.stringify(obj)}\n`);
 	const server = net.createServer(socket => {
 		sockets.push(socket);
-		active = socket;
 		let buf = "";
 		socket.on("data", chunk => {
 			buf += chunk.toString();
@@ -28,13 +38,19 @@ export async function startHerdrStandIn(home: string, initialTerms: StandInTermi
 				const line = buf.slice(0, nl).trim();
 				buf = buf.slice(nl + 1);
 				if (!line) continue;
-				const req = JSON.parse(line) as { id: number; method: string };
-				if (req.method === "hello") send(socket, { jsonrpc: "2.0", id: req.id, result: { generation: 1, core: { id: "c1", name: "standin" } } });
-				else if (req.method === "events.subscribe") { connCount += 1; send(socket, { jsonrpc: "2.0", id: req.id, result: { seq: ++seq, terminals: wire(nextTerms) } }); }
+				const req = JSON.parse(line) as { id: number; method: string; params?: Record<string, unknown> };
+				const reply = (result: unknown) => send(socket, { jsonrpc: "2.0", id: req.id, result });
+				const fail = (kind: string, message: string) => send(socket, { jsonrpc: "2.0", id: req.id, error: { code: -32000, message, data: { kind } } });
+				if (req.method === "hello") reply({ generation: 1, core: { id: "c1", name: "standin" } });
+				else if (req.method === "events.subscribe") { active = socket; connCount += 1; reply({ seq: ++seq, terminals: wire(nextTerms) }); }
+				else if (onRpc) onRpc(req, reply, fail);
 			}
 		});
 	});
-	await new Promise<void>(resolve => server.listen(sockPath, resolve));
+	const listening = Promise.withResolvers<void>();
+	server.once("error", listening.reject);
+	server.listen(sockPath, listening.resolve);
+	await listening.promise;
 	return {
 		sockPath,
 		async waitConnected(attempt = 1, timeoutMs = 4000) {
@@ -44,8 +60,29 @@ export async function startHerdrStandIn(home: string, initialTerms: StandInTermi
 		},
 		sendStarted: (terminal, status = null, statusMs = Date.now()) => send(active!, { jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "created", data: { address: terminal, state: "live", labels: {}, argv: [], cwd: "/w", status, status_ms: statusMs } } }),
 		sendStatus: (terminal, status, statusMs = Date.now()) => send(active!, { jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "status", data: { status, status_ms: statusMs } } }),
+		sendFinished: (terminal, reason = "exited", exitCode = 0) => send(active!, { jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "finished", data: { reason, exit_code: exitCode } } }),
 		setNextSnapshot: terms => { nextTerms = terms; },
 		dropClient: () => { active?.destroy(); active = null; },
 		async close() { while (sockets.length) sockets.pop()!.destroy(); await new Promise<void>(r => server.close(() => r())); },
 	};
+}
+
+export async function endSessionViaHerdr(
+	admin: { agents: { listSessions(space: string, prefix?: string): Promise<Array<{ key: string; presence: string }>> } },
+	herdr: HerdrStandIn,
+	space: string,
+	key: string,
+	snapshot: StandInTerminal[],
+) {
+	herdr.setNextSnapshot(snapshot);
+	herdr.dropClient();
+	await herdr.waitConnected(2);
+	const deadline = Date.now() + 4_000;
+	while (Date.now() < deadline) {
+		const sessions = await admin.agents.listSessions(space, key);
+		if (sessions.find(s => s.key === key)?.presence === "ended") return;
+		// Real-server integration poll: Herdr snapshot reconciliation runs asynchronously on the server.
+		await Bun.sleep(25);
+	}
+	throw new Error(`timed out waiting for ${key} to end via Herdr`);
 }

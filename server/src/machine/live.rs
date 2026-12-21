@@ -86,7 +86,7 @@ pub(crate) fn tower_label(tower: &Tower) -> Option<&str> {
         .or_else(|| Path::new(&tower.place_path).file_name()?.to_str())
 }
 
-fn others_in_worktree(
+pub(crate) fn others_in_worktree(
     state: &AppState,
     tower: &Tower,
     flight: &FlightRecord,
