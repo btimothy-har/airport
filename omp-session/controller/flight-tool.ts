@@ -38,11 +38,11 @@ export function registerFlightTool(s: AirportSession, look: Look): void {
 			return seconds > 0 ? "pushed notices are on" : "pushed notices are off";
 		}
 		if (op === "updates") return updatesAnswer(s, signal, Boolean(status), () => look.clearPending(ctx));
+		if (op === "send") return store.sendMessage(space, { to: flight, text }, { signal });
 		const args = {
 			new: ["new"],
 			start: ["start", flight],
 			assign: ["assign", flight, String(ticket), ...(text ? [text] : [])],
-			send: ["send", flight, text],
 			close: ["close", flight],
 			status: ["status"],
 			sessions: ["sessions", ...(flight ? [flight] : []), ...(limit === undefined ? [] : ["--limit", String(limit)])],

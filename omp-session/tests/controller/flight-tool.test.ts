@@ -25,7 +25,6 @@ describe("flight", () => {
 			[{ op: "assign", flight: "b-2", ticket: 0 }, ["assign", "b-2", "0"]],
 			[{ op: "assign", flight: "b-2", ticket: 5, text: awkward }, ["assign", "b-2", "5", awkward]],
 			[{ op: "assign", flight: "a", ticket: 4, text: "" }, ["assign", "a", "4"]],
-			[{ op: "send", flight: "a", text: awkward, ticket: 3, title: "t" }, ["send", "a", awkward]],
 			[{ op: "close", flight: "a", text: "ignored", ticket: 3, title: "t", charter: "c" }, ["close", "a"]],
 			[{ op: "status", flight: "ignored", ticket: 3, text: "x", title: "t" }, ["status"]],
 		];
@@ -119,7 +118,7 @@ describe("flight", () => {
 	test("a program that cannot be started is a refusal with a text, whichever operation runs it", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		fs.rmSync(path.join(controller.dir, "airport"));
-		for (const params of [{ op: "new", flight: "a", title: "t", charter: "c" }, { op: "start", flight: "a" }, { op: "assign", flight: "a", ticket: 1 }, { op: "send", flight: "a", text: "x" }, { op: "close", flight: "a" }, { op: "status" }]) {
+		for (const params of [{ op: "new", flight: "a", title: "t", charter: "c" }, { op: "start", flight: "a" }, { op: "assign", flight: "a", ticket: 1 }, { op: "close", flight: "a" }, { op: "status" }]) {
 			const outcome = await controller.run("flight", params);
 			expect(outcome.isError).toBe(true);
 			expect(outcome.text).not.toBe("");
@@ -177,5 +176,38 @@ describe("flight", () => {
 		controller.program({ err: "sessions needs a limit of 1 to 50", exit: 1 });
 		expect(await controller.run("flight", { op: "sessions", limit: 0 })).toEqual(refused("sessions needs a limit of 1 to 50"));
 		expect(controller.calls().at(-1)?.args).toEqual(["sessions", "--limit", "0"]);
+	});
+
+	test("send posts to the machine messages route through the HTTP client without spawning the CLI, preserving machine refusals and hiding 5xx details", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		const realFetch = globalThis.fetch;
+		const seen: { url: string; method?: string; body?: string }[] = [];
+		let next: () => Response = () => new Response(JSON.stringify({ text: "sent to a" }), { status: 200, headers: { "content-type": "application/json" } });
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (url.endsWith(`/api/v1/machine/towers/${SPACE}/messages`)) {
+				seen.push({ url, method: init?.method, body: typeof init?.body === "string" ? init.body : undefined });
+				return next();
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			const awkward = "  two words; $(not run) `x` 'q' \"d\"\nline two\t ";
+			expect(await controller.run("flight", { op: "send", flight: "a", text: awkward, ticket: 3, title: "t" })).toEqual({ text: "sent to a" });
+			expect(seen).toEqual([{ url: `${controller.server!.running.url}/api/v1/machine/towers/${SPACE}/messages`, method: "POST", body: JSON.stringify({ to: "a", text: awkward }) }]);
+
+			next = () => new Response(JSON.stringify({ error: "conflict", message: "flight a's session has ended\u0007" }), { status: 409, headers: { "content-type": "application/json" } });
+			expect(await controller.run("flight", { op: "send", flight: "a", text: "hi" })).toEqual(refused("flight a's session has ended\uFFFD"));
+
+			next = () => new Response(JSON.stringify({ error: "herdr_unavailable", message: "cannot reach Herdr core: try again shortly" }), { status: 503, headers: { "content-type": "application/json" } });
+			expect(await controller.run("flight", { op: "send", flight: "a", text: "hi" })).toEqual(refused("cannot reach Herdr core: try again shortly"));
+
+			next = () => new Response(JSON.stringify({ error: "internal_error", message: "SECRET-RAW-500" }), { status: 500, headers: { "content-type": "application/json" } });
+			expect(await controller.run("flight", { op: "send", flight: "a", text: "hi" })).toEqual(refused("the airport server returned an error"));
+
+			expect(controller.calls()).toEqual([]);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
 	});
 });

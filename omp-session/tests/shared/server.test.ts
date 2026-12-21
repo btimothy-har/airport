@@ -15,7 +15,6 @@ import { resolveRustCliBin } from "../../../testing/cli-spec.ts";
 import { cleanupTestServers, mkHome, startServer } from "../../../testing/server.ts";
 import type { Rig } from "../../../testing/extension-rig.ts";
 import { git, gitSandbox } from "../../../testing/world.ts";
-import { timedFetch } from "../../shared/server/index.ts";
 import { openSessionStore } from "../../shared/store.ts";
 
 // Host server tests run without `@oh-my-pi/*` view packages installed; stand in the two TUI view imports before loading the rig so production files keep static imports.
@@ -717,7 +716,7 @@ describe("omp-session against the server", () => {
 			const client = createClient({
 				baseUrl: sseServer.url.toString(),
 				tokenFile,
-				fetch: timedFetch(80),
+				timeoutMs: 80,
 			});
 			const got = Promise.withResolvers<string>();
 			const errors: Error[] = [];
@@ -1484,5 +1483,26 @@ describe("omp-session against the server", () => {
 
 		await rig.server!.running.stop();
 		expect(await store.serverCommit()).toBeUndefined();
+	}, 15_000);
+
+	test("machine sendMessage reaches the real server for pilot-to-controller messages and surfaces machine refusals", async () => {
+		const controller = await boot(CONTROLLER_ENV, { server: true });
+		await controller.server!.admin.agents.upsertFlight(SPACE, "a", {
+			id: "a",
+			title: "Build seam",
+			charter: "Add machine client",
+			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+			terminal: "t7",
+			launched: 1_000,
+			copy: { path: "/tmp/wt-a", branch: "wt/a", base: "main" },
+		});
+		const flight = await boot(SERVER_FLIGHT_ENV, { server: { running: controller.server!.running } });
+		expect(await flight.run("flight", { op: "send", flight: "controller", text: "ready for review" })).toEqual({
+			text: "sent to the controller: it reads it with its updates",
+		});
+		expect(await controller.run("flight", { op: "send", flight: "missing", text: "hello" })).toEqual(refused("no flight missing"));
+		expect(await controller.run("flight", { op: "send", flight: "a", text: "hello" })).toEqual(refused("cannot reach Herdr core: try again shortly"));
+		expect(flight.calls()).toEqual([]);
+		expect(controller.calls()).toEqual([]);
 	}, 15_000);
 });
