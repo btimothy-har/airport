@@ -1,0 +1,209 @@
+//! Runtime paths, Herdr client factory, and per-tower locks shared by machine routes.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use airport_machine::host::{Env, user_home_from_env};
+use airport_machine::{HerdrClient, HerdrEndpoint};
+
+use crate::store::StoreError;
+
+pub struct MachineRuntime {
+    pub server_home: PathBuf,
+    pub server_url: String,
+    pub airport_home: PathBuf,
+    pub install_dir: PathBuf,
+    pub herdr_socket: Option<PathBuf>,
+    pub herdr_app_home: Option<PathBuf>,
+    pub path_env: Option<String>,
+    open_tower_lock: Arc<tokio::sync::Mutex<()>>,
+    tower_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+fn trimmed_var(env: &dyn Env, key: &str) -> Option<String> {
+    env.get(key)
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+fn resolve_airport_home(env: &dyn Env, server_home: &Path) -> PathBuf {
+    if let Some(dir) = trimmed_var(env, "AIRPORT_HOME") {
+        return PathBuf::from(dir);
+    }
+    if let Some(xdg) = trimmed_var(env, "XDG_STATE_HOME") {
+        return PathBuf::from(xdg).join("airport");
+    }
+    if let Some(home) = user_home_from_env(env) {
+        return home.join(".local/state/airport");
+    }
+    server_home.join("airport")
+}
+
+fn resolve_install_dir(env: &dyn Env, exe_path: Option<&Path>, server_home: &Path) -> PathBuf {
+    if let Some(dir) = trimmed_var(env, "AIRPORT_INSTALL_DIR") {
+        return PathBuf::from(dir);
+    }
+    if let Some(parent) = exe_path.and_then(Path::parent) {
+        if parent.file_name().is_some_and(|n| n == "bin")
+            && let Some(grandparent) = parent.parent()
+        {
+            return grandparent.to_path_buf();
+        }
+        return parent.to_path_buf();
+    }
+    server_home.to_path_buf()
+}
+
+impl MachineRuntime {
+    pub fn from_env(
+        env: &dyn Env,
+        server_home: PathBuf,
+        server_url: String,
+        herdr_socket: Option<PathBuf>,
+        exe_path: Option<&Path>,
+    ) -> Self {
+        let airport_home = resolve_airport_home(env, &server_home);
+        let install_dir = resolve_install_dir(env, exe_path, &server_home);
+        let herdr_app_home = trimmed_var(env, "HERDR_APP_HOME").map(PathBuf::from);
+        let path_env = trimmed_var(env, "PATH");
+        Self {
+            server_home,
+            server_url,
+            airport_home,
+            install_dir,
+            herdr_socket,
+            herdr_app_home,
+            path_env,
+            open_tower_lock: Arc::new(tokio::sync::Mutex::new(())),
+            tower_locks: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn for_tests() -> Self {
+        let base = std::env::temp_dir().join("airport-server-test-runtime");
+        Self {
+            server_home: base.clone(),
+            server_url: "http://127.0.0.1:0".into(),
+            airport_home: base.join("airport"),
+            install_dir: base,
+            herdr_socket: None,
+            herdr_app_home: None,
+            path_env: None,
+            open_tower_lock: Arc::new(tokio::sync::Mutex::new(())),
+            tower_locks: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn herdr_client(&self) -> Result<HerdrClient, StoreError> {
+        let socket = self
+            .herdr_socket
+            .as_ref()
+            .ok_or_else(|| StoreError::Internal("Herdr socket is not configured".into()))?;
+        Ok(HerdrClient::new(HerdrEndpoint::from_socket(socket.clone())))
+    }
+
+    pub fn tower_lock(&self, tower_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut guard = self
+            .tower_locks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard
+            .entry(tower_id.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+    }
+
+    pub fn open_tower_lock(&self) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(&self.open_tower_lock)
+    }
+
+    pub fn subprocess_env(&self) -> Vec<(String, String)> {
+        self.path_env
+            .iter()
+            .map(|p| ("PATH".into(), p.clone()))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use airport_machine::env_of;
+
+    #[test]
+    fn from_env_honors_explicit_overrides_and_fallbacks() {
+        let explicit = env_of(&[
+            ("AIRPORT_HOME", " /state/ap "),
+            ("AIRPORT_INSTALL_DIR", "/opt/airport"),
+            ("HERDR_APP_HOME", "/state/herdr"),
+            ("PATH", "/opt/bin:/usr/bin"),
+        ]);
+        let rt = MachineRuntime::from_env(
+            &explicit,
+            PathBuf::from("/state/srv"),
+            "http://127.0.0.1:7777".into(),
+            Some(PathBuf::from("/tmp/hc.sock")),
+            Some(Path::new("/other/bin/airport-server")),
+        );
+        assert_eq!(rt.server_home, PathBuf::from("/state/srv"));
+        assert_eq!(rt.server_url, "http://127.0.0.1:7777");
+        assert_eq!(rt.airport_home, PathBuf::from("/state/ap"));
+        assert_eq!(rt.install_dir, PathBuf::from("/opt/airport"));
+        assert_eq!(rt.herdr_socket, Some(PathBuf::from("/tmp/hc.sock")));
+        assert_eq!(rt.herdr_app_home, Some(PathBuf::from("/state/herdr")));
+        assert_eq!(rt.path_env.as_deref(), Some("/opt/bin:/usr/bin"));
+        assert_eq!(
+            rt.subprocess_env(),
+            vec![("PATH".to_string(), "/opt/bin:/usr/bin".to_string())]
+        );
+        let client = rt.herdr_client().expect("socket configured");
+        assert!(format!("{client:?}").contains("/tmp/hc.sock"));
+
+        let fallback_env = env_of(&[
+            ("HOME", "/u/me"),
+            ("AIRPORT_HOME", "   "),
+            ("HERDR_APP_HOME", "  "),
+            ("PATH", ""),
+        ]);
+        let fb = MachineRuntime::from_env(
+            &fallback_env,
+            PathBuf::from("/u/me/srv"),
+            "http://127.0.0.1:8888".into(),
+            None,
+            Some(Path::new("/u/me/.local/airport/bin/airport-server")),
+        );
+        assert_eq!(fb.airport_home, PathBuf::from("/u/me/.local/state/airport"));
+        assert_eq!(fb.install_dir, PathBuf::from("/u/me/.local/airport"));
+        assert_eq!(fb.herdr_app_home, None);
+        assert_eq!(fb.path_env, None);
+        assert!(fb.subprocess_env().is_empty());
+        let err = fb.herdr_client().unwrap_err();
+        assert!(
+            matches!(&err, StoreError::Internal(m) if m.contains("Herdr socket is not configured")),
+            "unexpected error: {err:?}"
+        );
+
+        let xdg_env = env_of(&[("HOME", "/u/me"), ("XDG_STATE_HOME", "/xdg")]);
+        let xdg = MachineRuntime::from_env(
+            &xdg_env,
+            PathBuf::from("/srv"),
+            "http://127.0.0.1:9999".into(),
+            None,
+            Some(Path::new("/tmp/airport-server")),
+        );
+        assert_eq!(xdg.airport_home, PathBuf::from("/xdg/airport"));
+        assert_eq!(xdg.install_dir, PathBuf::from("/tmp"));
+    }
+
+    #[test]
+    fn tower_and_open_locks_reuse_per_key_and_isolate_across_towers() {
+        let rt = MachineRuntime::for_tests();
+        let a1 = rt.tower_lock("tw_a");
+        let a2 = rt.tower_lock("tw_a");
+        let b = rt.tower_lock("tw_b");
+        assert!(Arc::ptr_eq(&a1, &a2));
+        assert!(!Arc::ptr_eq(&a1, &b));
+        assert!(Arc::ptr_eq(&rt.open_tower_lock(), &rt.open_tower_lock()));
+    }
+}

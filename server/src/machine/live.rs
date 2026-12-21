@@ -238,6 +238,7 @@ mod tests {
             )),
             clock: crate::agents::towers::store::ClockConfig::default(),
             herdr: HerdrFeed::new(),
+            machine: Arc::new(crate::machine::MachineRuntime::for_tests()),
         };
         (state, dir)
     }

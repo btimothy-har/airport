@@ -277,12 +277,20 @@ async fn serve() -> Result<(), String> {
         connections: Arc::clone(&connections),
         feed: Arc::clone(&herdr),
     };
+    let herdr_socket = airport_server::machine::HerdrFeed::socket_from_env();
     let herdr_task = herdr.spawn(
-        airport_server::machine::HerdrFeed::socket_from_env(),
+        herdr_socket.clone(),
         shutdown_tx.subscribe(),
         request_log.clone(),
         Some((reconcile_deps, Arc::clone(&inbox_notifier))),
     );
+    let machine = Arc::new(airport_server::machine::MachineRuntime::from_env(
+        &airport_machine::host::ProcessEnv,
+        home.clone(),
+        url_file_contents.clone(),
+        herdr_socket,
+        std::env::current_exe().ok().as_deref(),
+    ));
     let app = build_router(AppState {
         store,
         events_tx,
@@ -295,6 +303,7 @@ async fn serve() -> Result<(), String> {
         inbox_notifier,
         clock,
         herdr,
+        machine,
     });
     let serve_result = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal(

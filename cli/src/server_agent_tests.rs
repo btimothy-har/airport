@@ -603,3 +603,85 @@ fn on_pins_herdr_socket_path_in_plist() {
         );
     }
 }
+
+#[test]
+fn on_pins_airport_home_path_herdr_app_home_and_omp_dir_in_plist() {
+    let b = Box_::new("runtime-env");
+    let plist = b.root.join("agents/com.ex.rt.plist");
+
+    let explicit = b.env(
+        "com.ex.rt",
+        &[
+            ("AIRPORT_HOME", "rel/ap"),
+            ("PATH", "/opt/homebrew/bin:/usr/bin"),
+            ("HERDR_APP_HOME", "rel/herdr"),
+            ("PI_CODING_AGENT_DIR", "rel/omp"),
+        ],
+    );
+    let (r, _) = b.run(Act::On, &explicit, |_, a| match a[0] {
+        "print" => out(113, "", ""),
+        "status" => out(1, "", "not running\n"),
+        _ => out(0, "", ""),
+    });
+    r.unwrap();
+    let compact: String = fs::read_to_string(&plist)
+        .unwrap()
+        .lines()
+        .map(str::trim)
+        .collect();
+    for (k, v) in [
+        ("AIRPORT_HOME", b.root.join("rel/ap").display().to_string()),
+        ("PATH", "/opt/homebrew/bin:/usr/bin".into()),
+        (
+            "HERDR_APP_HOME",
+            b.root.join("rel/herdr").display().to_string(),
+        ),
+        (
+            "PI_CODING_AGENT_DIR",
+            b.root.join("rel/omp").display().to_string(),
+        ),
+    ] {
+        let want = format!("<key>{k}</key><string>{v}</string>");
+        assert!(compact.contains(&want), "missing {want} in:\n{compact}");
+    }
+
+    for (label, overrides) in [
+        ("unset optional vars", &[][..]),
+        (
+            "whitespace optional vars",
+            &[
+                ("AIRPORT_HOME", "   "),
+                ("PATH", "   "),
+                ("HERDR_APP_HOME", "\t"),
+                ("PI_CODING_AGENT_DIR", " "),
+            ][..],
+        ),
+    ] {
+        let e = b.env("com.ex.rt", overrides);
+        let (r, _) = b.run(Act::On, &e, |_, a| match a[0] {
+            "print" => out(113, "", ""),
+            "status" => out(1, "", "not running\n"),
+            _ => out(0, "", ""),
+        });
+        r.unwrap_or_else(|err| panic!("{label}: {err:?}"));
+        let compact: String = fs::read_to_string(&plist)
+            .unwrap()
+            .lines()
+            .map(str::trim)
+            .collect();
+        let want_home = format!(
+            "<key>AIRPORT_HOME</key><string>{}</string>",
+            b.root.join("home/.local/state/airport").display()
+        );
+        assert!(
+            compact.contains(&want_home),
+            "{label}: missing {want_home} in:\n{compact}"
+        );
+        for omitted in ["PATH", "HERDR_APP_HOME", "PI_CODING_AGENT_DIR"] {
+            assert!(
+                !compact.contains(&format!("<key>{omitted}</key>")),
+                "{label}: unexpected {omitted} in:\n{compact}"
+            );
+        }
+    }
+}
