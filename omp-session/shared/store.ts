@@ -1,6 +1,7 @@
 /** The session-side store interface: operations the extension performs through the airport server. */
 import type {
 	AckMode,
+	AssignFlightRequest,
 	CreateMessageBoardTopicRequest,
 	Delivery,
 	EventStream,
@@ -13,6 +14,7 @@ import type {
 	MessageBoardTopicSummary,
 	MessageBoardTopicView,
 	PostMessageBoardMessageRequest,
+	SendMessageRequest,
 	TowerStatusResponse,
 	SessionActivity,
 } from "../../client/index.ts";
@@ -107,6 +109,11 @@ export interface SessionStore {
 	postBoardMessage(topicId: number, req: PostMessageBoardMessageRequest): Promise<MessageBoardPost>;
 	subscribeBoardTopic(topicId: number): Promise<void>;
 	unsubscribeBoardTopic(topicId: number): Promise<void>;
+
+	// Machine actions
+	sendMessage(space: string, req: SendMessageRequest, opts?: { signal?: AbortSignal }): Promise<string>;
+	listMachineSessions(space: string, opts?: { flight?: string; limit?: number; signal?: AbortSignal }): Promise<string>;
+	assignFlight(space: string, flightId: string, req: AssignFlightRequest, opts?: { signal?: AbortSignal }): Promise<string>;
 }
 
 /** Opens the session store using the server configured in the session environment. */

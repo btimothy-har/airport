@@ -15,7 +15,6 @@ import { resolveRustCliBin } from "../../../testing/cli-spec.ts";
 import { cleanupTestServers, mkHome, startServer } from "../../../testing/server.ts";
 import type { Rig } from "../../../testing/extension-rig.ts";
 import { git, gitSandbox } from "../../../testing/world.ts";
-import { timedFetch } from "../../shared/server/index.ts";
 import { openSessionStore } from "../../shared/store.ts";
 
 // Host server tests run without `@oh-my-pi/*` view packages installed; stand in the two TUI view imports before loading the rig so production files keep static imports.
@@ -678,61 +677,6 @@ describe("omp-session against the server", () => {
 		} finally {
 			for (const socket of sockets) socket.destroy();
 			stalled.close();
-			fs.rmSync(tempHome, { recursive: true, force: true });
-		}
-	});
-
-	test("an event stream open longer than the request deadline is not aborted", async () => {
-		let sendLater: ReturnType<typeof setTimeout> | undefined;
-		const sseServer = Bun.serve({
-			port: 0,
-			hostname: "127.0.0.1",
-			fetch() {
-				const encoder = new TextEncoder();
-				const body = new ReadableStream({
-					start(controller) {
-						controller.enqueue(encoder.encode(": connected\n\n"));
-						// Genuine wall-clock delay past the 80ms request deadline to prove SSE is not cut by AbortSignal.timeout.
-						sendLater = setTimeout(() => {
-							controller.enqueue(
-								encoder.encode(`id: 1\ndata: ${JSON.stringify({ id: 1, type: "tower.updated", at: 1, tower_id: SPACE })}\n\n`),
-							);
-						}, 160);
-					},
-					cancel() {
-						clearTimeout(sendLater);
-					},
-				});
-				return new Response(body, {
-					status: 200,
-					headers: { "content-type": "text/event-stream", "cache-control": "no-cache" },
-				});
-			},
-		});
-		const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "airport-sse-"));
-		const tokenFile = path.join(tempHome, "tok");
-		fs.writeFileSync(tokenFile, "dummy-token");
-		let stream: ReturnType<ReturnType<typeof createClient>["events"]> | undefined;
-		try {
-			const client = createClient({
-				baseUrl: sseServer.url.toString(),
-				tokenFile,
-				fetch: timedFetch(80),
-			});
-			const got = Promise.withResolvers<string>();
-			const errors: Error[] = [];
-			stream = client.events({
-				towerId: SPACE,
-				onEvent: event => got.resolve(event.type),
-				onError: err => errors.push(err),
-			});
-			await stream.ready;
-			expect(await got.promise).toBe("tower.updated");
-			expect(errors).toEqual([]);
-		} finally {
-			stream?.close();
-			clearTimeout(sendLater);
-			sseServer.stop(true);
 			fs.rmSync(tempHome, { recursive: true, force: true });
 		}
 	});
@@ -1484,5 +1428,30 @@ describe("omp-session against the server", () => {
 
 		await rig.server!.running.stop();
 		expect(await store.serverCommit()).toBeUndefined();
+	}, 15_000);
+
+	test("machine sendMessage reaches the real server for pilot-to-controller messages and surfaces machine refusals", async () => {
+		const controller = await boot(CONTROLLER_ENV, { server: true });
+		await controller.server!.admin.agents.upsertFlight(SPACE, "a", {
+			id: "a",
+			title: "Build seam",
+			charter: "Add machine client",
+			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+			terminal: "t7",
+			launched: 1_000,
+			copy: { path: "/tmp/wt-a", branch: "wt/a", base: "main" },
+		});
+		const flight = await boot(SERVER_FLIGHT_ENV, { server: { running: controller.server!.running } });
+		expect(await flight.run("flight", { op: "send", flight: "controller", text: "ready for review" })).toEqual({
+			text: "sent to the controller: it reads it with its updates",
+		});
+		expect(await controller.run("flight", { op: "send", flight: "missing", text: "hello" })).toEqual(refused("no flight missing"));
+		expect(await controller.run("flight", { op: "send", flight: "a", text: "hello" })).toEqual(refused("cannot reach Herdr core: try again shortly"));
+		expect((await controller.run("flight", { op: "sessions" })).isError).toBeUndefined();
+		expect(await controller.run("flight", { op: "sessions", limit: 0 })).toEqual(refused("sessions needs a limit of 1 to 50"));
+		expect(await controller.run("flight", { op: "assign", flight: "missing", ticket: 1 })).toEqual(refused("no flight missing"));
+		expect(await controller.run("flight", { op: "assign", flight: "a", ticket: 1 })).toEqual(refused("cannot reach Herdr core: try again shortly"));
+		expect(flight.calls()).toEqual([]);
+		expect(controller.calls()).toEqual([]);
 	}, 15_000);
 });

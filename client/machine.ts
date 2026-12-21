@@ -4,6 +4,8 @@ import type { components } from "./schema.d.ts";
 
 /** Request timeout (ms) for slow machine actions that create/remove working copies or launch/end terminals. */
 export const MACHINE_LONG_TIMEOUT_MS = 120_000;
+/** Request timeout (ms) for delivery-waiting machine actions (`send`, `assign`, `plan-answer`), well above the 5 s delivery TTL + 5 s grace window. */
+export const MACHINE_DELIVERY_TIMEOUT_MS = 30_000;
 
 export type OpenTowerRequest = components["schemas"]["OpenTowerRequest"];
 export type OpenTowerResponse = components["schemas"]["OpenTowerResponse"];
@@ -133,6 +135,7 @@ export function createMachineClient(http: HttpClient): MachineClient {
 				path: `/api/v1/machine/towers/${encodeSegment(towerId)}/messages`,
 				body: req,
 				signal: opts?.signal,
+				timeoutMs: MACHINE_DELIVERY_TIMEOUT_MS,
 				errorClass: AirportError,
 			});
 		},
@@ -143,6 +146,7 @@ export function createMachineClient(http: HttpClient): MachineClient {
 				path: `/api/v1/machine/towers/${encodeSegment(towerId)}/flights/${encodeSegment(flightId)}/assign`,
 				body: req,
 				signal: opts?.signal,
+				timeoutMs: MACHINE_DELIVERY_TIMEOUT_MS,
 				errorClass: AirportError,
 			});
 		},
@@ -153,6 +157,7 @@ export function createMachineClient(http: HttpClient): MachineClient {
 				path: `/api/v1/machine/towers/${encodeSegment(towerId)}/flights/${encodeSegment(flightId)}/plan-answer`,
 				body: req,
 				signal: opts?.signal,
+				timeoutMs: MACHINE_DELIVERY_TIMEOUT_MS,
 				errorClass: AirportError,
 			});
 		},
