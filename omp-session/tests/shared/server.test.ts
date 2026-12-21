@@ -1418,10 +1418,7 @@ describe("omp-session against the server", () => {
 		fs.writeFileSync(path.join(binDir, "herdr-app"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${logPath}"\nprintf '{}'\n`, { mode: 0o755 });
 		const standIn = await startHerdrStandIn(
 			home,
-			[
-				{ address: "t7", state: "live", labels: { "herdr.tab": "tab-7", "airport.tower": SPACE, "airport.flight": "a" } },
-				{ address: "t8", state: "live", labels: { "airport.tower": SPACE, "airport.flight": "b" } },
-			],
+			[],
 			(req, reply) => {
 				const term = typeof req.params?.terminal === "string" ? req.params.terminal : undefined;
 				if (req.method === "terminal.kill") reply({ address: term, state: "finished", labels: {}, argv: [], cwd: "/w" });
@@ -1437,6 +1434,12 @@ describe("omp-session against the server", () => {
 			await standIn.waitConnected();
 			const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
 			const towerId = (await admin.agents.createTower({ place_key: ALPHA.main, place_path: ALPHA.main, repo_label: ALPHA.label })).id;
+			standIn.setNextSnapshot([
+				{ address: "t7", state: "live", labels: { "herdr.tab": "tab-7", "airport.tower": towerId, "airport.flight": "a" } },
+				{ address: "t8", state: "live", labels: { "airport.tower": towerId, "airport.flight": "b" } },
+			]);
+			standIn.dropClient();
+			await standIn.waitConnected(2);
 			const controller = await boot({ ...CONTROLLER_ENV, AIRPORT_SPACE: towerId }, { server: { running: srv } });
 			const wtPath = path.join(home, "wt-a");
 			fs.mkdirSync(wtPath, { recursive: true });
