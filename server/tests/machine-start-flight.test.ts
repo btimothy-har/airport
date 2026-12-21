@@ -46,9 +46,9 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		const home2 = mkHome();
 		const { repo: repo2, wt: wt2 } = makeGitWorktree(home2, "wt-run");
 		const standIn = await startStandIn(home2, [
-			{ address: "t1", state: "live", status: { app: "omp", state: "idle" } },
-			{ address: "t2", state: "live", status: null },
-			{ address: "t3", state: "live", status: { app: "omp", state: "idle" } },
+			{ address: "t1", state: "live", labels: { "airport.tower": "tw1", "airport.flight": "hawk-1" }, status: { app: "omp", state: "idle" } },
+			{ address: "t2", state: "live", labels: { "airport.tower": "tw1", "airport.flight": "owl-2" }, status: null },
+			{ address: "t3", state: "live", labels: { "airport.tower": "tw1", "airport.flight": "jay-3" }, status: { app: "omp", state: "idle" } },
 		]);
 		const srv2 = await startServer(home2, isolatedEnv(home2, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
 		await standIn.waitConnected();

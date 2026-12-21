@@ -19,12 +19,21 @@ fn test_state() -> (AppState, std::path::PathBuf) {
     (state, dir)
 }
 
-fn term(addr: &str, state: TerminalState, status: Option<StatusState>) -> Terminal {
+fn term(
+    addr: &str,
+    tower_id: &str,
+    flight_id: &str,
+    state: TerminalState,
+    status: Option<StatusState>,
+) -> Terminal {
     Terminal {
         address: addr.into(),
         name: None,
         state,
-        labels: BTreeMap::new(),
+        labels: BTreeMap::from([
+            ("airport.tower".into(), tower_id.into()),
+            ("airport.flight".into(), flight_id.into()),
+        ]),
         parent: None,
         foreground: None,
         status: status.map(|s| TerminalStatus {
@@ -120,10 +129,22 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         },
         seq: 1,
         terminals: vec![
-            term("t1", TerminalState::Live, Some(StatusState::Idle)),
-            term("t2", TerminalState::Live, None),
-            term("t3", TerminalState::Finished, None),
-            term("t4", TerminalState::Live, Some(StatusState::Working)),
+            term(
+                "t1",
+                &tower.id,
+                "owl-1",
+                TerminalState::Live,
+                Some(StatusState::Idle),
+            ),
+            term("t2", &tower.id, "wren-2", TerminalState::Live, None),
+            term("t3", &tower.id, "lark-3", TerminalState::Finished, None),
+            term(
+                "t4",
+                &tower.id,
+                "hawk-4",
+                TerminalState::Live,
+                Some(StatusState::Working),
+            ),
         ],
     }));
 

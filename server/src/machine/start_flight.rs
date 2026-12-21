@@ -26,8 +26,8 @@ use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
 use crate::machine::launch::{END_WAIT, LaunchError, LaunchErrorKind, LaunchSpec, launch_flight};
 use crate::machine::live::{
-    conflict, flight_of, load_active_tower, others_in_worktree, read_live_terminals,
-    session_state_of_terminal, tower_label,
+    conflict, flight_of, flight_terminal, load_active_tower, others_in_worktree,
+    read_live_terminals, session_state_of_terminal, tower_label,
 };
 use crate::places::store as places_store;
 use crate::routes::{AppState, map_err};
@@ -100,8 +100,8 @@ pub async fn start_flight(
         Err(resp) => return resp,
     };
 
-    let sess_state =
-        session_state_of_terminal(live.get(&flight.terminal), flight.launched, now_ms());
+    let own_term = flight_terminal(&live, &tower.id, &flight.id, &flight.terminal).cloned();
+    let sess_state = session_state_of_terminal(own_term.as_ref(), flight.launched, now_ms());
     let session_key = flight_session_key(&tower.id, &flight.id, &flight.terminal);
     let session_row =
         match sessions_store::list_sessions(&state.store, &tower.id, Some(&session_key)) {
@@ -219,7 +219,7 @@ pub async fn start_flight(
 
         let outcome: Result<String, StartFailure> = async {
             let settling_guard = state_owned.machine.hold_settling_terminal(&flight.terminal);
-            if let Some(listed) = live.get(&flight.terminal)
+            if let Some(listed) = own_term.as_ref()
                 && let Err(err) = client.end_terminal(&flight.terminal, END_WAIT).await
                 && listed.state == TerminalState::Live
             {

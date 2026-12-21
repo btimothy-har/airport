@@ -1,0 +1,153 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import type { components } from "../../client/schema.d.ts";
+import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../testing/server.ts";
+import {
+	cleanupStandIns,
+	hdrs,
+	isolatedEnv,
+	makeGitWorktree,
+	post,
+	putFlight,
+	readJson,
+	startStandIn,
+	type StartFlightResponse,
+} from "./machine-start-flight-fixture.ts";
+
+type CloseFlightResponse = components["schemas"]["CloseFlightResponse"];
+
+afterEach(async () => {
+	await cleanupTestServers();
+	await cleanupStandIns();
+});
+
+const FOREIGN_LABELS: Array<[string, Record<string, string>]> = [
+	["another flight in the same tower", { "airport.tower": "tw1", "airport.flight": "owl-2" }],
+	["another tower", { "airport.tower": "tw2", "airport.flight": "hawk-1" }],
+	["no labels", {}],
+];
+
+describe("flight terminal label ownership guard", () => {
+	test.each(FOREIGN_LABELS)(
+		"close does not end a live terminal carrying %s, settles the session, releases tickets, and deletes the flight",
+		async (_labelCase, labels) => {
+			const home = mkHome();
+			const { repo, wt } = makeGitWorktree(home, "wt-close-foreign");
+			const standIn = await startStandIn(home, [
+				{ address: "t1", state: "live", labels, status: { app: "omp", state: "idle" } },
+			]);
+			const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
+			await standIn.waitConnected();
+			const human = srv.humanToken;
+			expect((await post(`${srv.url}/api/v1/towers`, human, { id: "tw1", place_key: repo, place_path: repo })).status).toBe(201);
+			await putFlight(srv, "tw1", repo, "hawk-1", "t1", wt);
+			const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: "tw1", flight_id: "hawk-1", terminal_key: "t1" })).token;
+			await post(`${srv.url}/api/v1/towers/tw1/sessions`, human, { key: "tw1/hawk-1@t1", terminal: "t1", run_id: "r1", worktree: wt });
+			const tk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "held", body: "b" }));
+			await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, human, { state: "ready", text: "go" });
+			await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, pilot, { state: "claimed", text: "mine" });
+
+			const res = await post(`${srv.url}/api/v1/machine/towers/tw1/flights/hawk-1/close`, human);
+			expect(res.status).toBe(200);
+			const body = await readJson<CloseFlightResponse>(res);
+			expect(body.flight_id).toBe("hawk-1");
+			expect(body.released_tickets).toEqual([tk.id]);
+			expect(body.text).toContain("closed hawk-1");
+			expect(standIn.calls.filter(c => c.method === "terminal.kill" || c.method === "terminal.rm")).toEqual([]);
+
+			const sessions = await readJson<{ sessions: Array<{ key: string; presence: string }> }>(
+				await fetch(`${srv.url}/api/v1/towers/tw1/sessions`, { headers: hdrs(human) }),
+			);
+			expect(sessions.sessions.find(s => s.key === "tw1/hawk-1@t1")?.presence).toBe("ended");
+			const tkView = await readJson<{ ticket: { state: string }; updates: Array<{ text: string }> }>(
+				await fetch(`${srv.url}/api/v1/tickets/${tk.id}`, { headers: hdrs(human) }),
+			);
+			expect(tkView.ticket.state).toBe("ready");
+			expect(tkView.updates.at(-1)?.text).toBe("the flight was closed");
+		},
+		15_000,
+	);
+
+	test.each(FOREIGN_LABELS)(
+		"start treats a live terminal carrying %s as gone, does not end it, settles the old session, and launches a replacement",
+		async (_labelCase, labels) => {
+			const home = mkHome();
+			const { repo, wt } = makeGitWorktree(home, "wt-start-foreign");
+			const standIn = await startStandIn(home, [
+				{ address: "t1", state: "live", labels, status: { app: "omp", state: "idle" } },
+			]);
+			const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
+			await standIn.waitConnected();
+			const human = srv.humanToken;
+			expect((await post(`${srv.url}/api/v1/towers`, human, { id: "tw1", place_key: repo, place_path: repo })).status).toBe(201);
+			await putFlight(srv, "tw1", repo, "hawk-1", "t1", wt);
+			const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: "tw1", flight_id: "hawk-1", terminal_key: "t1" })).token;
+			await post(`${srv.url}/api/v1/towers/tw1/sessions`, human, { key: "tw1/hawk-1@t1", terminal: "t1", run_id: "r1", worktree: wt });
+			const tk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "held", body: "b" }));
+			await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, human, { state: "ready", text: "go" });
+			await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, pilot, { state: "claimed", text: "mine" });
+
+			const res = await post(`${srv.url}/api/v1/machine/towers/tw1/flights/hawk-1/start`, human);
+			expect(res.status).toBe(200);
+			const body = await readJson<StartFlightResponse>(res);
+			expect(body.flight.terminal).toBe("tnew1");
+			expect(body.released_tickets).toEqual([tk.id]);
+			expect(body.text).toContain(`started hawk-1 again as tnew1 in ${wt}`);
+			expect(standIn.calls.filter(c => c.method === "terminal.kill" || c.method === "terminal.rm")).toEqual([]);
+
+			const sessions = await readJson<{ sessions: Array<{ key: string; presence: string }> }>(
+				await fetch(`${srv.url}/api/v1/towers/tw1/sessions`, { headers: hdrs(human) }),
+			);
+			expect(sessions.sessions.find(s => s.key === "tw1/hawk-1@t1")?.presence).toBe("ended");
+			const tkView = await readJson<{ ticket: { state: string }; updates: Array<{ text: string }> }>(
+				await fetch(`${srv.url}/api/v1/tickets/${tk.id}`, { headers: hdrs(human) }),
+			);
+			expect(tkView.ticket.state).toBe("ready");
+			expect(tkView.updates.at(-1)?.text).toBe("the flight was started again");
+		},
+		15_000,
+	);
+
+	test.each(FOREIGN_LABELS)(
+		"park, messages, and assign refuse a live terminal carrying %s as ended",
+		async (_labelCase, labels) => {
+			const home = mkHome();
+			const { repo, wt } = makeGitWorktree(home, "wt-other-foreign");
+			const binDir = path.join(home, "bin");
+			fs.mkdirSync(binDir, { recursive: true });
+			const marker = path.join(home, "herdr-app-called");
+			const fakeHerdrApp = path.join(binDir, "herdr-app");
+			fs.writeFileSync(fakeHerdrApp, `#!/bin/sh\ntouch "${marker}"\nexit 0\n`, { mode: 0o755 });
+
+			const standIn = await startStandIn(home, [
+				{ address: "t1", state: "live", labels: { "herdr.tab": "tab1", ...labels }, status: { app: "omp", state: "idle" } },
+			]);
+			const srv = await startServer(
+				home,
+				isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath, PATH: `${binDir}:${process.env.PATH ?? ""}` }),
+			);
+			await standIn.waitConnected();
+			const human = srv.humanToken;
+			expect((await post(`${srv.url}/api/v1/towers`, human, { id: "tw1", place_key: repo, place_path: repo })).status).toBe(201);
+			await putFlight(srv, "tw1", repo, "hawk-1", "t1", wt);
+			const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: "tw1", flight_id: null, terminal_key: "controller:tw1" })).token;
+			const tk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "w", body: "b" }));
+			await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, human, { state: "ready", text: "go" });
+
+			const parkRes = await post(`${srv.url}/api/v1/machine/towers/tw1/flights/hawk-1/park`, human);
+			expect(parkRes.status).toBe(409);
+			expect((await readJson<{ message: string }>(parkRes)).message).toBe("flight hawk-1's session has ended");
+			expect(fs.existsSync(marker)).toBe(false);
+
+			const msgRes = await post(`${srv.url}/api/v1/machine/towers/tw1/messages`, ctrl, { to: "hawk-1", text: "hi" });
+			expect(msgRes.status).toBe(409);
+			expect((await readJson<{ message: string }>(msgRes)).message).toBe("flight hawk-1's session has ended: start it again, on the user's yes");
+
+			const assignRes = await post(`${srv.url}/api/v1/machine/towers/tw1/flights/hawk-1/assign`, ctrl, { ticket: tk.id });
+			expect(assignRes.status).toBe(409);
+			expect((await readJson<{ message: string }>(assignRes)).message).toBe("flight hawk-1's session has ended: start it again, on the user's yes");
+		},
+		15_000,
+	);
+});

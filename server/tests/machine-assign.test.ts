@@ -29,7 +29,9 @@ interface FakeTerm {
 	status?: { app?: string; state: "working" | "idle" } | null;
 }
 
-async function startFakeHerdr(sockPath: string, terms: FakeTerm[]): Promise<void> {
+async function startFakeHerdr(sockPath: string, terms: FakeTerm[]): Promise<(terminal: string, labels: Record<string, string>) => void> {
+	let active: net.Socket | null = null;
+	let seq = 1;
 	const standIn = net.createServer(socket => {
 		sockets.push(socket);
 		let buf = "";
@@ -40,11 +42,12 @@ async function startFakeHerdr(sockPath: string, terms: FakeTerm[]): Promise<void
 				buf = buf.slice(nl + 1);
 				if (!line) continue;
 				const req = JSON.parse(line) as { id: number; method: string };
+				if (req.method === "events.subscribe") active = socket;
 				const result =
 					req.method === "hello"
 						? { generation: 1, core: { id: "c1", name: "standin" } }
 						: req.method === "events.subscribe"
-							? { seq: 1, terminals: terms.map(t => ({ ...t, labels: {}, argv: [], cwd: "/w" })) }
+							? { seq, terminals: terms.map(t => ({ ...t, labels: {}, argv: [], cwd: "/w" })) }
 							: null;
 				if (result) socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result })}\n`);
 			}
@@ -54,6 +57,9 @@ async function startFakeHerdr(sockPath: string, terms: FakeTerm[]): Promise<void
 	standIn.listen(sockPath, () => ready.resolve());
 	await ready.promise;
 	servers.push(standIn);
+	return (terminal, labels) => {
+		active?.write(`${JSON.stringify({ jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "labels", data: { labels } } })}\n`);
+	};
 }
 
 async function api<T>(srv: RunningServer, token: string | null, method: string, p: string, body?: unknown): Promise<{ status: number; body: T }> {
@@ -71,9 +77,10 @@ async function api<T>(srv: RunningServer, token: string | null, method: string, 
 async function setupTower(herdr?: FakeTerm[]) {
 	const home = mkHome();
 	const env: Record<string, string> = {};
+	let setLabels: ((terminal: string, labels: Record<string, string>) => void) | undefined;
 	if (herdr) {
 		const sockPath = path.join(home, "herdr.sock");
-		await startFakeHerdr(sockPath, herdr);
+		setLabels = await startFakeHerdr(sockPath, herdr);
 		env.AIRPORT_HERDR_SOCKET = sockPath;
 	}
 	const srv = await startServer(home, env);
@@ -100,6 +107,7 @@ async function setupTower(herdr?: FakeTerm[]) {
 	const putFlight = async (id: string, terminal: string, launched = Date.now(), worktree?: string) => {
 		const wt = worktree ?? path.join(place, `wt-${id}`);
 		fs.mkdirSync(wt, { recursive: true });
+		setLabels?.(terminal, { "airport.tower": towerId, "airport.flight": id });
 		expect((await api(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/${id}`, {
 			id, title: id, charter: "work", repo: { key: place, label: "repo", main: place, folder: null },
 			effort: "med", terminal, launched, copy: { kind: "full", path: wt, branch: `wt/${id}`, base: "origin/main", custom: null },

@@ -25,6 +25,8 @@ async function startStandIn(home: string, initialTerms: StandInTerm[]) {
 	const sockPath = path.join(home, "herdr.sock");
 	const connected = Promise.withResolvers<void>();
 	const wire = initialTerms.map(t => ({ labels: {}, argv: [], cwd: "/w", ...t }));
+	let active: net.Socket | null = null;
+	let seq = 1;
 	const standIn = net.createServer(socket => {
 		sockets.push(socket);
 		let buf = "";
@@ -38,7 +40,8 @@ async function startStandIn(home: string, initialTerms: StandInTerm[]) {
 				if (req.method === "hello") {
 					socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { generation: 1, core: { id: "c1", name: "standin" } } })}\n`);
 				} else if (req.method === "events.subscribe") {
-					socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { seq: 1, terminals: wire } })}\n`);
+					active = socket;
+					socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { seq, terminals: wire } })}\n`);
 					connected.resolve();
 				}
 			}
@@ -49,7 +52,13 @@ async function startStandIn(home: string, initialTerms: StandInTerm[]) {
 	standIn.once("error", listening.reject);
 	standIn.listen(sockPath, listening.resolve);
 	await listening.promise;
-	return { sockPath, waitConnected: () => connected.promise };
+	return {
+		sockPath,
+		waitConnected: () => connected.promise,
+		sendLabels: (terminal: string, labels: Record<string, string>) => {
+			active?.write(`${JSON.stringify({ jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "labels", data: { labels } } })}\n`);
+		},
+	};
 }
 
 function writeShim(home: string, body: string) {
@@ -127,6 +136,9 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/park", () =
 		await standIn.waitConnected();
 		const human = srv.humanToken;
 		const tw1 = await setupTower(srv, [["hawk-1", "t1"], ["owl-2", "t2"], ["jay-3", "t3"], ["wren-4", "t9"]]);
+		standIn.sendLabels("t1", { "airport.tower": tw1, "airport.flight": "hawk-1" });
+		standIn.sendLabels("t2", { "herdr.tab": "tab-2", "airport.tower": tw1, "airport.flight": "owl-2" });
+		standIn.sendLabels("t3", { "herdr.tab": "", "airport.tower": tw1, "airport.flight": "jay-3" });
 
 		const noTab = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/hawk-1/park`, human);
 		expect(noTab.status).toBe(409);
@@ -169,6 +181,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/park", () =
 		await standIn.waitConnected();
 		const human = srv.humanToken;
 		const tw1 = await setupTower(srv, [["hawk-1", "t1"]]);
+		standIn.sendLabels("t1", { "herdr.tab": "tab-1", "airport.tower": tw1, "airport.flight": "hawk-1" });
 		const pilotTok = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "hawk-1", terminal_key: "t1" })).token;
 
 		const url = `${srv.url}/api/v1/machine/towers/${tw1}/flights/hawk-1/park`;
