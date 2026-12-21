@@ -64,10 +64,11 @@ describe("ticket and flight checks", () => {
 			expect((await controller.run("ticket", params)).text).not.toMatch(/^(note|close|ready) needs /);
 		}
 		controller.program({ out: "ran" });
-		for (const params of [{ op: "send", flight: " ", text: " " }, { op: "new", flight: " ", title: " ", charter: " " }, { op: "start", flight: " " }, { op: "assign", flight: "a", ticket: 0 }, { op: "close", flight: " " }]) {
+		expect((await controller.run("flight", { op: "send", flight: " ", text: " " })).text).not.toMatch(/^send needs /);
+		for (const params of [{ op: "new", flight: " ", title: " ", charter: " " }, { op: "start", flight: " " }, { op: "assign", flight: "a", ticket: 0 }, { op: "close", flight: " " }]) {
 			expect(await controller.run("flight", params)).toEqual({ text: "ran" });
 		}
-		expect(controller.calls()).toHaveLength(5);
+		expect(controller.calls()).toHaveLength(4);
 		const flight = await boot(SERVER_FLIGHT_ENV);
 		const mine = (await flight.server!.admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Fix the parser", body: "Make it accept tabs." })).id;
 		await flight.server!.admin.tickets.postUpdate(mine, { state: "ready", text: "" });

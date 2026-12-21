@@ -297,7 +297,8 @@ describe("what holds whatever the operation", () => {
 		const updates = await controller.run("flight", { op: "updates" });
 		expect(updates.text).not.toContain("SECRET");
 		controller.program({ out: "flight a is working" });
-		for (const params of [{ op: "status" }, { op: "start", flight: "a" }, { op: "send", flight: "a", text: "go" }, { op: "assign", flight: "a", ticket: id }]) expect(await controller.run("flight", params)).toEqual({ text: "flight a is working" });
+		for (const params of [{ op: "status" }, { op: "start", flight: "a" }, { op: "assign", flight: "a", ticket: id }]) expect(await controller.run("flight", params)).toEqual({ text: "flight a is working" });
+		expect((await controller.run("flight", { op: "send", flight: "a", text: "go" })).text).not.toContain("SECRET");
 		for (const params of [{ op: "ready", tickets: [id] }, { op: "close", ticket: id, as: "merged" }, { op: "note", ticket: id, text: "ok" }]) expect((await controller.run("ticket", params)).text).not.toContain("SECRET");
 	});
 
@@ -335,7 +336,8 @@ describe("what holds whatever the operation", () => {
 		try {
 			await step("controller session start", "nothing", () => controller.fire("session_start"));
 			await step("controller flight updates", "nothing", () => controller.run("flight", { op: "updates" }));
-			const controllerFlight = [{ op: "new", flight: "a", title: "t", charter: "c" }, { op: "start", flight: "a" }, { op: "assign", flight: "a", ticket: id }, { op: "send", flight: "a", text: "go" }, { op: "close", flight: "a" }, { op: "status" }];
+			await step("controller flight send", "nothing", () => controller.run("flight", { op: "send", flight: "a", text: "go" }));
+			const controllerFlight = [{ op: "new", flight: "a", title: "t", charter: "c" }, { op: "start", flight: "a" }, { op: "assign", flight: "a", ticket: id }, { op: "close", flight: "a" }, { op: "status" }];
 			for (const params of controllerFlight) await step(`controller flight ${params.op}`, "airport", () => controller.run("flight", params));
 			await step("controller flight watch", "nothing", () => controller.run("flight", { op: "watch", seconds: 10 }));
 			const controllerTicket: [object, string][] = [

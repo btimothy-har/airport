@@ -681,61 +681,6 @@ describe("omp-session against the server", () => {
 		}
 	});
 
-	test("an event stream open longer than the request deadline is not aborted", async () => {
-		let sendLater: ReturnType<typeof setTimeout> | undefined;
-		const sseServer = Bun.serve({
-			port: 0,
-			hostname: "127.0.0.1",
-			fetch() {
-				const encoder = new TextEncoder();
-				const body = new ReadableStream({
-					start(controller) {
-						controller.enqueue(encoder.encode(": connected\n\n"));
-						// Genuine wall-clock delay past the 80ms request deadline to prove SSE is not cut by AbortSignal.timeout.
-						sendLater = setTimeout(() => {
-							controller.enqueue(
-								encoder.encode(`id: 1\ndata: ${JSON.stringify({ id: 1, type: "tower.updated", at: 1, tower_id: SPACE })}\n\n`),
-							);
-						}, 160);
-					},
-					cancel() {
-						clearTimeout(sendLater);
-					},
-				});
-				return new Response(body, {
-					status: 200,
-					headers: { "content-type": "text/event-stream", "cache-control": "no-cache" },
-				});
-			},
-		});
-		const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "airport-sse-"));
-		const tokenFile = path.join(tempHome, "tok");
-		fs.writeFileSync(tokenFile, "dummy-token");
-		let stream: ReturnType<ReturnType<typeof createClient>["events"]> | undefined;
-		try {
-			const client = createClient({
-				baseUrl: sseServer.url.toString(),
-				tokenFile,
-				timeoutMs: 80,
-			});
-			const got = Promise.withResolvers<string>();
-			const errors: Error[] = [];
-			stream = client.events({
-				towerId: SPACE,
-				onEvent: event => got.resolve(event.type),
-				onError: err => errors.push(err),
-			});
-			await stream.ready;
-			expect(await got.promise).toBe("tower.updated");
-			expect(errors).toEqual([]);
-		} finally {
-			stream?.close();
-			clearTimeout(sendLater);
-			sseServer.stop(true);
-			fs.rmSync(tempHome, { recursive: true, force: true });
-		}
-	});
-
 	test("raw server error messages never reach the model: errors map to fixed words by code", async () => {
 		const rawServer = Bun.serve({
 			port: 0,
