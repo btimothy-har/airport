@@ -107,12 +107,20 @@ pub fn resolve_tower_for_workspace<T: Transport, C: Clock>(
         .filter(|t| !t.id.starts_with("tw_") && t.workspace_id.is_none() && t.ended_at.is_none()))
 }
 
+/// Finds an explicit `<id>` by `workspace_id` first, then by `tower_id`.
+pub fn find_tower_by_ref<T: Transport, C: Clock>(
+    c: &HttpClient<T, C>,
+    id: &str,
+) -> Res<Option<Tower>> {
+    if let Some(t) = find_by_ws(c, id)? {
+        return Ok(Some(t));
+    }
+    get_tower(c, id)
+}
+
 /// Resolves an explicit `<id>` by `workspace_id` first, then by `tower_id`.
 pub fn resolve_tower_by_ref<T: Transport, C: Clock>(c: &HttpClient<T, C>, id: &str) -> Res<Tower> {
-    if let Some(t) = find_by_ws(c, id)? {
-        return Ok(t);
-    }
-    get_tower(c, id)?.ok_or_else(|| AirportError::new(NO_TOWER))
+    find_tower_by_ref(c, id)?.ok_or_else(|| AirportError::new(NO_TOWER))
 }
 pub fn flight_of<'a>(
     flights: &'a [FlightRecord],

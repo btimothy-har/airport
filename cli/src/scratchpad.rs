@@ -1,7 +1,7 @@
 use crate::AirportError;
 use crate::flight_state::tower_label;
 use crate::http::{ServerConfig, encode_segment};
-use crate::ops::{resolve_tower_by_ref, resolve_tower_target, workspace_of};
+use crate::ops::{find_tower_by_ref, resolve_tower_target, workspace_of};
 use crate::ticket_format::{option_of, stamp};
 use crate::ticket_views::{lines_of, push_wrapped};
 use airport_machine::Env;
@@ -104,15 +104,21 @@ pub fn run_scratchpad(
     let cfg = ServerConfig::require_from_env(env)?;
     let caller = cfg.caller_client(env, "")?;
     let tower = match (&explicit_space, &target) {
-        (Some(id), _) => resolve_tower_by_ref(&caller, id)?,
-        (None, Some(t)) => t.tower(&caller)?,
+        (Some(id), _) => find_tower_by_ref(&caller, id)?,
+        (None, Some(t)) => Some(t.tower(&caller)?),
         _ => unreachable!(),
     };
-    let ctrl = cfg.controller_client(env, &tower.id)?;
-    let label = Some(tower_label(&tower).unwrap_or(&tower.place_path).to_string());
+    let tower_id = tower
+        .as_ref()
+        .map(|t| t.id.as_str())
+        .unwrap_or_else(|| explicit_space.as_deref().unwrap_or(""));
+    let ctrl = cfg.controller_client(env, tower_id)?;
+    let label = tower
+        .as_ref()
+        .map(|t| tower_label(t).unwrap_or(&t.place_path).to_string());
     let query = format!(
         "/api/v1/towers/{}/scratchpad?all=true",
-        encode_segment(&tower.id)
+        encode_segment(tower_id)
     );
     let listed: ScratchpadListResponse = ctrl
         .request_json("GET", &query, true)
