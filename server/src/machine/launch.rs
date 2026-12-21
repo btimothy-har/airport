@@ -11,7 +11,7 @@ use airport_machine::launch::{
     acquire_launch_lock, flight_shell_argv, flight_shell_line, launch_cwd, new_run_id,
     terminal_name,
 };
-use airport_machine::{HerdrClient, RunTerminal, WaitReason};
+use airport_machine::{HerdrClient, HerdrError, RunTerminal, WaitReason};
 use airport_protocol::{FlightRecord, Tower};
 use rusqlite::TransactionBehavior;
 
@@ -56,10 +56,18 @@ impl<'a> LaunchSpec<'a> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaunchErrorKind {
+    Launch,
+    SharedWorktree,
+    Internal,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchError {
     pub message: String,
     pub still_running: bool,
+    pub kind: LaunchErrorKind,
 }
 
 impl LaunchError {
@@ -67,6 +75,15 @@ impl LaunchError {
         Self {
             message: message.into(),
             still_running: false,
+            kind: LaunchErrorKind::Launch,
+        }
+    }
+
+    fn internal(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            still_running: false,
+            kind: LaunchErrorKind::Internal,
         }
     }
 }
@@ -118,16 +135,15 @@ where
 {
     let uhome = match spec.user_home {
         Some(h) => h.to_path_buf(),
-        None => {
-            user_home_from_env(&ProcessEnv).ok_or_else(|| LaunchError::plain("HOME is not set"))?
-        }
+        None => user_home_from_env(&ProcessEnv)
+            .ok_or_else(|| LaunchError::internal("HOME is not set"))?,
     };
-    let run_id = new_run_id().map_err(LaunchError::plain)?;
+    let run_id = new_run_id().map_err(LaunchError::internal)?;
 
     let home = &state.machine.airport_home;
     let install = &state.machine.install_dir;
     let role_path = write_flight_role(install, home, &tower.id, flight, spec.tower_label)
-        .map_err(LaunchError::plain)?;
+        .map_err(LaunchError::internal)?;
     revoke_flight_token(
         &state.store,
         &state.connections,
@@ -135,7 +151,7 @@ where
         &tower.id,
         &flight.id,
     )
-    .map_err(LaunchError::plain)?;
+    .map_err(LaunchError::internal)?;
 
     let url_file = state.machine.server_home.join("server.url");
     let url_arg = ServerUrlArg::File(&url_file);
@@ -193,15 +209,25 @@ where
             client_owned
                 .run_terminal(&req)
                 .await
-                .map_err(|e| {
-                    LaunchError::plain(format!("flight {} did not start: {e}", flight_owned.id))
+                .map_err(|e| match e {
+                    HerdrError::Rpc { .. } => {
+                        LaunchError::plain(format!("flight {} did not start: {e}", flight_owned.id))
+                    }
+                    other => LaunchError {
+                        message: format!(
+                            "flight {} did not start: {other}; terminal may still run: check Herdr",
+                            flight_owned.id
+                        ),
+                        still_running: true,
+                        kind: LaunchErrorKind::Launch,
+                    },
                 })?
                 .address
         };
 
         let session = flight_session_key(&tower_owned.id, &flight_owned.id, &address);
         let mut exited = false;
-        let outcome: Result<(), String> = async {
+        let outcome: Result<(), (LaunchErrorKind, String)> = async {
             mint_flight_token(
                 &state_owned.store,
                 &state_owned.connections,
@@ -209,11 +235,17 @@ where
                 &tower_owned.id,
                 &flight_owned.id,
                 &address,
-            )?;
+            )
+            .map_err(|m| (LaunchErrorKind::Internal, m))?;
             let waited = client_owned
                 .wait_terminal(&address, wait_timeout)
                 .await
-                .map_err(|e| format!("flight {} did not start: {e}", flight_owned.id))?;
+                .map_err(|e| {
+                    (
+                        LaunchErrorKind::Launch,
+                        format!("flight {} did not start: {e}", flight_owned.id),
+                    )
+                })?;
             exited =
                 waited.ended || matches!(waited.reason, WaitReason::Exit | WaitReason::NotStarted);
             if exited {
@@ -232,14 +264,14 @@ where
                     .exit_code
                     .map(|c| c.to_string())
                     .unwrap_or_else(|| "null".into());
-                return Err(format!(
-                    "flight {} did not start (exit {code}){tail}",
-                    flight_owned.id
+                return Err((
+                    LaunchErrorKind::Launch,
+                    format!("flight {} did not start (exit {code}){tail}", flight_owned.id),
                 ));
             }
             if is_continued {
                 let rows = list_session_rows(&state_owned.store, &tower_owned.id, Some(&session))
-                    .map_err(|e| format!("cannot list sessions: {e:?}"))?;
+                    .map_err(|e| (LaunchErrorKind::Internal, format!("cannot list sessions: {e:?}")))?;
                 if let Some(wt) = rows
                     .into_iter()
                     .find(|r| r.key == session)
@@ -248,7 +280,10 @@ where
                     && !is_main(&flight_owned, Path::new(&wt))
                 {
                     let live = read_live_terminals(&state_owned).map_err(|_| {
-                        "herdr is unavailable; cannot check sibling worktrees".to_string()
+                        (
+                            LaunchErrorKind::Launch,
+                            "herdr is unavailable; cannot check sibling worktrees".to_string(),
+                        )
                     })?;
                     let others = others_in_worktree(
                         &state_owned,
@@ -258,12 +293,20 @@ where
                         &live,
                         reveal_other_towers,
                     )
-                    .map_err(|_| "failed to check sibling worktrees".to_string())?;
+                    .map_err(|_| {
+                        (
+                            LaunchErrorKind::Internal,
+                            "failed to check sibling worktrees".to_string(),
+                        )
+                    })?;
                     if !others.is_empty() {
-                        return Err(format!(
-                            "flight {} did not start: it went back into {wt}, the worktree of {}; bring it to the user",
-                            flight_owned.id,
-                            others.join(", ")
+                        return Err((
+                            LaunchErrorKind::SharedWorktree,
+                            format!(
+                                "flight {} did not start: it went back into {wt}, the worktree of {}; bring it to the user",
+                                flight_owned.id,
+                                others.join(", ")
+                            ),
                         ));
                     }
                 }
@@ -271,11 +314,11 @@ where
             let mut next = flight_owned.clone();
             next.terminal = address.clone();
             next.launched = now_ms();
-            record(&next)
+            record(&next).map_err(|m| (LaunchErrorKind::Launch, m))
         }
         .await;
 
-        if let Err(err_msg) = outcome {
+        if let Err((err_kind, err_msg)) = outcome {
             let left = client_owned.end_terminal(&address, END_WAIT).await.err();
             let revoke_err = revoke_flight_token(
                 &state_owned.store,
@@ -297,6 +340,7 @@ where
                         "{err_msg}; terminal {address} may still run: it could not be ended ({left_err}); end it in Herdr{revoke_note}"
                     ),
                     still_running: true,
+                    kind: err_kind,
                 });
             }
             let release_note =
@@ -304,15 +348,17 @@ where
                     .err()
                     .map(|e| format!("; tickets could not be released ({e:?})"))
                     .unwrap_or_default();
-            return Err(LaunchError::plain(format!(
-                "{err_msg}{revoke_note}{release_note}"
-            )));
+            return Err(LaunchError {
+                message: format!("{err_msg}{revoke_note}{release_note}"),
+                still_running: false,
+                kind: err_kind,
+            });
         }
 
         Ok(address)
     })
     .await
-    .map_err(|e| LaunchError::plain(format!("launch task failed: {e}")))?
+    .map_err(|e| LaunchError::internal(format!("launch task failed: {e}")))?
 }
 
 #[cfg(test)]

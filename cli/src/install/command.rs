@@ -13,8 +13,6 @@ use airport_machine::{Clock, Env};
 use super::support::{resolve_checkout_source, which_in_path};
 use super::{InstallTools, install};
 
-const REOPEN_BOARD: &str =
-    "Close and reopen an open ticket board: it keeps the earlier version's script.";
 const SESSIONS_INTRO: &str = "Running the files they started with (type /restart in each controller when its input box is empty; end each flight's omp and start the flight again with `airport start <id>`):";
 const MODE_ADVICE: &str = "Mode changed: running sessions' `airport` commands follow the new mode at once while their own extension keeps the old mode — end and start each session afresh before using it again (end each controller's omp so the airport starts it again; end each flight's omp and start the flight again with `airport start <id>`)";
 
@@ -172,7 +170,6 @@ pub fn run_install_with(
             Some(h.join(".local").join("bin"))
         });
 
-    let earlier = home.join("mods/airport-tickets/main.js").exists();
     let tools = InstallTools {
         binary,
         which,
@@ -238,38 +235,30 @@ pub fn run_install_with(
     match refresh_and_list_old_sessions(&req) {
         Ok(old) if server_url_changed => {
             if old.is_empty() {
-                out.push(format!("{MODE_ADVICE}.\n{REOPEN_BOARD}"));
+                out.push(format!("{MODE_ADVICE}."));
             } else {
                 let mut lines = vec![format!("{MODE_ADVICE}:")];
                 lines.extend(old.into_iter().map(|name| format!("- {name}")));
-                lines.push(REOPEN_BOARD.to_string());
                 out.push(lines.join("\n"));
             }
         }
         Ok(old) if !old.is_empty() => {
             let mut lines = vec![SESSIONS_INTRO.to_string()];
             lines.extend(old.into_iter().map(|name| format!("- {name}")));
-            lines.push(REOPEN_BOARD.to_string());
             out.push(lines.join("\n"));
         }
-        Ok(_) => {
-            if earlier {
-                out.push(REOPEN_BOARD.to_string());
-            }
-        }
+        Ok(_) => {}
         Err(err) if server_url_changed => {
             out.push(format!(
                 "Could not list the live sessions ({}). {MODE_ADVICE}.",
                 err.message
             ));
-            out.push(REOPEN_BOARD.to_string());
         }
         Err(err) => {
             out.push(format!(
                 "Could not list the live sessions ({}): type /restart in each controller when its input box is empty; end each flight's omp and start the flight again with `airport start <id>`",
                 err.message
             ));
-            out.push(REOPEN_BOARD.to_string());
         }
     }
     Ok(out)
@@ -329,12 +318,10 @@ mod tests {
         let joined_sessions = out_sessions.join("\n");
         assert!(joined_sessions.contains(SESSIONS_INTRO));
         assert!(joined_sessions.contains("repo's controller (terminal t1)"));
-        assert!(joined_sessions.contains(REOPEN_BOARD));
 
         let out_err = run(None, &|_| Err(AirportError::new("server down"))).unwrap();
         let joined_err = out_err.join("\n");
         assert!(joined_err.contains("server down"));
-        assert!(joined_err.contains(REOPEN_BOARD));
     }
 
     #[test]
@@ -381,7 +368,6 @@ mod tests {
         let srv_d = sb.root.join("srv-d");
         run_with_srv_home(&srv_a, &|_| Ok(Vec::new())).unwrap();
 
-        // Changing server home with no live sessions prints MODE_ADVICE. + REOPEN_BOARD and passes srv-a's URL file.
         let out_empty = run_with_srv_home(&srv_b, &|req| {
             assert_eq!(
                 req.listing_url_file,
@@ -392,9 +378,7 @@ mod tests {
         .unwrap();
         let empty_text = out_empty.join("\n");
         assert!(empty_text.contains(MODE_ADVICE));
-        assert!(empty_text.contains(REOPEN_BOARD));
 
-        // With live sessions, prints MODE_ADVICE, the listed session, and REOPEN_BOARD.
         let out_listed = run_with_srv_home(&srv_c, &|req| {
             assert_eq!(
                 req.listing_url_file,
@@ -406,14 +390,11 @@ mod tests {
         let listed_text = out_listed.join("\n");
         assert!(listed_text.contains(MODE_ADVICE));
         assert!(listed_text.contains("repo's controller (terminal t1)"));
-        assert!(listed_text.contains(REOPEN_BOARD));
 
-        // On listing error, reports the error cause, MODE_ADVICE, and REOPEN_BOARD.
         let out_err = run_with_srv_home(&srv_d, &|_| Err(AirportError::new("down"))).unwrap();
         let err_text = out_err.join("\n");
         assert!(err_text.contains("down"));
         assert!(err_text.contains(MODE_ADVICE));
-        assert!(err_text.contains(REOPEN_BOARD));
     }
 
     #[test]
@@ -457,7 +438,6 @@ mod tests {
         .unwrap();
         let text = out.join("\n");
         assert!(text.contains(MODE_ADVICE));
-        assert!(text.contains(REOPEN_BOARD));
     }
 
     #[test]

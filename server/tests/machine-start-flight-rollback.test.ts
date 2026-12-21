@@ -72,7 +72,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start rollb
 			home,
 			[{ address: "t1", state: "finished" }, { address: "t2", state: "finished" }, { address: "t3", state: "finished" }],
 			{
-				failWaitExit: { terminal: "tnew1", exitCode: 1, tail: "crash" },
+				failWaitExit: { terminal: "tnew1", exitCode: 1, tail: "crash in the worktree of ghost" },
 				onRun: async (_params, address) => {
 					if (address === "tnew2") {
 						await putFlight(srv, "tw1", repo, "wren-3", "t9", wt);
@@ -94,8 +94,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start rollb
 		const exitRes = await post(`${srv.url}/api/v1/machine/towers/tw1/flights/hawk-1/start`, human);
 		expect(exitRes.status).toBe(502);
 		const exitBody = await readJson<{ error: string; message: string }>(exitRes);
-		expect(exitBody.error).toBe("herdr_error");
-		expect(exitBody.message).toContain("flight hawk-1 did not start (exit 1): crash");
+		expect(exitBody.error).toBe("launch_failed");
+		expect(exitBody.message).toContain("flight hawk-1 did not start (exit 1): crash in the worktree of ghost");
 		expect(exitBody.message).toContain(`Back in the queue: #${tk.id}`);
 		expect(fs.existsSync(wt)).toBe(true);
 		expect((await readJson<{ ticket: { state: string } }>(await fetch(`${srv.url}/api/v1/tickets/${tk.id}`, { headers: hdrs(human) }))).ticket.state).toBe("ready");

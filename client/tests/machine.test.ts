@@ -40,13 +40,7 @@ describe("machine client", () => {
 				body: { folder: "/work/repo" },
 			},
 			{
-				name: "newFlight",
-				call: () => ctrlClient.machine.newFlight("t1", { title: "Build", charter: "Do the work" }),
-				method: "POST",
-				path: "/api/v1/machine/towers/t1/flights",
-				body: { title: "Build", charter: "Do the work" },
-			},
-			{
+
 				name: "startFlight",
 				call: () => ctrlClient.machine.startFlight("t1", "falcon-10"),
 				method: "POST",

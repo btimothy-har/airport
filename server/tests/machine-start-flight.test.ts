@@ -213,7 +213,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 
 		const callsBefore = standIn.calls.length;
 		const failRes = await post(`${srv.url}/api/v1/machine/towers/tw1/flights/wren-2/start`, human);
-		expect(failRes.status).toBe(500);
+		expect(failRes.status).toBe(502);
+		expect((await readJson<{ error: string }>(failRes)).error).toBe("worktree_failed");
 		expect(standIn.calls.length).toBe(callsBefore);
 		expect((await readJson<{ ticket: { state: string } }>(await fetch(`${srv.url}/api/v1/tickets/${tk.id}`, { headers: hdrs(human) }))).ticket.state).toBe("claimed");
 	}, 20_000);

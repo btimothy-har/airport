@@ -24,7 +24,7 @@ use crate::agents::require_tower_access;
 use crate::agents::sessions::store as sessions_store;
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
-use crate::machine::launch::{END_WAIT, LaunchError, LaunchSpec, launch_flight};
+use crate::machine::launch::{END_WAIT, LaunchError, LaunchErrorKind, LaunchSpec, launch_flight};
 use crate::machine::live::{
     conflict, flight_of, load_active_tower, others_in_worktree, read_live_terminals,
     session_state_of_terminal, tower_label,
@@ -47,7 +47,7 @@ fn format_assigned(ids: &[i64]) -> Option<String> {
     ))
 }
 
-fn store_error_message(err: StoreError) -> String {
+fn store_error_message(err: &StoreError) -> &str {
     match err {
         StoreError::BadRequest(m)
         | StoreError::Forbidden(m)
@@ -55,6 +55,22 @@ fn store_error_message(err: StoreError) -> String {
         | StoreError::Conflict(m)
         | StoreError::Internal(m) => m,
     }
+}
+
+fn with_store_message(err: StoreError, msg: String) -> StoreError {
+    match err {
+        StoreError::BadRequest(_) => StoreError::BadRequest(msg),
+        StoreError::Forbidden(_) => StoreError::Forbidden(msg),
+        StoreError::NotFound(_) => StoreError::NotFound(msg),
+        StoreError::Conflict(_) => StoreError::Conflict(msg),
+        StoreError::Internal(_) => StoreError::Internal(msg),
+    }
+}
+
+enum StartFailure {
+    Herdr(String),
+    Launch(LaunchError),
+    Store(StoreError),
 }
 
 pub async fn start_flight(
@@ -152,8 +168,11 @@ pub async fn start_flight(
             let place_key_for_make = tower.place_key.clone();
             let made = tokio::task::spawn_blocking(move || {
                 let env = ProcessEnv;
-                let user_home = user_home_from_env(&env)
-                    .ok_or_else(|| "cannot locate user home directory".to_string())?;
+                let Some(user_home) = user_home_from_env(&env) else {
+                    return Err(StoreError::Internal(
+                        "cannot locate user home directory".into(),
+                    ));
+                };
                 let clock = SystemClock;
                 let copy_ctx = CopyContext {
                     runner: &SystemRunner,
@@ -163,7 +182,7 @@ pub async fn start_flight(
                     user_home,
                     shell: user_shell(&env),
                 };
-                make_copy(
+                Ok(make_copy(
                     &copy_ctx,
                     &repo_for_make,
                     &id_for_make,
@@ -172,12 +191,15 @@ pub async fn start_flight(
                         place: place.as_ref(),
                     },
                 )
-                .map_err(|e| could_not_make(&id_for_make, e).message)
+                .map_err(|e| could_not_make(&id_for_make, e).message))
             })
             .await;
             match made {
-                Ok(Ok(copy)) => Some(copy),
-                Ok(Err(msg)) => return map_err(StoreError::Internal(msg)),
+                Ok(Ok(Ok(copy))) => Some(copy),
+                Ok(Ok(Err(msg))) => {
+                    return api_error(StatusCode::BAD_GATEWAY, "worktree_failed", msg);
+                }
+                Ok(Err(err)) => return map_err(err),
                 Err(err) => {
                     return map_err(StoreError::Internal(format!(
                         "make_copy task failed: {err}"
@@ -192,21 +214,19 @@ pub async fn start_flight(
         let mut released_tickets: Vec<i64> = Vec::new();
         let mut unclaimed_assigned_tickets: Vec<i64> = Vec::new();
         let cas_conflict = Arc::new(AtomicBool::new(false));
+        let record_store_err: Arc<Mutex<Option<StoreError>>> = Arc::new(Mutex::new(None));
         let saved_flight: Arc<Mutex<Option<FlightRecord>>> = Arc::new(Mutex::new(None));
 
-        let outcome: Result<String, LaunchError> = async {
+        let outcome: Result<String, StartFailure> = async {
             let settling_guard = state_owned.machine.hold_settling_terminal(&flight.terminal);
             if let Some(listed) = live.get(&flight.terminal)
                 && let Err(err) = client.end_terminal(&flight.terminal, END_WAIT).await
                 && listed.state == TerminalState::Live
             {
-                return Err(LaunchError {
-                    message: format!(
-                        "flight {flight_id}: terminal {} could not be ended ({err}): end it, then start again",
-                        flight.terminal
-                    ),
-                    still_running: false,
-                });
+                return Err(StartFailure::Herdr(format!(
+                    "flight {flight_id}: terminal {} could not be ended ({err}): end it, then start again",
+                    flight.terminal
+                )));
             }
             let settled = close_store::settle_session_for_restart(
                 &state_owned.store,
@@ -214,10 +234,7 @@ pub async fn start_flight(
                 &flight.id,
                 &flight.terminal,
             )
-            .map_err(|err| LaunchError {
-                message: store_error_message(err),
-                still_running: false,
-            })?;
+            .map_err(StartFailure::Store)?;
             for (sess_key, run_id) in settled.ended_sessions {
                 if !run_id.is_empty() {
                     state_owned
@@ -245,10 +262,7 @@ pub async fn start_flight(
                 &tower.place_key,
                 &flight.terminal,
             )
-            .map_err(|err| LaunchError {
-                message: store_error_message(err),
-                still_running: false,
-            })?;
+            .map_err(StartFailure::Store)?;
             if let Some(line) = format_assigned(&unclaimed_assigned_tickets) {
                 back.push(line);
             }
@@ -286,6 +300,7 @@ pub async fn start_flight(
             let id_rec = flight_id.clone();
             let old_term_rec = flight.terminal.clone();
             let conflict_rec = Arc::clone(&cas_conflict);
+            let record_err_rec = Arc::clone(&record_store_err);
             let saved_rec = Arc::clone(&saved_flight);
 
             launch_flight(
@@ -314,10 +329,15 @@ pub async fn start_flight(
                             Err(msg)
                         }
                     }
-                    Err(err) => Err(store_error_message(err)),
+                    Err(err) => {
+                        let msg = store_error_message(&err).to_string();
+                        *record_err_rec.lock().unwrap_or_else(|e| e.into_inner()) = Some(err);
+                        Err(msg)
+                    }
                 },
             )
             .await
+            .map_err(StartFailure::Launch)
         }
         .await;
 
@@ -356,12 +376,34 @@ pub async fn start_flight(
                 )
                     .into_response()
             }
-            Err(err) => {
-                let is_conflict =
-                    cas_conflict.load(Ordering::SeqCst) || err.message.contains("the worktree of");
+            Err(failure) => {
+                let (base_msg, still_running, status_kind) = match failure {
+                    StartFailure::Herdr(msg) => (msg, false, FailureResponse::Herdr),
+                    StartFailure::Store(err) => (
+                        store_error_message(&err).to_string(),
+                        false,
+                        FailureResponse::Store(err),
+                    ),
+                    StartFailure::Launch(err) => {
+                        let resp_kind = if cas_conflict.load(Ordering::SeqCst)
+                            || err.kind == LaunchErrorKind::SharedWorktree
+                        {
+                            FailureResponse::Conflict
+                        } else if let Some(store_err) = record_store_err
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .take()
+                        {
+                            FailureResponse::Store(store_err)
+                        } else if err.kind == LaunchErrorKind::Internal {
+                            FailureResponse::Internal
+                        } else {
+                            FailureResponse::Launch
+                        };
+                        (err.message, err.still_running, resp_kind)
+                    }
+                };
                 let mut msg = if let Some(c) = made_copy {
-                    let still_running = err.still_running;
-                    let base_msg = err.message;
                     tokio::task::spawn_blocking(move || {
                         let env = ProcessEnv;
                         let Some(user_home) = user_home_from_env(&env) else {
@@ -388,16 +430,20 @@ pub async fn start_flight(
                     .await
                     .unwrap_or_else(|e| format!("drop_fresh task failed: {e}"))
                 } else {
-                    err.message
+                    base_msg
                 };
                 if !back.is_empty() {
                     msg.push('\n');
                     msg.push_str(&back.join("\n"));
                 }
-                if is_conflict {
-                    conflict(msg)
-                } else {
-                    api_error(StatusCode::BAD_GATEWAY, "herdr_error", msg)
+                match status_kind {
+                    FailureResponse::Conflict => conflict(msg),
+                    FailureResponse::Herdr => api_error(StatusCode::BAD_GATEWAY, "herdr_error", msg),
+                    FailureResponse::Launch => {
+                        api_error(StatusCode::BAD_GATEWAY, "launch_failed", msg)
+                    }
+                    FailureResponse::Store(err) => map_err(with_store_message(err, msg)),
+                    FailureResponse::Internal => map_err(StoreError::Internal(msg)),
                 }
             }
         }
@@ -410,4 +456,12 @@ pub async fn start_flight(
             "start_flight task failed: {err}"
         ))),
     }
+}
+
+enum FailureResponse {
+    Conflict,
+    Herdr,
+    Launch,
+    Store(StoreError),
+    Internal,
 }

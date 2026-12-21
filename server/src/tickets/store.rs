@@ -807,15 +807,7 @@ pub fn list_tickets(
                 .optional()
                 .map_err(internal)?;
             let done_by: Option<String> = if stored.ticket.state == TicketState::Done {
-                conn.query_row(
-                    "SELECT author FROM ticket_updates
-                     WHERE ticket_id = ?1 AND kind = 'done'
-                     ORDER BY id DESC LIMIT 1",
-                    params![tid],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(internal)?
+                crate::tickets::reserved::latest_done_author(conn, tid)?
             } else {
                 None
             };

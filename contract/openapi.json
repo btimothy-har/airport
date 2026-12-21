@@ -803,7 +803,27 @@
               }
             }
           },
-          "501": {
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
             "description": "",
             "content": {
               "application/json": {
@@ -9918,6 +9938,12 @@
             "$ref": "#/components/schemas/PlaceRef"
           },
           "run_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "session_file": {
             "type": [
               "string",
               "null"

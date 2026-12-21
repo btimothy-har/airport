@@ -30,12 +30,6 @@ const ROUTES: RouteCase[] = [
 		path: "/api/v1/machine/towers/open",
 		allowed: ["human"],
 	},
-	{
-		name: "new flight",
-		method: "POST",
-		path: "/api/v1/machine/towers/t1/flights",
-		allowed: ["human", "ownController"],
-	},
 ];
 
 const ALL_CALLERS: Caller[] = [
