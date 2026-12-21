@@ -7,7 +7,6 @@ pub(crate) const FLIGHT_ID_SOURCE: &str = "^[a-z][a-z0-9-]{0,23}$";
 pub(crate) static FLIGHT_ID_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(FLIGHT_ID_SOURCE).expect("valid FLIGHT_ID_RE"));
 
-
 /// Whether a delivery sender is neither `controller` nor a valid flight id (`^[a-z][a-z0-9-]{0,23}$`).
 pub fn unfit_sender(sender: &str) -> bool {
     sender != CONTROLLER_SENDER && !FLIGHT_ID_RE.is_match(sender)

@@ -16,7 +16,6 @@ use airport_protocol::{
 use std::collections::HashMap;
 use std::path::Path;
 
-
 /// Why a session's claims go back to the queue, whichever command finds it ended.
 pub const SESSION_ENDED: &str = "the flight's session ended";
 
@@ -56,7 +55,6 @@ pub fn end_terminal(runner: &dyn CommandRunner, terminal: &str) -> Option<String
     }
     left
 }
-
 
 pub(crate) fn tower_label(tower: &Tower) -> Option<&str> {
     tower

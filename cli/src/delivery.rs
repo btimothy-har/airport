@@ -71,7 +71,6 @@ impl Drop for StopGuard {
     }
 }
 
-
 pub fn throw_for_wait_outcome(
     outcome: Option<WaitOutcome>,
     flight_id: &str,

@@ -1,10 +1,9 @@
 //! Flight plan text formatting, matching `core/store/plans.ts` and `core/format/text.ts`.
 
-use crate::text::{is_js_ws, trim_js};
-use airport_machine::text::scrub;
-use airport_protocol::{
-    Plan, PlanFindingDisposition, PlanHoldReason, PlanLogWhat, PlanState, PlanStep, PlanStepKind,
-    PlanStepState, PlanVerdict,
+use crate::text::trim_js;
+pub use airport_machine::plan_format::{
+    collapse_js_ws, continued_text, continues_count, current_step, declined_section, next_text,
+    quote, step_name, times, wire_str,
 };
 use airport_machine::text::scrub;
 use airport_protocol::{Plan, PlanHoldReason, PlanLogWhat, PlanState, PlanStepState, PlanVerdict};
@@ -56,7 +55,6 @@ fn headline(text: &str) -> String {
     let prefix: String = kept[..cut].iter().collect();
     format!("{prefix}…")
 }
-
 
 pub(crate) fn plan_line(plan: &Plan, now_ms: i64) -> String {
     let where_str = if let Some(ended) = &plan.ended {
@@ -128,7 +126,6 @@ pub(crate) fn plan_line(plan: &Plan, now_ms: i64) -> String {
     }
     parts.join(" · ")
 }
-
 
 pub fn plan_show_text(plan: &Plan, now_ms: i64) -> String {
     let mut lines = vec![
@@ -287,7 +284,6 @@ pub fn plan_show_text(plan: &Plan, now_ms: i64) -> String {
     }
     lines.join("\n")
 }
-
 
 #[cfg(test)]
 #[path = "plan_format_tests.rs"]
