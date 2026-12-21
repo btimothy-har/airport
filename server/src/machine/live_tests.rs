@@ -85,7 +85,7 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         .store
         .create_tower(
             CreateTowerRequest {
-                id: Some("tw_1".into()),
+                id: None,
                 place_key: repo.to_string_lossy().into(),
                 place_path: repo.to_string_lossy().into(),
                 repo_label: Some("repo".into()),
@@ -174,9 +174,9 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
     sessions_store::register_session(
         &state.store,
         &state.events_tx,
-        "tw_1",
+        &tower.id,
         RegisterSessionRequest {
-            key: "tw_1/owl-1@t1".into(),
+            key: format!("{}/owl-1@t1", tower.id),
             terminal: "t1".into(),
             worktree: Some(shared_wt.to_string_lossy().into()),
             omp_session_id: None,
@@ -187,9 +187,9 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
     sessions_store::register_session(
         &state.store,
         &state.events_tx,
-        "tw_1",
+        &tower.id,
         RegisterSessionRequest {
-            key: "tw_1/hawk-4@t4".into(),
+            key: format!("{}/hawk-4@t4", tower.id),
             terminal: "t4".into(),
             worktree: Some(shared_sub.to_string_lossy().into()),
             omp_session_id: None,
@@ -211,11 +211,11 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
     // Cross-tower sharing: redacted for non-Human, revealed for Human
     let other_repo = dir.join("other-repo");
     std::fs::create_dir_all(&other_repo).unwrap();
-    state
+    let other_tower = state
         .store
         .create_tower(
             CreateTowerRequest {
-                id: Some("tw_2".into()),
+                id: None,
                 place_key: other_repo.to_string_lossy().into(),
                 place_path: other_repo.to_string_lossy().into(),
                 repo_label: Some("secret-proj".into()),
@@ -230,9 +230,9 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
     sessions_store::register_session(
         &state.store,
         &state.events_tx,
-        "tw_2",
+        &other_tower.id,
         RegisterSessionRequest {
-            key: "tw_2/crow-5@t4".into(),
+            key: format!("{}/crow-5@t4", other_tower.id),
             terminal: "t4".into(),
             worktree: Some(shared_sub2.to_string_lossy().into()),
             omp_session_id: None,

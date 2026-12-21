@@ -106,15 +106,13 @@ async function req<T>(url: string, token: string, init: RequestInit = {}): Promi
 	return { status: res.status, body: (text ? JSON.parse(text) : undefined) as T };
 }
 
-async function createTower(baseUrl: string, humanToken: string, id: string, place_key: string) {
-	expect(
-		(
-			await req(`${baseUrl}/api/v1/towers`, humanToken, {
-				method: "POST",
-				body: JSON.stringify({ id, place_key, place_path: place_key }),
-			})
-		).status,
-	).toBe(201);
+async function createTower(baseUrl: string, humanToken: string, place_key: string): Promise<string> {
+	const res = await req<{ id: string }>(`${baseUrl}/api/v1/towers`, humanToken, {
+		method: "POST",
+		body: JSON.stringify({ place_key, place_path: place_key }),
+	});
+	expect(res.status).toBe(201);
+	return res.body.id;
 }
 
 async function mintToken(
@@ -170,10 +168,10 @@ describe("read-only tower status endpoint", () => {
 			AIRPORT_HERDR_SOCKET: standIn.sockPath,
 		});
 		await standIn.waitConnected(1);
-		await createTower(url, humanToken, "t1", "/work/p1");
-		const ctrl = await mintToken(url, humanToken, "controller", "t1");
-		const pilot1 = await mintToken(url, humanToken, "pilot", "t1", "f1", "p1");
-		const pilot2 = await mintToken(url, humanToken, "pilot", "t1", "f2", "p2");
+		const t1 = await createTower(url, humanToken, "/work/p1");
+		const ctrl = await mintToken(url, humanToken, "controller", t1);
+		const pilot1 = await mintToken(url, humanToken, "pilot", t1, "f1", "p1");
+		const pilot2 = await mintToken(url, humanToken, "pilot", t1, "f2", "p2");
 
 		// Configure place settings so we can verify place inclusion/redaction.
 		expect(
@@ -186,7 +184,7 @@ describe("read-only tower status endpoint", () => {
 		).toBe(200);
 		expect(
 			(
-				await req(`${url}/api/v1/towers/t1`, humanToken, {
+				await req(`${url}/api/v1/towers/${t1}`, humanToken, {
 					method: "PATCH",
 					body: JSON.stringify({ label: "Main Tower" }),
 				})
@@ -194,12 +192,12 @@ describe("read-only tower status endpoint", () => {
 		).toBe(200);
 
 		// f1: live, working, active plan, holds a claimed ticket.
-		await putFlight(url, humanToken, "t1", "f1", "p1");
-		await req(`${url}/api/v1/towers/t1/sessions`, humanToken, {
+		await putFlight(url, humanToken, t1, "f1", "p1");
+		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ key: "t1/f1@p1", terminal: "p1", run_id: "r1" }),
+			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" }),
 		});
-		await req(`${url}/api/v1/towers/t1/sessions/t1%2Ff1%40p1`, humanToken, {
+		await req(`${url}/api/v1/towers/${t1}/sessions/${encodeURIComponent(`${t1}/f1@p1`)}`, humanToken, {
 			method: "PATCH",
 			body: JSON.stringify({ terminal: "p1", omp_session_id: "omp-f1" }),
 		});
@@ -227,12 +225,12 @@ describe("read-only tower status endpoint", () => {
 		).toBe(200);
 
 		// Both flights are live; the machine-only marks must not appear in status.
-		await putFlight(url, humanToken, "t1", "f2", "p2");
-		await req(`${url}/api/v1/towers/t1/sessions`, humanToken, {
+		await putFlight(url, humanToken, t1, "f2", "p2");
+		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ key: "t1/f2@p2", terminal: "p2", run_id: "r2" }),
+			body: JSON.stringify({ key: `${t1}/f2@p2`, terminal: "p2", run_id: "r2" }),
 		});
-		const marked = await req(`${url}/api/v1/towers/t1/controller/read`, ctrl, {
+		const marked = await req(`${url}/api/v1/towers/${t1}/controller/read`, ctrl, {
 			method: "POST",
 			body: JSON.stringify({
 				cursor: 0,
@@ -309,14 +307,14 @@ describe("read-only tower status endpoint", () => {
 		const db = new Database(path.join(home, "airport.db"), { readonly: true });
 		const beforeVersion = db.query<{ data_version: number }, []>("PRAGMA data_version").get()!.data_version;
 
-		const st = await req<TowerStatusResponse>(`${url}/api/v1/towers/t1/status`, ctrl);
+		const st = await req<TowerStatusResponse>(`${url}/api/v1/towers/${t1}/status`, ctrl);
 		expect(st.status).toBe(200);
 
 		const afterVersion = db.query<{ data_version: number }, []>("PRAGMA data_version").get()!.data_version;
 		db.close();
 		expect(afterVersion).toBe(beforeVersion);
 
-		expect(st.body.tower_id).toBe("t1");
+		expect(st.body.tower_id).toBe(t1);
 		expect(st.body.label).toBe("Main Tower");
 		expect(st.body.place_key).toBe("/work/p1");
 		expect(st.body.server_commit.length).toBeGreaterThan(0);
@@ -333,7 +331,7 @@ describe("read-only tower status endpoint", () => {
 		expect(f1.omp_session_id).toBe("omp-f1");
 		expect(f1.worktree).toBeNull();
 		// Sibling pilot on t1 (f2) sees place omitted AND f1.plan redacted (None).
-		const pilot2Status = await req<TowerStatusResponse>(`${url}/api/v1/towers/t1/status`, pilot2);
+		const pilot2Status = await req<TowerStatusResponse>(`${url}/api/v1/towers/${t1}/status`, pilot2);
 		expect(pilot2Status.status).toBe(200);
 		expect(pilot2Status.body.place).toBeUndefined();
 		expect(pilot2Status.body.flights.find((f) => f.id === "f1")!.plan).toBeNull();
@@ -349,18 +347,18 @@ describe("read-only tower status endpoint", () => {
 		expect(st.body.queue.ready.map((t) => t.id)).toEqual([tReady.body.id, tAssigned.body.id]);
 		expect(st.body.queue.fresh.map((t) => t.id)).toEqual([tNew.body.id]);
 		expect(st.body.queue.done.map((t) => t.id)).toEqual([tDone.body.id]);
-		expect(st.body.queue.done[0]!.done_by).toBe("t1/f1@p1");
+		expect(st.body.queue.done[0]!.done_by).toBe(`${t1}/f1@p1`);
 	});
 
 	test("status enforces tower isolation, redacts place for pilot, and inbox include_status=true embeds matching status", async () => {
 		const home = mkHome("airport-status-auth-");
 		const { url, humanToken } = await startServer(home);
-		await createTower(url, humanToken, "t1", "/work/p1");
-		await createTower(url, humanToken, "t2", "/work/p2");
-		const ctrl1 = await mintToken(url, humanToken, "controller", "t1");
-		const ctrl2 = await mintToken(url, humanToken, "controller", "t2");
-		const pilot1 = await mintToken(url, humanToken, "pilot", "t1", "f1", "p1");
-		const pilot2 = await mintToken(url, humanToken, "pilot", "t2", "f2", "p2");
+		const t1 = await createTower(url, humanToken, "/work/p1");
+		const t2 = await createTower(url, humanToken, "/work/p2");
+		const ctrl1 = await mintToken(url, humanToken, "controller", t1);
+		const ctrl2 = await mintToken(url, humanToken, "controller", t2);
+		const pilot1 = await mintToken(url, humanToken, "pilot", t1, "f1", "p1");
+		const pilot2 = await mintToken(url, humanToken, "pilot", t2, "f2", "p2");
 
 		expect(
 			(
@@ -372,27 +370,27 @@ describe("read-only tower status endpoint", () => {
 		).toBe(200);
 
 		// Human gets 200 with place included.
-		const humanStatus = await req<TowerStatusResponse>(`${url}/api/v1/towers/t1/status`, humanToken);
+		const humanStatus = await req<TowerStatusResponse>(`${url}/api/v1/towers/${t1}/status`, humanToken);
 		expect(humanStatus.status).toBe(200);
 		expect(humanStatus.body.place?.folder).toBe("/work/p1");
 
 		// Pilot on t1 gets 200 with place omitted; other tower callers get 403; missing tower gets 404.
-		const pilotStatus = await req<TowerStatusResponse>(`${url}/api/v1/towers/t1/status`, pilot1);
+		const pilotStatus = await req<TowerStatusResponse>(`${url}/api/v1/towers/${t1}/status`, pilot1);
 		expect(pilotStatus.status).toBe(200);
 		expect(pilotStatus.body.place).toBeUndefined();
 
-		expect((await req(`${url}/api/v1/towers/t1/status`, ctrl2)).status).toBe(403);
-		expect((await req(`${url}/api/v1/towers/t1/status`, pilot2)).status).toBe(403);
+		expect((await req(`${url}/api/v1/towers/${t1}/status`, ctrl2)).status).toBe(403);
+		expect((await req(`${url}/api/v1/towers/${t1}/status`, pilot2)).status).toBe(403);
 		expect((await req(`${url}/api/v1/towers/missing/status`, humanToken)).status).toBe(404);
 
 		// GET /inbox omits status by default; GET /inbox?include_status=true matches GET /status.
-		const inboxDefault = await req<{ status?: TowerStatusResponse }>(`${url}/api/v1/towers/t1/inbox`, ctrl1);
+		const inboxDefault = await req<{ status?: TowerStatusResponse }>(`${url}/api/v1/towers/${t1}/inbox`, ctrl1);
 		expect(inboxDefault.status).toBe(200);
 		expect(inboxDefault.body.status).toBeUndefined();
 
-		const directStatus = await req<TowerStatusResponse>(`${url}/api/v1/towers/t1/status`, ctrl1);
+		const directStatus = await req<TowerStatusResponse>(`${url}/api/v1/towers/${t1}/status`, ctrl1);
 		const inboxWithStatus = await req<{ status?: TowerStatusResponse }>(
-			`${url}/api/v1/towers/t1/inbox?include_status=true`,
+			`${url}/api/v1/towers/${t1}/inbox?include_status=true`,
 			ctrl1,
 		);
 		expect(inboxWithStatus.status).toBe(200);
@@ -402,13 +400,13 @@ describe("read-only tower status endpoint", () => {
 	test("controller_presence stays live on GET /towers and GET /status after PATCH /towers saves a Herdr terminal id", async () => {
 		const home = mkHome("airport-ctrl-pres-");
 		const { url, humanToken } = await startServer(home);
-		await createTower(url, humanToken, "t1", "/work/p1");
-		const ctrl = await mintToken(url, humanToken, "controller", "t1");
+		const t1 = await createTower(url, humanToken, "/work/p1");
+		const ctrl = await mintToken(url, humanToken, "controller", t1);
 
 		// Simulate airport open: PATCH /towers/{id} saves the Herdr tab terminal id ("t3") into controller_terminal_key.
 		expect(
 			(
-				await req(`${url}/api/v1/towers/t1`, humanToken, {
+				await req(`${url}/api/v1/towers/${t1}`, humanToken, {
 					method: "PATCH",
 					body: JSON.stringify({
 						controller: { terminal: "t3", tab: "tab-1", since: 1000, launched: 1000 },
@@ -417,68 +415,68 @@ describe("read-only tower status endpoint", () => {
 			).status,
 		).toBe(200);
 
-		// The extension registers under its token's key "controller:t1".
+		// The extension registers under its token's key "controller:<tower_id>".
 		expect(
 			(
-				await req(`${url}/api/v1/towers/t1/sessions`, ctrl, {
+				await req(`${url}/api/v1/towers/${t1}/sessions`, ctrl, {
 					method: "POST",
-					body: JSON.stringify({ key: "controller:t1", terminal: "controller:t1", run_id: "rc1" }),
+					body: JSON.stringify({ key: `controller:${t1}`, terminal: `controller:${t1}`, run_id: "rc1" }),
 				})
 			).status,
 		).toBe(201);
 
-		const towerView = await req<{ controller_presence: string | null }>(`${url}/api/v1/towers/t1`, humanToken);
+		const towerView = await req<{ controller_presence: string | null }>(`${url}/api/v1/towers/${t1}`, humanToken);
 		expect(towerView.status).toBe(200);
 		expect(towerView.body.controller_presence).toBe("live");
 
-		const statusView = await req<TowerStatusResponse>(`${url}/api/v1/towers/t1/status`, ctrl);
+		const statusView = await req<TowerStatusResponse>(`${url}/api/v1/towers/${t1}/status`, ctrl);
 		expect(statusView.status).toBe(200);
 		expect(statusView.body.controller_presence).toBe("live");
 	});
 
-	test("tower id with SQL LIKE metacharacters (t_1 vs tx1) matches only its own held tickets", async () => {
+	test("held tickets stay isolated to their own tower", async () => {
 		const home = mkHome("airport-status-like-");
 		const { url, humanToken } = await startServer(home);
-		await createTower(url, humanToken, "t_1", "/work/p_1");
-		await createTower(url, humanToken, "tx1", "/work/px1");
-		const ctrlUnder = await mintToken(url, humanToken, "controller", "t_1");
-		const ctrlX = await mintToken(url, humanToken, "controller", "tx1");
-		const pilotUnder = await mintToken(url, humanToken, "pilot", "t_1", "f1");
-		const pilotX = await mintToken(url, humanToken, "pilot", "tx1", "f1");
+		const tUnder = await createTower(url, humanToken, "/work/p_1");
+		const tX = await createTower(url, humanToken, "/work/px1");
+		const ctrlUnder = await mintToken(url, humanToken, "controller", tUnder);
+		const ctrlX = await mintToken(url, humanToken, "controller", tX);
+		const pilotUnder = await mintToken(url, humanToken, "pilot", tUnder, "f1");
+		const pilotX = await mintToken(url, humanToken, "pilot", tX, "f1");
 
-		await putFlight(url, humanToken, "t_1", "f1", "p1");
-		await putFlight(url, humanToken, "tx1", "f1", "p1");
+		await putFlight(url, humanToken, tUnder, "f1", "p1");
+		await putFlight(url, humanToken, tX, "f1", "p1");
 
-		const tUnder = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
+		const tkUnder = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
 			method: "POST",
 			body: JSON.stringify({ place_key: "/work/p_1", place_label: "P_1", title: "under ticket", body: "b" }),
 		});
-		await req(`${url}/api/v1/tickets/${tUnder.body.id}/updates`, ctrlUnder, {
+		await req(`${url}/api/v1/tickets/${tkUnder.body.id}/updates`, ctrlUnder, {
 			method: "POST",
 			body: JSON.stringify({ state: "ready", text: "r" }),
 		});
-		await req(`${url}/api/v1/tickets/${tUnder.body.id}/updates`, pilotUnder, {
+		await req(`${url}/api/v1/tickets/${tkUnder.body.id}/updates`, pilotUnder, {
 			method: "POST",
-			body: JSON.stringify({ state: "claimed", text: "c", holder: "t_1/f1@p1" }),
+			body: JSON.stringify({ state: "claimed", text: "c", holder: `${tUnder}/f1@p1` }),
 		});
 
-		const tX = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
+		const tkX = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
 			method: "POST",
 			body: JSON.stringify({ place_key: "/work/px1", place_label: "PX1", title: "x ticket", body: "b" }),
 		});
-		await req(`${url}/api/v1/tickets/${tX.body.id}/updates`, ctrlX, {
+		await req(`${url}/api/v1/tickets/${tkX.body.id}/updates`, ctrlX, {
 			method: "POST",
 			body: JSON.stringify({ state: "ready", text: "r" }),
 		});
-		await req(`${url}/api/v1/tickets/${tX.body.id}/updates`, pilotX, {
+		await req(`${url}/api/v1/tickets/${tkX.body.id}/updates`, pilotX, {
 			method: "POST",
-			body: JSON.stringify({ state: "claimed", text: "c", holder: "tx1/f1@p1" }),
+			body: JSON.stringify({ state: "claimed", text: "c", holder: `${tX}/f1@p1` }),
 		});
 
-		const st = await req<TowerStatusResponse>(`${url}/api/v1/towers/t_1/status`, ctrlUnder);
+		const st = await req<TowerStatusResponse>(`${url}/api/v1/towers/${tUnder}/status`, ctrlUnder);
 		expect(st.status).toBe(200);
 		expect(st.body.flights.length).toBe(1);
-		expect(st.body.flights[0]!.holds.map((t) => t.id)).toEqual([tUnder.body.id]);
-		expect(st.body.flights[0]!.holds.some((t) => t.id === tX.body.id)).toBe(false);
+		expect(st.body.flights[0]!.holds.map((t) => t.id)).toEqual([tkUnder.body.id]);
+		expect(st.body.flights[0]!.holds.some((t) => t.id === tkX.body.id)).toBe(false);
 	});
 });

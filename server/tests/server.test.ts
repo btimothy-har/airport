@@ -81,11 +81,11 @@ async function startServer(home: string, extraEnv: Record<string, string | undef
 	throw new Error(`server failed to start (exit=${proc.exitCode}): ${stderr}`);
 }
 
-async function createTower(url: string, auth: Record<string, string>, id: string): Promise<Tower> {
+async function createTower(url: string, auth: Record<string, string>, slug: string): Promise<Tower> {
 	const res = await fetch(`${url}/api/v1/towers`, {
 		method: "POST",
 		headers: { ...auth, "content-type": "application/json" },
-		body: JSON.stringify({ id, place_key: `/work/repo-${id}`, place_path: `/tmp/${id}` }),
+		body: JSON.stringify({ place_key: `/work/repo-${slug}`, place_path: `/tmp/${slug}` }),
 	});
 	expect(res.status).toBe(201);
 	return (await res.json()) as Tower;
@@ -336,24 +336,16 @@ describe("airport HTTP server", () => {
 		const home = mkHome();
 		const first = await startServer(home);
 		const created = await createTower(first.url, first.auth, "tower-1");
-		expect(created.id).toBe("tower-1");
+		expect(created.id).toMatch(/^tw_[0-9a-f]{16}$/);
 		expect(created.reports_enabled).toBe(false);
 
-		const got = await fetch(`${first.url}/api/v1/towers/tower-1`, { headers: first.auth });
+		const got = await fetch(`${first.url}/api/v1/towers/${created.id}`, { headers: first.auth });
 		expect(got.status).toBe(200);
 		expect(await got.json()).toEqual(created);
 
-		const dup = await fetch(`${first.url}/api/v1/towers`, {
-			method: "POST",
-			headers: { ...first.auth, "content-type": "application/json" },
-			body: JSON.stringify({ id: "tower-1", place_key: "/work/repo-a", place_path: "/tmp/a" }),
-		});
-		expect(dup.status).toBe(409);
-		expect(((await dup.json()) as ErrorResponse).error).toBe("conflict");
-
 		for (const [body, contentType] of [
-			[JSON.stringify({ id: "   ", place_key: "/work/repo-a", place_path: "/tmp/a" }), "application/json"],
-			[JSON.stringify({ id: "tower-missing-fields" }), "application/json"],
+			[JSON.stringify({ place_key: "   ", place_path: "/tmp/a" }), "application/json"],
+			[JSON.stringify({ place_key: "/work/repo-a" }), "application/json"],
 			["not json", "text/plain"],
 		]) {
 			const bad = await fetch(`${first.url}/api/v1/towers`, {
@@ -380,24 +372,34 @@ describe("airport HTTP server", () => {
 	test("live and replayed SSE streams filter by tower_id and scope", async () => {
 		const home = mkHome();
 		const { url, auth } = await startServer(home);
-		const sse = await openSse(`${url}/api/v1/events?tower_id=tower-1&scope=tower_created`, auth);
+		const t2 = await createTower(url, auth, "tower-2");
+		const t1 = await createTower(url, auth, "tower-1");
+		const sse = await openSse(`${url}/api/v1/events?tower_id=${t1.id}&scope=session_presence_updated`, auth);
 		try {
-			await createTower(url, auth, "tower-2");
-			const t1 = await createTower(url, auth, "tower-1");
+			await fetch(`${url}/api/v1/towers/${t2.id}/sessions`, {
+				method: "POST",
+				headers: { ...auth, "content-type": "application/json" },
+				body: JSON.stringify({ key: `${t2.id}/f1@p1`, terminal: "p1" }),
+			});
+			await fetch(`${url}/api/v1/towers/${t1.id}/sessions`, {
+				method: "POST",
+				headers: { ...auth, "content-type": "application/json" },
+				body: JSON.stringify({ key: `${t1.id}/f1@p1`, terminal: "p1" }),
+			});
 			const ev = await sse.nextEvent();
-			expect(ev.id).toBe("2");
-			expect(ev.event).toBe("tower_created");
-			expect(ev.data?.tower_id).toBe("tower-1");
-			expect(ev.data?.data).toEqual(t1);
+			expect(ev.event).toBe("session_presence_updated");
+			expect(ev.data?.tower_id).toBe(t1.id);
 		} finally {
 			sse.close();
 		}
 
-		const replay = await openSse(`${url}/api/v1/events?tower_id=tower-1`, { ...auth, "Last-Event-ID": "0" });
+		const replay = await openSse(`${url}/api/v1/events?tower_id=${t1.id}&scope=tower_created`, { ...auth, "Last-Event-ID": "0" });
 		try {
 			const ev = await replay.nextEvent();
 			expect(ev.id).toBe("2");
-			expect(ev.data?.tower_id).toBe("tower-1");
+			expect(ev.event).toBe("tower_created");
+			expect(ev.data?.tower_id).toBe(t1.id);
+			expect(ev.data?.data).toEqual(t1);
 		} finally {
 			replay.close();
 		}
@@ -416,22 +418,22 @@ describe("airport HTTP server", () => {
 		await first.proc.exited;
 
 		const second = await startServer(home);
-		await createTower(second.url, second.auth, "tower-2");
-		await createTower(second.url, second.auth, "tower-3");
+		const t2 = await createTower(second.url, second.auth, "tower-2");
+		const t3 = await createTower(second.url, second.auth, "tower-3");
 
 		const sse2 = await openSse(`${second.url}/api/v1/events`, { ...second.auth, "Last-Event-ID": "1" });
 		try {
 			const ev2 = await sse2.nextEvent();
 			const ev3 = await sse2.nextEvent();
 			expect(ev2.id).toBe("2");
-			expect(ev2.data?.tower_id).toBe("tower-2");
+			expect(ev2.data?.tower_id).toBe(t2.id);
 			expect(ev3.id).toBe("3");
-			expect(ev3.data?.tower_id).toBe("tower-3");
+			expect(ev3.data?.tower_id).toBe(t3.id);
 
-			await createTower(second.url, second.auth, "tower-4");
+			const t4 = await createTower(second.url, second.auth, "tower-4");
 			const ev4 = await sse2.nextEvent();
 			expect(ev4.id).toBe("4");
-			expect(ev4.data?.tower_id).toBe("tower-4");
+			expect(ev4.data?.tower_id).toBe(t4.id);
 		} finally {
 			sse2.close();
 		}
@@ -456,10 +458,10 @@ describe("airport HTTP server", () => {
 			expect(r.id).toBe("3");
 			expect(r.data?.data).toEqual({ reason: "history_pruned", latest_id: 3 });
 
-			await createTower(second.url, second.auth, "tower-4");
+			const t4 = await createTower(second.url, second.auth, "tower-4");
 			const live = await pruned.nextEvent();
 			expect(live.id).toBe("4");
-			expect(live.data?.tower_id).toBe("tower-4");
+			expect(live.data?.tower_id).toBe(t4.id);
 		} finally {
 			pruned.close();
 		}
@@ -759,15 +761,15 @@ describe("airport HTTP server", () => {
 			AIRPORT_SERVER_MANAGED: "1",
 			AIRPORT_RESTART_INTERVAL_SECS: "1",
 		});
-		await createTower(url, auth, "t1");
+		const t1 = (await createTower(url, auth, "t1")).id;
 		const mintRes = await fetch(`${url}/api/v1/tokens`, {
 			method: "POST",
 			headers: { ...auth, "content-type": "application/json" },
 			body: JSON.stringify({
 				role: "controller",
-				tower_id: "t1",
+				tower_id: t1,
 				flight_id: null,
-				terminal_key: "controller:t1",
+				terminal_key: `controller:${t1}`,
 			}),
 		});
 		expect(mintRes.status).toBe(201);
@@ -778,8 +780,8 @@ describe("airport HTTP server", () => {
 			method: "POST",
 			headers: { ...auth, "content-type": "application/json" },
 			body: JSON.stringify({
-				tower_id: "t1",
-				terminal_key: "controller:t1",
+				tower_id: t1,
+				terminal_key: `controller:${t1}`,
 				kind: "workspace_send_now",
 				sender: "human",
 				payload: { channel_id: 1, message_ids: [10] },
@@ -791,7 +793,7 @@ describe("airport HTTP server", () => {
 		await Bun.sleep(1300);
 		expect(proc.exitCode).toBeNull();
 
-		const listRes = await fetch(`${url}/api/v1/deliveries?tower_id=t1&terminal_key=controller:t1`, {
+		const listRes = await fetch(`${url}/api/v1/deliveries?tower_id=${t1}&terminal_key=controller:${t1}`, {
 			headers: ctrlAuth,
 		});
 		expect(listRes.status).toBe(200);

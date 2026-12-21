@@ -92,25 +92,25 @@ describeCli("airport status", target => {
 
 		const now = Date.now();
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-		await admin.agents.upsertFlight("sp1", "owl-1", makeFlight(f.repo, "owl-1", "Checkout flow", tLive, { launched: now - 3_000, copyPath: wtA, kind: "partial", subfolder: "sub" }));
-		await admin.agents.upsertFlight("sp1", "jay-2", makeFlight(f.repo, "jay-2", "Search", tEnded, { launched: now - 2_000 }));
-		await admin.agents.upsertFlight("sp1", "fox-3", makeFlight(f.repo, "fox-3", "Booting", tStart, { launched: now - 1_000 }));
+		const tower = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		await admin.agents.upsertFlight(tower.id, "owl-1", makeFlight(f.repo, "owl-1", "Checkout flow", tLive, { launched: now - 3_000, copyPath: wtA, kind: "partial", subfolder: "sub" }));
+		await admin.agents.upsertFlight(tower.id, "jay-2", makeFlight(f.repo, "jay-2", "Search", tEnded, { launched: now - 2_000 }));
+		await admin.agents.upsertFlight(tower.id, "fox-3", makeFlight(f.repo, "fox-3", "Booting", tStart, { launched: now - 1_000 }));
 
-		const { client: prevPilot } = await mintClient(f.server!.url, admin, "pilot", "sp1", "owl-1", tPrev);
-		const { client: ctrl } = await mintClient(f.server!.url, admin, "controller", "sp1", null, "controller:sp1");
-		const { client: pilot } = await mintClient(f.server!.url, admin, "pilot", "sp1", "owl-1", tLive);
-		const { client: endedPilot } = await mintClient(f.server!.url, admin, "pilot", "sp1", "jay-2", tEnded);
+		const { client: prevPilot } = await mintClient(f.server!.url, admin, "pilot", tower.id, "owl-1", tPrev);
+		const { client: ctrl } = await mintClient(f.server!.url, admin, "controller", tower.id, null, `controller:${tower.id}`);
+		const { client: pilot } = await mintClient(f.server!.url, admin, "pilot", tower.id, "owl-1", tLive);
+		const { client: endedPilot } = await mintClient(f.server!.url, admin, "pilot", tower.id, "jay-2", tEnded);
 
-		const liveStream = await connectLiveSession(pilot, "sp1", "owl-1", tLive, {
+		const liveStream = await connectLiveSession(pilot, tower.id, "owl-1", tLive, {
 			worktree: wtOther,
 			omp: "omp-a",
 			activity: "working",
 			herdr: f.herdr,
 		});
 		try {
-			await endedPilot.agents.registerSession("sp1", { key: `sp1/jay-2@${tEnded}`, terminal: tEnded });
-			await endSessionViaHerdr(admin, f.herdr!, "sp1", `sp1/jay-2@${tEnded}`, [
+			await endedPilot.agents.registerSession(tower.id, { key: `${tower.id}/jay-2@${tEnded}`, terminal: tEnded });
+			await endSessionViaHerdr(admin, f.herdr!, tower.id, `${tower.id}/jay-2@${tEnded}`, [
 				{ address: tLive, state: "live", status: { state: "working" } },
 				{ address: tEnded, state: "finished" },
 			]);
@@ -125,7 +125,7 @@ describeCli("airport status", target => {
 			await ctrl.tickets.assign(t1.id, { terminal_key: tLive, text: "please take" });
 
 			f.world.calls.length = 0;
-			const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
+			const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: tower.id, HC_TERMINAL_ID: ctrlTerm };
 			const plain = await f.run(target, ["status"], { env });
 			expect(plain.code).toBe(0);
 			expect(plain.stderr).toBe("");
@@ -139,7 +139,7 @@ describeCli("airport status", target => {
 			const jsonOnly = await f.run(target, ["status", "--json"], { env });
 			expect(jsonOnly.code).toBe(0);
 			const parsed = JSON.parse(jsonOnly.stdout);
-			expect(parsed.space).toBe("sp1");
+			expect(parsed.space).toBe(tower.id);
 			expect(parsed.label).toBe("alpha");
 			expect(parsed.repos).toEqual([{ key: f.placeKey, label: "alpha" }]);
 			expect(parsed.flights.find((x: { id: string }) => x.id === "owl-1")).toEqual({
@@ -171,22 +171,22 @@ describeCli("airport status", target => {
 		const sp = f.world.space("sp1", f.repo);
 		const ctrlTerm = sp.tabs[0].terminals[0];
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		const tower = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
 
 		const streams: Array<{ close(): void }> = [];
 		try {
 			const mkLive = async (id: string, activity: "working" | "blocked" | "error", omp?: string) => {
 				const term = f.world.shell(f.repo);
-				await admin.agents.upsertFlight("sp1", id, makeFlight(f.repo, id, id, term));
-				const { client: pilot } = await mintClient(f.server!.url, admin, "pilot", "sp1", id, term);
-				const stream = await connectLiveSession(pilot, "sp1", id, term, { omp, activity, herdr: f.herdr });
+				await admin.agents.upsertFlight(tower.id, id, makeFlight(f.repo, id, id, term));
+				const { client: pilot } = await mintClient(f.server!.url, admin, "pilot", tower.id, id, term);
+				const stream = await connectLiveSession(pilot, tower.id, id, term, { omp, activity, herdr: f.herdr });
 				streams.push(stream);
 				return { term, pilot };
 			};
 
 			// Unregistered past STARTING_MS vs fresh starting.
-			await admin.agents.upsertFlight("sp1", "unreg-1", makeFlight(f.repo, "unreg-1", "unreg-1", f.world.shell(f.repo), { launched: Date.now() - 200_000 }));
-			await admin.agents.upsertFlight("sp1", "unreg-fresh", makeFlight(f.repo, "unreg-fresh", "unreg-fresh", f.world.shell(f.repo), { launched: Date.now() }));
+			await admin.agents.upsertFlight(tower.id, "unreg-1", makeFlight(f.repo, "unreg-1", "unreg-1", f.world.shell(f.repo), { launched: Date.now() - 200_000 }));
+			await admin.agents.upsertFlight(tower.id, "unreg-fresh", makeFlight(f.repo, "unreg-fresh", "unreg-fresh", f.world.shell(f.repo), { launched: Date.now() }));
 
 			await mkLive("blk-1", "blocked");
 			await mkLive("err-1", "error");
@@ -219,7 +219,7 @@ describeCli("airport status", target => {
 			await activePilot.plans.act(activePlan.id, { by: "pilot", act: { op: "start", id: "build" } });
 
 			const res = await f.run(target, ["status", "--json", "--with-text"], {
-				env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm },
+				env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: tower.id, HC_TERMINAL_ID: ctrlTerm },
 			});
 			expect(res.code).toBe(0);
 			const parsed = JSON.parse(res.stdout);
@@ -246,16 +246,16 @@ describeCli("airport status", target => {
 		const [tLive, tEnded] = [f.world.shell(f.repo), f.world.shell(f.repo)];
 
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		const tower = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
 		await admin.places.set({ folder: f.placeKey, worktree_folder: "/wt-root" });
-		await admin.agents.upsertFlight("sp1", "owl-1", makeFlight(f.repo, "owl-1", "Live", tLive));
-		await admin.agents.upsertFlight("sp1", "jay-2", makeFlight(f.repo, "jay-2", "Ended", tEnded, { launched: Date.now() - 200_000 }));
+		await admin.agents.upsertFlight(tower.id, "owl-1", makeFlight(f.repo, "owl-1", "Live", tLive));
+		await admin.agents.upsertFlight(tower.id, "jay-2", makeFlight(f.repo, "jay-2", "Ended", tEnded, { launched: Date.now() - 200_000 }));
 
-		const { client: ctrl } = await mintClient(f.server!.url, admin, "controller", "sp1", null, "controller:sp1");
-		const { client: endedPilot } = await mintClient(f.server!.url, admin, "pilot", "sp1", "jay-2", tEnded);
-		const { tokenFile: liveTokenFile } = await mintClient(f.server!.url, admin, "pilot", "sp1", "owl-1", tLive);
-		await endedPilot.agents.registerSession("sp1", { key: `sp1/jay-2@${tEnded}`, terminal: tEnded });
-		await endSessionViaHerdr(admin, f.herdr!, "sp1", `sp1/jay-2@${tEnded}`, [
+		const { client: ctrl } = await mintClient(f.server!.url, admin, "controller", tower.id, null, `controller:${tower.id}`);
+		const { client: endedPilot } = await mintClient(f.server!.url, admin, "pilot", tower.id, "jay-2", tEnded);
+		const { tokenFile: liveTokenFile } = await mintClient(f.server!.url, admin, "pilot", tower.id, "owl-1", tLive);
+		await endedPilot.agents.registerSession(tower.id, { key: `${tower.id}/jay-2@${tEnded}`, terminal: tEnded });
+		await endSessionViaHerdr(admin, f.herdr!, tower.id, `${tower.id}/jay-2@${tEnded}`, [
 			{ address: tEnded, state: "finished" },
 		]);
 
@@ -264,7 +264,7 @@ describeCli("airport status", target => {
 
 		// Flight status succeeds without calling hc ls and leaves tickets untouched.
 		const flightRes = await f.run(target, ["status", "--json", "--with-text"], {
-			env: { AIRPORT_FLIGHT: "owl-1", AIRPORT_SPACE: "sp1", AIRPORT_TOKEN_FILE: liveTokenFile },
+			env: { AIRPORT_FLIGHT: "owl-1", AIRPORT_SPACE: tower.id, AIRPORT_TOKEN_FILE: liveTokenFile },
 		});
 		expect(flightRes.code).toBe(0);
 		expect((await ctrl.tickets.get(ticket.id)).ticket.state).toBe("claimed");
@@ -274,13 +274,13 @@ describeCli("airport status", target => {
 		expect(flightJson.text).not.toContain("Place settings from");
 		// Controller status (both plain text and --json) ALSO succeeds without calling hc ls and leaves tickets untouched.
 		const ctrlText = await f.run(target, ["status"], {
-			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm },
+			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: tower.id, HC_TERMINAL_ID: ctrlTerm },
 		});
 		expect(ctrlText.code).toBe(0);
 		expect(ctrlText.stdout).toContain("Place settings from");
 		expect((await ctrl.tickets.get(ticket.id)).ticket.state).toBe("claimed");
 		const ctrlRes = await f.run(target, ["status", "--json"], {
-			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm },
+			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: tower.id, HC_TERMINAL_ID: ctrlTerm },
 		});
 		expect(ctrlRes.code).toBe(0);
 		expect((await ctrl.tickets.get(ticket.id)).ticket.state).toBe("claimed");

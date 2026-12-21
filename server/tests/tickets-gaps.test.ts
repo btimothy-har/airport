@@ -100,22 +100,23 @@ async function runServeExpectFail(home: string) {
 	return { exitCode, stderr };
 }
 
-async function mkTower(url: string, tok: string, id: string, placeKey = `/work/repo-${id}`) {
-	const r = await api(url, "/api/v1/towers", "POST", bearer(tok), { id, place_key: placeKey, place_path: placeKey });
+async function mkTower(url: string, tok: string, placeKey = "/work/repo-t1"): Promise<string> {
+	const r = await api<{ id: string }>(url, "/api/v1/towers", "POST", bearer(tok), { place_key: placeKey, place_path: placeKey });
 	expect(r.status).toBe(201);
+	return r.body.id;
 }
 
 async function setupWorld() {
 	const s = await startAt();
-	await mkTower(s.url, s.humanToken, "t1", "/work/repo-t1");
-	await mkTower(s.url, s.humanToken, "t2", "/work/repo-t2");
-	const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t1", terminal_key: "ctrl1" });
-	const pilot1a = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "term1" });
-	const pilot1a2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "term1b" });
-	const pilot1b = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: "t1", flight_id: "f2", terminal_key: "term2" });
-	const ctrl2 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: "t2", terminal_key: "ctrl2" });
-	const pilot2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: "t2", flight_id: "f9", terminal_key: "term9" });
-	return { ...s, ctrl1, pilot1a, pilot1a2, pilot1b, ctrl2, pilot2 };
+	const t1 = await mkTower(s.url, s.humanToken, "/work/repo-t1");
+	const t2 = await mkTower(s.url, s.humanToken, "/work/repo-t2");
+	const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t1, terminal_key: "ctrl1" });
+	const pilot1a = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term1" });
+	const pilot1a2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term1b" });
+	const pilot1b = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f2", terminal_key: "term2" });
+	const ctrl2 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t2, terminal_key: "ctrl2" });
+	const pilot2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t2, flight_id: "f9", terminal_key: "term9" });
+	return { ...s, t1, t2, ctrl1, pilot1a, pilot1a2, pilot1b, ctrl2, pilot2 };
 }
 
 async function mustUpdate(url: string, tok: string, id: number, body: Record<string, unknown>) {
@@ -134,24 +135,24 @@ const assignTicket = (url: string, tok: string, id: number, body: Record<string,
 	api<AssignResp & ErrBody>(url, `/api/v1/tickets/${id}/assignment`, "PUT", bearer(tok), body);
 const releaseAll = (url: string, tok: string, body: Record<string, unknown>) =>
 	api<ReleaseAllResp & ErrBody>(url, "/api/v1/tickets/release-all", "POST", bearer(tok), body);
-const getCtrl = (url: string, tok: string, tower = "t1") =>
+const getCtrl = (url: string, tok: string, tower: string) =>
 	api<ControllerState & ErrBody>(url, `/api/v1/towers/${tower}/controller`, "GET", bearer(tok));
-const patchCtrl = (url: string, tok: string, body: Record<string, unknown>, tower = "t1") =>
+const patchCtrl = (url: string, tok: string, body: Record<string, unknown>, tower: string) =>
 	api<ControllerState & ErrBody>(url, `/api/v1/towers/${tower}/controller`, "PATCH", bearer(tok), body);
-const getNews = (url: string, tok: string, tower = "t1") =>
+const getNews = (url: string, tok: string, tower: string) =>
 	api<ControllerNews & ErrBody>(url, `/api/v1/towers/${tower}/controller/news`, "GET", bearer(tok));
-const markRead = (url: string, tok: string, body: Record<string, unknown>, tower = "t1") =>
+const markRead = (url: string, tok: string, body: Record<string, unknown>, tower: string) =>
 	api<ErrBody>(url, `/api/v1/towers/${tower}/controller/read`, "POST", bearer(tok), body);
 const regSession = (url: string, tok: string, tower: string, key: string, terminal: string) =>
 	api<SessionRecord>(url, `/api/v1/towers/${tower}/sessions`, "POST", bearer(tok), { key, terminal });
-const patchSession = (url: string, tok: string, key: string, body: Record<string, unknown>) =>
-	api<SessionRecord & ErrBody>(url, `/api/v1/towers/t1/sessions/${encodeURIComponent(key)}`, "PATCH", bearer(tok), body);
+const patchSession = (url: string, tok: string, tower: string, key: string, body: Record<string, unknown>) =>
+	api<SessionRecord & ErrBody>(url, `/api/v1/towers/${tower}/sessions/${encodeURIComponent(key)}`, "PATCH", bearer(tok), body);
 
 describe("durability and database open", () => {
 	test("live ticket, notes, history, pending news, non-default watch without news cursor, and branch recording survive a server restart", async () => {
 		const w = await setupWorld();
-		expect((await patchCtrl(w.url, w.ctrl1, { start_news: true, watch_seconds: 45 }, "t1")).status).toBe(200);
-		expect((await patchCtrl(w.url, w.ctrl2, { watch_seconds: 75 }, "t2")).status).toBe(200);
+		expect((await patchCtrl(w.url, w.ctrl1, { start_news: true, watch_seconds: 45 }, w.t1)).status).toBe(200);
+		expect((await patchCtrl(w.url, w.ctrl2, { watch_seconds: 75 }, w.t2)).status).toBe(200);
 
 		const t1 = await mkTicket(w.url, w.pilot1a, { title: "Survives restart" });
 		await mustUpdate(w.url, w.ctrl1, t1.id, { state: "ready", text: "ready" });
@@ -163,7 +164,7 @@ describe("durability and database open", () => {
 		await mustUpdate(w.url, w.pilot1a, t2.id, { state: "claimed", text: "claimed" });
 
 		await mkTicket(w.url, w.pilot2, { place_key: "/work/repo-t2", place_label: "Repo T2", title: "Tower two ticket" });
-		expect((await getNews(w.url, w.ctrl1, "t1")).body.updates.map(u => [u.ticket_id, u.kind])).toEqual([[t1.id, "filed"]]);
+		expect((await getNews(w.url, w.ctrl1, w.t1)).body.updates.map(u => [u.ticket_id, u.kind])).toEqual([[t1.id, "filed"]]);
 
 		await stopServer(w.proc);
 		const restarted = await startAt(w.home);
@@ -178,12 +179,12 @@ describe("durability and database open", () => {
 			["note", "before restart"],
 		]);
 
-		expect((await getCtrl(restarted.url, w.ctrl1, "t1")).body.watch_seconds).toBe(45);
-		expect((await getNews(restarted.url, w.ctrl1, "t1")).body.updates.map(u => [u.ticket_id, u.kind])).toEqual([[t1.id, "filed"]]);
+		expect((await getCtrl(restarted.url, w.ctrl1, w.t1)).body.watch_seconds).toBe(45);
+		expect((await getNews(restarted.url, w.ctrl1, w.t1)).body.updates.map(u => [u.ticket_id, u.kind])).toEqual([[t1.id, "filed"]]);
 
-		expect((await getCtrl(restarted.url, w.ctrl2, "t2")).body.watch_seconds).toBe(75);
+		expect((await getCtrl(restarted.url, w.ctrl2, w.t2)).body.watch_seconds).toBe(75);
 		// Non-default watch did not initialize log_cursor, so first news poll seeds without replaying history.
-		const newsT2 = await getNews(restarted.url, w.ctrl2, "t2");
+		const newsT2 = await getNews(restarted.url, w.ctrl2, w.t2);
 		expect(newsT2.body.updates).toEqual([]);
 		expect(newsT2.body.cursor).toBeGreaterThan(0);
 
@@ -196,7 +197,7 @@ describe("durability and database open", () => {
 	test("opening a DELETE-mode database converts it to WAL and keeps db, wal, and shm files at mode 0600", async () => {
 		const s = await startAt();
 		const dbPath = path.join(s.home, "airport.db");
-		await mkTower(s.url, s.humanToken, "t1");
+		await mkTower(s.url, s.humanToken);
 		expect([dbPath, `${dbPath}-wal`, `${dbPath}-shm`].map(f => fs.statSync(f).mode & 0o777)).toEqual([0o600, 0o600, 0o600]);
 
 		await stopServer(s.proc);
@@ -231,7 +232,7 @@ describe("durability and database open", () => {
 
 		const s = await startAt();
 		const walPath = path.join(s.home, "airport.db");
-		await mkTower(s.url, s.humanToken, "t1");
+		await mkTower(s.url, s.humanToken);
 		await stopServer(s.proc);
 		const walDb = new Database(walPath);
 		walDb.exec("PRAGMA user_version = 999; PRAGMA wal_checkpoint(TRUNCATE);");
@@ -456,19 +457,18 @@ describe("releasing, claiming, and closing", () => {
 		};
 		const before = countUpdates();
 		expect((await releaseAll(w.url, w.humanToken, { holder: "human", reason: "again" })).body.tickets).toEqual([]);
-		expect((await releaseAll(w.url, w.humanToken, { holder: "t1/none@x", reason: "nobody" })).body.tickets).toEqual([]);
+		expect((await releaseAll(w.url, w.humanToken, { holder: `${w.t1}/none@x`, reason: "nobody" })).body.tickets).toEqual([]);
 		expect(countUpdates()).toBe(before);
 	});
 
 	test("release-all treats the holder as literal, case-sensitive text", async () => {
 		const { url, humanToken } = await startAt();
-		await mkTower(url, humanToken, "t1", "/work/repo-t1");
-		await mkTower(url, humanToken, "T1", "/work/repo-T1");
+		const t1 = await mkTower(url, humanToken, "/work/repo-t1");
 		const ids = [];
 		for (const [tower_id, place_key, flight_id] of [
-			["t1", "/work/repo-t1", "fix_build"],
-			["t1", "/work/repo-t1", "fixXbuild"],
-			["T1", "/work/repo-T1", "FIX_BUILD"],
+			[t1, "/work/repo-t1", "fix_build"],
+			[t1, "/work/repo-t1", "fixXbuild"],
+			[t1, "/work/repo-t1", "FIX_BUILD"],
 		]) {
 			const pilot = await mintToken(url, humanToken, { role: "pilot", tower_id, flight_id, terminal_key: "p" });
 			const t = await mkTicket(url, humanToken, { place_key, place_label: place_key });
@@ -477,10 +477,10 @@ describe("releasing, claiming, and closing", () => {
 			expect(claim.ticket.holder).toBe(`${tower_id}/${flight_id}@p`);
 			ids.push(t.id);
 		}
-		const exact = await releaseAll(url, humanToken, { holder: "t1/fix_build@p", reason: "finished" });
+		const exact = await releaseAll(url, humanToken, { holder: `${t1}/fix_build@p`, reason: "finished" });
 		expect(exact.status).toBe(200);
 		expect(exact.body.tickets.map(t => t.id)).toEqual(ids.slice(0, 1));
-		const wildcard = await releaseAll(url, humanToken, { holder: "t1/%", reason: "no such holder" });
+		const wildcard = await releaseAll(url, humanToken, { holder: `${t1}/%`, reason: "no such holder" });
 		expect(wildcard.status).toBe(200);
 		expect(wildcard.body.tickets).toEqual([]);
 	});
@@ -490,7 +490,7 @@ describe("releasing, claiming, and closing", () => {
 		const t = await mkTicket(w.url, w.ctrl1);
 		await mustUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "r" });
 		await mustUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "c" });
-		const assigned = await assignTicket(w.url, w.ctrl1, t.id, { terminal_key: "term2", seen_holder: "t1/f1@term1" });
+		const assigned = await assignTicket(w.url, w.ctrl1, t.id, { terminal_key: "term2", seen_holder: `${w.t1}/f1@term1` });
 		expect(assigned.body.ticket.assigned_to).toBe("term2");
 
 		const rel = await mustUpdate(w.url, w.pilot1a2, t.id, { state: "ready", text: "released from sibling terminal" });
@@ -507,7 +507,7 @@ describe("releasing, claiming, and closing", () => {
 		const refused = await postUpdate(w.url, w.pilot1b, t.id, { state: "done", text: "not mine" });
 		expect(refused.status).toBe(403);
 		const after = (await getTicket(w.url, w.ctrl1, t.id)).body;
-		expect(after.ticket).toMatchObject({ state: "claimed", holder: "t1/f1@term1" });
+		expect(after.ticket).toMatchObject({ state: "claimed", holder: `${w.t1}/f1@term1` });
 		expect(after.updates).toEqual(before.updates);
 	});
 
@@ -633,12 +633,12 @@ describe("validation, notes, assignments, and concurrency", () => {
 		await mustUpdate(w.url, w.pilot1a, t.id, { state: "ready", text: "rel" });
 		await mustUpdate(w.url, w.pilot1b, t.id, { state: "claimed", text: "c2" });
 
-		const stale = await assignTicket(w.url, w.ctrl1, t.id, { terminal_key: "term1", seen_holder: "t1/f1@term1" });
+		const stale = await assignTicket(w.url, w.ctrl1, t.id, { terminal_key: "term1", seen_holder: `${w.t1}/f1@term1` });
 		expect(stale.status).toBe(200);
 		expect(stale.body.recorded).toBe(false);
-		expect(stale.body.ticket).toMatchObject({ holder: "t1/f2@term2", assigned_to: null });
+		expect(stale.body.ticket).toMatchObject({ holder: `${w.t1}/f2@term2`, assigned_to: null });
 
-		const fresh = await assignTicket(w.url, w.ctrl1, t.id, { terminal_key: "term1", seen_holder: "t1/f2@term2" });
+		const fresh = await assignTicket(w.url, w.ctrl1, t.id, { terminal_key: "term1", seen_holder: `${w.t1}/f2@term2` });
 		expect(fresh.body.recorded).toBe(true);
 		expect(fresh.body.ticket.assigned_to).toBe("term1");
 	});
@@ -651,7 +651,7 @@ describe("validation, notes, assignments, and concurrency", () => {
 		await mustUpdate(w.url, w.pilot1a, tRace.id, { state: "claimed", text: "c" });
 		const [doneRes, relRes] = await Promise.all([
 			postUpdate(w.url, w.pilot1a, tRace.id, { state: "done", text: "finished" }),
-			releaseAll(w.url, w.ctrl1, { holder: "t1/f1@term1", reason: "flight ended" }),
+			releaseAll(w.url, w.ctrl1, { holder: `${w.t1}/f1@term1`, reason: "flight ended" }),
 		]);
 		expect(relRes.status).toBe(200);
 		const finalRace = (await getTicket(w.url, w.ctrl1, tRace.id)).body.ticket;
@@ -793,21 +793,21 @@ describe("grouping, waits, and labels", () => {
 describe("controller news, state, and session rows", () => {
 	test("log and post cursors advance independently, explicit 0 mark and watch-only updates behave cleanly, and invalid watch is rejected without seeding", async () => {
 		const w = await setupWorld();
-		await mkTower(w.url, w.humanToken, "t1b", "/work/repo-t1b");
-		await mkTower(w.url, w.humanToken, "t1c", "/work/repo-t1c");
-		await mkTower(w.url, w.humanToken, "t1d", "/work/repo-t1d");
-		const ctrl1b = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: "t1b", terminal_key: "ctrl1b" });
-		const ctrl1c = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: "t1c", terminal_key: "ctrl1c" });
-		const ctrl1d = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: "t1d", terminal_key: "ctrl1d" });
-		const pilot1c = await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: "t1c", flight_id: "fc", terminal_key: "term-c" });
-		const pilot1d = await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: "t1d", flight_id: "fd", terminal_key: "term-d" });
+		const t1b = await mkTower(w.url, w.humanToken, "/work/repo-t1b");
+		const t1c = await mkTower(w.url, w.humanToken, "/work/repo-t1c");
+		const t1d = await mkTower(w.url, w.humanToken, "/work/repo-t1d");
+		const ctrl1b = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: t1b, terminal_key: "ctrl1b" });
+		const ctrl1c = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: t1c, terminal_key: "ctrl1c" });
+		const ctrl1d = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: t1d, terminal_key: "ctrl1d" });
+		const pilot1c = await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: t1c, flight_id: "fc", terminal_key: "term-c" });
+		const pilot1d = await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: t1d, flight_id: "fd", terminal_key: "term-d" });
 
 		const t1 = await mkTicket(w.url, w.pilot1a, { title: "U1" });
 		const t2 = await mkTicket(w.url, w.pilot1a, { title: "U2" });
 		const t3 = await mkTicket(w.url, w.pilot1a, { title: "U3" });
 		const u2 = (await getTicket(w.url, w.ctrl1, t2.id)).body.updates[0]!.id;
 
-		const topic = await api<TopicView>(w.url, "/api/v1/towers/t1/message-board/topics", "POST", bearer(w.pilot1a), {
+		const topic = await api<TopicView>(w.url, `/api/v1/towers/${w.t1}/message-board/topics`, "POST", bearer(w.pilot1a), {
 			title: "Updates",
 			text: "p1",
 		});
@@ -817,39 +817,39 @@ describe("controller news, state, and session rows", () => {
 		expect([p2.status, p3.status]).toEqual([201, 201]);
 
 		// Opposed read marks advance each cursor independently and explicit 0 leaves initialized cursor alone.
-		expect((await markRead(w.url, w.ctrl1, { cursor: u2, post_cursor: 0 }, "t1")).status).toBe(204);
-		expect((await markRead(w.url, w.ctrl1, { cursor: 0, post_cursor: p2.body.id }, "t1")).status).toBe(204);
-		const heard = await getNews(w.url, w.ctrl1, "t1");
+		expect((await markRead(w.url, w.ctrl1, { cursor: u2, post_cursor: 0 }, w.t1)).status).toBe(204);
+		expect((await markRead(w.url, w.ctrl1, { cursor: 0, post_cursor: p2.body.id }, w.t1)).status).toBe(204);
+		const heard = await getNews(w.url, w.ctrl1, w.t1);
 		expect(heard.body.updates.map(u => u.ticket_id)).toEqual([t3.id]);
 		expect(heard.body.posts.map(p => p.text)).toEqual(["p3"]);
 
 		// Changing watch on an initialized tower leaves cursor and unread news untouched.
-		expect((await patchCtrl(w.url, w.ctrl1, { watch_seconds: 90 }, "t1")).status).toBe(200);
-		expect((await getNews(w.url, w.ctrl1, "t1")).body.updates.map(u => u.ticket_id)).toEqual([t3.id]);
-		expect((await getCtrl(w.url, w.ctrl1, "t1")).body.watch_seconds).toBe(90);
+		expect((await patchCtrl(w.url, w.ctrl1, { watch_seconds: 90 }, w.t1)).status).toBe(200);
+		expect((await getNews(w.url, w.ctrl1, w.t1)).body.updates.map(u => u.ticket_id)).toEqual([t3.id]);
+		expect((await getCtrl(w.url, w.ctrl1, w.t1)).body.watch_seconds).toBe(90);
 
 		// Invalid watch values are rejected without initializing news cursor on fresh tower t1b.
 		for (const bad of [-1, 86401, 1.5]) {
-			expect((await patchCtrl(w.url, ctrl1b, { watch_seconds: bad }, "t1b")).status).toBe(400);
+			expect((await patchCtrl(w.url, ctrl1b, { watch_seconds: bad }, t1b)).status).toBe(400);
 		}
-		expect((await getCtrl(w.url, ctrl1b, "t1b")).body).toMatchObject({ watch_seconds: 30, log_cursor: 0 });
-		const t1bNews = await getNews(w.url, ctrl1b, "t1b");
+		expect((await getCtrl(w.url, ctrl1b, t1b)).body).toMatchObject({ watch_seconds: 30, log_cursor: 0 });
+		const t1bNews = await getNews(w.url, ctrl1b, t1b);
 		expect(t1bNews.body.updates).toEqual([]);
-		expect((await getCtrl(w.url, ctrl1b, "t1b")).body.log_cursor).toBe(t1bNews.body.cursor);
+		expect((await getCtrl(w.url, ctrl1b, t1b)).body.log_cursor).toBe(t1bNews.body.cursor);
 		expect(t1bNews.body.cursor).toBeGreaterThan(0);
 
 		// Explicit 0 mark on a fresh tower initializes log_cursor to 0 so prior updates in its place appear.
 		const td1 = await mkTicket(w.url, pilot1d, { place_key: "/work/repo-t1d", place_label: "Repo T1D", title: "D1" });
-		expect((await markRead(w.url, ctrl1d, { cursor: 0 }, "t1d")).status).toBe(204);
-		expect((await getNews(w.url, ctrl1d, "t1d")).body.updates.map(u => u.ticket_id)).toEqual([td1.id]);
+		expect((await markRead(w.url, ctrl1d, { cursor: 0 }, t1d)).status).toBe(204);
+		expect((await getNews(w.url, ctrl1d, t1d)).body.updates.map(u => u.ticket_id)).toEqual([td1.id]);
 		// Watch-only followed by markRead preserves watch on t1c.
 		const tc1 = await mkTicket(w.url, pilot1c, { place_key: "/work/repo-t1c", place_label: "Repo T1C", title: "C1" });
 		const tc2 = await mkTicket(w.url, pilot1c, { place_key: "/work/repo-t1c", place_label: "Repo T1C", title: "C2" });
 		const uc1 = (await getTicket(w.url, ctrl1c, tc1.id)).body.updates[0]!.id;
-		expect((await patchCtrl(w.url, ctrl1c, { watch_seconds: 60 }, "t1c")).status).toBe(200);
-		expect((await markRead(w.url, ctrl1c, { cursor: uc1 }, "t1c")).status).toBe(204);
-		expect((await getCtrl(w.url, ctrl1c, "t1c")).body.watch_seconds).toBe(60);
-		expect((await getNews(w.url, ctrl1c, "t1c")).body.updates.map(u => u.ticket_id)).toEqual([tc2.id]);
+		expect((await patchCtrl(w.url, ctrl1c, { watch_seconds: 60 }, t1c)).status).toBe(200);
+		expect((await markRead(w.url, ctrl1c, { cursor: uc1 }, t1c)).status).toBe(204);
+		expect((await getCtrl(w.url, ctrl1c, t1c)).body.watch_seconds).toBe(60);
+		expect((await getNews(w.url, ctrl1c, t1c)).body.updates.map(u => u.ticket_id)).toEqual([tc2.id]);
 	});
 
 	test("condition marks isolate across towers and survive a server restart", async () => {
@@ -865,68 +865,68 @@ describe("controller news, state, and session rows", () => {
 						{ flight_terminal: "f2@term2", condition: "ended" },
 					],
 				},
-				"t1",
+				w.t1,
 			)).status,
 		).toBe(204);
 		expect(
-			(await markRead(w.url, w.ctrl2, { cursor: 0, conditions: [{ flight_terminal: "f1@term1", condition: "blocked" }] }, "t2")).status,
+			(await markRead(w.url, w.ctrl2, { cursor: 0, conditions: [{ flight_terminal: "f1@term1", condition: "blocked" }] }, w.t2)).status,
 		).toBe(204);
 		expect(
-			(await markRead(w.url, w.ctrl2, { cursor: 0, cleared_conditions: [{ flight_terminal: "f1@term1", condition: "blocked" }] }, "t2"))
+			(await markRead(w.url, w.ctrl2, { cursor: 0, cleared_conditions: [{ flight_terminal: "f1@term1", condition: "blocked" }] }, w.t2))
 				.status,
 		).toBe(204);
 
-		expect((await getCtrl(w.url, w.ctrl1, "t1")).body.conditions).toHaveLength(2);
-		expect((await getCtrl(w.url, w.ctrl2, "t2")).body.conditions).toEqual([]);
+		expect((await getCtrl(w.url, w.ctrl1, w.t1)).body.conditions).toHaveLength(2);
+		expect((await getCtrl(w.url, w.ctrl2, w.t2)).body.conditions).toEqual([]);
 
 		await stopServer(w.proc);
 		const restarted = await startAt(w.home);
-		expect((await getCtrl(restarted.url, w.ctrl1, "t1")).body.conditions).toEqual([
+		expect((await getCtrl(restarted.url, w.ctrl1, w.t1)).body.conditions).toEqual([
 			{ flight_terminal: "f1@term1", condition: "blocked" },
 			{ flight_terminal: "f2@term2", condition: "ended" },
 		]);
-		expect((await getCtrl(restarted.url, w.ctrl2, "t2")).body.conditions).toEqual([]);
+		expect((await getCtrl(restarted.url, w.ctrl2, w.t2)).body.conditions).toEqual([]);
 	});
 
 	test("start_news initializes empty state per tower and session-end release is suppressed when the ticket closes", async () => {
 		const w = await setupWorld();
-		await mkTower(w.url, w.humanToken, "t1b", "/work/repo-t1b");
-		const ctrl1b = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: "t1b", terminal_key: "ctrl1b" });
+		const t1b = await mkTower(w.url, w.humanToken, "/work/repo-t1b");
+		const ctrl1b = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: t1b, terminal_key: "ctrl1b" });
 
 		// start_news on empty DB initializes only t1; t1b remains uninitialized.
-		expect((await patchCtrl(w.url, w.ctrl1, { start_news: true }, "t1")).status).toBe(200);
+		expect((await patchCtrl(w.url, w.ctrl1, { start_news: true }, w.t1)).status).toBe(200);
 		const t = await mkTicket(w.url, w.pilot1a, { title: "First update" });
-		expect((await getNews(w.url, w.ctrl1, "t1")).body.updates.map(u => [u.ticket_id, u.kind])).toEqual([[t.id, "filed"]]);
-		expect((await getNews(w.url, ctrl1b, "t1b")).body.updates).toEqual([]);
+		expect((await getNews(w.url, w.ctrl1, w.t1)).body.updates.map(u => [u.ticket_id, u.kind])).toEqual([[t.id, "filed"]]);
+		expect((await getNews(w.url, ctrl1b, t1b)).body.updates).toEqual([]);
 
 		await mustUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "r" });
 		await mustUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "c" });
-		const beforeRelease = await getNews(w.url, w.ctrl1, "t1");
-		expect((await markRead(w.url, w.ctrl1, { cursor: beforeRelease.body.cursor }, "t1")).status).toBe(204);
+		const beforeRelease = await getNews(w.url, w.ctrl1, w.t1);
+		expect((await markRead(w.url, w.ctrl1, { cursor: beforeRelease.body.cursor }, w.t1)).status).toBe(204);
 
 		expect(
-			(await releaseAll(w.url, w.ctrl1, { holder: "t1/f1@term1", reason: "flight session ended" })).status,
+			(await releaseAll(w.url, w.ctrl1, { holder: `${w.t1}/f1@term1`, reason: "flight session ended" })).status,
 		).toBe(200);
-		expect((await getNews(w.url, w.ctrl1, "t1")).body.updates.map(u => u.kind)).toEqual(["release_session_end"]);
+		expect((await getNews(w.url, w.ctrl1, w.t1)).body.updates.map(u => u.kind)).toEqual(["release_session_end"]);
 
 		await mustUpdate(w.url, w.ctrl1, t.id, { state: "closed", text: "drop", closed_as: "dropped" });
-		expect((await getNews(w.url, w.ctrl1, "t1")).body.updates).toEqual([]);
+		expect((await getNews(w.url, w.ctrl1, w.t1)).body.updates).toEqual([]);
 	});
 
 	test("re-registering a session with a new terminal routes PATCH to the new terminal only and worktree-only PATCH preserves omp_session_id", async () => {
 		const w = await setupWorld();
-		expect((await regSession(w.url, w.ctrl1, "t1", "t1/f1@a", "term1")).status).toBe(201);
-		expect((await patchSession(w.url, w.ctrl1, "t1/f1@a", { terminal: "term1", omp_session_id: "omp-1" })).status).toBe(200);
+		expect((await regSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@a`, "term1")).status).toBe(201);
+		expect((await patchSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@a`, { terminal: "term1", omp_session_id: "omp-1" })).status).toBe(200);
 
-		const wtOnly = await patchSession(w.url, w.ctrl1, "t1/f1@a", { terminal: "term1", worktree: "/work/wt-1" });
+		const wtOnly = await patchSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@a`, { terminal: "term1", worktree: "/work/wt-1" });
 		expect(wtOnly.status).toBe(200);
-		expect(wtOnly.body).toMatchObject({ key: "t1/f1@a", terminal: "term1", worktree: "/work/wt-1", omp_session_id: "omp-1" });
+		expect(wtOnly.body).toMatchObject({ key: `${w.t1}/f1@a`, terminal: "term1", worktree: "/work/wt-1", omp_session_id: "omp-1" });
 
-		expect((await regSession(w.url, w.ctrl1, "t1", "t1/f1@a", "term2")).status).toBe(201);
-		expect((await patchSession(w.url, w.ctrl1, "t1/f1@a", { terminal: "term1", worktree: "/work/wt-old" })).status).toBe(404);
-		const patchedNew = await patchSession(w.url, w.ctrl1, "t1/f1@a", { terminal: "term2", worktree: "/work/wt-2" });
+		expect((await regSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@a`, "term2")).status).toBe(201);
+		expect((await patchSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@a`, { terminal: "term1", worktree: "/work/wt-old" })).status).toBe(404);
+		const patchedNew = await patchSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@a`, { terminal: "term2", worktree: "/work/wt-2" });
 		expect(patchedNew.status).toBe(200);
-		expect(patchedNew.body).toMatchObject({ key: "t1/f1@a", terminal: "term2", worktree: "/work/wt-2" });
+		expect(patchedNew.body).toMatchObject({ key: `${w.t1}/f1@a`, terminal: "term2", worktree: "/work/wt-2" });
 	});
 
 	test("session PATCH ignores wrong terminal, missing key, case mismatches, and wildcards, and list and forget isolate by prefix and tower", async () => {
@@ -939,32 +939,32 @@ describe("controller news, state, and session rows", () => {
 				bearer(tok),
 			);
 
-		expect((await regSession(w.url, w.ctrl1, "t1", "t1/f1@a", "term1")).status).toBe(201);
-		expect((await regSession(w.url, w.ctrl1, "t1", "shared/fix_build@term1", "term1")).status).toBe(201);
-		expect((await regSession(w.url, w.ctrl1, "t1", "shared/fixXbuild@term2", "term2")).status).toBe(201);
-		expect((await regSession(w.url, w.ctrl2, "t2", "shared/fix_build@term9", "term9")).status).toBe(201);
+		expect((await regSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@a`, "term1")).status).toBe(201);
+		expect((await regSession(w.url, w.ctrl1, w.t1, "shared/fix_build@term1", "term1")).status).toBe(201);
+		expect((await regSession(w.url, w.ctrl1, w.t1, "shared/fixXbuild@term2", "term2")).status).toBe(201);
+		expect((await regSession(w.url, w.ctrl2, w.t2, "shared/fix_build@term9", "term9")).status).toBe(201);
 
 		for (const [key, body] of [
-			["t1/f1@a", { terminal: "term2", worktree: "/work/bad" }],
-			["t1/f1@a", { terminal: "term2", omp_session_id: "omp-bad" }],
-			["t1/missing@a", { terminal: "term1", worktree: "/work/bad" }],
-			["T1/F1@A", { terminal: "term1", worktree: "/work/bad" }],
-			["t1/f1@a", { terminal: "TERM1", worktree: "/work/bad" }],
-			["t1/%", { terminal: "term1", worktree: "/work/bad" }],
-			["t1/_", { terminal: "term1", worktree: "/work/bad" }],
+			[`${w.t1}/f1@a`, { terminal: "term2", worktree: "/work/bad" }],
+			[`${w.t1}/f1@a`, { terminal: "term2", omp_session_id: "omp-bad" }],
+			[`${w.t1}/missing@a`, { terminal: "term1", worktree: "/work/bad" }],
+			[`${w.t1.toUpperCase()}/F1@A`, { terminal: "term1", worktree: "/work/bad" }],
+			[`${w.t1}/f1@a`, { terminal: "TERM1", worktree: "/work/bad" }],
+			[`${w.t1}/%`, { terminal: "term1", worktree: "/work/bad" }],
+			[`${w.t1}/_`, { terminal: "term1", worktree: "/work/bad" }],
 		] as const) {
-			expect((await patchSession(w.url, w.ctrl1, key, { ...body })).status).toBe(404);
+			expect((await patchSession(w.url, w.ctrl1, w.t1, key, { ...body })).status).toBe(404);
 		}
-		expect((await list("t1", w.ctrl1, "t1/f1@a")).body.sessions).toMatchObject([
-			{ key: "t1/f1@a", terminal: "term1", worktree: null, omp_session_id: null },
+		expect((await list(w.t1, w.ctrl1, `${w.t1}/f1@a`)).body.sessions).toMatchObject([
+			{ key: `${w.t1}/f1@a`, terminal: "term1", worktree: null, omp_session_id: null },
 		]);
 
-		expect((await list("t1", w.ctrl1, "")).body.sessions).toHaveLength(3);
-		expect((await list("t1", w.ctrl1, "none/")).body.sessions).toEqual([]);
-		expect((await api<ErrBody>(w.url, "/api/v1/towers/t1/sessions?prefix=", "DELETE", bearer(w.ctrl1))).status).toBe(400);
+		expect((await list(w.t1, w.ctrl1, "")).body.sessions).toHaveLength(3);
+		expect((await list(w.t1, w.ctrl1, "none/")).body.sessions).toEqual([]);
+		expect((await api<ErrBody>(w.url, `/api/v1/towers/${w.t1}/sessions?prefix=`, "DELETE", bearer(w.ctrl1))).status).toBe(400);
 
-		expect((await api(w.url, "/api/v1/towers/t1/sessions?prefix=shared/fix_build", "DELETE", bearer(w.ctrl1))).status).toBe(204);
-		expect((await list("t1", w.ctrl1)).body.sessions.map(s => s.key)).toEqual(["shared/fixXbuild@term2", "t1/f1@a"]);
-		expect((await list("t2", w.ctrl2)).body.sessions.map(s => s.key)).toEqual(["shared/fix_build@term9"]);
+		expect((await api(w.url, `/api/v1/towers/${w.t1}/sessions?prefix=shared/fix_build`, "DELETE", bearer(w.ctrl1))).status).toBe(204);
+		expect((await list(w.t1, w.ctrl1)).body.sessions.map(s => s.key)).toEqual(["shared/fixXbuild@term2", `${w.t1}/f1@a`]);
+		expect((await list(w.t2, w.ctrl2)).body.sessions.map(s => s.key)).toEqual(["shared/fix_build@term9"]);
 	});
 });

@@ -115,15 +115,15 @@ async function setupWorld() {
 async function seedTower(
 	url: string,
 	human: string,
-	id: string,
 	placeKey: string,
-) {
-	const { res } = await postJson(url, "/api/v1/towers", human, {
-		id,
+): Promise<string> {
+	const { res, body } = await postJson(url, "/api/v1/towers", human, {
 		place_key: placeKey,
 		place_path: placeKey,
 	});
 	expect(res.status).toBe(201);
+	const { id } = body as { id: string };
+	return id;
 }
 
 async function postJson(url: string, endpoint: string, tok: string | null, body: Record<string, unknown>) {
@@ -606,94 +606,98 @@ describe("scratchpad HTTP API", () => {
 	});
 
 	test("a replacement tower at the same folder shares reading, searching, getting, striking, standing rules, and the 50-entry cap with an ended tower", async () => {
-		const { home, url, human, ctrl1, ctrl2 } = await setupWorld();
-		await seedTower(url, human, "t1", "/work/place-a");
+		const { home, url, human } = await setupWorld();
+		const t1 = await seedTower(url, human, "/work/place-a");
+		const ctrl1 = await mintRole(url, human, { role: "controller", tower_id: t1, flight_id: null, terminal_key: `controller:${t1}` });
 
-		const rule = (await postEntry(url, "t1", ctrl1, {
+		const rule = (await postEntry(url, t1, ctrl1, {
 			text: "Merge docs on green",
 			standing_rule: true,
 			evidence: "agreed in chat",
 		})).body as ScratchpadEntry;
-		const note = (await postEntry(url, "t1", ctrl1, {
+		const note = (await postEntry(url, t1, ctrl1, {
 			text: "Wait for kestrel report",
 			standing_rule: false,
 			evidence: "status update",
 		})).body as ScratchpadEntry;
 		for (let n = 0; n < 28; n++) {
-			expect((await postEntry(url, "t1", ctrl1, { text: `t1 pad ${n}`, standing_rule: false })).res.status).toBe(201);
+			expect((await postEntry(url, t1, ctrl1, { text: `t1 pad ${n}`, standing_rule: false })).res.status).toBe(201);
 		}
 
 		const db = new Database(path.join(home, "airport.db"));
 		try {
-			db.query("UPDATE towers SET ended_at = created_at WHERE id = 't1'").run();
+			db.query("UPDATE towers SET ended_at = created_at WHERE id = ?").run(t1);
 		} finally {
 			db.close();
 		}
-		await seedTower(url, human, "t2", "/work/place-a");
+		const t2 = await seedTower(url, human, "/work/place-a");
+		const ctrl2 = await mintRole(url, human, { role: "controller", tower_id: t2, flight_id: null, terminal_key: `controller:${t2}` });
 
-		const allFromT2 = (await listEntries(url, "t2", ctrl2, "all=true&limit=50")).body as ScratchpadListResponse;
+		const allFromT2 = (await listEntries(url, t2, ctrl2, "all=true&limit=50")).body as ScratchpadListResponse;
 		expect(allFromT2.entries).toHaveLength(30);
 		expect(allFromT2.entries.map(e => e.id)).toContain(rule.id);
 		expect(allFromT2.entries.map(e => e.id)).toContain(note.id);
 
-		const rulesFromT2 = (await listEntries(url, "t2", ctrl2, "standing_rule=true")).body as ScratchpadListResponse;
+		const rulesFromT2 = (await listEntries(url, t2, ctrl2, "standing_rule=true")).body as ScratchpadListResponse;
 		expect(rulesFromT2.entries.map(e => e.id)).toEqual([rule.id]);
 
-		const searchFromT2 = (await listEntries(url, "t2", ctrl2, "text=kestrel")).body as ScratchpadListResponse;
+		const searchFromT2 = (await listEntries(url, t2, ctrl2, "text=kestrel")).body as ScratchpadListResponse;
 		expect(searchFromT2.entries.map(e => e.id)).toEqual([note.id]);
 
-		const getFromT2 = (await listEntries(url, "t2", ctrl2, `ids=${rule.id}`)).body as ScratchpadListResponse;
+		const getFromT2 = (await listEntries(url, t2, ctrl2, `ids=${rule.id}`)).body as ScratchpadListResponse;
 		expect(getFromT2.entries.map(e => [e.id, e.evidence])).toEqual([[rule.id, "agreed in chat"]]);
 
 		// t2 strikes t1's note (29 standing), writes one (30 standing), then fills to 50 across both towers.
-		const struck = await strikeEntry(url, "t2", note.id, ctrl2, "report arrived");
+		const struck = await strikeEntry(url, t2, note.id, ctrl2, "report arrived");
 		expect(struck.res.status).toBe(200);
 		expect((struck.body as ScratchpadEntry).reason).toBe("report arrived");
 
-		expect((await postEntry(url, "t2", ctrl2, { text: "Follow up on release", standing_rule: false })).res.status).toBe(201);
+		expect((await postEntry(url, t2, ctrl2, { text: "Follow up on release", standing_rule: false })).res.status).toBe(201);
 		for (let n = 0; n < 20; n++) {
-			expect((await postEntry(url, "t2", ctrl2, { text: `t2 pad ${n}`, standing_rule: false })).res.status).toBe(201);
+			expect((await postEntry(url, t2, ctrl2, { text: `t2 pad ${n}`, standing_rule: false })).res.status).toBe(201);
 		}
-		expect((await postEntry(url, "t2", ctrl2, { text: "over cap from t2", standing_rule: false })).res.status).toBe(409);
+		expect((await postEntry(url, t2, ctrl2, { text: "over cap from t2", standing_rule: false })).res.status).toBe(409);
 
 		// Striking an ended-tower entry frees room for t2.
-		expect((await strikeEntry(url, "t2", rule.id, ctrl2, "done")).res.status).toBe(200);
-		expect((await postEntry(url, "t2", ctrl2, { text: "fits after strike", standing_rule: false })).res.status).toBe(201);
+		expect((await strikeEntry(url, t2, rule.id, ctrl2, "done")).res.status).toBe(200);
+		expect((await postEntry(url, t2, ctrl2, { text: "fits after strike", standing_rule: false })).res.status).toBe(201);
 	});
 
 	test("a tower at another folder sees no entries from the first folder, cannot strike them, and has its own 50-entry cap", async () => {
-		const { url, human, ctrl1, ctrl2 } = await setupWorld();
-		await seedTower(url, human, "t1", "/work/place-a");
-		await seedTower(url, human, "t2", "/work/place-b");
+		const { url, human } = await setupWorld();
+		const t1 = await seedTower(url, human, "/work/place-a");
+		const t2 = await seedTower(url, human, "/work/place-b");
+		const ctrl1 = await mintRole(url, human, { role: "controller", tower_id: t1, flight_id: null, terminal_key: `controller:${t1}` });
+		const ctrl2 = await mintRole(url, human, { role: "controller", tower_id: t2, flight_id: null, terminal_key: `controller:${t2}` });
 
 		for (let n = 1; n <= 50; n++) {
-			expect((await postEntry(url, "t1", ctrl1, { text: `place-a entry ${n}`, standing_rule: n === 1 })).res.status).toBe(201);
+			expect((await postEntry(url, t1, ctrl1, { text: `place-a entry ${n}`, standing_rule: n === 1 })).res.status).toBe(201);
 		}
 
-		expect(((await listEntries(url, "t2", ctrl2, "all=true")).body as ScratchpadListResponse).entries).toEqual([]);
-		expect(((await listEntries(url, "t2", ctrl2, "text=place-a")).body as ScratchpadListResponse).entries).toEqual([]);
-		expect(((await listEntries(url, "t2", ctrl2, "standing_rule=true")).body as ScratchpadListResponse).entries).toEqual([]);
-		expect(((await listEntries(url, "t2", ctrl2, "ids=1")).body as ScratchpadListResponse).entries).toEqual([]);
+		expect(((await listEntries(url, t2, ctrl2, "all=true")).body as ScratchpadListResponse).entries).toEqual([]);
+		expect(((await listEntries(url, t2, ctrl2, "text=place-a")).body as ScratchpadListResponse).entries).toEqual([]);
+		expect(((await listEntries(url, t2, ctrl2, "standing_rule=true")).body as ScratchpadListResponse).entries).toEqual([]);
+		expect(((await listEntries(url, t2, ctrl2, "ids=1")).body as ScratchpadListResponse).entries).toEqual([]);
 
-		const crossStrike = await strikeEntry(url, "t2", 1, ctrl2, "not mine");
+		const crossStrike = await strikeEntry(url, t2, 1, ctrl2, "not mine");
 		expect(crossStrike.res.status).toBe(404);
 		expect((crossStrike.body as ErrorResponse).message).toBe("no entry S1");
 
-		const ownEntry = await postEntry(url, "t2", ctrl2, { text: "place-b entry", standing_rule: false });
+		const ownEntry = await postEntry(url, t2, ctrl2, { text: "place-b entry", standing_rule: false });
 		expect(ownEntry.res.status).toBe(201);
 	});
 
 	test("an existing database with entries under an earlier tower shows them to a current tower at the same folder after server start", async () => {
 		const home = mkHome();
 		const first = await startServer(home);
-		await seedTower(first.url, first.human, "t-old", "/work/place-a");
+		const tOld = await seedTower(first.url, first.human, "/work/place-a");
 		const oldCtrl = await mintRole(first.url, first.human, {
 			role: "controller",
-			tower_id: "t-old",
+			tower_id: tOld,
 			flight_id: null,
-			terminal_key: "controller:t-old",
+			terminal_key: `controller:${tOld}`,
 		});
-		const created = (await postEntry(first.url, "t-old", oldCtrl, {
+		const created = (await postEntry(first.url, tOld, oldCtrl, {
 			text: "Keep changelog entries crisp",
 			standing_rule: true,
 			evidence: "set before restart",
@@ -704,27 +708,27 @@ describe("scratchpad HTTP API", () => {
 		await first.proc.exited;
 		const db = new Database(path.join(home, "airport.db"));
 		try {
-			db.query("UPDATE towers SET ended_at = created_at WHERE id = 't-old'").run();
+			db.query("UPDATE towers SET ended_at = created_at WHERE id = ?").run(tOld);
 		} finally {
 			db.close();
 		}
 
 		const restarted = await startServer(home);
-		await seedTower(restarted.url, restarted.human, "t-new", "/work/place-a");
+		const tNew = await seedTower(restarted.url, restarted.human, "/work/place-a");
 		const newCtrl = await mintRole(restarted.url, restarted.human, {
 			role: "controller",
-			tower_id: "t-new",
+			tower_id: tNew,
 			flight_id: null,
-			terminal_key: "controller:t-new",
+			terminal_key: `controller:${tNew}`,
 		});
 
-		const all = (await listEntries(restarted.url, "t-new", newCtrl, "all=true")).body as ScratchpadListResponse;
+		const all = (await listEntries(restarted.url, tNew, newCtrl, "all=true")).body as ScratchpadListResponse;
 		expect(all.entries.map(e => [e.id, e.text, e.standing_rule, e.evidence])).toEqual([
 			[created.id, "Keep changelog entries crisp", true, "set before restart"],
 		]);
-		const searched = (await listEntries(restarted.url, "t-new", newCtrl, "text=changelog")).body as ScratchpadListResponse;
+		const searched = (await listEntries(restarted.url, tNew, newCtrl, "text=changelog")).body as ScratchpadListResponse;
 		expect(searched.entries.map(e => e.id)).toEqual([created.id]);
-		const struck = await strikeEntry(restarted.url, "t-new", created.id, newCtrl, "superseded after restart");
+		const struck = await strikeEntry(restarted.url, tNew, created.id, newCtrl, "superseded after restart");
 		expect(struck.res.status).toBe(200);
 	});
 
