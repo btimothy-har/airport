@@ -1,16 +1,19 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use airport_machine::{
-    CoreInfo, EventStream, FinishReason, Foreground, HerdrClient, HerdrEndpoint, StatusState,
-    StreamEvent, Terminal, TerminalEnd, TerminalState, TerminalStatus,
+    CoreInfo, EventStream, FinishReason, Foreground, HerdrClient, HerdrEndpoint, ReconnectPolicy,
+    StatusState, StreamEvent, Terminal, TerminalEnd, TerminalState, TerminalStatus, Timeouts,
 };
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::sync::oneshot;
+use tokio::time::Instant;
 
 struct TempDir(PathBuf);
 impl TempDir {
@@ -328,4 +331,293 @@ async fn delivers_picture_odd_terminals_status_and_typed_events_in_order() {
     );
     drop(stream);
     let _ = server.await;
+}
+
+#[tokio::test]
+async fn missed_snapshot_replaces_picture_drops_stale_seq_and_malformed_event_triggers_reconnect() {
+    let tmp = TempDir::new("missed");
+    let sock = tmp.path("h.sock");
+    let listener = UnixListener::bind(&sock).unwrap();
+
+    let server = tokio::spawn(async move {
+        let (mut r, mut w) = accept_sub(&listener, 10, "[]").await;
+        let finished_t = r#"{"address":"t1","state":"finished","labels":{"fresh":"1"},"argv":[],"cwd":"/w","reason":"exited","exit_code":7,"finished_ms":999}"#;
+        send_line(&mut w, &format!(r#"{{"jsonrpc":"2.0","method":"missed","params":{{"seq":20,"terminals":[{finished_t},"corrupt"]}}}}"#)).await;
+        for (seq, k, v) in [(19, "stale", "19"), (20, "stale", "20"), (21, "ok", "21")] {
+            send_line(
+                &mut w,
+                &ev_raw(
+                    seq,
+                    "t1",
+                    "labels",
+                    &format!(r#"{{"labels":{{"{k}":"{v}"}}}}"#),
+                ),
+            )
+            .await;
+        }
+        send_line(&mut w, &ev_raw(22, "t1", "labels", "{}")).await;
+        let _ = read_req(&mut r).await;
+        let (mut r2, _w2) = accept_sub(&listener, 25, "[]").await;
+        let _ = read_req(&mut r2).await;
+    });
+
+    let mut stream = HerdrClient::new(HerdrEndpoint::from_socket(&sock))
+        .with_reconnect_policy(ReconnectPolicy {
+            initial_delay: Duration::from_millis(10),
+            max_delay: Duration::from_millis(20),
+            multiplier: 2,
+        })
+        .subscribe();
+
+    assert!(matches!(next_ev(&mut stream).await, StreamEvent::Connected(s) if s.seq == 10));
+    match next_ev(&mut stream).await {
+        StreamEvent::Missed(s) => {
+            assert_eq!(s.seq, 20);
+            assert_eq!(s.terminals.len(), 1);
+            assert_eq!(
+                s.terminals[0].end,
+                Some(TerminalEnd {
+                    reason: Some(FinishReason::Exited),
+                    exit_code: Some(7),
+                    signal: None,
+                    finished_ms: Some(999)
+                })
+            );
+        }
+        other => panic!("expected Missed, got {other:?}"),
+    }
+    assert_eq!(
+        next_ev(&mut stream).await,
+        StreamEvent::LabelsChanged {
+            terminal: "t1".into(),
+            labels: BTreeMap::from([("ok".into(), "21".into())])
+        }
+    );
+    assert!(matches!(next_ev(&mut stream).await, StreamEvent::Reconnected(s) if s.seq == 25));
+    drop(stream);
+    let _ = server.await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn reconnects_with_bounded_backoff_floor_and_resets_sequence_after_disconnect() {
+    let tmp = TempDir::new("reconn");
+    let sock = tmp.path("h.sock");
+    let listener = UnixListener::bind(&sock).unwrap();
+
+    let server = tokio::spawn(async move {
+        let mut ts = Vec::new();
+        drop(accept_sub(&listener, 21, "[]").await);
+        ts.push(Instant::now());
+        for _ in 0..3 {
+            let (s, _) = listener.accept().await.unwrap();
+            ts.push(Instant::now());
+            drop(s);
+        }
+        let (r4, mut w4) = accept_sub(&listener, 0, "[]").await;
+        ts.push(Instant::now());
+        send_line(
+            &mut w4,
+            &ev_raw(1, "t9", "created", &term_raw("t9", "live", "{}")),
+        )
+        .await;
+        drop((r4, w4));
+        ts.push(Instant::now());
+        let (mut r5, _w5) = accept_sub(&listener, 2, "[]").await;
+        ts.push(Instant::now());
+        let _ = read_req(&mut r5).await;
+        ts
+    });
+
+    let mut stream = HerdrClient::new(HerdrEndpoint::from_socket(&sock))
+        .with_reconnect_policy(ReconnectPolicy {
+            initial_delay: Duration::from_millis(20),
+            max_delay: Duration::from_millis(50),
+            multiplier: 2,
+        })
+        .subscribe();
+
+    assert!(matches!(next_ev(&mut stream).await, StreamEvent::Connected(s) if s.seq == 21));
+    assert!(matches!(next_ev(&mut stream).await, StreamEvent::Reconnected(s) if s.seq == 0));
+    assert!(
+        matches!(next_ev(&mut stream).await, StreamEvent::TerminalStarted(t) if t.address == "t9")
+    );
+    assert!(matches!(next_ev(&mut stream).await, StreamEvent::Reconnected(s) if s.seq == 2));
+    drop(stream);
+
+    let ts = server.await.unwrap();
+    assert_eq!(ts[1] - ts[0], Duration::from_millis(20));
+    assert_eq!(ts[2] - ts[1], Duration::from_millis(40));
+    assert_eq!(ts[3] - ts[2], Duration::from_millis(50));
+    assert_eq!(ts[4] - ts[3], Duration::from_millis(50));
+    assert_eq!(ts[6] - ts[5], Duration::from_millis(20));
+
+    // Clamping: initial_delay > max_delay clamps to 25ms, multiplier 0 keeps 25ms,
+    // and zero delays/feed_idle are floored at 10ms so the loop never spins.
+    for (tag, policy, timeouts, exp_w1, exp_w2) in [
+        (
+            "clamp",
+            ReconnectPolicy {
+                initial_delay: Duration::from_millis(200),
+                max_delay: Duration::from_millis(25),
+                multiplier: 0,
+            },
+            Timeouts::default(),
+            Duration::from_millis(25),
+            Duration::from_millis(25),
+        ),
+        (
+            "floor",
+            ReconnectPolicy {
+                initial_delay: Duration::ZERO,
+                max_delay: Duration::ZERO,
+                multiplier: 1,
+            },
+            Timeouts {
+                request: Duration::from_secs(1),
+                feed_idle: Duration::ZERO,
+            },
+            Duration::from_millis(10),
+            Duration::from_millis(10),
+        ),
+    ] {
+        let s_path = tmp.path(&format!("{tag}.sock"));
+        let l = UnixListener::bind(&s_path).unwrap();
+        let srv = tokio::spawn(async move {
+            drop(accept_sub(&l, 0, "[]").await);
+            let t0 = Instant::now();
+            let (s_fail, _) = l.accept().await.unwrap();
+            let t1 = Instant::now();
+            drop(s_fail);
+            let (mut r, _w) = accept_sub(&l, 0, "[]").await;
+            let t2 = Instant::now();
+            let _ = read_req(&mut r).await;
+            (t1 - t0, t2 - t1)
+        });
+        let mut st = HerdrClient::new(HerdrEndpoint::from_socket(&s_path))
+            .with_reconnect_policy(policy)
+            .with_timeouts(timeouts)
+            .subscribe();
+        assert!(
+            matches!(next_ev(&mut st).await, StreamEvent::Connected(_)),
+            "{tag}"
+        );
+        assert!(
+            matches!(next_ev(&mut st).await, StreamEvent::Reconnected(_)),
+            "{tag}"
+        );
+        drop(st);
+        let (w1, w2) = srv.await.unwrap();
+        assert_eq!((w1, w2), (exp_w1, exp_w2), "{tag}");
+    }
+}
+
+#[tokio::test]
+async fn timeouts_bound_handshakes_and_idle_feeds_while_heartbeats_keep_feed_alive() {
+    let tmp = TempDir::new("timeout");
+    let sock = tmp.path("h.sock");
+    let listener = UnixListener::bind(&sock).unwrap();
+
+    let client = HerdrClient::new(HerdrEndpoint::from_socket(&sock))
+        .with_reconnect_policy(ReconnectPolicy {
+            initial_delay: Duration::from_millis(15),
+            max_delay: Duration::from_millis(30),
+            multiplier: 2,
+        })
+        .with_timeouts(Timeouts {
+            request: Duration::from_millis(50),
+            feed_idle: Duration::from_millis(70),
+        });
+
+    let server = tokio::spawn(async move {
+        // Attempt 1: silent handshake past request timeout (50ms).
+        let (_hung, _) = listener.accept().await.unwrap();
+        // Attempt 2: 3 heartbeats 40ms apart (120ms total > 70ms feed_idle) keep the feed alive
+        // so the label event arrives before any reconnect; then silence triggers Reconnected.
+        let (r2, mut w2) = accept_sub(&listener, 1, "[]").await;
+        for _ in 0..3 {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            send_line(
+                &mut w2,
+                r#"{"jsonrpc":"2.0","method":"heartbeat","params":{}}"#,
+            )
+            .await;
+        }
+        send_line(
+            &mut w2,
+            &ev_raw(2, "t1", "labels", r#"{"labels":{"alive":"1"}}"#),
+        )
+        .await;
+        let (mut r3, _w3) = accept_sub(&listener, 10, "[]").await;
+        drop((r2, w2));
+        let _ = read_req(&mut r3).await;
+    });
+
+    let mut stream = client.subscribe();
+    assert!(matches!(next_ev(&mut stream).await, StreamEvent::Connected(s) if s.seq == 1));
+    assert_eq!(
+        next_ev(&mut stream).await,
+        StreamEvent::LabelsChanged {
+            terminal: "t1".into(),
+            labels: BTreeMap::from([("alive".into(), "1".into())])
+        }
+    );
+    assert!(matches!(next_ev(&mut stream).await, StreamEvent::Reconnected(s) if s.seq == 10));
+    drop(stream);
+    let _ = server.await;
+}
+
+#[tokio::test]
+async fn waits_until_socket_appears_closes_socket_on_drop_and_opens_no_more() {
+    let tmp = TempDir::new("delay");
+    let sock = tmp.path("h.sock");
+    let accepts = Arc::new(AtomicUsize::new(0));
+    let (eof_tx, eof_rx) = oneshot::channel();
+
+    let mut stream = HerdrClient::new(HerdrEndpoint::from_socket(&sock))
+        .with_reconnect_policy(ReconnectPolicy {
+            initial_delay: Duration::from_millis(20),
+            max_delay: Duration::from_millis(40),
+            multiplier: 2,
+        })
+        .subscribe();
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let listener = UnixListener::bind(&sock).unwrap();
+    let accepts_bg = Arc::clone(&accepts);
+    let server = tokio::spawn(async move {
+        let mut eof_tx = Some(eof_tx);
+        while let Ok((s, _)) = listener.accept().await {
+            accepts_bg.fetch_add(1, Ordering::SeqCst);
+            let (r, mut w) = s.into_split();
+            let mut r = BufReader::new(r);
+            if let Some(r1) = read_req(&mut r).await {
+                send_line(&mut w, &hello_ok(r1["id"].as_u64().unwrap(), 1)).await;
+                if let Some(r2) = read_req(&mut r).await {
+                    send_line(&mut w, &subscribe_ok(r2["id"].as_u64().unwrap(), 0, "[]")).await;
+                    let tx = eof_tx.take();
+                    tokio::spawn(async move {
+                        let _ = read_req(&mut r).await;
+                        drop(w);
+                        if let Some(tx) = tx {
+                            let _ = tx.send(());
+                        }
+                    });
+                }
+            }
+        }
+    });
+
+    assert!(matches!(
+        next_ev(&mut stream).await,
+        StreamEvent::Connected(_)
+    ));
+    let before_drop = accepts.load(Ordering::SeqCst);
+    drop(stream);
+    tokio::time::timeout(Duration::from_millis(200), eof_rx)
+        .await
+        .expect("server never observed EOF on held feed socket after drop")
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert_eq!(accepts.load(Ordering::SeqCst), before_drop);
+    server.abort();
 }
