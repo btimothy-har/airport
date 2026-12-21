@@ -2,7 +2,7 @@
 
 Global omp advisor roster: three watchdogs, each checking for one kind of problem, instead of one generic advisor. This is an agent-dir file, not a plugin. The airport's install lays `WATCHDOG.yml` into the omp agent dir (`PI_CODING_AGENT_DIR`, else `~/.omp/agent`), where omp loads it for every session. A `WATCHDOG.yml` that is already there and was not laid by the install is yours: it is left as it is, and the install says so.
 
-The advisor subsystem must be on (`advisor.enabled: true`, `/advisor on`, or `--advisor`). `/advisor status` lists each watchdog; `/advisor configure` edits the installed copy, which the install then leaves to you (it lays a new copy only over one it laid itself and you have not changed). To remove the roster, see [Uninstall](../../docs/install-and-upgrade.md#uninstall): a deleted `WATCHDOG.yml` is laid again by the next install.
+The advisor subsystem must be on (`advisor.enabled: true`, `/advisor on`, or `--advisor`). `/advisor status` lists each watchdog; `/advisor configure` edits the installed copy, which the install then leaves to you (it lays a new copy only over one it laid itself and you have not changed). To remove the roster, see [Uninstall](../../docs/install.md#uninstall): a deleted `WATCHDOG.yml` is laid again by the next install.
 
 ## Watchdogs
 

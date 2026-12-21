@@ -1,6 +1,6 @@
-# Install, upgrade and uninstall
+# Install and uninstall
 
-How to install and update the airport from a checkout, restart live sessions, and uninstall.
+How to install and reinstall the airport from a checkout, restart live sessions, and uninstall.
 
 ## Install
 
@@ -33,11 +33,9 @@ Stop any server for the same home that you started by hand before enabling the a
 
 With the login agent enabled, the server restarts every four hours by default. It waits up to 75 seconds for in-progress requests to finish (open event streams do not delay the restart), then exits and launchd starts it again. If still busy, it logs the deferral in `<server home>/server.log` and tries again one interval later. Set `AIRPORT_RESTART_INTERVAL_SECS` when running `airport server-agent on` to choose a different interval in seconds (`0` disables scheduled restarts). Each `on` rewrites the agent configuration; pass the setting again to keep it.
 
-## Upgrade
+## Reinstall
 
-Pull the repository and run `make airport` (or `make airport SERVER=0`) from the checkout root. This updates the CLI and installed files while keeping the existing server binary, `server-version`, and server URL file setting. To update the server binary too, use `make airport SERVER=1`, then run `airport server-agent on` (required on the first upgrade that moves `human-token` so the launchd plist pins `AIRPORT_ADMIN_TOKEN_FILE`; thereafter `airport server-agent restart` suffices) in a plain terminal, or restart the server through your service manager. Copying a new binary does not restart a running server.
-
-`airport upgrade` does not install anything. In a plain terminal it prints `releases are paused: update by pulling the repository and running make airport` and exits with status 1. It refuses to run in a controller or flight session.
+Pull the repository and run `make airport` (or `make airport SERVER=0`) from the checkout root. This updates the CLI and installed files while keeping the existing server binary, `server-version`, and server URL file setting. To rebuild the server binary too, use `make airport SERVER=1`, then run `airport server-agent restart` (or `airport server-agent on` to rewrite the launchd plist) in a plain terminal, or restart the server through your service manager. Copying a new binary does not restart a running server.
 
 After updating, restart the controllers and flights as described below, and close and reopen any open ticket board tab so it loads the new script.
 

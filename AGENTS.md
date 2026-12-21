@@ -35,7 +35,7 @@ The Rust HTTP server, shared wire types, machine library, and Rust CLI live in a
 |---|---|
 | shared types and server-mapping helpers, `core/host/`, `core/format/` | [docs/refs/layout-core.md](docs/refs/layout-core.md) |
 | the tower, the board's data, the flight operations, `airport sessions` | [`cli/src/`](cli/src/) |
-| checkout install, server login agent, upgrades, extras | [docs/refs/layout-install.md](docs/refs/layout-install.md) |
+| checkout install, server login agent, extras | [docs/refs/layout-install.md](docs/refs/layout-install.md) |
 | the omp extensions, the flight plan engine, the reporter | [docs/refs/layout-omp-session.md](docs/refs/layout-omp-session.md) |
 | a role prompt, the template builder, a skill or agent | [docs/refs/layout-prompts.md](docs/refs/layout-prompts.md) |
 | names, environment variables, the tools the halves share, assigning and claiming | [docs/refs/how-the-halves-meet.md](docs/refs/how-the-halves-meet.md) |
