@@ -123,7 +123,7 @@ pub fn run_scratchpad(
     let listed: ScratchpadListResponse = ctrl
         .request_json("GET", &query, true)
         .map_err(|e| AirportError::new(e.message))?;
-    let shown = workspace_of(&tower).unwrap_or(&tower.id);
+    let shown = tower.as_ref().and_then(workspace_of).unwrap_or(tower_id);
     Ok(vec![scratchpad_text(
         shown,
         label.as_deref(),
