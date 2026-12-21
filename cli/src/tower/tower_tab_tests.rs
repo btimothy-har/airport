@@ -928,6 +928,17 @@ fn ensure_controller_covers_created_race_restore_false_adoption_and_sync() {
         EnsureOutcome::Kept
     );
     assert_eq!(
+        r_ad.ran("hc", "label"),
+        [[
+            "hc",
+            "label",
+            "--json",
+            "t-ad",
+            "airport.tower=sp1",
+            "airport.role=controller"
+        ]]
+    );
+    assert_eq!(
         http_ad_ok.body_of("PATCH", "/api/v1/towers/sp1").unwrap()["controller"],
         serde_json::json!({"terminal":"t-ad","tab":"tb-ad","since":5_000,"launched":5_000})
     );
