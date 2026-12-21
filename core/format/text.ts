@@ -431,9 +431,13 @@ export function planShowText(plan: Plan, now: number): string {
 	return lines.join("\n");
 }
 
-/** Refusal text when a folder's tower claim is held by another workspace. */
-export function folderHeldMessage(claim: { tower_id: string; place_key: string }): string {
-	return `this folder's tower is already open in workspace ${claim.tower_id} (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run \`airport tower release ${claim.place_key}\` in a plain terminal)`;
+/** Refusal text when a folder's tower claim is held by another workspace or tower. */
+export function folderHeldMessage(claim: { tower_id: string; place_key: string; workspace_id?: string | null }): string {
+	const workspace = claim.workspace_id?.trim();
+	if (workspace) {
+		return `this folder's tower is already open in workspace ${workspace} (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run \`airport tower release ${claim.place_key}\` in a plain terminal)`;
+	}
+	return `this folder's tower is already held by tower ${claim.tower_id} (if its session ended, close its tower terminal in Herdr and open a new tower, or run \`airport tower release ${claim.place_key}\` in a plain terminal)`;
 }
 
 /** Shown when the running server is older than the installed airport and lacks a required capability. */

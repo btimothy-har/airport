@@ -295,6 +295,8 @@ pub struct TowerStatusFlight {
     pub run_id: Option<String>,
     pub worktree: Option<String>,
     pub omp_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_file: Option<String>,
     pub presence_changed_at: Option<i64>,
     pub activity: Option<SessionActivity>,
     pub activity_changed_at: Option<i64>,
