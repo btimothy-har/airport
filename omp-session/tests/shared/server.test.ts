@@ -11,7 +11,6 @@ import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { ClientError, createClient } from "../../../client/index.ts";
 import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
 import { AirportError } from "../../../core/store/store.ts";
-import { resolveRustCliBin } from "../../../testing/cli-spec.ts";
 import { cleanupTestServers, mkHome, startServer } from "../../../testing/server.ts";
 import type { Rig } from "../../../testing/extension-rig.ts";
 import { git, gitSandbox } from "../../../testing/world.ts";
@@ -345,20 +344,8 @@ describe("omp-session against the server", () => {
 		Bun.spawnSync(["git", "commit", "-m", "change"], { cwd: repoDir });
 		const headSha = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: repoDir }).stdout.toString().trim();
 
-		// Temp install dir with `airport` wrapper beside `omp-session/` so `runAirport` executes the Rust `airport` binary end to end.
-		const repoRoot = path.resolve(import.meta.dir, "../../..");
-		const rustBin = resolveRustCliBin();
-		const installDir = path.join(tempHome, "install");
-		fs.mkdirSync(installDir, { recursive: true });
-		fs.symlinkSync(path.join(repoRoot, "client"), path.join(installDir, "client"));
-		fs.symlinkSync(path.join(repoRoot, "core"), path.join(installDir, "core"));
-		fs.cpSync(path.join(repoRoot, "omp-session"), path.join(installDir, "omp-session"), { recursive: true });
-		fs.writeFileSync(
-			path.join(installDir, "airport"),
-			`#!/bin/sh\nexec "${rustBin}" "$@"\n`,
-			{ mode: 0o755 },
-		);
-		const { default: installedFlightplanEntry } = await import(path.join(installDir, "omp-session/flight/index.ts"));
+		// Dynamic import so module loading runs after the top-level mock.module stubs for @oh-my-pi/* view packages.
+		const { default: flightplanEntry } = await import("../../flight/index.ts");
 
 		const saved = new Map<string, string | undefined>();
 		const env: Record<string, string | undefined> = {
@@ -397,7 +384,7 @@ describe("omp-session against the server", () => {
 				getAllTools: () => [{ name: "task", description: "- `flight-validator` (read-only): checks steps" }],
 			} as unknown as ExtensionAPI;
 
-			installedFlightplanEntry(pi);
+			flightplanEntry(pi);
 			const mounted = Promise.withResolvers<void>();
 			const ctx = {
 				agent: { kind: "main", name: "main", id: "Main", depth: 0 },
