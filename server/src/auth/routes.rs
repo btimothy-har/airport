@@ -250,6 +250,19 @@ pub async fn mint_token(
     }
 }
 
+pub fn revoke_and_close(
+    store: &crate::store::Store,
+    connections: &crate::connections::ConnectionRegistry,
+    token_id: &str,
+    actor: &crate::auth::AuthIdentity,
+) -> Result<RevokeOutcome, crate::store::StoreError> {
+    let outcome = store::revoke_token(store, token_id, actor)?;
+    if matches!(outcome, RevokeOutcome::Revoked) {
+        connections.close_token(token_id);
+    }
+    Ok(outcome)
+}
+
 pub async fn revoke_token(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -258,11 +271,8 @@ pub async fn revoke_token(
     if auth.identity.role == TokenRole::Pilot {
         return forbidden("pilots cannot revoke tokens");
     }
-    match store::revoke_token(&state.store, &token_id, &auth.identity) {
-        Ok(RevokeOutcome::Revoked) => {
-            state.connections.close_token(&token_id);
-            StatusCode::NO_CONTENT.into_response()
-        }
+    match revoke_and_close(&state.store, &state.connections, &token_id, &auth.identity) {
+        Ok(RevokeOutcome::Revoked) => StatusCode::NO_CONTENT.into_response(),
         Ok(RevokeOutcome::NotFound) => {
             api_error(StatusCode::NOT_FOUND, "not_found", "token not found")
         }

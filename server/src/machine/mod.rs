@@ -11,6 +11,8 @@ pub mod reconcile;
 pub mod routes;
 pub mod runtime;
 pub mod sessions;
+#[cfg(test)]
+pub(crate) mod test_support;
 
 pub use contract::*;
 pub use feed::HerdrFeed;
