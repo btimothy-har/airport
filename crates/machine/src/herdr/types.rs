@@ -106,13 +106,13 @@ impl Default for ReconnectPolicy {
 }
 
 impl ReconnectPolicy {
-    pub fn initial(&self) -> Duration {
+    pub(crate) fn initial(&self) -> Duration {
         self.initial_delay
             .min(self.max_delay)
             .max(MIN_RECONNECT_DELAY)
     }
 
-    pub fn next(&self, current: Duration) -> Duration {
+    pub(crate) fn next(&self, current: Duration) -> Duration {
         current
             .saturating_mul(self.multiplier.max(1))
             .min(self.max_delay)
@@ -140,11 +140,11 @@ impl Default for Timeouts {
 }
 
 impl Timeouts {
-    pub fn effective_request(&self) -> Duration {
+    pub(crate) fn effective_request(&self) -> Duration {
         self.request.max(MIN_TIMEOUT)
     }
 
-    pub fn effective_feed_idle(&self) -> Duration {
+    pub(crate) fn effective_feed_idle(&self) -> Duration {
         self.feed_idle.max(MIN_TIMEOUT)
     }
 }
