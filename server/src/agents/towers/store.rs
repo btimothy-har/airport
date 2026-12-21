@@ -1668,10 +1668,10 @@ mod tests {
         let store =
             Store::open_for_test(&dir.join("server.db"), &dir, StoreConfig::default()).unwrap();
         let (tx, _) = broadcast::channel(8);
-        store
+        let tower = store
             .create_tower(
                 CreateTowerRequest {
-                    id: Some("sp1".into()),
+                    id: None,
                     place_key: "/work/repo".into(),
                     place_path: "/work/repo".into(),
                     repo_label: None,
@@ -1685,9 +1685,9 @@ mod tests {
             &store,
             MintTokenRequest {
                 role: TokenRole::Controller,
-                tower_id: Some("sp1".into()),
+                tower_id: Some(tower.id.clone()),
                 flight_id: None,
-                terminal_key: Some("controller:sp1".into()),
+                terminal_key: Some(format!("controller:{}", tower.id)),
             },
         )
         .unwrap();
@@ -1698,7 +1698,7 @@ mod tests {
             terminal_key: None,
         };
         revoke_token(&store, &minted.token_id, &human).unwrap();
-        let outcome = claim_folder(&store, "sp1", &minted.token_id).unwrap();
+        let outcome = claim_folder(&store, &tower.id, &minted.token_id).unwrap();
         assert!(matches!(outcome, ClaimOutcome::TokenRevoked));
         assert!(list_folder_claims(&store, None).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);

@@ -21,7 +21,7 @@ describe("flight", () => {
 		const asked: [object, string[]][] = [
 			[{ op: "new", flight: "a", title: "t", charter: "c", text: "x", ticket: 3 }, ["new"]],
 			[{ op: "start", flight: "a", ticket: 3, text: "x", title: "t" }, ["start", "a"]],
-			[{ op: "close", flight: "a", text: "ignored", ticket: 3, title: "t", charter: "c" }, ["close", "a"]],
+
 		];
 		for (const [params] of asked) expect(await controller.run("flight", params)).toEqual({ text: "flight a\n\n  queue r  \nlast" });
 		const calls = controller.calls();
@@ -91,13 +91,13 @@ describe("flight", () => {
 		expect(controller.calls()).toHaveLength(cases.length);
 	});
 
-	test("a call that is already stopped still lets `new`, `start` and `close` run to their end and answers what the program printed, and the other operations are ended", async () => {
+	test("a call that is already stopped still lets `new` and `start` run to their end and answers what the program printed, and the other operations are ended", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const tool = controller.tools.find(found => found.name === "flight")!;
 		const slept = path.join(controller.dir, "slept");
 		// The program sleeps a second and then leaves `slept`, which a killed one never does.
 		controller.program({ out: "launched a", sleep: 1 });
-		for (const params of [{ op: "new", flight: "a", title: "t", charter: "c" }, { op: "start", flight: "a" }, { op: "close", flight: "a" }]) {
+		for (const params of [{ op: "new", flight: "a", title: "t", charter: "c" }, { op: "start", flight: "a" }]) {
 			fs.rmSync(slept, { force: true });
 			const result = await tool.execute("call", params, AbortSignal.abort(), undefined, controller.ctx());
 			expect({ text: result.content[0].text, isError: result.isError }).toEqual({ text: "launched a", isError: undefined });
@@ -114,7 +114,7 @@ describe("flight", () => {
 	test("a program that cannot be started is a refusal with a text, whichever operation runs it", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		fs.rmSync(path.join(controller.dir, "airport"));
-		for (const params of [{ op: "new", flight: "a", title: "t", charter: "c" }, { op: "start", flight: "a" }, { op: "close", flight: "a" }]) {
+		for (const params of [{ op: "new", flight: "a", title: "t", charter: "c" }, { op: "start", flight: "a" }]) {
 			const outcome = await controller.run("flight", params);
 			expect(outcome.isError).toBe(true);
 			expect(outcome.text).not.toBe("");
@@ -340,6 +340,56 @@ describe("flight", () => {
 		}) as typeof fetch;
 		try {
 			expect(await controller.run("flight", { op: "status" })).toEqual(refused("the airport server returned an error"));
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
+
+	test("close posts to the machine close route without spawning the CLI, ignores caller abort, preserves scrubbed refusals and herdr_error, and hides 500 details", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		const tool = controller.tools.find(found => found.name === "flight")!;
+		const realFetch = globalThis.fetch;
+		const seen: { url: string; method?: string; aborted?: boolean }[] = [];
+		let next: () => Response = () =>
+			new Response(
+				JSON.stringify({
+					flight_id: "a",
+					released_tickets: [],
+					unclaimed_assigned_tickets: [],
+					text: "closed a\nIts working copy was removed.",
+				}),
+				{ status: 200, headers: { "content-type": "application/json" } },
+			);
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (url.endsWith(`/api/v1/machine/towers/${SPACE}/flights/a/close`)) {
+				seen.push({ url, method: init?.method, aborted: init?.signal?.aborted });
+				return next();
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			// Even an already-aborted caller signal must not abort `close`.
+			const res = await tool.execute("call", { op: "close", flight: "a", text: "ignored", ticket: 3 }, AbortSignal.abort(), undefined, controller.ctx());
+			expect({ text: res.content[0].text, isError: res.isError }).toEqual({ text: "closed a\nIts working copy was removed.", isError: undefined });
+			expect(seen).toEqual([{ url: `${controller.server!.running.url}/api/v1/machine/towers/${SPACE}/flights/a/close`, method: "POST", aborted: false }]);
+
+			next = () => new Response(JSON.stringify({ error: "not_found", message: "no flight a\u0007" }), { status: 404, headers: { "content-type": "application/json" } });
+			expect(await controller.run("flight", { op: "close", flight: "a" })).toEqual(refused("no flight a\uFFFD"));
+
+			next = () =>
+				new Response(
+					JSON.stringify({ error: "herdr_error", message: "flight a: terminal t7 could not be ended (boom): end it, then close again" }),
+					{ status: 502, headers: { "content-type": "application/json" } },
+				);
+			expect(await controller.run("flight", { op: "close", flight: "a" })).toEqual(
+				refused("flight a: terminal t7 could not be ended (boom): end it, then close again"),
+			);
+
+			next = () => new Response(JSON.stringify({ error: "internal_error", message: "SECRET-RAW-500" }), { status: 500, headers: { "content-type": "application/json" } });
+			expect(await controller.run("flight", { op: "close", flight: "a" })).toEqual(refused("the airport server returned an error"));
+
+			expect(controller.calls()).toEqual([]);
 		} finally {
 			globalThis.fetch = realFetch;
 		}

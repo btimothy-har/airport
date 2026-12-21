@@ -1,5 +1,6 @@
-use crate::http::{ClientError, HttpClient, ServerConfig, Transport, encode_segment};
+use crate::http::{ClientError, HttpClient, ServerConfig, Transport};
 use crate::{AirportError, auth, guards};
+use airport_machine::text::encode_segment;
 use airport_machine::{Clock, Env};
 use airport_protocol::{
     PatchPlaceSettingsRequest, PlaceSettings, PlaceSettingsListResponse,

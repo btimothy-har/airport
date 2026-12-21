@@ -64,13 +64,15 @@ export function registerFlightTool(s: AirportSession, look: Look): void {
 			);
 			return formatControllerStatus(view, { version: buildText(readBuild(install)), plans, now: Date.now() });
 		}
+		// A close ended midway after the flight left the store loses its answer and orphans its copy cleanup, so `closeFlight` takes no caller abort signal (120 s timeout in `client/machine.ts`).
+		if (op === "close") return store.closeFlight(space, flight);
 		const args = {
 			new: ["new"],
 			start: ["start", flight],
-			close: ["close", flight],
+
 		}[op];
-		// A launch that is ended between its terminal and its record leaves a running session no store lists, and a close that is ended after the flight left the store loses its answer and orphans its git child: `new`, `start` and `close` run to their end whatever happens to the call.
-		const signalFor = op === "new" || op === "start" || op === "close" ? undefined : signal;
+		// A launch that is ended between its terminal and its record leaves a running session no store lists: `new` and `start` run to their end whatever happens to the call.
+		const signalFor = op === "new" || op === "start" ? undefined : signal;
 		const ran = await runAirport(args, op === "new" ? JSON.stringify({ id: flight || undefined, title, charter, repo: repo || undefined, effort } satisfies NewFlight) : undefined, signalFor);
 		if (ran.code !== 0) throw new AirportError(ran.text);
 		return ran.text;

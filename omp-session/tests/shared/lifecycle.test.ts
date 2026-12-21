@@ -85,15 +85,60 @@ describe("session names", () => {
 });
 
 describe("the /park command", () => {
-	test("it runs the program's park in the session's terminal and tells the person what the program said, as a warning when the program refused", async () => {
+	test("a flight's /park posts to the machine park route without spawning the CLI, notifies info or scrubbed refusal warning, and hides 500 details", async () => {
 		const rig = await boot(SERVER_FLIGHT_ENV);
 		const park = rig.commands.get("park")!;
-		rig.program({ out: "parked t7: its tab is gone\n" });
-		await park.handler("", rig.ctx());
-		rig.program({ err: "t7 is in no tab: nothing to park", exit: 1 });
-		await park.handler("", rig.ctx());
-		expect(rig.calls().map(call => call.args)).toEqual([["park"], ["park"]]);
-		expect(rig.notifications).toEqual([["parked t7: its tab is gone", "info"], ["t7 is in no tab: nothing to park", "warning"]]);
+		const realFetch = globalThis.fetch;
+		const seen: { url: string; method?: string }[] = [];
+		const responses = [
+			() => new Response(JSON.stringify({ terminal: "t7", text: "parked t7: its tab is gone" }), { status: 200, headers: { "content-type": "application/json" } }),
+			() => new Response(JSON.stringify({ error: "conflict", message: "t7 is in no tab: nothing to park\u0007" }), { status: 409, headers: { "content-type": "application/json" } }),
+			() => new Response(JSON.stringify({ error: "herdr_app_error", message: "herdr-app failed: no window" }), { status: 502, headers: { "content-type": "application/json" } }),
+			() => new Response(JSON.stringify({ error: "internal_error", message: "SECRET-RAW-500" }), { status: 500, headers: { "content-type": "application/json" } }),
+		];
+		let index = 0;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (url.endsWith(`/api/v1/machine/towers/${SPACE}/flights/a/park`)) {
+				seen.push({ url, method: init?.method });
+				return responses[index++]!();
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			for (let i = 0; i < responses.length; i++) await park.handler("", rig.ctx());
+			await park.handler("", rig.ctx({ agent: { kind: "sub" } }));
+			expect(seen).toEqual(Array(responses.length).fill({ url: `${rig.server!.running.url}/api/v1/machine/towers/${SPACE}/flights/a/park`, method: "POST" }));
+			expect(rig.notifications).toEqual([
+				["parked t7: its tab is gone", "info"],
+				["t7 is in no tab: nothing to park\uFFFD", "warning"],
+				["herdr-app failed: no window", "warning"],
+				["the airport server returned an error", "warning"],
+			]);
+			expect(rig.calls()).toEqual([]);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
+
+	test("a controller's /park warns without calling the server or spawning the CLI", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		const park = controller.commands.get("park")!;
+		const realFetch = globalThis.fetch;
+		const machineCalls: string[] = [];
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (url.includes("/api/v1/machine/")) machineCalls.push(url);
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			await park.handler("", controller.ctx());
+			expect(controller.notifications).toEqual([["park is a flight's command: a tower's terminal is a tab", "warning"]]);
+			expect(machineCalls).toEqual([]);
+			expect(controller.calls()).toEqual([]);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
 	});
 });
 

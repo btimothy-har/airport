@@ -114,6 +114,8 @@ export interface SessionStore {
 	listMachineSessions(space: string, opts?: { flight?: string; limit?: number; signal?: AbortSignal }): Promise<string>;
 	assignFlight(space: string, flightId: string, req: AssignFlightRequest, opts?: { signal?: AbortSignal }): Promise<string>;
 	answerPlan(space: string, flightId: string, req: AnswerPlanRequest, opts?: { signal?: AbortSignal }): Promise<string>;
+	parkFlight(space: string, flightId: string): Promise<string>;
+	closeFlight(space: string, flightId: string): Promise<string>;
 }
 
 /** Opens the session store using the server configured in the session environment. */

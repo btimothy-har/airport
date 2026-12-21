@@ -35,13 +35,14 @@ export async function mintToken(url: string, adminTok: string, body: Record<stri
 	return fs.readFileSync(r.body.token_file, "utf8").trim();
 }
 
-export async function mkTower(url: string, tok: string, id: string, placeKey = `/work/repo-${id}`) {
-	const r = await api(url, "/api/v1/towers", "POST", bearer(tok), {
-		id,
+export async function mkTower(url: string, tok: string, placeKeyOrSlug = "/work/repo-t1"): Promise<string> {
+	const placeKey = placeKeyOrSlug.startsWith("/") ? placeKeyOrSlug : `/work/repo-${placeKeyOrSlug}`;
+	const r = await api<{ id: string }>(url, "/api/v1/towers", "POST", bearer(tok), {
 		place_key: placeKey,
-		place_path: `/tmp/${id}`,
+		place_path: placeKey,
 	});
 	expect(r.status).toBe(201);
+	return r.body.id;
 }
 
 export async function mkTicket(url: string, tok: string, overrides: Record<string, unknown> = {}): Promise<Ticket> {
@@ -116,43 +117,43 @@ export function createTicketHarness(prefix: string) {
 
 	async function setupWorld() {
 		const s = await startServer();
-		await mkTower(s.url, s.humanToken, "t1", "/work/repo-t1");
-		await mkTower(s.url, s.humanToken, "t2", "/work/repo-t2");
+		const t1 = await mkTower(s.url, s.humanToken, "/work/repo-t1");
+		const t2 = await mkTower(s.url, s.humanToken, "/work/repo-t2");
 		const ctrl1 = await mintToken(s.url, s.humanToken, {
 			role: "controller",
-			tower_id: "t1",
+			tower_id: t1,
 			terminal_key: "ctrl1",
 		});
 		const pilot1a = await mintToken(s.url, s.humanToken, {
 			role: "pilot",
-			tower_id: "t1",
+			tower_id: t1,
 			flight_id: "f1",
 			terminal_key: "term1",
 		});
 		const pilot1a2 = await mintToken(s.url, s.humanToken, {
 			role: "pilot",
-			tower_id: "t1",
+			tower_id: t1,
 			flight_id: "f1",
 			terminal_key: "term1b",
 		});
 		const pilot1b = await mintToken(s.url, s.humanToken, {
 			role: "pilot",
-			tower_id: "t1",
+			tower_id: t1,
 			flight_id: "f2",
 			terminal_key: "term2",
 		});
 		const ctrl2 = await mintToken(s.url, s.humanToken, {
 			role: "controller",
-			tower_id: "t2",
+			tower_id: t2,
 			terminal_key: "ctrl2",
 		});
 		const pilot2 = await mintToken(s.url, s.humanToken, {
 			role: "pilot",
-			tower_id: "t2",
+			tower_id: t2,
 			flight_id: "f9",
 			terminal_key: "term9",
 		});
-		return { ...s, ctrl1, pilot1a, pilot1a2, pilot1b, ctrl2, pilot2 };
+		return { ...s, t1, t2, ctrl1, pilot1a, pilot1a2, pilot1b, ctrl2, pilot2 };
 	}
 
 	return { startServer, setupWorld, cleanup };
