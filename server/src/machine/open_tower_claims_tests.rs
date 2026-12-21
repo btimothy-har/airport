@@ -1,0 +1,214 @@
+//! Unit tests for `ensure_folder_available` CAS release and `claim_before_open` races (rows f, h).
+
+use super::*;
+use crate::machine::MachineRuntime;
+use crate::machine::test_support::{build_test_app_state, unique_temp_dir};
+use airport_machine::controller::SpacePaths;
+use airport_machine::env_of;
+use airport_protocol::CreateTowerRequest;
+use std::sync::Arc;
+
+fn test_state(tag: &str) -> (AppState, PathBuf, PathBuf) {
+    let dir = unique_temp_dir(tag);
+    let airport_home = dir.join("airport-home");
+    fs::create_dir_all(&airport_home).unwrap();
+    let env = env_of(&[("AIRPORT_HOME", airport_home.to_str().unwrap())]);
+    let machine = Arc::new(MachineRuntime::from_env(
+        &env,
+        dir.clone(),
+        "http://127.0.0.1:9".into(),
+        None,
+        None,
+    ));
+    let state = build_test_app_state(&dir, machine, false);
+    (state, dir, airport_home)
+}
+
+#[test]
+fn stale_claim_release_uses_cas_on_token_and_preserves_newer_claim() {
+    let (state, dir, _) = test_state("cas-release");
+    let place = "/repos/cas-alpha";
+    let t = state
+        .store
+        .create_tower(
+            CreateTowerRequest {
+                id: None,
+                place_key: place.into(),
+                place_path: place.into(),
+                repo_label: Some("alpha".into()),
+                controller_terminal_key: None,
+                workspace_id: None,
+            },
+            &state.events_tx,
+        )
+        .unwrap();
+    let new_tok = auth_store::mint_token(
+        &state.store,
+        MintTokenRequest {
+            role: TokenRole::Controller,
+            tower_id: Some(t.id.clone()),
+            flight_id: None,
+            terminal_key: Some(format!("controller:{}", t.id)),
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        towers_store::claim_folder(&state.store, &t.id, &new_tok.token_id).unwrap(),
+        ClaimOutcome::Claimed(_)
+    ));
+
+    // Simulate a concurrent replacement between list_folder_claims and release_folder_claim:
+    // the view returns stale 'tok-old' for `place`, while the real table already holds `new_tok`.
+    // A CAS delete with `Some("tok-old")` leaves `new_tok` intact; a mutant passing `None` matches
+    // the second union branch and deletes `new_tok` from `folder_claims_real`.
+    state
+        .store
+        .with_conn(|conn| {
+            conn.execute_batch(
+                "ALTER TABLE folder_claims RENAME TO folder_claims_real;
+                 CREATE VIEW folder_claims AS
+                   SELECT place_key, tower_id, 'tok-old' AS token_id, 1000 AS claimed_at FROM folder_claims_real
+                   UNION ALL
+                   SELECT '/repos/cas-concurrent', tower_id, token_id, claimed_at FROM folder_claims_real;
+                 CREATE TRIGGER tr_cas_del INSTEAD OF DELETE ON folder_claims
+                 BEGIN
+                   DELETE FROM folder_claims_real
+                   WHERE tower_id = OLD.tower_id AND token_id = OLD.token_id;
+                 END;",
+            )
+            .unwrap();
+            Ok(())
+        })
+        .unwrap();
+
+    let known = HashMap::from([(t.id.clone(), t.clone())]);
+    let live = HashMap::new();
+    ensure_folder_available(&state, place, None, &[], &known, &live, 100_000).unwrap();
+
+    let remaining: Vec<String> = state
+        .store
+        .with_conn(|conn| {
+            let mut stmt = conn
+                .prepare("SELECT token_id FROM folder_claims_real")
+                .unwrap();
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+            Ok(rows)
+        })
+        .unwrap();
+    assert_eq!(
+        remaining,
+        vec![new_tok.token_id],
+        "newer claim must survive CAS release"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn claim_before_open_handles_lost_race_to_other_tower_and_own_earlier_token_reclaim() {
+    let (state, dir, airport_home) = test_state("claim-race");
+    let place = "/repos/race-alpha";
+    let t_a = state
+        .store
+        .create_tower(
+            CreateTowerRequest {
+                id: None,
+                place_key: place.into(),
+                place_path: place.into(),
+                repo_label: Some("alpha".into()),
+                controller_terminal_key: None,
+                workspace_id: Some("sp-a".into()),
+            },
+            &state.events_tx,
+        )
+        .unwrap();
+    let tok_a = auth_store::mint_token(
+        &state.store,
+        MintTokenRequest {
+            role: TokenRole::Controller,
+            tower_id: Some(t_a.id.clone()),
+            flight_id: None,
+            terminal_key: Some(format!("controller:{}", t_a.id)),
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        towers_store::claim_folder(&state.store, &t_a.id, &tok_a.token_id).unwrap(),
+        ClaimOutcome::Claimed(_)
+    ));
+
+    // 1. Another tower losing the race: refuses with FolderClaimed, never releases t_a's claim,
+    //    revokes its own newly minted token, and removes its controller.token symlink.
+    let t_b = state
+        .store
+        .create_tower(
+            CreateTowerRequest {
+                id: None,
+                place_key: "/repos/race-other".into(),
+                place_path: "/repos/race-other".into(),
+                repo_label: Some("other".into()),
+                controller_terminal_key: None,
+                workspace_id: Some("sp-b".into()),
+            },
+            &state.events_tx,
+        )
+        .unwrap();
+    // Point t_a's claim at t_b's place_key so t_b's claim_before_open loses the race to t_a.
+    state
+        .store
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE folder_claims SET place_key = '/repos/race-other' WHERE tower_id = ?1",
+                rusqlite::params![&t_a.id],
+            )
+            .unwrap();
+            Ok(())
+        })
+        .unwrap();
+    let p_b = SpacePaths::new(&airport_home, &t_b.id).unwrap();
+    let err = claim_before_open(&state, &p_b, &t_b, None).unwrap_err();
+    assert!(
+        err.is_folder_claimed(),
+        "expected FolderClaimed, got {err:?}"
+    );
+    assert!(err.message().contains("workspace sp-a"));
+    let claims_after_b =
+        towers_store::list_folder_claims(&state.store, Some("/repos/race-other")).unwrap();
+    assert_eq!(claims_after_b.len(), 1);
+    assert_eq!(claims_after_b[0].tower_id, t_a.id);
+    assert_eq!(claims_after_b[0].token_id, tok_a.token_id);
+    assert!(!p_b.dir.join("controller.token").exists());
+    let b_tokens: Vec<_> = auth_store::list_tokens(&state.store)
+        .unwrap()
+        .into_iter()
+        .filter(|tok| tok.tower_id.as_deref() == Some(t_b.id.as_str()))
+        .collect();
+    assert!(b_tokens.is_empty(), "newly minted token must be revoked");
+
+    // 2. Own tower with an earlier token (no symlink on disk) CAS-releases old token and re-claims.
+    state
+        .store
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE folder_claims SET place_key = ?1 WHERE tower_id = ?2",
+                rusqlite::params![place, &t_a.id],
+            )
+            .unwrap();
+            Ok(())
+        })
+        .unwrap();
+    let p_a = SpacePaths::new(&airport_home, &t_a.id).unwrap();
+    let ticket = claim_before_open(&state, &p_a, &t_a, None).unwrap();
+    assert!(ticket.minted_here);
+    assert_ne!(ticket.token_id, tok_a.token_id);
+    let claims_after_a = towers_store::list_folder_claims(&state.store, Some(place)).unwrap();
+    assert_eq!(claims_after_a.len(), 1);
+    assert_eq!(claims_after_a[0].tower_id, t_a.id);
+    assert_eq!(claims_after_a[0].token_id, ticket.token_id);
+
+    let _ = fs::remove_dir_all(&dir);
+}
