@@ -8,9 +8,7 @@ use crate::flight_state::{
 };
 use crate::herdr::live_terminals;
 use crate::http::{ServerConfig, encode_segment};
-use crate::launch::{
-    LaunchContext, LaunchError, LaunchRestart, LaunchSpec, launch_flight, release_all_tickets,
-};
+use crate::launch::{LaunchContext, LaunchError, LaunchSpec, launch_flight, release_all_tickets};
 use crate::ops::{TowerContext, flight_of};
 use crate::places::resolve_place;
 use airport_machine::copies::{

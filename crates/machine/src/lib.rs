@@ -2,8 +2,11 @@ pub mod copies;
 pub mod flight_state;
 pub mod herdr;
 pub mod host;
+pub mod launch;
 pub mod plan_format;
+pub mod repo;
 pub mod run;
+pub mod sessions_format;
 pub mod text;
 pub mod transcripts;
 

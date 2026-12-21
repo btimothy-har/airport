@@ -7,7 +7,6 @@ use crate::launch::{LaunchContext, LaunchSpec, launch_flight};
 use crate::ops::TowerContext;
 use crate::places::{folder_place_key, repo_path, resolve_place, server_plain_place_text};
 use crate::text::{FLIGHT_ID_RE, FLIGHT_ID_SOURCE};
-use crate::tower::controller_command::repo_for;
 use airport_machine::copies::{
     CopyContext, CopyError, RandomUuid, Repo, ServerCopyOptions, could_not_make, drop_fresh,
     make_copy, real,
@@ -15,8 +14,10 @@ use airport_machine::copies::{
 use airport_machine::flight_state::{
     flight_of_session, flight_session_prefix, tower_session_prefix,
 };
+use airport_machine::launch::{PRODUCT_WORDS, bird_of, normalize_title, pick_callsign};
+use airport_machine::repo::repo_for;
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
-use airport_machine::text::{is_js_ws, trim_js};
+use airport_machine::text::trim_js;
 use airport_machine::{Clock, Env};
 use airport_protocol::{
     FlightEffort, FlightListResponse, FlightRecord, PlaceRef, TicketListResponse, Tower,
@@ -28,16 +29,6 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 pub const NEW_USAGE: &str = "new needs JSON on stdin: {id?, title, charter, repo?, effort?}";
-pub const PRODUCT_WORDS: [&str; 5] = ["tower", "airport", "flight", "controller", "ticket"];
-pub const BIRDS: [&str; 47] = [
-    "kestrel", "heron", "osprey", "falcon", "plover", "wren", "finch", "sparrow", "curlew",
-    "pipit", "magpie", "condor", "egret", "ibis", "lark", "oriole", "puffin", "petrel", "avocet",
-    "bittern", "dunlin", "merlin", "jackdaw", "linnet", "nuthatch", "pelican", "quail", "raven",
-    "shrike", "siskin", "starling", "teal", "thrush", "vireo", "warbler", "whimbrel", "grebe",
-    "godwit", "lapwing", "mallard", "nightjar", "skua", "stork", "swallow", "tanager", "toucan",
-    "widgeon",
-];
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewFlightInput {
     pub id: Option<String>,
@@ -70,62 +61,12 @@ pub fn parse_new_flight(text: &str) -> Result<NewFlightInput, AirportError> {
     })
 }
 
-pub fn bird_of(id: &str) -> &str {
-    if let Some((head, tail)) = id.rsplit_once('-')
-        && !tail.is_empty()
-        && tail.bytes().all(|b| b.is_ascii_digit())
-    {
-        head
-    } else {
-        id
-    }
-}
-
-pub fn pick_callsign(
-    taken: &HashSet<String>,
-    beside: &HashSet<String>,
-    random: f64,
-) -> Option<String> {
-    let mut free = Vec::with_capacity(BIRDS.len() * 90);
-    for bird in BIRDS {
-        for n in 10..=99 {
-            let cs = format!("{bird}-{n}");
-            if !taken.contains(&cs) {
-                free.push(cs);
-            }
-        }
-    }
-    if free.is_empty() {
-        return None;
-    }
-    let fresh: Vec<String> = free
-        .iter()
-        .filter(|cs| !beside.contains(bird_of(cs)))
-        .cloned()
-        .collect();
-    let pool = if fresh.is_empty() { &free } else { &fresh };
-    let idx =
-        ((random.clamp(0.0, 0.999_999_999_999) * pool.len() as f64) as usize).min(pool.len() - 1);
-    Some(pool[idx].clone())
-}
 
 fn random_unit() -> f64 {
     let mut buf = [0u8; 8];
     getrandom::getrandom(&mut buf).expect("getrandom");
     // 53-bit uniform float in [0, 1), matching JS Math.random().
     ((u64::from_le_bytes(buf) >> 11) as f64) * (1.0 / ((1u64 << 53) as f64))
-}
-
-fn normalize_title(raw: &str) -> String {
-    let cleaned: String = raw
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    cleaned
-        .split(is_js_ws)
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 fn git_in(runner: &dyn CommandRunner, dir: &Path, args: &[&str]) -> CommandOutput {
@@ -269,8 +210,7 @@ pub fn create(
         .to_string();
     let mut repo = place_of(&ctx.tower, &tlabel);
     let ask = |dir: &Path| {
-        repo_for(dir, runner, &uhome)
-            .map_err(|e| AirportError::new(format!("flight {id}: {}", e.message)))
+        repo_for(dir, runner, &uhome).map_err(|e| AirportError::new(format!("flight {id}: {e}")))
     };
     if let Some(given) = input.repo.as_deref().filter(|s| !s.is_empty()) {
         let dir = repo_path(given, Some(Path::new(&ctx.tower.place_key)), Some(&uhome))?;

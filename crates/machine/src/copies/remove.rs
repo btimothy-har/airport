@@ -5,7 +5,7 @@ use super::{
 };
 use std::fs;
 use std::io::ErrorKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const PATCH_DAYS: u64 = 30;
@@ -15,6 +15,7 @@ const PATCH_EXPIRY: Duration = Duration::from_secs(PATCH_DAYS * 86_400);
 pub struct RemoveResult {
     pub line: String,
     pub kept: bool,
+    pub patch_path: Option<PathBuf>,
 }
 
 fn unix_ms(now: SystemTime) -> u128 {
@@ -81,11 +82,13 @@ fn save_and_remove(
                 copy.path.display()
             ),
             kept: false,
+            patch_path: None,
         };
     }
     let stays = |why: String| RemoveResult {
         line: format!("Its working copy stays at {}: {why}", copy.path.display()),
         kept: true,
+        patch_path: None,
     };
     if !copy.path.join(".git").is_file() {
         return stays("it is not a linked working copy of this repository".into());
@@ -229,6 +232,7 @@ fn save_and_remove(
             copy.path.display()
         ),
         kept: false,
+        patch_path: saving.then_some(patch_file),
     }
 }
 
