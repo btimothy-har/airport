@@ -9,6 +9,7 @@ import {
 	CONNECT_RETRY_WINDOW_MS,
 	createClient,
 	DeliveryError,
+	type FetchLike,
 	MessageBoardError,
 	NotImplementedError,
 	PlanError,
@@ -412,5 +413,81 @@ describe("http client", () => {
 		}
 		expect(preCaught).toBe(preReason);
 		expect(urlReads).toBe(4);
+	});
+
+	test("timeoutMs aborts slow non-SSE requests as network_error while allowing per-request overrides, caller aborts, and untimed SSE", async () => {
+		// Genuine wall-clock delay exercises real AbortSignal.timeout deadlines.
+		const delayedFetch: FetchLike = (_input, init) => {
+			const { promise, resolve, reject } = Promise.withResolvers<Response>();
+			const timer = setTimeout(() => {
+				resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+			}, 50);
+			init?.signal?.addEventListener(
+				"abort",
+				() => {
+					clearTimeout(timer);
+					reject(init.signal!.reason);
+				},
+				{ once: true },
+			);
+			return promise;
+		};
+
+		const client = createClient({
+			baseUrl: "http://127.0.0.1:7420",
+			token: "tok",
+			timeoutMs: 15,
+			fetch: delayedFetch,
+		});
+
+		await expect(client.http.request({ method: "GET", path: "/api/v1/health", auth: false })).rejects.toMatchObject({
+			status: 0,
+			code: "network_error",
+			message: "server request timed out",
+		});
+		await expect(
+			client.http.request({ method: "GET", path: "/api/v1/health", auth: false, timeoutMs: 250 }),
+		).resolves.toEqual({ ok: true });
+
+		// SSE requests ignore timeoutMs so long-lived streams are not cut off.
+		const sseRes = await client.http.send({
+			method: "GET",
+			path: "/api/v1/events",
+			headers: { accept: "text/event-stream" },
+		});
+		expect(sseRes.status).toBe(200);
+
+		// Caller abort preserves the caller's AbortError rather than reporting a timeout.
+		const ac = new AbortController();
+		const pending = client.http.request({
+			method: "GET",
+			path: "/api/v1/health",
+			auth: false,
+			timeoutMs: 250,
+			signal: ac.signal,
+		});
+		ac.abort();
+		await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+
+		// Timeout firing mid-body (during res.text()) also maps to server request timed out.
+		const stallingBodyFetch: FetchLike = async (_input, init) => {
+			const stream = new ReadableStream<Uint8Array>({
+				start(controller) {
+					init?.signal?.addEventListener("abort", () => controller.error(init.signal!.reason), { once: true });
+				},
+			});
+			return new Response(stream, { status: 200 });
+		};
+		const bodyClient = createClient({
+			baseUrl: "http://127.0.0.1:7420",
+			token: "tok",
+			timeoutMs: 15,
+			fetch: stallingBodyFetch,
+		});
+		await expect(bodyClient.http.request({ method: "GET", path: "/api/v1/health", auth: false })).rejects.toMatchObject({
+			status: 0,
+			code: "network_error",
+			message: "server request timed out",
+		});
 	});
 });
