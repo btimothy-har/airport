@@ -46,12 +46,12 @@ test("creating a tower without an ID mints one and enforces unique active places
 	expect(await withKey.json()).toHaveProperty("controller_terminal_key", "custom-key");
 });
 
-test("serve refuses a v16 database without changing its bytes", () => {
+test("serve refuses a database of another schema version without changing its bytes", () => {
 	const home = mkHome();
 	const dbPath = join(home, "airport.db");
 	const db = new Database(dbPath);
 	try {
-		db.exec("CREATE TABLE towers (id TEXT PRIMARY KEY); INSERT INTO towers VALUES ('old-tower'); PRAGMA user_version = 16;");
+		db.exec("CREATE TABLE towers (id TEXT PRIMARY KEY); INSERT INTO towers VALUES ('other-tower'); PRAGMA user_version = 16;");
 	} finally {
 		db.close();
 	}
@@ -61,7 +61,7 @@ test("serve refuses a v16 database without changing its bytes", () => {
 
 	expect(result.exitCode).toBe(1);
 	expect(result.stderr.toString()).toBe(
-		"airport-server serve: database schema version 16 uses the old per-workspace tower layout and is not supported by this build (requires version 17); move the old database and human-token aside to start fresh\n",
+		"airport-server serve: this database was made by another build of the airport (schema version 16, this build uses 17): move it and its person token aside to start fresh\n",
 	);
 	expect(readFileSync(dbPath)).toEqual(before);
 });
