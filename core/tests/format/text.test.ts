@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { type Label, LABEL_COLOURS, type ListedTicket, type LogEntry, type Note, type TicketDetail } from "../../store/tickets/types.ts";
 import type { Flight, Repo } from "../../store/store.ts";
 import { builtTemplates } from "../../../testing/templates.ts";
-import { CONTROLLER_SENDER, type FlightView, type QueueView, type StatusView, assignText, envelope, flightCharter, flightRole, fit, listingText, planShowText, promptLine, scrub, since, statusText, ticketText, unfitNonce, unfitSender, unfitText, wrap } from "../../format/text.ts";
+import { CONTROLLER_SENDER, type FlightView, type QueueView, type StatusView, assignText, envelope, flightCharter, flightRole, fit, folderHeldMessage, listingText, planShowText, promptLine, scrub, since, statusText, ticketText, unfitNonce, unfitSender, unfitText, wrap } from "../../format/text.ts";
 
 const repo: Repo = { key: "/r/.git", label: "r", main: "/r" };
 const flightOf = (id: string, over: Partial<Flight> = {}): Flight => ({ id, title: `Title ${id}`, charter: `Charter ${id}`, repo, terminal: "t1", launched: 1, copy: { path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" }, ...over });
@@ -793,5 +793,16 @@ describe("since", () => {
 	test("is on a date beyond 30 days", () => {
 		const before = new Date(2026, 9, 3, 12).getTime();
 		expect(since(before, before + 30 * DAY + 1)).toBe("on Oct 3");
+	});
+});
+
+describe("folderHeldMessage", () => {
+	test("names the attached workspace when workspace_id is present and falls back to tower id when absent", () => {
+		expect(folderHeldMessage({ tower_id: "tw_abc", place_key: "/repo", workspace_id: "sp_1" })).toBe(
+			"this folder's tower is already open in workspace sp_1 (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run `airport tower release /repo` in a plain terminal)",
+		);
+		expect(folderHeldMessage({ tower_id: "tw_abc", place_key: "/repo", workspace_id: null })).toBe(
+			"this folder's tower is already held by tower tw_abc (if its session ended, close its tower terminal in Herdr and open a new tower, or run `airport tower release /repo` in a plain terminal)",
+		);
 	});
 });

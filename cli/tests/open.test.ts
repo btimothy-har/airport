@@ -27,7 +27,7 @@ describeCli("airport open and choose CLI specs", target => {
 			expect(await f.run(target, bad)).toEqual({
 				code: 1,
 				stdout: "",
-				stderr: "open needs a chooser, a board or the tower: yazi or lazygit or tickets or tickets-tab or tower\n",
+				stderr: "open needs a chooser or the tower: yazi or lazygit or tower\n",
 			});
 			expect(f.world.calls).toEqual([]);
 		}

@@ -1,13 +1,13 @@
 use crate::server_agent::{ServerAgentAction, run_server_agent_process};
 use crate::{
-    AirportError, board, close_flight, delivery, flightplan, guards, messages, new_flight, ops,
-    page, park, places, scratchpad, sessions, start_flight, status, ticket_views, tower, version,
+    AirportError, close_flight, delivery, flightplan, guards, messages, new_flight, ops, park,
+    places, scratchpad, sessions, start_flight, status, ticket_views, tower, version,
 };
 use airport_machine::run::CommandRunner;
 use airport_machine::{Clock, Env};
 use std::path::Path;
 
-pub const USAGE: &str = "usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> [--json [--space <id>]] | scratchpad [--space <id>] [--struck] | board <space id> [--scope tower|all|<place key>] [--assignee <name>|-] [--label <name>] [--find <text>] | open <yazi|lazygit|tickets|tickets-tab|tower> | tower release|end [<folder>] | place set|list|show|remove ... | install <herdr home> [--server <path>] | server-agent <on|off|restart|status> | park | version";
+pub const USAGE: &str = "usage: airport new | start <flight> | assign <flight> <ticket> [text...] | send <flight> [text...] | close <flight> | status [--json [--with-text]] | sessions [<flight>] [--limit <n>] | flightplan show <flight> | flightplan continue <flight> <holds> <words...> | flightplan approve <flight> <holds> [words...] | flightplan refuse <flight> <holds> <reason...> | tickets [--closed] | ticket <n> | scratchpad [--space <id>] [--struck] | open <yazi|lazygit|tower> | tower release|end [<folder>] | place set|list|show|remove ... | install <herdr home> [--server <path>] | server-agent <on|off|restart|status> | park | version";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CliOutput {
@@ -100,23 +100,7 @@ fn dispatch(
             if let Err(err) = guards::refuse_in_session(env) {
                 return Some(Err(err));
             }
-            if args.iter().any(|a| a == "--json") {
-                if let Err(err) = guards::refuse_in_agent_shell(env) {
-                    return Some(Err(err));
-                }
-                page::run_ticket_json(args, env)
-            } else {
-                ticket_views::run_ticket(args, env, runner, io.columns)
-            }
-        }
-        "board" => {
-            if let Err(err) = guards::refuse_in_session(env) {
-                return Some(Err(err));
-            }
-            if let Err(err) = guards::refuse_in_agent_shell(env) {
-                return Some(Err(err));
-            }
-            board::run_board(args, env)
+            ticket_views::run_ticket(args, env, runner, io.columns)
         }
         "scratchpad" => {
             if let Err(err) = guards::refuse_as_agent(
@@ -322,24 +306,19 @@ mod tests {
                 "flightplan is refused in an agent's shell: use the flightplan tool",
             ),
             (
-                &["airport", "ticket", "5", "--json"],
-                &[("OMPCODE", "1")],
-                "the ticket board's data is for the board: in an agent's shell use airport tickets and airport ticket <n>, which mark agents' text",
-            ),
-            (
                 &["airport", "ticket", "5"],
                 &[("OMPCODE", "1")],
                 "server URL is not configured",
             ),
             (
-                &["airport", "tickets", "--closed"],
+                &["airport", "ticket", "5"],
                 &[("AIRPORT_ROLE", "flight")],
                 "airport sessions read tickets with the ticket tool",
             ),
             (
-                &["airport", "board", "sp1"],
-                &[("OMPCODE", "1")],
-                "the ticket board's data is for the board: in an agent's shell use airport tickets and airport ticket <n>, which mark agents' text",
+                &["airport", "tickets", "--closed"],
+                &[("AIRPORT_ROLE", "flight")],
+                "airport sessions read tickets with the ticket tool",
             ),
             (
                 &["airport", "scratchpad"],

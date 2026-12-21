@@ -12,11 +12,10 @@ use serde_json::ser::PrettyFormatter;
 
 use crate::extras::replace;
 
-const AIRPORT_KEYS: [(&str, &str); 4] = [
+const AIRPORT_KEYS: [(&str, &str); 3] = [
     ("cmd-shift-n", "airport.yazi"),
     ("cmd-alt-n", "airport.lazygit"),
     ("cmd-alt-t", "airport.tower"),
-    ("cmd-shift-t", "airport.tickets"),
 ];
 
 const SECTION: &str = "layout:airport";
@@ -180,7 +179,7 @@ fn by_hand(file: &Path, why: &str) -> Vec<String> {
 /// Writes the airport's keys into the `layout:airport` section of `<herdr_home>/keys.json`
 /// only when that section is absent, keeping the other sections, their order, the file's
 /// indent and final newline. Anything else leaves the file untouched and returns the keys
-/// to add by hand. A section that already holds all four bindings returns empty.
+/// to add by hand. A section that already holds all three bindings returns empty.
 pub fn set_up_keys(herdr_home: &Path) -> Vec<String> {
     let file = herdr_home.join("keys.json");
     let text = match fs::read_to_string(&file) {
@@ -276,7 +275,6 @@ mod tests {
                 "cmd-shift-n": "airport.yazi",
                 "cmd-alt-n": "airport.lazygit",
                 "cmd-alt-t": "airport.tower",
-                "cmd-shift-t": "airport.tickets",
             })
         );
         let _ = fs::remove_dir_all(&dir);
@@ -284,7 +282,7 @@ mod tests {
 
     #[test]
     fn leaves_section_with_all_keys_untouched_and_silent() {
-        let input = "{\n  \"global\": {\n    \"cmd-n\": \"space.new\"\n  },\n  \"layout:airport\": {\n    \"cmd-shift-n\": \"airport.yazi\",\n    \"cmd-alt-n\": \"airport.lazygit\",\n    \"cmd-alt-t\": \"airport.tower\",\n    \"cmd-shift-t\": \"airport.tickets\",\n    \"cmd-x\": \"mine\"\n  }\n}\n";
+        let input = "{\n  \"global\": {\n    \"cmd-n\": \"space.new\"\n  },\n  \"layout:airport\": {\n    \"cmd-shift-n\": \"airport.yazi\",\n    \"cmd-alt-n\": \"airport.lazygit\",\n    \"cmd-alt-t\": \"airport.tower\",\n    \"cmd-x\": \"mine\"\n  }\n}\n";
         let (dir, file) = temp_home(Some(input));
         let before = fs::read(&file).unwrap();
 
@@ -309,16 +307,16 @@ mod tests {
                 r#"has a "layout:airport" section without them"#,
             ),
             (
-                "only three keys",
+                "only two keys",
                 Some(
-                    r#"{"layout:airport": {"cmd-shift-n": "airport.yazi", "cmd-alt-n": "airport.lazygit", "cmd-shift-t": "airport.tickets"}}"#,
+                    r#"{"layout:airport": {"cmd-shift-n": "airport.yazi", "cmd-alt-n": "airport.lazygit"}}"#,
                 ),
                 r#"has a "layout:airport" section without them"#,
             ),
             (
                 "key bound to another action",
                 Some(
-                    r#"{"layout:airport": {"cmd-shift-n": "airport.yazi", "cmd-alt-n": "mine", "cmd-alt-t": "airport.tower", "cmd-shift-t": "airport.tickets"}}"#,
+                    r#"{"layout:airport": {"cmd-shift-n": "airport.yazi", "cmd-alt-n": "mine", "cmd-alt-t": "airport.tower"}}"#,
                 ),
                 r#"has a "layout:airport" section without them"#,
             ),
@@ -418,7 +416,6 @@ mod tests {
                 "cmd-shift-n": "airport.yazi",
                 "cmd-alt-n": "airport.lazygit",
                 "cmd-alt-t": "airport.tower",
-                "cmd-shift-t": "airport.tickets",
             })
         );
         let _ = fs::remove_dir_all(&dir);
