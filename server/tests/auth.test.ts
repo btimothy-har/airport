@@ -489,7 +489,7 @@ describe("server sign-in tokens and role auth", () => {
 		expect((await fetch(`${url}/api/v1/events`, { headers: { cookie } })).status).toBe(401);
 	});
 
-	test("scopes tower reads for controller and pilot, protects workspace 501 stubs, and blocks controller take-up reports_enabled", async () => {
+	test("scopes tower reads for controller and pilot and protects workspace 501 stubs", async () => {
 		const home = mkHome();
 		const { url, token } = await startServer(home);
 		for (const [id, place_key] of [
@@ -549,22 +549,6 @@ describe("server sign-in tokens and role auth", () => {
 			expect((await fetch(`${url}${p}`, { method, headers: bearer(ctrl1) })).status, `ctrl ${method} ${p}`).toBe(501);
 			expect((await fetch(`${url}${p}`, { method, headers: bearer(token) })).status, `human ${method} ${p}`).toBe(501);
 		}
-
-		expect(
-			(
-				await fetch(`${url}/api/v1/towers/t1/controller/take-up`, {
-					method: "POST",
-					headers: { ...bearer(ctrl1), "content-type": "application/json" },
-					body: JSON.stringify({ from_tower_id: "t1-old" }),
-				})
-			).status,
-		).toBe(204);
-		const t1After = (await (await fetch(`${url}/api/v1/towers/t1`, { headers: bearer(token) })).json()) as {
-			taken_from: string | null;
-			reports_enabled: boolean;
-		};
-		expect(t1After.taken_from).toBe("t1-old");
-		expect(t1After.reports_enabled).toBe(false);
 	});
 
 	test("bootstraps 0600 human-token in 0700 XDG_CONFIG_HOME/airport without touching server home", async () => {

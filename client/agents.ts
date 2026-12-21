@@ -30,7 +30,6 @@ export type TowerStatusFlight = components["schemas"]["TowerStatusFlight"];
 export type TowerStatusQueue = components["schemas"]["TowerStatusQueue"];
 export type TowerStatusTicketRef = components["schemas"]["TowerStatusTicketRef"];
 export type TowerStatusPlanSummary = components["schemas"]["TowerStatusPlanSummary"];
-export type TakeUpControllerRequest = components["schemas"]["TakeUpControllerRequest"];
 export type ScrubContextResponse = components["schemas"]["ScrubContextResponse"];
 export type SessionRecord = components["schemas"]["SessionRecord"];
 export type SessionListResponse = components["schemas"]["SessionListResponse"];
@@ -85,7 +84,6 @@ export interface AgentsClient {
 	markControllerRead(towerId: string, req: MarkControllerReadRequest): Promise<void>;
 	getControllerInbox(towerId: string, opts?: { includeStatus?: boolean }): Promise<ControllerInboxResponse>;
 	markInboxRead(towerId: string, req: MarkInboxReadRequest): Promise<InboxUnreadCounts>;
-	takeUpController(towerId: string, fromTowerId: string): Promise<void>;
 
 	getScrubContext(towerId: string): Promise<ScrubContextResponse>;
 	listFolderClaims(placeKey?: string): Promise<FolderClaim[]>;
@@ -262,16 +260,6 @@ export function createAgentsClient(http: HttpClient): AgentsClient {
 				method: "POST",
 				path: `/api/v1/towers/${encodeSegment(towerId)}/inbox/read`,
 				body: req,
-				errorClass: AirportError,
-			});
-		},
-
-		takeUpController(towerId, fromTowerId) {
-			const body: TakeUpControllerRequest = { from_tower_id: fromTowerId };
-			return http.request<void>({
-				method: "POST",
-				path: `/api/v1/towers/${encodeSegment(towerId)}/controller/take-up`,
-				body,
 				errorClass: AirportError,
 			});
 		},

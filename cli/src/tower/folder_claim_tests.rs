@@ -157,7 +157,7 @@ fn is_claim_stale_fails_closed_for_live_or_listed_holders_and_in_flight_claims()
 }
 
 #[test]
-fn ensure_folder_available_uses_cas_on_stale_and_handoff_and_refuses_live_holder() {
+fn ensure_folder_available_uses_cas_on_stale_and_refuses_live_holder() {
     let body = r#"{"claims":[{"place_key":"/repos/alpha","tower_id":"sp1","token_id":"tok/1","claimed_at":1000}]}"#;
     let empty = HashMap::new();
     let del = (
@@ -175,26 +175,10 @@ fn ensure_folder_available_uses_cas_on_stale_and_handoff_and_refuses_live_holder
         &[],
         &empty,
         || Some(live_of(&[])),
-        None,
         at_30s,
     );
     assert!(res.is_ok());
     assert_eq!(stale.call_pairs()[1], del);
-
-    // Rename handoff releases via expected_token_id CAS without reading live terminals.
-    let handoff = FakeHttp::new(&[raw(200, body), raw(204, "")]);
-    let res = ensure_folder_available(
-        &handoff.client(),
-        "/repos/alpha",
-        Some("sp2"),
-        &[],
-        &empty,
-        || panic!("unexpected live read"),
-        Some("sp1"),
-        1_000,
-    );
-    assert!(res.is_ok());
-    assert_eq!(handoff.call_pairs()[1], del);
 
     // Live/unverifiable holder refuses with folder_claimed and exact message.
     let held = FakeHttp::new(&[raw(200, body)]);
@@ -205,7 +189,6 @@ fn ensure_folder_available_uses_cas_on_stale_and_handoff_and_refuses_live_holder
         &[],
         &empty,
         || None,
-        None,
         100_000,
     )
     .unwrap_err();
@@ -221,7 +204,6 @@ fn ensure_folder_available_uses_cas_on_stale_and_handoff_and_refuses_live_holder
         &[],
         &empty,
         || panic!("unexpected live read"),
-        None,
         100_000,
     );
     assert!(res.is_ok());

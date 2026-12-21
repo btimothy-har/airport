@@ -8,7 +8,6 @@ import type { components } from "../../client/schema.d.ts";
 
 type ScratchpadEntry = components["schemas"]["ScratchpadEntry"];
 type ScratchpadListResponse = components["schemas"]["ScratchpadListResponse"];
-type TakeUpScratchpadResponse = components["schemas"]["TakeUpScratchpadResponse"];
 type ErrorResponse = components["schemas"]["ErrorResponse"];
 type MintTokenResponse = components["schemas"]["MintTokenResponse"];
 
@@ -154,9 +153,6 @@ const postEntry = (url: string, tower: string, tok: string, body: Record<string,
 const strikeEntry = (url: string, tower: string, id: number | string, tok: string, reason: string) =>
 	postJson(url, `/api/v1/towers/${tower}/scratchpad/${id}/strike`, tok, { reason });
 
-const takeUp = (url: string, tower: string, tok: string, fromTowerId: string) =>
-	postJson(url, `/api/v1/towers/${tower}/scratchpad/take-up`, tok, { from_tower_id: fromTowerId });
-
 async function listEntries(url: string, tower: string, tok: string | null, query = "") {
 	const qs = query ? `?${query}` : "";
 	const res = await fetch(`${url}/api/v1/towers/${tower}/scratchpad${qs}`, {
@@ -280,7 +276,6 @@ describe("scratchpad HTTP API", () => {
 			["malformed JSON on create", "/api/v1/towers/t1/scratchpad", "{not-json", true],
 			["missing standing_rule on create", "/api/v1/towers/t1/scratchpad", JSON.stringify({ text: "x" }), true],
 			["missing reason on strike", `/api/v1/towers/t1/scratchpad/${created.id}/strike`, JSON.stringify({}), true],
-			["missing from_tower_id on take-up", "/api/v1/towers/t1/scratchpad/take-up", JSON.stringify({}), true],
 			["missing content-type on create", "/api/v1/towers/t1/scratchpad", JSON.stringify({ text: "x", standing_rule: false }), false],
 		];
 
@@ -581,103 +576,7 @@ describe("scratchpad HTTP API", () => {
 		}
 	});
 
-	test("take-up enforces same place_key and taken_from, moves entries preserving state, and refuses non-empty destination", async () => {
-		const { home, url, human, ctrl1, ctrl2, ctrl3 } = await setupWorld();
-		await seedTower(url, home, human, "t1", "/work/place-a");
-		await seedTower(url, home, human, "t2", "/work/place-a", "t1");
-		await seedTower(url, home, human, "t3", "/work/place-a", "t2");
-		await seedTower(url, home, human, "t-other-place", "/work/place-b", "t1");
-		await seedTower(url, home, human, "t-no-record", "/work/place-a");
-		await seedTower(url, home, human, "t-empty", "/work/place-c");
-		await seedTower(url, home, human, "t4", "/work/place-c", "t-empty");
-
-		const [ctrlOtherPlace, ctrlNoRecord, ctrl4] = await Promise.all([
-			mintRole(url, human, { role: "controller", tower_id: "t-other-place", flight_id: null, terminal_key: "controller:t-other-place" }),
-			mintRole(url, human, { role: "controller", tower_id: "t-no-record", flight_id: null, terminal_key: "controller:t-no-record" }),
-			mintRole(url, human, { role: "controller", tower_id: "t4", flight_id: null, terminal_key: "controller:t4" }),
-		]);
-
-		const r1 = (await postEntry(url, "t1", ctrl1, {
-			text: "a rule",
-			standing_rule: true,
-			evidence: "said by the user",
-		})).body as ScratchpadEntry;
-		const other = (await postEntry(url, "t3", ctrl3, {
-			text: "third tower",
-			standing_rule: false,
-		})).body as ScratchpadEntry;
-		const r2 = (await postEntry(url, "t1", ctrl1, {
-			text: "done thing",
-			standing_rule: false,
-		})).body as ScratchpadEntry;
-		await strikeEntry(url, "t1", r2.id, ctrl1, "done");
-
-		const badEmpty = await takeUp(url, "t2", ctrl2, "   ");
-		expect(badEmpty.res.status).toBe(400);
-		const badSelf = await takeUp(url, "t2", ctrl2, "t2");
-		expect(badSelf.res.status).toBe(400);
-
-		// Another place is refused with 403, even if taken_from names t1.
-		const wrongPlace = await takeUp(url, "t-other-place", ctrlOtherPlace, "t1");
-		expect(wrongPlace.res.status).toBe(403);
-
-		// Same place without a taken_from record is refused with 403.
-		const noRecord = await takeUp(url, "t-no-record", ctrlNoRecord, "t1");
-		expect(noRecord.res.status).toBe(403);
-
-		// Missing source tower is refused with 403.
-		const missingSrc = await takeUp(url, "t2", ctrl2, "t-missing");
-		expect(missingSrc.res.status).toBe(403);
-
-		// All three place-a towers share place-a entries; place-b sees none.
-		expect(((await listEntries(url, "t1", ctrl1, "all=true")).body as ScratchpadListResponse).entries).toHaveLength(3);
-		expect(((await listEntries(url, "t-other-place", ctrlOtherPlace, "all=true")).body as ScratchpadListResponse).entries).toEqual([]);
-
-		// Allowed case: same place_key and destination taken_from == from_tower_id (trimmed).
-		const moved = await takeUp(url, "t2", ctrl2, "  t1  ");
-		expect(moved.res.status).toBe(200);
-		expect((moved.body as TakeUpScratchpadResponse).moved).toBe(2);
-
-		const t2After = (await listEntries(url, "t2", ctrl2, "all=true")).body as ScratchpadListResponse;
-		expect(t2After.entries.map(e => e.id)).toEqual([r1.id, other.id, r2.id]);
-		expect(t2After.entries[0].tower_id).toBe("t2");
-		expect(t2After.entries[0].evidence).toBe("said by the user");
-		expect(t2After.entries[1].tower_id).toBe("t3");
-		expect(t2After.entries[2].tower_id).toBe("t2");
-		expect(t2After.entries[2].struck_at).toBeGreaterThan(0);
-
-		// t1 and t3 still see all place-a entries because the scratchpad belongs to the folder.
-		const t1After = (await listEntries(url, "t1", ctrl1, "all=true")).body as ScratchpadListResponse;
-		expect(t1After.entries.map(e => e.id)).toEqual([r1.id, other.id, r2.id]);
-		const t3After = (await listEntries(url, "t3", ctrl3, "all=true")).body as ScratchpadListResponse;
-		expect(t3After.entries.map(e => e.id)).toEqual([r1.id, other.id, r2.id]);
-		const events = await readScratchpadEvents(url, ctrl2, "t2", 1);
-		expect(events).toHaveLength(1);
-		expect(events[0].data).toEqual({ tower_id: "t2", entry_id: r2.id });
-
-		// Destination with entries (standing or struck-only) returns 409.
-		const conflict = await takeUp(url, "t2", ctrl2, "t1");
-		expect(conflict.res.status).toBe(409);
-
-		await strikeEntry(url, "t3", other.id, ctrl3, "retired");
-		const struckOnlyConflict = await takeUp(url, "t3", ctrl3, "t2");
-		expect(struckOnlyConflict.res.status).toBe(409);
-
-		// Empty source to empty destination with valid taken_from succeeds with moved: 0 and emits no event:
-		// a subsequent create is the very first scratchpad_updated event on t4.
-		const zero = await takeUp(url, "t4", ctrl4, "t-empty");
-		expect(zero.res.status).toBe(200);
-		expect((zero.body as TakeUpScratchpadResponse).moved).toBe(0);
-		const afterZero = (await postEntry(url, "t4", ctrl4, {
-			text: "first real event",
-			standing_rule: false,
-		})).body as ScratchpadEntry;
-		const t4Events = await readScratchpadEvents(url, ctrl4, "t4", 1);
-		expect(t4Events).toHaveLength(1);
-		expect(t4Events[0].data).toEqual({ tower_id: "t4", entry_id: afterZero.id });
-	});
-
-	test("enforces controller-of-tower role matrix before parsing across all four endpoints", async () => {
+	test("enforces controller-of-tower role matrix before parsing across all three endpoints", async () => {
 		const { url, human, ctrl1, ctrl2, pilot1 } = await setupWorld();
 		const created = (await postEntry(url, "t1", ctrl1, {
 			text: "controller entry",
@@ -705,7 +604,6 @@ describe("scratchpad HTTP API", () => {
 				"/api/v1/towers/t1/scratchpad",
 				`/api/v1/towers/t1/scratchpad/${created.id}/strike`,
 				"/api/v1/towers/t1/scratchpad/abc/strike",
-				"/api/v1/towers/t1/scratchpad/take-up",
 			]) {
 				const r = await fetch(`${url}${endpoint}`, {
 					method: "POST",
@@ -877,37 +775,6 @@ describe("scratchpad HTTP API", () => {
 		expect(reread.entries).toHaveLength(1);
 		expect(reread.entries[0].reason).toBe("first reason");
 		expect(reread.entries[0].struck_at).toBe(struck.struck_at);
-	});
-
-	test("take-up preserves exact at, struck_at, and reason on moved entries", async () => {
-		const { home, url, human, ctrl1, ctrl2 } = await setupWorld();
-		await seedTower(url, home, human, "t1", "/work/place-preserve");
-		await seedTower(url, home, human, "t2", "/work/place-preserve", "t1");
-
-		const standing = (await postEntry(url, "t1", ctrl1, {
-			text: "still standing",
-			standing_rule: true,
-			evidence: "recorded earlier",
-		})).body as ScratchpadEntry;
-		const toStrike = (await postEntry(url, "t1", ctrl1, {
-			text: "already finished",
-			standing_rule: false,
-		})).body as ScratchpadEntry;
-		const struck = (await strikeEntry(url, "t1", toStrike.id, ctrl1, "settled before handoff"))
-			.body as ScratchpadEntry;
-
-		const moved = await takeUp(url, "t2", ctrl2, "t1");
-		expect(moved.res.status).toBe(200);
-		expect((moved.body as TakeUpScratchpadResponse).moved).toBe(2);
-
-		const all = (await listEntries(url, "t2", ctrl2, "all=true")).body as ScratchpadListResponse;
-		expect(all.entries.map(e => e.id)).toEqual([standing.id, toStrike.id]);
-		expect(all.entries[0].at).toBe(standing.at);
-		expect(all.entries[0].struck_at).toBeNull();
-		expect(all.entries[0].reason).toBeNull();
-		expect(all.entries[1].at).toBe(toStrike.at);
-		expect(all.entries[1].struck_at).toBe(struck.struck_at);
-		expect(all.entries[1].reason).toBe("settled before handoff");
 	});
 
 	test("rejects fractional limit with 400 and rejects overlong text with valid evidence without writing", async () => {

@@ -10,7 +10,6 @@ use crate::places::{SERVER_OLDER_MESSAGE, is_server_older};
 use crate::run::CommandRunner;
 use crate::ticket_format::terminal_of_session;
 use crate::tower::controller_command::SpacePaths;
-use crate::tower::earlier_flights::GONE_CONFIRM_MS;
 use crate::{AirportError, Clock, Env};
 use airport_protocol::{
     ReleaseAllTicketsRequest, ReleaseAllTicketsResponse, SessionPresence, TicketListResponse,
@@ -24,6 +23,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub const CHECK_USAGE: &str = "usage: airport check [--dry-run]";
+pub const GONE_CONFIRM_MS: i64 = 30_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CheckArgs {

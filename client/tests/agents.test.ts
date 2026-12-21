@@ -117,15 +117,6 @@ describe("agents client", () => {
 		});
 	});
 
-	test("controller take-up transfers watch settings and cursor to the destination", async () => {
-		const agents = await agentsAtTower();
-		await agents.createTower({ id: "t2", place_key: "/tmp/t1", place_path: "/tmp/t1" });
-		await agents.updateControllerState("t1", { watch_seconds: 45 });
-		await agents.markControllerRead("t1", { cursor: 7 });
-		await agents.takeUpController("t2", "t1");
-		expect(await agents.getControllerState("t2")).toMatchObject({ tower_id: "t2", watch_seconds: 45, log_cursor: 7 });
-	});
-
 	test("folder claims can be claimed, listed, conflicted with typed holder, and released via CAS", async () => {
 		const srv = await startServer(mkHome());
 		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
