@@ -25,7 +25,6 @@
 | [rules-tickets.md](rules-tickets.md) | reading tickets, the ticket store |
 | [rules-scratchpad.md](rules-scratchpad.md) | the controller's scratchpad |
 | [rules-delivery.md](rules-delivery.md) | how a message reaches a session |
-| [legacy-import.md](legacy-import.md) | preparing a legacy backup and importing it into a fresh server database |
 | [rules-omp-half.md](rules-omp-half.md) | what an extension may show a model, subagents, the reporter, the report switch |
 | [rules-scrub.md](rules-scrub.md) | the scrub and the refusal of secret-shaped text |
 | [invariants.md](invariants.md) | locks, time limits, the order of an operation's steps, the poll |
