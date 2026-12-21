@@ -13,6 +13,7 @@ use crate::store::now_ms;
 use airport_machine::claims::folder_place_key;
 use airport_machine::copies::real;
 use airport_machine::herdr_app::{focus_pane, list_spaces, new_space, new_tab};
+use airport_machine::repo::server_plain_place_text;
 use airport_machine::run::SystemRunner;
 use airport_machine::{HerdrClient, Terminal};
 use airport_protocol::{OpenTowerRequest, OpenTowerResponse, Tower};
@@ -24,13 +25,6 @@ use std::collections::HashMap;
 use std::path::Path;
 
 const PLAIN_TAB: &str = "omp";
-
-fn plain_place_text(dir: &Path) -> String {
-    format!(
-        "{} is plain omp, not an airport: it is not in a git repository with a main checkout. Put it in a git repository to make it one. A plain omp session is open there.",
-        dir.display()
-    )
-}
 
 fn known_map(towers: Vec<Tower>) -> HashMap<String, Tower> {
     towers.into_iter().map(|t| (t.id.clone(), t)).collect()
@@ -184,7 +178,10 @@ async fn run_open_in_space(
                 terminal: None,
                 created: false,
                 plain_omp: true,
-                text: plain_place_text(Path::new(&cf.folder)),
+                text: format!(
+                    "{} A plain omp session is open there.",
+                    server_plain_place_text(Path::new(&cf.folder))
+                ),
             });
         }
     }
