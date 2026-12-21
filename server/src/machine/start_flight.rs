@@ -26,8 +26,8 @@ use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
 use crate::machine::launch::{END_WAIT, LaunchError, LaunchErrorKind, LaunchSpec, launch_flight};
 use crate::machine::live::{
-    conflict, flight_of, flight_terminal, load_active_tower, others_in_worktree,
-    read_live_terminals, session_state_of_terminal, tower_label,
+    conflict, controller_terminal, flight_of, flight_terminal, load_active_tower,
+    others_in_worktree, read_live_terminals, session_state_of_terminal, tower_label,
 };
 use crate::places::store as places_store;
 use crate::routes::{AppState, map_err};
@@ -283,7 +283,7 @@ pub async fn start_flight(
                 .controller
                 .as_ref()
                 .filter(|c| {
-                    crate::machine::live::controller_terminal(&live, &tower.id, &c.terminal)
+                    controller_terminal(&live, &tower.id, &c.terminal)
                         .is_some_and(|t| t.state == TerminalState::Live)
                 })
                 .map(|c| c.terminal.as_str());

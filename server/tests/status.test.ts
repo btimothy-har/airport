@@ -172,6 +172,8 @@ describe("read-only tower status endpoint", () => {
 		const ctrl = await mintToken(url, humanToken, "controller", t1);
 		const pilot1 = await mintToken(url, humanToken, "pilot", t1, "f1", "p1");
 		const pilot2 = await mintToken(url, humanToken, "pilot", t1, "f2", "p2");
+		standIn.sendLabels("p1", { "airport.tower": t1, "airport.flight": "f1" });
+		standIn.sendLabels("p2", { "airport.tower": t1, "airport.flight": "f2" });
 
 		// Configure place settings so we can verify place inclusion/redaction.
 		expect(

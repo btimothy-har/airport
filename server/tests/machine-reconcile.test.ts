@@ -214,7 +214,7 @@ describe("Herdr feed automatic reconciliation", () => {
 		await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" });
 		await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f2@p2`, terminal: "p2", run_id: "r2" });
 		await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f3@p3`, terminal: "p3", run_id: "r3" });
-		await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/controller@c1`, terminal: "c1", run_id: "rc1" });
+		await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `controller:${t1}`, terminal: "c1", run_id: "rc1" });
 		await post(`${srv.url}/api/v1/towers/${tOld}/sessions`, tok, { key: `${tOld}/f1@p_old`, terminal: "p_old", run_id: "rold" });
 
 		const db = new Database(path.join(home, "airport.db"));
@@ -241,7 +241,7 @@ describe("Herdr feed automatic reconciliation", () => {
 				&& (await ticketOf(srv.url, tok, tkOrphan.id)).ticket.state === "ready";
 		});
 
-		expect((await sessionsOf(srv.url, tok, t1)).find(s => s.key === `${t1}/controller@c1`)?.presence).not.toBe("ended");
+		expect((await sessionsOf(srv.url, tok, t1)).find(s => s.key === `controller:${t1}`)?.presence).not.toBe("ended");
 		expect((await ticketOf(srv.url, tok, tk1.id)).ticket.state).toBe("claimed");
 		expect((await ticketOf(srv.url, tok, tk2.id)).ticket.state).toBe("ready");
 		expect((await ticketOf(srv.url, tok, tk3.id)).ticket.state).toBe("ready");

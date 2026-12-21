@@ -10,7 +10,6 @@ use crate::agents::towers::store::require_active_tower;
 use crate::connections::ConnectionRegistry;
 use crate::contract::ServerEvent;
 use crate::machine::feed::HerdrFeed;
-use crate::machine::live::is_session_terminal;
 use crate::machine::runtime::MachineRuntime;
 use crate::store::{Store, StoreConfig, StoreError, internal, now_ms};
 use crate::tickets::updates::release_tickets_for_holder_tx;
@@ -78,15 +77,12 @@ pub fn reconcile_terminal_ended(deps: &ReconcileDeps, terminal: &str) -> Result<
 /// Reconciles all active towers (`towers.ended_at IS NULL`) against the current connected
 /// `TerminalTable` snapshot (`Connected`, `Reconnected`, `Missed`).
 pub fn reconcile_snapshot(deps: &ReconcileDeps) -> Result<(), StoreError> {
-    let Some(live_terminals) = deps.feed.live_terminals_snapshot() else {
+    if !deps.feed.read_table(|t| t.is_connected()) {
         return Ok(());
-    };
+    }
     reconcile_matching(deps, |tower_id, session_key, t| {
-        !t.starts_with("controller:")
-            && !deps.machine.is_settling_terminal(t)
-            && !live_terminals
-                .get(t)
-                .is_some_and(|term| is_session_terminal(term, tower_id, session_key))
+        !deps.machine.is_settling_terminal(t)
+            && deps.feed.is_session_terminal_gone(tower_id, session_key, t)
     })
 }
 
@@ -183,7 +179,7 @@ fn find_orphan_holders(
 }
 
 /// Atomically ends `(tower_id, key, terminal, run_id)` and releases exact-holder tickets when
-/// `session_owns_holder` holds, re-checking active tower and `is_terminal_gone` inside the tx.
+/// `session_owns_holder` holds, re-checking active tower and `is_session_terminal_gone` inside the tx.
 pub(crate) fn end_session_and_release(
     deps: &ReconcileDeps,
     tower_id: &str,

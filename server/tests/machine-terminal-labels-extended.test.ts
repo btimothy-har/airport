@@ -25,7 +25,7 @@ import {
 
 type OpenTowerResponse = components["schemas"]["OpenTowerResponse"];
 type TowerStatusResponse = components["schemas"]["TowerStatusResponse"];
-type TowerInboxResponse = { conditions: Array<{ flight_terminal: string }> };
+type ControllerInboxResponse = components["schemas"]["ControllerInboxResponse"];
 
 afterEach(async () => {
 	await cleanupTestServers();
@@ -46,6 +46,7 @@ async function waitFor<T>(fn: () => Promise<T>, pred: (v: T) => boolean, timeout
 		await Bun.sleep(25);
 		last = await fn();
 	}
+	if (!pred(last)) throw new Error(`waitFor timed out; last value: ${JSON.stringify(last)}`);
 	return last;
 }
 
@@ -116,7 +117,7 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		expect(await readState(tkBare)).toBe("ready");
 	}, 15_000);
 
-	test("assign ignores a holder and a rival whose stored terminal addresses now carry foreign labels", async () => {
+	test("assign ignores a foreign-labelled holder and an unlabelled rival at their stored terminal addresses", async () => {
 		const home = mkHome();
 		const { repo, wt } = makeGitWorktree(home, "wt-assign");
 		const standIn = await startStandIn(home, []);
@@ -210,13 +211,13 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		const owl = status.flights.find(f => f.id === "owl-1");
 		expect(owl?.activity ?? null).toBeNull();
 
-		const inbox = await readJson<TowerInboxResponse>(
+		const inbox = await readJson<ControllerInboxResponse>(
 			await fetch(`${srv.url}/api/v1/towers/${tw1}/inbox`, { headers: hdrs(human) }),
 		);
 		expect(inbox.conditions.filter(c => c.flight_terminal === "owl-1@t-owl")).toEqual([]);
 	}, 15_000);
 
-	test("new and start omit parent when the stored controller terminal carries foreign or no labels", async () => {
+	test("new and start omit parent when the stored controller terminal carries foreign labels", async () => {
 		const home = mkHome();
 		const { repo, wt } = makeGitWorktree(home, "wt-parent");
 		const standIn = await startStandIn(home, []);
@@ -290,7 +291,7 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		expect(body.terminal).toBe("t10");
 	}, 15_000);
 
-	test("open tower relaunch does not send text to an unlabelled or foreign-labelled controller terminal and opens a fresh tower tab", async () => {
+	test("open tower relaunch does not send text to an unlabelled controller terminal and opens a fresh tower tab", async () => {
 		const home = mkHome();
 		const repo = fs.realpathSync(initGitRepo(path.join(home, "repo")));
 		const standIn = await startOpenTowerStandIn(home, []);

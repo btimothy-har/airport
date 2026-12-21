@@ -31,7 +31,8 @@ use crate::contract::api_error;
 use crate::machine::flight_repo::resolve_target_repo;
 use crate::machine::launch::{LaunchErrorKind, LaunchSpec, launch_flight};
 use crate::machine::live::{
-    conflict, herdr_unavailable, load_active_tower, read_live_terminals, tower_label,
+    conflict, controller_terminal, herdr_unavailable, load_active_tower, read_live_terminals,
+    tower_label,
 };
 use crate::places::store::resolve_place;
 use crate::routes::{AppState, map_err};
@@ -218,7 +219,7 @@ pub async fn handle_new_flight(
     };
     let parent_terminal: Option<String> = match &tower.controller {
         Some(ctrl) => match read_live_terminals(&state) {
-            Ok(live) => crate::machine::live::controller_terminal(&live, &tower.id, &ctrl.terminal)
+            Ok(live) => controller_terminal(&live, &tower.id, &ctrl.terminal)
                 .is_some_and(|t| t.state == TerminalState::Live)
                 .then(|| ctrl.terminal.clone()),
             Err(resp) => return resp,

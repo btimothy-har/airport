@@ -33,22 +33,24 @@ impl HerdrFeed {
         f(&guard)
     }
 
-    /// Returns `true` iff `terminal` is a Herdr address, the feed is connected, and `terminal` is
-    /// absent or `Finished` (never `Live` or `Other`), read atomically under one table lock.
-    pub fn is_terminal_gone(&self, terminal: &str) -> bool {
+    fn is_gone_with(&self, terminal: &str, owned: impl FnOnce(&Terminal) -> bool) -> bool {
         if terminal.starts_with("controller:") {
             return false;
         }
         self.read_table(|t| {
             t.is_connected()
-                && matches!(
-                    t.get(terminal),
-                    None | Some(Terminal {
-                        state: TerminalState::Finished,
-                        ..
-                    })
-                )
+                && match t.get(terminal) {
+                    None => true,
+                    Some(term) if !owned(term) => true,
+                    Some(term) => term.state == TerminalState::Finished,
+                }
         })
+    }
+
+    /// Returns `true` iff `terminal` is a Herdr address, the feed is connected, and `terminal` is
+    /// absent or `Finished` (never `Live` or `Other`), read atomically under one table lock.
+    pub fn is_terminal_gone(&self, terminal: &str) -> bool {
+        self.is_gone_with(terminal, |_| true)
     }
 
     /// Returns `true` iff `terminal` is a Herdr address, the feed is connected, and `terminal` is
@@ -59,16 +61,8 @@ impl HerdrFeed {
         session_key: &str,
         terminal: &str,
     ) -> bool {
-        if terminal.starts_with("controller:") {
-            return false;
-        }
-        self.read_table(|t| {
-            t.is_connected()
-                && match t.get(terminal) {
-                    None => true,
-                    Some(term) if !is_session_terminal(term, tower_id, session_key) => true,
-                    Some(term) => term.state == TerminalState::Finished,
-                }
+        self.is_gone_with(terminal, |term| {
+            is_session_terminal(term, tower_id, session_key)
         })
     }
 
@@ -90,23 +84,11 @@ impl HerdrFeed {
         })
     }
 
-    /// Copies live terminals keyed by address while connected; returns `None` when disconnected.
-    pub fn live_terminals_snapshot(&self) -> Option<HashMap<String, Terminal>> {
-        self.read_table(|t| {
-            if !t.is_connected() {
-                return None;
-            }
-            Some(
-                t.terminals()
-                    .filter(|term| term.state == TerminalState::Live)
-                    .map(|term| (term.address.clone(), term.clone()))
-                    .collect(),
-            )
-        })
-    }
-
-    /// Returns `(activity, status_ms)` for a live Herdr terminal while connected, or `(None, None)`.
-    pub fn terminal_activity(&self, terminal: &str) -> (Option<SessionActivity>, Option<i64>) {
+    fn activity_with(
+        &self,
+        terminal: &str,
+        owned: impl FnOnce(&Terminal) -> bool,
+    ) -> (Option<SessionActivity>, Option<i64>) {
         self.read_table(|t| {
             if !t.is_connected() {
                 return (None, None);
@@ -114,7 +96,7 @@ impl HerdrFeed {
             let Some(term) = t.get(terminal) else {
                 return (None, None);
             };
-            if term.state != TerminalState::Live {
+            if term.state != TerminalState::Live || !owned(term) {
                 return (None, None);
             }
             let Some(act) = map_status_state(term.status.as_ref()) else {
@@ -125,6 +107,11 @@ impl HerdrFeed {
                 term.status_ms.and_then(|ms| i64::try_from(ms).ok()),
             )
         })
+    }
+
+    /// Returns `(activity, status_ms)` for a live Herdr terminal while connected, or `(None, None)`.
+    pub fn terminal_activity(&self, terminal: &str) -> (Option<SessionActivity>, Option<i64>) {
+        self.activity_with(terminal, |_| true)
     }
 
     /// Returns `(activity, status_ms)` for a live Herdr terminal only when its labels still name
@@ -135,23 +122,8 @@ impl HerdrFeed {
         flight_id: &str,
         terminal: &str,
     ) -> (Option<SessionActivity>, Option<i64>) {
-        self.read_table(|t| {
-            if !t.is_connected() {
-                return (None, None);
-            }
-            let Some(term) = t.get(terminal) else {
-                return (None, None);
-            };
-            if term.state != TerminalState::Live || !is_flight_terminal(term, tower_id, flight_id) {
-                return (None, None);
-            }
-            let Some(act) = map_status_state(term.status.as_ref()) else {
-                return (None, None);
-            };
-            (
-                Some(act),
-                term.status_ms.and_then(|ms| i64::try_from(ms).ok()),
-            )
+        self.activity_with(terminal, |term| {
+            is_flight_terminal(term, tower_id, flight_id)
         })
     }
 

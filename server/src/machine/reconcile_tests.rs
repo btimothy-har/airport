@@ -305,7 +305,7 @@ fn table_lock_is_not_held_across_sqlite_io_and_rechecks_live_inside_tx() {
 
     // While worker waits on SQLite, table reads/writes succeed and flipping p1 Live cancels the settle inside the tx.
     std::thread::sleep(std::time::Duration::from_millis(50));
-    assert!(deps.feed.live_terminals_snapshot().is_some());
+    assert!(deps.feed.read_table(|t| t.is_connected()));
     deps.feed.apply_for_test(snap("p1", TerminalState::Live));
 
     blocker.execute_batch("ROLLBACK;").unwrap();
