@@ -1,6 +1,7 @@
 pub mod contract;
 pub mod metadata;
 pub(crate) mod news;
+pub(crate) mod reserved;
 pub mod routes;
 pub mod store;
 #[cfg(test)]

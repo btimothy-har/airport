@@ -63,6 +63,10 @@ pub(crate) fn classify_server_error(status: axum::http::StatusCode, msg: &str) -
     if status == axum::http::StatusCode::BAD_GATEWAY {
         return if msg.contains("herdr-app") {
             "herdr_app_error"
+        } else if msg.contains("could not make") || msg.contains("worktree") {
+            "worktree_failed"
+        } else if msg.contains("did not start") {
+            "launch_failed"
         } else {
             "herdr_error"
         };
