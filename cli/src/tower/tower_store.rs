@@ -196,7 +196,7 @@ impl<T: Transport + Clone, C: Clock + Clone> TowerClient<T, C> {
             repo: base.repo.clone(),
             controller: Some(controller.clone()),
             reports_enabled: None,
-            workspace_id: None,
+            workspace_id: Some(Some(space.to_string())),
         };
         let _: Tower = self.admin.patch_json(&path, &req, true)?;
         Ok(())

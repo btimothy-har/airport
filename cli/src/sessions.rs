@@ -4,7 +4,7 @@ use crate::AirportError;
 use crate::auth::{airport_home, is_local_space_id};
 use crate::flight_state::tower_label;
 use crate::http::{ServerConfig, encode_segment, get_json};
-use crate::ops::TowerContext;
+use crate::ops::{TowerContext, workspace_of};
 use airport_machine::Env;
 use airport_machine::copies::real;
 use airport_machine::flight_state::{flight_of_session, flight_session_key, tower_session_prefix};
@@ -83,7 +83,8 @@ pub fn run_sessions(
         .collect();
     let files = session_files(&omp_sessions_folder(env, override_home)?, &omp_ids);
 
-    let mut entries: Vec<(MachineSessionEntry, Option<String>, Option<PathBuf>)> = Vec::new();
+    let mut entries: Vec<(MachineSessionEntry, String, Option<String>, Option<PathBuf>)> =
+        Vec::new();
     for (listed, flights, rows) in places {
         if !is_local_space_id(&listed.id) {
             return Err(AirportError::new(format!(
@@ -91,6 +92,7 @@ pub fn run_sessions(
                 listed.id
             )));
         }
+        let shown_space = workspace_of(&listed).unwrap_or(&listed.id);
         let label_title = title_of(tower_label(&listed).unwrap_or(&listed.place_path));
         for (id, file) in controller_files(&home.join("spaces").join(&listed.id).join("sessions"))?
         {
@@ -109,6 +111,7 @@ pub fn run_sessions(
                     session_file: Some(file.to_string_lossy().into_owned()),
                     held_tickets: Vec::new(),
                 },
+                shown_space.to_string(),
                 None,
                 Some(file),
             ));
@@ -140,16 +143,17 @@ pub fn run_sessions(
                     session_file: file.as_ref().map(|p| p.to_string_lossy().into_owned()),
                     held_tickets: Vec::new(),
                 },
+                shown_space.to_string(),
                 Some(row.key),
                 file,
             ));
         }
     }
 
-    entries.sort_by_key(|(e, _, _)| std::cmp::Reverse(e.started_at));
+    entries.sort_by_key(|(e, _, _, _)| std::cmp::Reverse(e.started_at));
     let any = !entries.is_empty();
     if let Some(f) = flight {
-        entries.retain(|(e, _, _)| {
+        entries.retain(|(e, _, _, _)| {
             if f == "controller" {
                 e.kind == MachineSessionKind::Controller
             } else {
@@ -180,7 +184,7 @@ pub fn run_sessions(
         scrub(tower_label(&ctx.tower).unwrap_or(&ctx.tower.place_path))
     );
     let mut out = vec![head];
-    for (mut e, key, file) in entries {
+    for (mut e, workspace, key, file) in entries {
         if matches!(
             e.kind,
             MachineSessionKind::Closed | MachineSessionKind::Earlier
@@ -191,7 +195,7 @@ pub fn run_sessions(
         if let Some(ids) = key.as_deref().and_then(|s| held.get(s)) {
             e.held_tickets = ids.clone();
         }
-        out.extend(entry_lines(&e));
+        out.extend(entry_lines(&e, &workspace));
     }
     if more > 0 {
         out.push(format!("{more} more: name a flight or raise the limit"));
