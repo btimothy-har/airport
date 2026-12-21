@@ -198,6 +198,24 @@ fn is_claim_stale_fails_closed_for_live_or_listed_holders_and_in_flight_claims()
         Some(&exited_t1),
         at_30s
     ));
+    // Detached claim not newer than its last launch (including == boundary) is immediately stale.
+    reattach
+        .get_mut("tw_0000000000000001")
+        .unwrap()
+        .tower
+        .as_mut()
+        .unwrap()
+        .controller
+        .as_mut()
+        .unwrap()
+        .launched = 10_000;
+    assert!(is_claim_stale(
+        &tw_c,
+        &reattach,
+        &[],
+        Some(&exited_t1),
+        at_30s - 1
+    ));
 }
 
 #[test]
@@ -262,6 +280,29 @@ fn ensure_folder_available_uses_cas_on_stale_and_refuses_live_holder() {
         || panic!("unexpected live read"),
         100_000,
     );
+    // A claim whose tower_id equals space_id is NOT treated as own when attached to another workspace.
+    let mut other_ws = known_ctrl("sp1", "t1");
+    other_ws
+        .get_mut("sp1")
+        .unwrap()
+        .tower
+        .as_mut()
+        .unwrap()
+        .workspace_id = Some("sp9".into());
+    let mismatch = FakeHttp::new(&[raw(200, body)]);
+    let err_m = ensure_folder_available(
+        &mismatch.client(),
+        "/repos/alpha",
+        Some("sp1"),
+        &[],
+        &other_ws,
+        || Some(live_of(&[("t1", "live")])),
+        100_000,
+    )
+    .unwrap_err();
+    assert_eq!(err_m.kind, FolderClaimErrorKind::FolderClaimed);
+    assert_eq!(err_m.message, folder_held_message("sp9", "/repos/alpha"));
+    assert_eq!(mismatch.calls().len(), 1);
     assert_eq!(res.unwrap(), Some("tok1".to_string()));
     assert_eq!(own.calls().len(), 1);
 }
