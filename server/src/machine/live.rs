@@ -6,6 +6,7 @@ use airport_machine::flight_state::{
     SessionState, flight_of_session, flight_session_key, flight_session_prefix, is_main,
     normalize_worktree, session_state_of_parts, tower_session_prefix,
 };
+use airport_machine::text::scrub;
 use airport_machine::{Terminal, TerminalState};
 use airport_protocol::{FlightRecord, Tower};
 use axum::http::StatusCode;
@@ -72,7 +73,7 @@ pub(crate) fn flight_of<'a>(
         api_error(
             StatusCode::NOT_FOUND,
             "not_found",
-            format!("no flight {id} in this tower"),
+            format!("no flight {id}"),
         )
     })
 }
@@ -91,6 +92,7 @@ fn others_in_worktree(
     flight: &FlightRecord,
     worktree: &Path,
     live: &HashMap<String, Terminal>,
+    reveal_other_towers: bool,
 ) -> Result<Vec<String>, Response> {
     let (own_prefix, own_space) = (
         flight_session_prefix(&tower.id, &flight.id),
@@ -114,8 +116,10 @@ fn others_in_worktree(
             let who = flight_of_session(&row.key);
             out.push(if row.key.starts_with(&own_space) {
                 format!("{who} ({})", row.terminal)
+            } else if !reveal_other_towers {
+                "a flight of another tower".into()
             } else if let Some(l) = tower_label(t) {
-                format!("{who} of the {l} tower ({})", row.terminal)
+                format!("{who} of the {} tower ({})", scrub(l), row.terminal)
             } else {
                 format!("{who} of another workspace ({})", row.terminal)
             });
@@ -132,6 +136,7 @@ pub(crate) fn live_flight<'a>(
     flights: &'a [FlightRecord],
     id: &str,
     from_flight: bool,
+    reveal_other_towers: bool,
 ) -> Result<(&'a FlightRecord, HashMap<String, Terminal>), Response> {
     let flight = flight_of(flights, id)?;
     let live = read_live_terminals(state)?;
@@ -164,7 +169,14 @@ pub(crate) fn live_flight<'a>(
         .filter(|w| !w.is_empty())
         && !is_main(flight, Path::new(&wt))
     {
-        let others = others_in_worktree(state, tower, flight, Path::new(&wt), &live)?;
+        let others = others_in_worktree(
+            state,
+            tower,
+            flight,
+            Path::new(&wt),
+            &live,
+            reveal_other_towers,
+        )?;
         if !others.is_empty() {
             let tail = if from_flight {
                 "send it to the controller instead"
@@ -172,7 +184,8 @@ pub(crate) fn live_flight<'a>(
                 "bring it to the user"
             };
             return Err(conflict(format!(
-                "flight {id} shares its worktree {wt} with {}: {tail}",
+                "flight {id} shares its worktree {} with {}: {tail}",
+                scrub(&wt),
                 others.join(", ")
             )));
         }

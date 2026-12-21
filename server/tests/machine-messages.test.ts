@@ -101,18 +101,23 @@ async function setupTower(herdr?: FakeTerm[]) {
 		});
 		expect(r.status).toBe(200);
 	};
-	return { srv, ctrl, pilotA, pilotB, mint, putFlight };
+	return { srv, place, ctrl, pilotA, pilotB, mint, putFlight };
 }
 
-async function ackNext(srv: RunningServer, token: string, term: string, mode: "idle_started" | "queued_aside" | "failed"): Promise<number> {
+async function ackNext(
+	srv: RunningServer,
+	token: string,
+	term: string,
+	mode: "idle_started" | "queued_aside" | "failed",
+): Promise<{ id: number; payload: unknown }> {
 	const deadline = Date.now() + 4000;
 	while (Date.now() < deadline) {
 		const rows = (await api<Deliveries>(srv, token, "GET", `/api/v1/deliveries?terminal_key=${term}&state=pending`)).body.deliveries ?? [];
 		if (rows.length > 0) {
-			const id = rows[0]!.id;
-			await api(srv, token, "POST", `/api/v1/deliveries/${id}/claim`);
-			await api(srv, token, "POST", `/api/v1/deliveries/${id}/ack`, { mode });
-			return id;
+			const row = rows[0]!;
+			await api(srv, token, "POST", `/api/v1/deliveries/${row.id}/claim`);
+			await api(srv, token, "POST", `/api/v1/deliveries/${row.id}/ack`, { mode });
+			return { id: row.id, payload: row.payload };
 		}
 		await Bun.sleep(20); // polling real server binary delivery queue
 	}
@@ -135,35 +140,56 @@ describe("POST /api/v1/machine/towers/{tower_id}/messages", () => {
 	});
 
 	test("controller and pilot live flight sends deliver and map delivery outcomes", async () => {
-		const { srv, ctrl, pilotA, pilotB, putFlight } = await setupTower([
+		const { srv, place, ctrl, pilotA, pilotB, mint, putFlight } = await setupTower([
 			{ address: "t1", state: "live", status: { app: "omp", state: "idle" } },
 			{ address: "t2", state: "live", status: { app: "omp", state: "working" } },
+			{ address: "t3", state: "finished" },
 		]);
 		await putFlight("owl-1", "t1");
 		await putFlight("wren-2", "t2");
+		await putFlight("lark-3", "t3");
 
+		const padded = `  ${"x".repeat(2005)}  `;
 		const p1 = ackNext(srv, pilotA, "t1", "idle_started");
-		const r1 = await api<SendRes>(srv, ctrl, "POST", "/api/v1/machine/towers/tw_1/messages", { to: "owl-1", text: `  ${"x".repeat(2005)}  ` });
-		expect(r1).toEqual({ status: 200, body: { delivery_id: await p1, outcome: "idle_started", text: "sent to owl-1" } });
+		const r1 = await api<SendRes>(srv, ctrl, "POST", "/api/v1/machine/towers/tw_1/messages", { to: "owl-1", text: padded });
+		const a1 = await p1;
+		expect(r1).toEqual({ status: 200, body: { delivery_id: a1.id, outcome: "idle_started", text: "sent to owl-1" } });
+		expect(a1.payload).toBe(padded);
 
 		const p2 = ackNext(srv, pilotB, "t2", "queued_aside");
 		const r2 = await api<SendRes>(srv, pilotA, "POST", "/api/v1/machine/towers/tw_1/messages", { to: "wren-2", text: "  hi  " });
-		expect(r2).toEqual({ status: 200, body: { delivery_id: await p2, outcome: "queued_aside", text: "sent to wren-2" } });
+		const a2 = await p2;
+		expect(r2).toEqual({ status: 200, body: { delivery_id: a2.id, outcome: "queued_aside", text: "sent to wren-2" } });
+		expect(a2.payload).toBe("hi");
 
 		const p3 = ackNext(srv, pilotB, "t2", "failed");
 		const r3 = await api<Err>(srv, pilotA, "POST", "/api/v1/machine/towers/tw_1/messages", { to: "wren-2", text: "fail" });
 		await p3;
 		expect(r3.status).toBe(409);
 		expect(r3.body.message).toBe("flight wren-2's session could not take the message: not delivered; send it to the controller instead");
+
+		// Ended flight refusal leaves claimed tickets untouched (reconciliation owns release)
+		const pilotC = await mint("pilot", "tw_1", "lark-3", "t3");
+		const tk = await api<{ id: number }>(srv, srv.humanToken, "POST", "/api/v1/tickets", { place_key: place, place_label: "Repo", title: "held", body: "body" });
+		expect(tk.status).toBe(201);
+		expect((await api(srv, ctrl, "POST", `/api/v1/tickets/${tk.body.id}/updates`, { state: "ready", text: "go" })).status).toBe(201);
+		expect((await api(srv, pilotC, "POST", `/api/v1/tickets/${tk.body.id}/updates`, { state: "claimed", text: "mine" })).status).toBe(201);
+		const ended = await api<Err>(srv, ctrl, "POST", "/api/v1/machine/towers/tw_1/messages", { to: "lark-3", text: "ping" });
+		expect(ended.status).toBe(409);
+		expect(ended.body.message).toBe("flight lark-3's session has ended: start it again, on the user's yes");
+		const after = await api<{ ticket: { state: string } }>(srv, ctrl, "GET", `/api/v1/tickets/${tk.body.id}`);
+		expect(after.body.ticket.state).toBe("claimed");
 	});
 
 	test("authorization and validation refusals table", async () => {
 		const { srv, ctrl, pilotA, mint, putFlight } = await setupTower();
 		await putFlight("owl-1", "t1");
-		const [otherCtrl, otherPilot, flightless] = await Promise.all([
+		const [otherCtrl, otherPilot, flightless, unknownPilot, ctrlFlightPilot] = await Promise.all([
 			mint("controller", "tw_2", null, "controller:tw_2"),
 			mint("pilot", "tw_2", "owl-1", "t9"),
 			mint("pilot", "tw_1", null, "t8"),
+			mint("pilot", "tw_1", "ghost-9", "t7"),
+			mint("pilot", "tw_1", "controller", "t6"),
 		]);
 		const cases: Array<[string, string | null, Record<string, unknown>, number, string]> = [
 			["unauth", null, { to: "owl-1", text: "hi" }, 401, "authentication required"],
@@ -171,6 +197,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/messages", () => {
 			["other controller", otherCtrl, { to: "owl-1", text: "hi" }, 403, "tower"],
 			["other tower pilot", otherPilot, { to: "owl-1", text: "hi" }, 403, "tower"],
 			["flightless pilot", flightless, { to: "owl-1", text: "hi" }, 403, "pilot token missing flight_id"],
+			["unknown pilot sender", unknownPilot, { to: "owl-1", text: "hi" }, 403, "send needs pilot token to name a flight of this tower"],
+			["controller-named pilot", ctrlFlightPilot, { to: "owl-1", text: "hi" }, 403, "a flight cannot send as the controller"],
 			["pilot empty text", pilotA, { to: "wren-2", text: "" }, 400, "send needs flight, text"],
 			["pilot self-send", pilotA, { to: "owl-1", text: "hi" }, 400, "a flight does not send to itself"],
 			["pilot blank", pilotA, { to: "controller", text: "   " }, 400, "not all blank"],

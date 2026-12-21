@@ -25,14 +25,7 @@ fn test_state() -> (AppState, std::path::PathBuf) {
     ));
     std::fs::create_dir_all(&dir).unwrap();
     let store = Arc::new(
-        Store::open(
-            &dir.join("server.db"),
-            &dir,
-            &dir.join("human-token"),
-            false,
-            StoreConfig::default(),
-        )
-        .unwrap(),
+        Store::open_for_test(&dir.join("server.db"), &dir, StoreConfig::default()).unwrap(),
     );
     let (events_tx, _) = broadcast::channel(32);
     let (shutdown_tx, _) = watch::channel(false);
@@ -142,7 +135,7 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
 
     // Disconnected Herdr -> 503 herdr_unavailable
     let (st, code, _) =
-        err_parts(live_flight(&state, &tower, &flights, "owl-1", false).unwrap_err()).await;
+        err_parts(live_flight(&state, &tower, &flights, "owl-1", false, false).unwrap_err()).await;
     assert_eq!(
         (st, code.as_str()),
         (StatusCode::SERVICE_UNAVAILABLE, "herdr_unavailable")
@@ -163,11 +156,12 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         ],
     }));
 
-    // Unknown flight -> 404
+    // Unknown flight -> 404 exact CLI wording
     let (st, _, msg) =
-        err_parts(live_flight(&state, &tower, &flights, "ghost-9", false).unwrap_err()).await;
+        err_parts(live_flight(&state, &tower, &flights, "ghost-9", false, false).unwrap_err())
+            .await;
     assert_eq!(st, StatusCode::NOT_FOUND);
-    assert_eq!(msg, "no flight ghost-9 in this tower");
+    assert_eq!(msg, "no flight ghost-9");
 
     // Ended & Starting refusals for controller vs pilot
     for (id, from_flight, expected) in [
@@ -193,13 +187,14 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         ),
     ] {
         let (st, _, msg) =
-            err_parts(live_flight(&state, &tower, &flights, id, from_flight).unwrap_err()).await;
+            err_parts(live_flight(&state, &tower, &flights, id, from_flight, false).unwrap_err())
+                .await;
         assert_eq!(st, StatusCode::CONFLICT);
         assert_eq!(msg, expected);
     }
 
     // Live flight with no shared worktree succeeds
-    assert!(live_flight(&state, &tower, &flights, "owl-1", false).is_ok());
+    assert!(live_flight(&state, &tower, &flights, "owl-1", false, false).is_ok());
 
     // Shared worktree (git worktree root + nested subfolder) refused
     let shared_wt = dir.join("shared-wt");
@@ -233,7 +228,7 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
     )
     .unwrap();
     let (st, _, msg) =
-        err_parts(live_flight(&state, &tower, &flights, "owl-1", false).unwrap_err()).await;
+        err_parts(live_flight(&state, &tower, &flights, "owl-1", false, false).unwrap_err()).await;
     assert_eq!(st, StatusCode::CONFLICT);
     assert_eq!(
         msg,
@@ -242,5 +237,52 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
             shared_wt.display()
         )
     );
+
+    // Cross-tower sharing: redacted for non-Human, revealed for Human
+    let other_repo = dir.join("other-repo");
+    std::fs::create_dir_all(&other_repo).unwrap();
+    state
+        .store
+        .create_tower(
+            CreateTowerRequest {
+                id: Some("tw_2".into()),
+                place_key: other_repo.to_string_lossy().into(),
+                place_path: other_repo.to_string_lossy().into(),
+                repo_label: Some("secret-proj".into()),
+                controller_terminal_key: None,
+                workspace_id: None,
+            },
+            &state.events_tx,
+        )
+        .unwrap();
+    let shared_sub2 = shared_wt.join("sub2");
+    std::fs::create_dir_all(&shared_sub2).unwrap();
+    sessions_store::register_session(
+        &state.store,
+        &state.events_tx,
+        "tw_2",
+        RegisterSessionRequest {
+            key: "tw_2/crow-5@t4".into(),
+            terminal: "t4".into(),
+            worktree: Some(shared_sub2.to_string_lossy().into()),
+            omp_session_id: None,
+            run_id: None,
+        },
+    )
+    .unwrap();
+    let (_, _, redacted) =
+        err_parts(live_flight(&state, &tower, &flights, "owl-1", true, false).unwrap_err()).await;
+    assert!(redacted.contains("a flight of another tower"), "{redacted}");
+    assert!(
+        !redacted.contains("crow-5") && !redacted.contains("secret-proj"),
+        "{redacted}"
+    );
+    let (_, _, revealed) =
+        err_parts(live_flight(&state, &tower, &flights, "owl-1", false, true).unwrap_err()).await;
+    assert!(
+        revealed.contains("crow-5 of the secret-proj tower (t4)"),
+        "{revealed}"
+    );
+
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -454,20 +454,6 @@ mod tests {
             )
             .expect("open store"),
         );
-        let controller_mint = crate::auth::store::mint_token(
-            &store,
-            MintTokenRequest {
-                role: TokenRole::Controller,
-                tower_id: Some("t1".into()),
-                flight_id: None,
-                terminal_key: Some("controller:t1".into()),
-            },
-        )
-        .expect("mint controller token");
-        let controller_token = std::fs::read_to_string(&controller_mint.token_file)
-            .expect("read controller token")
-            .trim()
-            .to_string();
         let (events_tx, _) = tokio::sync::broadcast::channel(16);
         let (shutdown_tx, _) = tokio::sync::watch::channel(false);
         let inbox_notifier = std::sync::Arc::new(crate::agents::towers::InboxNotifier::new(
@@ -625,11 +611,7 @@ mod tests {
                     StatusCode::UNAUTHORIZED,
                     "unauth {method_name} {concrete}"
                 );
-                let auth_token = if template == "/api/v1/machine/towers/{tower_id}/messages" {
-                    &controller_token
-                } else {
-                    &human_token
-                };
+                let auth_token = &human_token;
                 let req = Request::builder()
                     .method(method)
                     .uri(&concrete)

@@ -102,7 +102,7 @@ pub async fn send_message(
         }
         (CONTROLLER_SENDER.to_string(), req.text)
     };
-    let (flight, _live) = match live_flight(&state, &tower, &flights, &req.to, from_flight) {
+    let (flight, _live) = match live_flight(&state, &tower, &flights, &req.to, from_flight, false) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
