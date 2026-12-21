@@ -8,13 +8,31 @@ import * as path from "node:path";
 import { createClient, type AirportClient } from "../../../client/index.ts";
 import { git, gitSandbox } from "../../../testing/world.ts";
 import { mintTokenFile, type RunningServer } from "../../../testing/server.ts";
-import { SPACE, CONTROLLER_NAME, SESSION_NAME, PULL, LABEL_ERROR, ALPHA, BRAVO, CONTROLLER_ENV, SERVER_FLIGHT_ENV, type Ctx, type Rig, boot, refused, makeRepo, closeRigs } from "../../../testing/extension-rig.ts";
+import { PULL, LABEL_ERROR, ALPHA, BRAVO, CONTROLLER_ENV, SERVER_FLIGHT_ENV, type Ctx, type Rig, boot, refused, makeRepo, closeRigs } from "../../../testing/extension-rig.ts";
 
 gitSandbox();
 afterEach(closeRigs);
 afterAll(closeRigs);
 
 const serverClients = new WeakMap<RunningServer, Map<string, AirportClient>>();
+const foreignTowers = new WeakMap<RunningServer, Map<string, string>>();
+const controllerOf = (rig: Rig): string => `controller:${rig.space}`;
+const sessionOf = (rig: Rig, flight = "a", terminal = "t7"): string => `${rig.space}/${flight}@${terminal}`;
+
+async function foreignTower(rig: Rig, label: string, place = ALPHA.main): Promise<string> {
+	const srv = rig.server!;
+	let map = foreignTowers.get(srv.running);
+	if (!map) foreignTowers.set(srv.running, (map = new Map()));
+	const existing = map.get(label);
+	if (existing) return existing;
+	const created = await srv.admin.agents.createTower({
+		place_key: `${ALPHA.main}/foreign-${label}`,
+		place_path: place,
+		repo_label: path.basename(place),
+	});
+	map.set(label, created.id);
+	return created.id;
+}
 
 async function asClient(rig: Rig, who: string, place = ALPHA.main): Promise<AirportClient> {
 	const srv = rig.server!;
@@ -26,15 +44,10 @@ async function asClient(rig: Rig, who: string, place = ALPHA.main): Promise<Airp
 	const match = who.match(/^([^/]+)\/([^@]+)@(.+)$/);
 	const towerId = who.startsWith("controller:") ? who.slice("controller:".length) : match?.[1];
 	if (!towerId) throw new Error(`unsupported actor: ${who}`);
-	const ensureTower = async () => {
-		if (towerId === SPACE) return;
-		await srv.admin.agents.createTower({ id: towerId, place_key: `${ALPHA.main}/foreign-${towerId}`, place_path: place, repo_label: path.basename(place) });
-	};
-	await ensureTower();
 	const minted = await mintTokenFile(srv.running, match
 		? { role: "pilot", tower_id: towerId, flight_id: match[2], terminal_key: match[3] }
 		: { role: "controller", tower_id: towerId, terminal_key: "t1" });
-	if (towerId !== SPACE) {
+	if (towerId !== rig.space) {
 		const db = new Database(path.join(srv.running.home, "airport.db"));
 		try {
 			db.run("PRAGMA busy_timeout = 5000");
@@ -50,7 +63,7 @@ async function asClient(rig: Rig, who: string, place = ALPHA.main): Promise<Airp
 
 async function fileTicket(rig: Rig, over: Partial<{ place: string; label: string; title: string; body: string; by: string; parent: number }> = {}): Promise<number> {
 	const place = over.place ?? ALPHA.main;
-	const client = await asClient(rig, over.by ?? CONTROLLER_NAME, place);
+	const client = await asClient(rig, over.by ?? controllerOf(rig), place);
 	const created = await client.tickets.create({
 		place_key: place,
 		place_label: over.label ?? ALPHA.label,
@@ -61,11 +74,12 @@ async function fileTicket(rig: Rig, over: Partial<{ place: string; label: string
 	return created.id;
 }
 
-async function claimTicket(rig: Rig, holder = SESSION_NAME, over: Parameters<typeof fileTicket>[1] = {}): Promise<number> {
+async function claimTicket(rig: Rig, holder = sessionOf(rig), over: Parameters<typeof fileTicket>[1] = {}): Promise<number> {
 	const id = await fileTicket(rig, over);
-	const ctrl = await asClient(rig, CONTROLLER_NAME);
+	const place = over.place ?? ALPHA.main;
+	const ctrl = await asClient(rig, controllerOf(rig), place);
 	await ctrl.tickets.postUpdate(id, { state: "ready", text: "" });
-	const pilot = await asClient(rig, holder, over.place ?? ALPHA.main);
+	const pilot = await asClient(rig, holder, place);
 	await pilot.tickets.postUpdate(id, { state: "claimed", text: "" });
 	return id;
 }
@@ -77,8 +91,8 @@ describe("ticket: a flight's operations", () => {
 		expect(await flight.run("ticket", { op: "file", title: "  Add a flag  ", text: "Why.\nHow.", repo: BRAVO.main })).toEqual({ text: "filed #1: the controller decides when it is ready" });
 		expect(await flight.run("ticket", { op: "file", title: "Second", text: "b" })).toEqual({ text: "filed #2: the controller decides when it is ready" });
 		const view = await admin.tickets.get(1);
-		expect(view.ticket).toMatchObject({ place_key: ALPHA.main, place_label: "rr", title: "Add a flag", body: "Why.\nHow.", state: "new", filed_by: SESSION_NAME, holder: null, rank: null });
-		expect(view.updates.map(u => [u.state, u.author])).toEqual([["new", SESSION_NAME]]);
+		expect(view.ticket).toMatchObject({ place_key: ALPHA.main, place_label: "rr", title: "Add a flag", body: "Why.\nHow.", state: "new", filed_by: sessionOf(flight), holder: null, rank: null });
+		expect(view.updates.map(u => [u.state, u.author])).toEqual([["new", sessionOf(flight)]]);
 		expect(flight.gitCalls()).toEqual([]);
 		expect(await flight.run("ticket", { op: "file", title: "", text: "b" })).toEqual(refused("file needs title, text"));
 		expect(await flight.run("ticket", { op: "file", title: "a\nb", text: "b" })).toEqual(refused("a ticket needs a title of one line, 1 to 120 characters"));
@@ -212,7 +226,8 @@ describe("ticket: a flight's operations", () => {
 		await admin.tickets.postUpdate(ready, { state: "ready", text: "" });
 		await admin.tickets.postUpdate(abroadReady, { state: "ready", text: "" });
 		await admin.tickets.postUpdate(closed, { state: "closed", closed_as: "dropped", text: "" });
-		const abroadHeld = await claimTicket(flight, "sp2/b@t3", { place: BRAVO.main, label: "o", by: "human" });
+		const sp2 = await foreignTower(flight, "sp2", BRAVO.main);
+		const abroadHeld = await claimTicket(flight, `${sp2}/b@t3`, { place: BRAVO.main, label: "o", by: "human" });
 		const namesake = await fileTicket(flight, { place: BRAVO.main, label: ALPHA.label, by: "human" });
 		const renamed = await fileTicket(flight, { label: "an old name" });
 		await admin.tickets.postUpdate(renamed, { state: "ready", text: "" });
@@ -221,7 +236,7 @@ describe("ticket: a flight's operations", () => {
 
 		expect(await flight.run("ticket", { op: "claim", ticket: fresh })).toEqual(refused(`ticket #${fresh} is new; promote to ready first`));
 		expect(await flight.run("ticket", { op: "claim", ticket: ready })).toEqual({ text: `claimed #${ready}` });
-		expect((await admin.tickets.get(ready)).ticket).toMatchObject({ state: "claimed", holder: SESSION_NAME });
+		expect((await admin.tickets.get(ready)).ticket).toMatchObject({ state: "claimed", holder: sessionOf(flight) });
 		expect(await flight.run("ticket", { op: "claim", ticket: closed })).toEqual(refused(`ticket #${closed} is closed`));
 		for (const id of [abroad, abroadReady, abroadHeld, namesake]) expect(await flight.run("ticket", { op: "claim", ticket: id })).toEqual(refused(`ticket #${id} is in another place`));
 		// The place is told by its key: a ticket of another one with this one's label is not this one's, and one of this one under an old label is.
@@ -242,12 +257,13 @@ describe("ticket: a flight's operations", () => {
 	test("a flight takes over a ticket an earlier session of its own flight holds, and is refused one another flight holds", async () => {
 		const pilot = await boot(SERVER_FLIGHT_ENV);
 		const admin = pilot.server!.admin;
-		const earlier = await claimTicket(pilot, "sp1/a@t8");
-		const other = await claimTicket(pilot, "sp1/b@t3");
+		const earlier = await claimTicket(pilot, sessionOf(pilot, "a", "t8"));
+		const otherHolder = sessionOf(pilot, "b", "t3");
+		const other = await claimTicket(pilot, otherHolder);
 		const before = await admin.tickets.get(other);
 		expect(await pilot.run("ticket", { op: "claim", ticket: earlier })).toEqual({ text: `claimed #${earlier}` });
-		expect((await admin.tickets.get(earlier)).ticket).toMatchObject({ state: "claimed", holder: SESSION_NAME });
-		expect(await pilot.run("ticket", { op: "claim", ticket: other })).toEqual(refused(`ticket #${other} is held by sp1/b@t3`));
+		expect((await admin.tickets.get(earlier)).ticket).toMatchObject({ state: "claimed", holder: sessionOf(pilot) });
+		expect(await pilot.run("ticket", { op: "claim", ticket: other })).toEqual(refused(`ticket #${other} is held by ${otherHolder}`));
 		expect(await admin.tickets.get(other)).toEqual(before);
 	});
 
@@ -276,8 +292,8 @@ describe("ticket: a flight's operations", () => {
 		const views = await Promise.all([noted, finished, other, detachedNote, outsideNote].map(id => admin.tickets.get(id)));
 		expect(views.map(v => v.ticket.branch)).toEqual(["feature/x", "feature/x", "feature/x", null, null]);
 		expect([views[0].updates.at(-1), views[3].updates.at(-1)].map(u => [u?.author, u?.text])).toEqual([
-			[SESSION_NAME, "started"],
-			[SESSION_NAME, "here"],
+			[sessionOf(flight), "started"],
+			[sessionOf(flight), "here"],
 		]);
 		expect([views[1].ticket, views[2].ticket]).toMatchObject([{ state: "done", pull: PULL }, { state: "done", pull: PULL }]);
 		const head = ["symbolic-ref", "--short", "-q", "HEAD"];
@@ -287,7 +303,7 @@ describe("ticket: a flight's operations", () => {
 	test("a branch the pilot names is the ticket's branch, by a note at any time, by done and by release, over the folder's; an empty or many-line one is refused", async () => {
 		const flight = await boot(SERVER_FLIGHT_ENV);
 		const admin = flight.server!.admin;
-		const self = await asClient(flight, SESSION_NAME);
+		const self = await asClient(flight, sessionOf(flight));
 		const work = makeRepo(flight.dir, "work");
 		git(work.main, "checkout", "-q", "-b", "feature/folder");
 		const [first, later, finished, letGo] = [
@@ -318,7 +334,7 @@ describe("ticket: a flight's operations", () => {
 	test("a flight lets go of a ticket it claimed: it is back in the queue with its branch and can be claimed again", async () => {
 		const flight = await boot(SERVER_FLIGHT_ENV);
 		const admin = flight.server!.admin;
-		const self = await asClient(flight, SESSION_NAME);
+		const self = await asClient(flight, sessionOf(flight));
 		const work = makeRepo(flight.dir, "work");
 		git(work.main, "checkout", "-q", "-b", "feature/x");
 		const plain = path.join(flight.dir, "plain");
@@ -340,8 +356,10 @@ describe("ticket: a flight's operations", () => {
 		const flight = await boot(SERVER_FLIGHT_ENV);
 		const admin = flight.server!.admin;
 		const mine = await claimTicket(flight);
-		const elsewhere = await claimTicket(flight, "sp1/b@t3");
-		const abroad = await claimTicket(flight, "sp2/a@t7");
+		const sp2 = await foreignTower(flight, "sp2");
+		const elsewhereHolder = sessionOf(flight, "b", "t3");
+		const elsewhere = await claimTicket(flight, elsewhereHolder);
+		const abroad = await claimTicket(flight, `${sp2}/a@t7`);
 		const fresh = await fileTicket(flight);
 		const ready = await fileTicket(flight);
 		const closed = await fileTicket(flight);
@@ -350,7 +368,7 @@ describe("ticket: a flight's operations", () => {
 		const ids = [mine, elsewhere, abroad, fresh, ready, closed];
 		const before = await Promise.all(ids.map(id => admin.tickets.get(id)));
 
-		expect(await flight.run("ticket", { op: "release", ticket: elsewhere, text: "x" })).toEqual(refused(`ticket #${elsewhere} is held by sp1/b@t3; holder must let go or use release-all`));
+		expect(await flight.run("ticket", { op: "release", ticket: elsewhere, text: "x" })).toEqual(refused(`ticket #${elsewhere} is held by ${elsewhereHolder}; holder must let go or use release-all`));
 		expect(await flight.run("ticket", { op: "release", ticket: abroad, text: "x" })).toEqual(refused(`ticket #${abroad} is held by another tower's flight`));
 		expect(await flight.run("ticket", { op: "release", ticket: fresh, text: "x" })).toEqual(refused("only controller or human may promote to ready"));
 		expect(await flight.run("ticket", { op: "release", ticket: ready, text: "x" })).toEqual(refused("only controller or human may update a ready ticket"));
@@ -377,16 +395,18 @@ describe("ticket: a flight's operations", () => {
 		const flight = await boot(SERVER_FLIGHT_ENV);
 		const admin = flight.server!.admin;
 		const mine = await claimTicket(flight);
-		const elsewhere = await claimTicket(flight, "sp1/b@t9");
-		const abroad = await claimTicket(flight, "sp2/a@t7");
+		const sp2 = await foreignTower(flight, "sp2");
+		const elsewhereHolder = sessionOf(flight, "b", "t9");
+		const elsewhere = await claimTicket(flight, elsewhereHolder);
+		const abroad = await claimTicket(flight, `${sp2}/a@t7`);
 		const fresh = await fileTicket(flight);
 		const ids = [mine, elsewhere, abroad, fresh];
 		const before = await Promise.all(ids.map(id => admin.tickets.get(id)));
-		expect(await flight.run("ticket", { op: "note", ticket: elsewhere, text: "x" })).toEqual(refused(`ticket #${elsewhere} is held by sp1/b@t9`));
+		expect(await flight.run("ticket", { op: "note", ticket: elsewhere, text: "x" })).toEqual(refused(`ticket #${elsewhere} is held by ${elsewhereHolder}`));
 		expect(await flight.run("ticket", { op: "note", ticket: abroad, text: "x" })).toEqual(refused(`ticket #${abroad} is held by another tower's flight`));
 		expect(await flight.run("ticket", { op: "note", ticket: fresh, text: "x" })).toEqual(refused("only controller or human may update a new ticket"));
 		// The server applies done in order: a first refusal leaves the rest of the batch alone.
-		expect(await flight.run("ticket", { op: "done", tickets: [elsewhere, mine], text: "x" })).toEqual(refused(`ticket #${elsewhere} is held by sp1/b@t9`));
+		expect(await flight.run("ticket", { op: "done", tickets: [elsewhere, mine], text: "x" })).toEqual(refused(`ticket #${elsewhere} is held by ${elsewhereHolder}`));
 		expect(await Promise.all(ids.map(id => admin.tickets.get(id)))).toEqual(before);
 	});
 
@@ -411,8 +431,8 @@ describe("ticket: the controller's operations", () => {
 		const admin = controller.server!.admin;
 		expect(await controller.run("ticket", { op: "file", title: " Add it ", text: "Why." })).toEqual({ text: "filed #1" });
 		const view = await admin.tickets.get(1);
-		expect(view.ticket).toMatchObject({ place_key: ALPHA.main, title: "Add it", body: "Why.", state: "new", filed_by: CONTROLLER_NAME });
-		expect(view.updates.map(u => [u.state, u.author])).toEqual([["new", CONTROLLER_NAME]]);
+		expect(view.ticket).toMatchObject({ place_key: ALPHA.main, title: "Add it", body: "Why.", state: "new", filed_by: controllerOf(controller) });
+		expect(view.updates.map(u => [u.state, u.author])).toEqual([["new", controllerOf(controller)]]);
 		expect(controller.gitCalls()).toEqual([]);
 	});
 
@@ -488,7 +508,7 @@ describe("ticket: the controller's operations", () => {
 		const plain = await controller.run("ticket", { op: "list" });
 		expect(await controller.run("ticket", { op: "list", repo: "" })).toEqual(plain);
 		expect(await controller.run("ticket", { op: "file", title: "t", text: "b", repo: "" })).toEqual({ text: "filed #2" });
-		expect((await admin.tickets.get(2)).ticket).toMatchObject({ place_key: ALPHA.main, filed_by: CONTROLLER_NAME });
+		expect((await admin.tickets.get(2)).ticket).toMatchObject({ place_key: ALPHA.main, filed_by: controllerOf(controller) });
 		expect(controller.gitCalls()).toEqual([]);
 	});
 
@@ -532,19 +552,20 @@ describe("ticket: the controller's operations", () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const admin = controller.server!.admin;
 		const mine = await fileTicket(controller);
-		const held = await claimTicket(controller, "sp1/b@t3");
+		const otherHolder = sessionOf(controller, "b", "t3");
+		const held = await claimTicket(controller, otherHolder);
 		const finished = await claimTicket(controller);
-		await (await asClient(controller, "sp1/b@t3")).tickets.postUpdate(held, { state: "claimed", text: "started", branch: "feature/z" });
+		await (await asClient(controller, otherHolder)).tickets.postUpdate(held, { state: "claimed", text: "started", branch: "feature/z" });
 		expect(await controller.run("ticket", { op: "note", ticket: held, text: "  hold on  " })).toEqual({ text: `noted on #${held}` });
 		expect(await controller.run("ticket", { op: "note", ticket: mine, text: "a thought" })).toEqual({ text: `noted on #${mine}` });
 		const heldView = await admin.tickets.get(held);
-		expect(heldView.updates.at(-1)).toMatchObject({ author: CONTROLLER_NAME, text: "hold on" });
-		expect(heldView.ticket).toMatchObject({ state: "claimed", holder: "sp1/b@t3", branch: "feature/z" });
+		expect(heldView.updates.at(-1)).toMatchObject({ author: controllerOf(controller), text: "hold on" });
+		expect(heldView.ticket).toMatchObject({ state: "claimed", holder: otherHolder, branch: "feature/z" });
 		expect((await admin.tickets.get(mine)).ticket.branch).toBeNull();
 		expect(controller.gitCalls()).toEqual([]);
 
 		expect(await controller.run("ticket", { op: "close", ticket: mine, as: "dropped" })).toEqual({ text: `closed #${mine} as dropped` });
-		await (await asClient(controller, SESSION_NAME)).tickets.postUpdate(finished, { state: "done", text: "done", pull: PULL });
+		await (await asClient(controller, sessionOf(controller))).tickets.postUpdate(finished, { state: "done", text: "done", pull: PULL });
 		expect(await controller.run("ticket", { op: "close", ticket: finished, as: "merged" })).toEqual({ text: `closed #${finished} as merged` });
 		const closed = await Promise.all([mine, finished].map(id => admin.tickets.get(id)));
 		expect(closed.map(v => [v.ticket.state, v.ticket.closed_as])).toEqual([["closed", "dropped"], ["closed", "merged"]]);
@@ -556,14 +577,14 @@ describe("ticket: the controller's operations", () => {
 	test("the controller closes a done ticket with no pull request as completed, read and list show it, and a ticket with an open ticket under it is refused for completed too", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const admin = controller.server!.admin;
-		const explored = await claimTicket(controller, SESSION_NAME, { title: "An exploration" });
+		const explored = await claimTicket(controller, sessionOf(controller), { title: "An exploration" });
 		const parent = await fileTicket(controller, { title: "A parent" });
-		await (await asClient(controller, SESSION_NAME)).tickets.postUpdate(explored, { state: "done", text: "the report" });
+		await (await asClient(controller, sessionOf(controller))).tickets.postUpdate(explored, { state: "done", text: "the report" });
 		const child = await fileTicket(controller, { parent });
 		expect((await controller.run("ticket", { op: "close", ticket: parent, as: "completed" })).isError).toBe(true);
 		expect(await controller.run("ticket", { op: "close", ticket: explored, as: "completed" })).toEqual({ text: `closed #${explored} as completed` });
 		expect((await admin.tickets.get(explored)).ticket).toMatchObject({ state: "closed", closed_as: "completed", pull: null });
-		expect((await controller.run("ticket", { op: "read", ticket: explored })).text.split("\n")[0]).toBe(`Ticket #${explored} [closed] in ${ALPHA.label}, filed by ${CONTROLLER_NAME} · closed as completed`);
+		expect((await controller.run("ticket", { op: "read", ticket: explored })).text.split("\n")[0]).toBe(`Ticket #${explored} [closed] in ${ALPHA.label}, filed by ${controllerOf(controller)} · closed as completed`);
 		expect((await controller.run("ticket", { op: "list", state: "closed" })).text).toContain(`#${explored} [closed] An exploration`);
 		expect((await controller.run("ticket", { op: "close", ticket: explored, as: "completed" })).isError).toBe(true);
 		expect([(await admin.tickets.get(parent)).ticket.state, (await admin.tickets.get(child)).ticket.state]).toEqual(["new", "new"]);

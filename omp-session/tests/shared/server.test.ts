@@ -63,9 +63,9 @@ describe("omp-session against the server", () => {
 		const controller = await boot(CONTROLLER_ENV, { server: { directUrl: true } });
 		await controller.fire("session_start");
 		expect(controller.session.name).toBe(TOWER_NAME);
-		expect(fs.existsSync(path.join(controller.home, "spaces", SPACE, "store.json"))).toBe(false);
+		expect(fs.existsSync(path.join(controller.home, "spaces", controller.space, "store.json"))).toBe(false);
 
-		await controller.server!.admin.agents.upsertFlight(SPACE, "a", {
+		await controller.server!.admin.agents.upsertFlight(controller.space, "a", {
 			id: "a",
 			title: "Build seam",
 			charter: "Add SessionStore",
@@ -75,10 +75,10 @@ describe("omp-session against the server", () => {
 			copy: { path: "/tmp/wt-a", branch: "wt/a", base: "main" },
 		});
 
-		const flight = await boot(SERVER_FLIGHT_ENV, { server: { running: controller.server!.running } });
+		const flight = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: controller.space }, { server: { running: controller.server!.running } });
 		await flight.fire("session_start");
 		expect(flight.session.name).toBe("\u{f001d} A: Build seam");
-		expect(fs.existsSync(path.join(flight.home, "spaces", SPACE, "store.json"))).toBe(false);
+		expect(fs.existsSync(path.join(flight.home, "spaces", controller.space, "store.json"))).toBe(false);
 	});
 
 	test("needTower refuses with fixed words when no tower exists on the server, and reportsOff fails closed", async () => {
@@ -103,11 +103,11 @@ describe("omp-session against the server", () => {
 		);
 
 		// Enabling reports_enabled on the server activates `report` on session_switch; disabling removes it again.
-		await controller.server!.admin.agents.updateTower(SPACE, { reports_enabled: true });
+		await controller.server!.admin.agents.updateTower(controller.space, { reports_enabled: true });
 		await controller.fire("session_switch");
 		expect(controller.active).toContain("report");
 
-		await controller.server!.admin.agents.updateTower(SPACE, { reports_enabled: false });
+		await controller.server!.admin.agents.updateTower(controller.space, { reports_enabled: false });
 		await controller.fire("session_switch");
 		expect(controller.active).not.toContain("report");
 	});
@@ -125,7 +125,7 @@ describe("omp-session against the server", () => {
 
 	test("flight report scrubs blocked ticket titles of its own place even when another flight works in another repo", async () => {
 		const flight = await boot(SERVER_FLIGHT_ENV, { server: { reportsEnabled: true } });
-		await flight.server!.admin.agents.upsertFlight(SPACE, "b", {
+		await flight.server!.admin.agents.upsertFlight(flight.space, "b", {
 			id: "b",
 			title: "Other repo flight",
 			charter: "Work elsewhere",
@@ -161,10 +161,11 @@ describe("omp-session against the server", () => {
 		const flight = await boot(SERVER_FLIGHT_ENV, { server: true });
 		await flight.fire("session_start");
 
-		const initial = await flight.server!.admin.agents.listSessions(SPACE, SESSION_NAME);
+		const sessionName = `${flight.space}/a@t7`;
+		const initial = await flight.server!.admin.agents.listSessions(flight.space, sessionName);
 		expect(initial).toMatchObject([
 			{
-				key: SESSION_NAME,
+				key: sessionName,
 				terminal: "t7",
 				worktree: flight.dir,
 				omp_session_id: "omp-1",
@@ -177,13 +178,13 @@ describe("omp-session against the server", () => {
 		flight.sessionId = "omp-2";
 		await flight.fire("session_switch", {}, flight.ctx({ cwd: moved }));
 
-		// Register a prefix-matching sibling after `sp1/a@t7` so it lists first (newest first); sessionRow must still match exact key.
-		await flight.server!.admin.agents.registerSession(SPACE, { key: `${SESSION_NAME}0`, terminal: "t70" });
-		await flight.server!.admin.agents.updateSession(SPACE, `${SESSION_NAME}0`, { terminal: "t70", omp_session_id: "omp-sibling" });
+		// Register a prefix-matching sibling after `<space>/a@t7` so it lists first (newest first); sessionRow must still match exact key.
+		await flight.server!.admin.agents.registerSession(flight.space, { key: `${sessionName}0`, terminal: "t70" });
+		await flight.server!.admin.agents.updateSession(flight.space, `${sessionName}0`, { terminal: "t70", omp_session_id: "omp-sibling" });
 
 		const store = openSessionStore({ [SERVER_URL_FILE_ENV]: flight.server!.running.urlFile, [TOKEN_FILE_ENV]: flight.server!.tokenFile });
-		expect(await store.sessionRow(SPACE, SESSION_NAME)).toEqual({
-			key: SESSION_NAME,
+		expect(await store.sessionRow(flight.space, sessionName)).toEqual({
+			key: sessionName,
 			terminal: "t7",
 			worktree: moved,
 			omp: "omp-2",
@@ -194,13 +195,13 @@ describe("omp-session against the server", () => {
 		const running = await startServer(mkHome());
 		const urlFile = path.join(running.home, "dynamic.url");
 		fs.writeFileSync(urlFile, "http://127.0.0.1:1\n");
-		const flight = await boot({ ...SERVER_FLIGHT_ENV, [SERVER_URL_FILE_ENV]: urlFile }, { server: { running } });
-		await flight.server!.admin.agents.createTower({
-			id: SPACE,
+		const admin = createClient({ baseUrl: running.url, token: running.humanToken });
+		const towerId = (await admin.agents.createTower({
 			place_key: ALPHA.main,
 			place_path: ALPHA.main,
 			repo_label: ALPHA.label,
-		});
+		})).id;
+		const flight = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId, [SERVER_URL_FILE_ENV]: urlFile }, { server: { running } });
 
 		await flight.fire("session_start");
 		expect(flight.notifications).toContainEqual(["airport: the airport server could not be reached", "warning"]);
@@ -218,11 +219,11 @@ describe("omp-session against the server", () => {
 		fs.writeFileSync(urlFile, `${running.url}\n`);
 		await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
 
-		const rows = await flight.server!.admin.agents.listSessions(SPACE, SESSION_NAME);
+		const sessionName = `${flight.space}/a@t7`;
+		const rows = await flight.server!.admin.agents.listSessions(flight.space, sessionName);
 		expect(rows).toMatchObject([
 			{
-				key: SESSION_NAME,
-				terminal: "t7",
+				key: sessionName,
 				worktree: flight.dir,
 				omp_session_id: "omp-2",
 			},
@@ -352,7 +353,7 @@ describe("omp-session against the server", () => {
 		const env: Record<string, string | undefined> = {
 			AIRPORT_ROLE: "flight",
 			AIRPORT_HOME: tempHome,
-			AIRPORT_SPACE: SPACE,
+			AIRPORT_SPACE: flight.space,
 			AIRPORT_FLIGHT: "a",
 			HC_TERMINAL_ID: "t7",
 			AIRPORT_PID: undefined,
@@ -515,9 +516,9 @@ describe("omp-session against the server", () => {
 			// Controller answer on the server lifts hold #1 (`by: "controller"`).
 			const ctrlToken = await flight.server!.admin.http.mintToken({
 				role: "controller",
-				tower_id: SPACE,
+				tower_id: flight.space,
 				flight_id: null,
-				terminal_key: `controller:${SPACE}`,
+				terminal_key: `controller:${flight.space}`,
 			});
 			const ctrlClient = createClient({ baseUrl: flight.server!.running.url, tokenFile: ctrlToken.token_file });
 			const continued = await ctrlClient.plans.act(heldPlan.id, {
@@ -718,7 +719,7 @@ describe("omp-session against the server", () => {
 
 	test("controller ticket file uses the tower's folder place_key rather than repo.key", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
-		const tower = await controller.server!.admin.agents.getTower(SPACE);
+		const tower = await controller.server!.admin.agents.getTower(controller.space);
 		expect(tower.place_key).toBe(ALPHA.main);
 		expect(tower.repo).toMatchObject({ key: ALPHA.key, label: ALPHA.label, main: ALPHA.main });
 
@@ -731,7 +732,7 @@ describe("omp-session against the server", () => {
 
 	test("controller ticket operations work end to end against the server: file, ready ordering, under, after, label merge, colour, note, and close with optional text", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
-		await controller.server!.admin.agents.upsertFlight(SPACE, "b", {
+		await controller.server!.admin.agents.upsertFlight(controller.space, "b", {
 			id: "b",
 			title: "Second place flight",
 			charter: "Work in bravo",
@@ -804,7 +805,7 @@ describe("omp-session against the server", () => {
 		const read4 = await controller.run("ticket", { op: "read", ticket: 4 });
 		expect(read4.text).toContain("closed as completed");
 		const read5Closed = await controller.run("ticket", { op: "read", ticket: 5 });
-		expect(read5Closed.text).toContain("closed as dropped by controller:sp1");
+		expect(read5Closed.text).toContain(`closed as dropped by controller:${controller.space}`);
 		expect(read5Closed.text).toContain("| not needed");
 		const closedList = await controller.run("ticket", { op: "list", state: "closed" });
 		expect(closedList.text).toContain("#4 [closed] First task");
@@ -813,7 +814,7 @@ describe("omp-session against the server", () => {
 
 	test("flight ticket operations work end to end against the server: claim, branch preservation on note/release, block, reclaim, done, and blocked in list", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
-		const flight = await boot(SERVER_FLIGHT_ENV, { server: { running: controller.server!.running } });
+		const flight = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: controller.space }, { server: { running: controller.server!.running } });
 		const repo = makeRepo(flight.dir, "work-repo").main;
 		git(repo, "checkout", "-b", "feat/worktree-a");
 		const ctxA = flight.ctx({ cwd: repo });
@@ -849,7 +850,7 @@ describe("omp-session against the server", () => {
 		});
 		const afterBlock = await flight.run("ticket", { op: "read", ticket: 1 }, ctxA);
 		expect(afterBlock.text).toContain("Branch: feat/blocked");
-		expect(afterBlock.text).toContain(`blocked by ${SESSION_NAME}: blocked on upstream`);
+		expect(afterBlock.text).toContain(`blocked by ${flight.space}/a@t7: blocked on upstream`);
 		expect((await flight.run("ticket", { op: "list" }, ctxA)).text).toContain("#1 [blocked] Flight work");
 		expect((await flight.run("ticket", { op: "list", state: "blocked" }, ctxA)).text).toContain("#1 [blocked] Flight work");
 		expect((await flight.run("ticket", { op: "list", state: "claimed" }, ctxA)).text).toBe("No tickets.");
@@ -890,8 +891,8 @@ describe("omp-session against the server", () => {
 		expect(await flight.run("ticket", { op: "note", ticket: 1, text: "   " })).toEqual(refused("a note needs a text"));
 
 		const afterClaim = await controller.run("ticket", { op: "read", ticket: 1 });
-		expect(afterClaim.text).toContain("promoted into the queue by controller:sp1");
-		expect(afterClaim.text).toContain(`claimed by ${SESSION_NAME}`);
+		expect(afterClaim.text).toContain(`promoted into the queue by controller:${controller.space}`);
+		expect(afterClaim.text).toContain(`claimed by ${flight.space}/a@t7`);
 		expect(afterClaim.text).not.toContain("note by");
 		// Controller returning a done ticket to ready with no text succeeds.
 		expect(await flight.run("ticket", { op: "done", ticket: 1, text: "done work" })).toEqual({ text: "done: #1" });
@@ -899,14 +900,14 @@ describe("omp-session against the server", () => {
 
 		expect(await controller.run("ticket", { op: "close", ticket: 1, as: "completed" })).toEqual({ text: "closed #1 as completed" });
 		const afterClose = await controller.run("ticket", { op: "read", ticket: 1 });
-		expect(afterClose.text).toEndWith("closed as completed by controller:sp1");
+		expect(afterClose.text).toEndWith(`closed as completed by controller:${controller.space}`);
 	});
 
 	test("ticket rule refusals carry the server's own reason (holder, open children, another place) and batch failures keep both reason and successes", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
-		const flight = await boot(SERVER_FLIGHT_ENV, { server: { running: controller.server!.running } });
+		const flight = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: controller.space }, { server: { running: controller.server!.running } });
 		const otherFlight = await boot(
-			{ ...SERVER_FLIGHT_ENV, AIRPORT_FLIGHT: "b", HC_TERMINAL_ID: "t9" },
+			{ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: controller.space, AIRPORT_FLIGHT: "b", HC_TERMINAL_ID: "t9" },
 			{ server: { running: controller.server!.running } },
 		);
 
@@ -942,12 +943,12 @@ describe("omp-session against the server", () => {
 		// Claim of a held ticket names the holder.
 		await controller.run("ticket", { op: "ready", ticket: 2 });
 		expect(await otherFlight.run("ticket", { op: "claim", ticket: 2 })).toEqual({ text: "claimed #2" });
-		expect(await flight.run("ticket", { op: "claim", ticket: 2 })).toEqual(refused(`ticket #2 is held by ${SPACE}/b@t9`));
+		expect(await flight.run("ticket", { op: "claim", ticket: 2 })).toEqual(refused(`ticket #2 is held by ${controller.space}/b@t9`));
 
 		// Partial done failure keeps both the server's refusal reason and what succeeded.
 		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
 		expect(await flight.run("ticket", { op: "done", tickets: [1, 2], text: "finished" })).toEqual(
-			refused(`ticket #2 is held by ${SPACE}/b@t9 (succeeded: #1; failed at #2)`),
+			refused(`ticket #2 is held by ${controller.space}/b@t9 (succeeded: #1; failed at #2)`),
 		);
 
 		expect(await controller.run("ticket", { op: "under", tickets: [2, 999], parent: 1 })).toEqual(
@@ -957,7 +958,7 @@ describe("omp-session against the server", () => {
 
 	async function bootPair() {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
-		const flight = await boot(SERVER_FLIGHT_ENV, { server: { running: controller.server!.running } });
+		const flight = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: controller.space }, { server: { running: controller.server!.running } });
 		await controller.fire("session_start");
 		await flight.fire("session_start");
 		return { controller, flight };
@@ -966,7 +967,7 @@ describe("omp-session against the server", () => {
 	test("flight watch persists the controller's look interval on the server", async () => {
 		const { controller } = await bootPair();
 		expect(await controller.run("flight", { op: "watch", seconds: 45 })).toEqual({ text: "pushed notices are on" });
-		expect((await controller.server!.admin.agents.getControllerState(SPACE)).watch_seconds).toBe(45);
+		expect((await controller.server!.admin.agents.getControllerState(controller.space)).watch_seconds).toBe(45);
 	});
 
 	test("a pushed inbox notice counts unread updates without quoting agent text or moving the server cursors", async () => {
@@ -990,7 +991,7 @@ describe("omp-session against the server", () => {
 		expect(sentText).toContain("4 unread updates from your flights.");
 		expect(sentText).not.toContain("SECRET-BLOCK-REASON");
 		expect(sentText).not.toContain("Need a ruling.");
-		const beforePull = await controller.server!.admin.agents.getControllerInbox(SPACE);
+		const beforePull = await controller.server!.admin.agents.getControllerInbox(controller.space);
 		expect(beforePull.updates.length).toBe(3);
 		expect(beforePull.messages.length).toBe(1);
 	});
@@ -1043,20 +1044,20 @@ describe("omp-session against the server", () => {
 		const { controller } = await bootPair();
 		expect(await controller.run("ticket", { op: "file", title: "Shared place ticket", text: "body" })).toEqual({ text: "filed #1" });
 		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });
-		// Boot sp2's pilot before putting the ended tower at the same place.
+		// Boot the foreign tower's pilot before putting the ended tower at the same place.
+		const foreignTowerId = (await controller.server!.admin.agents.createTower({
+			place_key: `${ALPHA.main}/foreign-sp2`,
+			place_path: ALPHA.main,
+			repo_label: ALPHA.label,
+		})).id;
+		const foreignFlight = await boot(
+			{ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: foreignTowerId, AIRPORT_FLIGHT: "fb", HC_TERMINAL_ID: "t9" },
+			{ server: { running: controller.server!.running } },
+		);
 		const db = new Database(path.join(controller.server!.running.home, "airport.db"));
-		let foreignFlight;
 		try {
 			db.run("PRAGMA busy_timeout = 5000");
-			db.run(
-				"INSERT INTO towers (id, place_key, place_path, repo_label, reports_enabled, created_at) VALUES (?, ?, ?, ?, 0, 1)",
-				["sp2", `${ALPHA.main}/foreign-sp2`, ALPHA.main, ALPHA.label],
-			);
-			foreignFlight = await boot(
-				{ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: "sp2", AIRPORT_FLIGHT: "fb", HC_TERMINAL_ID: "t9" },
-				{ server: { running: controller.server!.running } },
-			);
-			db.run("UPDATE towers SET ended_at = 1, place_key = ? WHERE id = 'sp2'", [ALPHA.main]);
+			db.run("UPDATE towers SET ended_at = 1, place_key = ? WHERE id = ?", [ALPHA.main, foreignTowerId]);
 		} finally {
 			db.close();
 		}
@@ -1082,12 +1083,12 @@ describe("omp-session against the server", () => {
 			token: fs.readFileSync(controller.server!.tokenFile, "utf8").trim(),
 		});
 		await controllerClient.tickets.releaseAll({
-			holder: SESSION_NAME,
+			holder: `${flight.space}/a@t7`,
 			reason: "the flight's session ended",
 		});
 		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
 		await controller.server!.admin.tickets.releaseAll({
-			holder: SESSION_NAME,
+			holder: `${flight.space}/a@t7`,
 			reason: "the flight's session ended",
 		});
 
@@ -1192,20 +1193,18 @@ describe("omp-session against the server", () => {
 		fs.mkdirSync(webDir, { recursive: true });
 		fs.mkdirSync(plainDir, { recursive: true });
 		const appKey = fs.realpathSync.native(appDir);
-		await base.server!.admin.agents.createTower({
-			id: "sp-nested",
+		const nestedTowerId = (await base.server!.admin.agents.createTower({
 			place_key: appKey,
 			place_path: appKey,
 			repo_label: "app",
-			controller_terminal_key: "controller:sp-nested",
-		});
-		await base.server!.admin.agents.updateTower("sp-nested", {
+		})).id;
+		await base.server!.admin.agents.updateTower(nestedTowerId, {
 			label: "app",
 			folder: fs.realpathSync.native(mono),
 			space_folder: appKey,
 		});
 		const controller = await boot(
-			{ AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp-nested" },
+			{ AIRPORT_ROLE: "controller", AIRPORT_SPACE: nestedTowerId },
 			{ server: { running: base.server!.running } },
 		);
 
@@ -1241,42 +1240,42 @@ describe("omp-session against the server", () => {
 		await controller.fire("session_start");
 		const claimed = await admin.agents.listFolderClaims(ALPHA.main);
 		expect(claimed).toHaveLength(1);
-		expect(claimed[0].tower_id).toBe(SPACE);
+		expect(claimed[0].tower_id).toBe(controller.space);
 		expect(claimed[0].place_key).toBe(ALPHA.main);
 
 		// Shutdown (including /restart) must never release the folder claim while the terminal remains open.
 		await controller.fire("session_shutdown", {}, controller.ctx({ agent: { kind: "sub" } }));
 		await controller.fire("session_shutdown");
-		expect((await admin.agents.listFolderClaims(ALPHA.main)).map(c => c.tower_id)).toEqual([SPACE]);
+		expect((await admin.agents.listFolderClaims(ALPHA.main)).map(c => c.tower_id)).toEqual([controller.space]);
 
 		// Re-starting the same controller is idempotent.
 		await controller.fire("session_start");
-		expect((await admin.agents.listFolderClaims(ALPHA.main)).map(c => c.tower_id)).toEqual([SPACE]);
+		expect((await admin.agents.listFolderClaims(ALPHA.main)).map(c => c.tower_id)).toEqual([controller.space]);
 	});
 
 	test("controller session_start sets a status warning with both recovery paths without throwing when another controller session holds the folder", async () => {
 		const first = await boot(CONTROLLER_ENV, { server: true });
 		const admin = first.server!.admin;
 		await first.fire("session_start");
-		expect((await admin.agents.listFolderClaims(ALPHA.main)).map(c => c.tower_id)).toEqual([SPACE]);
+		expect((await admin.agents.listFolderClaims(ALPHA.main)).map(c => c.tower_id)).toEqual([first.space]);
 
 		const second = await boot(
-			{ AIRPORT_ROLE: "controller", AIRPORT_SPACE: SPACE },
+			{ AIRPORT_ROLE: "controller", AIRPORT_SPACE: first.space },
 			{ server: { running: first.server!.running } },
 		);
 
 		await second.fire("session_start");
 		expect(second.statuses).toContainEqual([
 			"airport-folder-claim",
-			`this folder's tower is already held by tower ${SPACE} (if its session ended, close its tower terminal in Herdr and open a new tower, or run \`airport tower release ${ALPHA.main}\` in a plain terminal)`,
+			`this folder's tower is already held by tower ${first.space} (if its session ended, close its tower terminal in Herdr and open a new tower, or run \`airport tower release ${ALPHA.main}\` in a plain terminal)`,
 		]);
-		await admin.agents.updateTower(SPACE, { workspace_id: "ws-1" });
+		await admin.agents.updateTower(first.space, { workspace_id: "ws-1" });
 		await second.fire("session_start");
 		expect(second.statuses).toContainEqual([
 			"airport-folder-claim",
 			`this folder's tower is already open in workspace ws-1 (if its session ended, close that workspace or its tower terminal in Herdr and open a new tower, or run \`airport tower release ${ALPHA.main}\` in a plain terminal)`,
 		]);
-		expect((await admin.agents.listFolderClaims(ALPHA.main)).map(c => c.tower_id)).toEqual([SPACE]);
+		expect((await admin.agents.listFolderClaims(ALPHA.main)).map(c => c.tower_id)).toEqual([first.space]);
 		const listed = await second.run("ticket", { op: "list" });
 		expect(listed.isError).toBeUndefined();
 	});
@@ -1390,7 +1389,7 @@ describe("omp-session against the server", () => {
 
 	test("machine sendMessage reaches the real server for pilot-to-controller messages and surfaces machine refusals", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
-		await controller.server!.admin.agents.upsertFlight(SPACE, "a", {
+		await controller.server!.admin.agents.upsertFlight(controller.space, "a", {
 			id: "a",
 			title: "Build seam",
 			charter: "Add machine client",
@@ -1399,7 +1398,7 @@ describe("omp-session against the server", () => {
 			launched: 1_000,
 			copy: { path: "/tmp/wt-a", branch: "wt/a", base: "main" },
 		});
-		const flight = await boot(SERVER_FLIGHT_ENV, { server: { running: controller.server!.running } });
+		const flight = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: controller.space }, { server: { running: controller.server!.running } });
 		expect(await flight.run("flight", { op: "send", flight: "controller", text: "ready for review" })).toEqual({
 			text: "sent to the controller: it reads it with its updates",
 		});
@@ -1436,11 +1435,12 @@ describe("omp-session against the server", () => {
 				PATH: `${binDir}:${process.env.PATH ?? ""}`,
 			});
 			await standIn.waitConnected();
-			const controller = await boot(CONTROLLER_ENV, { server: { running: srv } });
-			await controller.server!.admin.agents.createTower({ id: SPACE, place_key: ALPHA.main, place_path: ALPHA.main, repo_label: ALPHA.label });
+			const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
+			const towerId = (await admin.agents.createTower({ place_key: ALPHA.main, place_path: ALPHA.main, repo_label: ALPHA.label })).id;
+			const controller = await boot({ ...CONTROLLER_ENV, AIRPORT_SPACE: towerId }, { server: { running: srv } });
 			const wtPath = path.join(home, "wt-a");
 			fs.mkdirSync(wtPath, { recursive: true });
-			await controller.server!.admin.agents.upsertFlight(SPACE, "a", {
+			await admin.agents.upsertFlight(towerId, "a", {
 				id: "a",
 				title: "Park and close",
 				charter: "Test park and close",
@@ -1449,7 +1449,7 @@ describe("omp-session against the server", () => {
 				launched: 1_000,
 				copy: { path: wtPath, branch: "wt/a", base: "main", custom: "custom" },
 			});
-			await controller.server!.admin.agents.upsertFlight(SPACE, "b", {
+			await admin.agents.upsertFlight(towerId, "b", {
 				id: "b",
 				title: "No tab",
 				charter: "Refuse park",
@@ -1459,14 +1459,14 @@ describe("omp-session against the server", () => {
 				copy: { path: path.join(home, "wt-b"), branch: "wt/b", base: "main", custom: "custom" },
 			});
 
-			const flightA = await boot(SERVER_FLIGHT_ENV, { server: { running: srv } });
+			const flightA = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId }, { server: { running: srv } });
 			await flightA.commands.get("park")!.handler("", flightA.ctx());
 			expect(flightA.notifications).toEqual([
 				["parked t7: its tab is gone, the session keeps running, and it shows under its tower in the sidebar again", "info"],
 			]);
 			expect(fs.readFileSync(logPath, "utf8")).toContain("terminal.park");
 
-			const flightB = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_FLIGHT: "b", HC_TERMINAL_ID: "t8" }, { server: { running: srv } });
+			const flightB = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId, AIRPORT_FLIGHT: "b", HC_TERMINAL_ID: "t8" }, { server: { running: srv } });
 			await flightB.commands.get("park")!.handler("", flightB.ctx());
 			expect(flightB.notifications).toEqual([["t8 is in no tab: nothing to park", "warning"]]);
 
@@ -1477,7 +1477,7 @@ describe("omp-session against the server", () => {
 			const closed = await controller.run("flight", { op: "close", flight: "a" });
 			expect(closed.isError).toBeUndefined();
 			expect(closed.text).toStartWith("closed a\n");
-			expect((await controller.server!.admin.agents.listFlights(SPACE)).map(f => f.id)).toEqual(["b"]);
+			expect((await admin.agents.listFlights(towerId)).map(f => f.id)).toEqual(["b"]);
 		} finally {
 			await standIn.close();
 		}
@@ -1509,23 +1509,24 @@ describe("omp-session against the server", () => {
 				AIRPORT_HERDR_SOCKET: standIn.sockPath,
 			});
 			await standIn.waitConnected();
-			const controller = await boot(CONTROLLER_ENV, { server: { running: srv } });
-			await controller.server!.admin.agents.createTower({ id: SPACE, place_key: repo, place_path: repo, repo_label: "repo" });
-			await controller.server!.admin.agents.updateTower(SPACE, {
+			const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
+			const towerId = (await admin.agents.createTower({ place_key: repo, place_path: repo, repo_label: "repo" })).id;
+			const controller = await boot({ ...CONTROLLER_ENV, AIRPORT_SPACE: towerId }, { server: { running: srv } });
+			await admin.agents.updateTower(towerId, {
 				repo: { key: repo, label: "repo", main: repo },
 				controller: { terminal: "t_ctrl", tab: "tab_1", since: 1_000, launched: 1_000 },
 			});
 
 			const created = await controller.run("flight", { op: "new", flight: "hawk-1", title: "Fresh flight", charter: "Build it", effort: "med" });
 			expect(created).toEqual({ text: "started hawk-1 · Fresh flight as t9" });
-			expect((await controller.server!.admin.agents.listFlights(SPACE)).map(f => [f.id, f.terminal])).toEqual([["hawk-1", "t9"]]);
+			expect((await admin.agents.listFlights(towerId)).map(f => [f.id, f.terminal])).toEqual([["hawk-1", "t9"]]);
 			expect(await controller.run("flight", { op: "new", flight: "hawk-1", title: "Dup", charter: "c" })).toEqual(refused("flight hawk-1 exists already"));
 
 			const restarted = await controller.run("flight", { op: "start", flight: "hawk-1" });
 			expect(restarted.isError).toBeUndefined();
 			expect(restarted.text).toContain("started hawk-1 again");
 			expect(restarted.text).toContain("as t10");
-			expect((await controller.server!.admin.agents.listFlights(SPACE)).map(f => [f.id, f.terminal])).toEqual([["hawk-1", "t10"]]);
+			expect((await admin.agents.listFlights(towerId)).map(f => [f.id, f.terminal])).toEqual([["hawk-1", "t10"]]);
 			expect(await controller.run("flight", { op: "start", flight: "missing" })).toEqual(refused("no flight missing"));
 		} finally {
 			await standIn.close();

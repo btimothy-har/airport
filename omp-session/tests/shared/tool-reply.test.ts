@@ -5,7 +5,7 @@ import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import * as path from "node:path";
 import { gitSandbox } from "../../../testing/world.ts";
-import { SPACE, LISTING, ALPHA, CONTROLLER_ENV, SERVER_FLIGHT_ENV, boot, refused, closeRigs } from "../../../testing/extension-rig.ts";
+import { LISTING, ALPHA, CONTROLLER_ENV, SERVER_FLIGHT_ENV, boot, refused, closeRigs } from "../../../testing/extension-rig.ts";
 
 gitSandbox();
 afterEach(closeRigs);
@@ -139,25 +139,41 @@ describe("ticket and flight checks", () => {
 		const id = (await controller.server!.admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Fix the parser", body: "Make it accept tabs." })).id;
 		const asked = [{ op: "list" }, { op: "file", title: "t", text: "b" }, { op: "note", ticket: id, text: "x" }, { op: "ready", tickets: [id] }, { op: "close", ticket: id, as: "dropped" }];
 		for (const params of asked) expect(await controller.run("ticket", params)).toEqual(refused("this workspace has no tower yet"));
-		expect(await controller.run("ticket", { op: "read", ticket: id })).toEqual(refused("unknown tower 'sp1'"));
+		expect(await controller.run("ticket", { op: "read", ticket: id })).toEqual(refused(`unknown tower '${controller.space}'`));
 		const flights = [{ op: "new", flight: "a", title: "t", charter: "c" }, { op: "start", flight: "a" }, { op: "assign", flight: "a", ticket: id }, { op: "send", flight: "a", text: "x" }, { op: "close", flight: "a" }, { op: "status" }, { op: "updates" }, { op: "watch", seconds: 10 }];
 		for (const params of flights) expect(await controller.run("flight", params)).toEqual(refused("this workspace has no tower yet"));
 		expect((await controller.server!.admin.tickets.get(id)).ticket.state).toBe("new");
 	});
 
 	test("the controller's tower is read at each use, not once", async () => {
-		const controller = await boot(CONTROLLER_ENV, { tower: false });
+		const controller = await boot(CONTROLLER_ENV);
 		await controller.server!.admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Fix the parser", body: "Make it accept tabs." });
+		// The server has no delete-tower API. Snapshot and remove/re-insert the row in this rig's disposable database.
+		const dbPath = path.join(controller.server!.running.home, "airport.db");
+		const removeTower = (): Record<string, unknown> => {
+			const db = new Database(dbPath, { create: false });
+			try {
+				const row = db.query("SELECT * FROM towers WHERE id = ?").get(controller.space) as Record<string, unknown>;
+				db.run("DELETE FROM towers WHERE id = ?", [controller.space]);
+				return row;
+			} finally {
+				db.close();
+			}
+		};
+		const restoreTower = (row: Record<string, unknown>): void => {
+			const cols = Object.keys(row);
+			const db = new Database(dbPath, { create: false });
+			try {
+				db.run(`INSERT INTO towers (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`, cols.map(c => row[c] as never));
+			} finally {
+				db.close();
+			}
+		};
+		const savedRow = removeTower();
 		expect(await controller.run("ticket", { op: "list" })).toEqual(refused("this workspace has no tower yet"));
-		await controller.server!.admin.agents.createTower({ id: SPACE, place_key: ALPHA.main, place_path: ALPHA.main, repo_label: ALPHA.label });
+		restoreTower(savedRow);
 		expect((await controller.run("ticket", { op: "list" })).text).toStartWith(LISTING);
-		// The server has no delete-tower API. Remove the row from this rig's disposable database.
-		const db = new Database(path.join(controller.server!.running.home, "airport.db"), { create: false });
-		try {
-			db.run("DELETE FROM towers WHERE id = ?", [SPACE]);
-		} finally {
-			db.close();
-		}
+		removeTower();
 		expect(await controller.run("ticket", { op: "list" })).toEqual(refused("this workspace has no tower yet"));
 		expect(await controller.run("flight", { op: "status" })).toEqual(refused("this workspace has no tower yet"));
 	});
