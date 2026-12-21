@@ -146,7 +146,7 @@ impl HerdrFeed {
                     StreamEvent::Disconnected => Some("disconnected".to_string()),
                     _ => None,
                 };
-                let (reconcile_action, act_event) = classify_event(&ev);
+                let action = classify_event(&ev);
                 feed.table
                     .write()
                     .unwrap_or_else(|e| e.into_inner())
@@ -155,7 +155,7 @@ impl HerdrFeed {
                     log.log_lifecycle("herdr_feed", Some(&detail));
                 }
                 let (changed_terms, notify_all) =
-                    update_last_activity(&feed, &mut last_activity, act_event);
+                    update_last_activity(&feed, &mut last_activity, action.as_ref());
                 if let Some((deps, notifier)) = &runtime {
                     if !changed_terms.is_empty() {
                         let store = Arc::clone(&deps.store);
@@ -177,13 +177,16 @@ impl HerdrFeed {
                             Err(_) => log.log_job_error("herdr_activity", "task_failed"),
                         }
                     }
-                    if let Some(action) = reconcile_action {
+                    if let Some(action @ (FeedAction::Snapshot | FeedAction::TerminalEnded(_))) =
+                        action
+                    {
                         let deps = deps.clone();
                         let res = tokio::task::spawn_blocking(move || match action {
-                            ReconcileAction::Snapshot => reconcile_snapshot(&deps),
-                            ReconcileAction::TerminalEnded(terminal) => {
+                            FeedAction::Snapshot => reconcile_snapshot(&deps),
+                            FeedAction::TerminalEnded(terminal) => {
                                 reconcile_terminal_ended(&deps, &terminal)
                             }
+                            _ => Ok(()),
                         })
                         .await;
                         match res {
@@ -204,60 +207,41 @@ impl HerdrFeed {
     }
 }
 
-enum ReconcileAction {
+enum FeedAction {
     Snapshot,
+    Disconnected,
+    TerminalUpdated(String),
     TerminalEnded(String),
 }
 
-enum ActivityEvent {
-    InitialSnapshot,
-    RefreshSnapshot,
-    Disconnected,
-    TerminalUpdated(String),
-    TerminalPruned(String),
-}
-
-fn classify_event(ev: &StreamEvent) -> (Option<ReconcileAction>, Option<ActivityEvent>) {
+fn classify_event(ev: &StreamEvent) -> Option<FeedAction> {
     match ev {
-        StreamEvent::Connected(_) => (
-            Some(ReconcileAction::Snapshot),
-            Some(ActivityEvent::InitialSnapshot),
-        ),
-        StreamEvent::Reconnected(_) | StreamEvent::Missed(_) => (
-            Some(ReconcileAction::Snapshot),
-            Some(ActivityEvent::RefreshSnapshot),
-        ),
-        StreamEvent::Disconnected => (None, Some(ActivityEvent::Disconnected)),
-        StreamEvent::TerminalEnded { terminal, .. }
-        | StreamEvent::TerminalLost { terminal, .. } => (
-            Some(ReconcileAction::TerminalEnded(terminal.clone())),
-            Some(ActivityEvent::TerminalPruned(terminal.clone())),
-        ),
-        StreamEvent::StatusChanged { terminal, .. } => {
-            (None, Some(ActivityEvent::TerminalUpdated(terminal.clone())))
+        StreamEvent::Connected(_) | StreamEvent::Reconnected(_) | StreamEvent::Missed(_) => {
+            Some(FeedAction::Snapshot)
         }
-        StreamEvent::TerminalStarted(t) | StreamEvent::TerminalRestarted(t) => (
-            None,
-            Some(ActivityEvent::TerminalUpdated(t.address.clone())),
-        ),
-        _ => (None, None),
+        StreamEvent::Disconnected => Some(FeedAction::Disconnected),
+        StreamEvent::TerminalEnded { terminal, .. }
+        | StreamEvent::TerminalLost { terminal, .. } => {
+            Some(FeedAction::TerminalEnded(terminal.clone()))
+        }
+        StreamEvent::StatusChanged { terminal, .. } => {
+            Some(FeedAction::TerminalUpdated(terminal.clone()))
+        }
+        StreamEvent::TerminalStarted(t) | StreamEvent::TerminalRestarted(t) => {
+            Some(FeedAction::TerminalUpdated(t.address.clone()))
+        }
+        _ => None,
     }
 }
 
 fn update_last_activity(
     feed: &HerdrFeed,
     last: &mut HashMap<String, Option<SessionActivity>>,
-    ev: Option<ActivityEvent>,
+    action: Option<&FeedAction>,
 ) -> (Vec<String>, bool) {
-    let Some(ev) = ev else {
-        return (Vec::new(), false);
-    };
-    match ev {
-        ActivityEvent::InitialSnapshot => {
-            *last = snapshot_activities(feed);
-            (Vec::new(), true)
-        }
-        ActivityEvent::RefreshSnapshot => {
+    match action {
+        None => (Vec::new(), false),
+        Some(FeedAction::Snapshot) => {
             let next = snapshot_activities(feed);
             let changed = next
                 .iter()
@@ -267,15 +251,22 @@ fn update_last_activity(
             *last = next;
             (changed, true)
         }
-        ActivityEvent::Disconnected => (Vec::new(), true),
-        ActivityEvent::TerminalPruned(term) => {
-            last.remove(&term);
+        Some(FeedAction::Disconnected) => (Vec::new(), true),
+        Some(FeedAction::TerminalEnded(term)) => {
+            last.remove(term);
             (Vec::new(), false)
         }
-        ActivityEvent::TerminalUpdated(term) => {
-            let (next, _) = feed.terminal_activity(&term);
+        Some(FeedAction::TerminalUpdated(term)) => {
+            let (next, _) = feed.terminal_activity(term);
             let changed = last.insert(term.clone(), next) != Some(next);
-            (if changed { vec![term] } else { Vec::new() }, false)
+            (
+                if changed {
+                    vec![term.clone()]
+                } else {
+                    Vec::new()
+                },
+                false,
+            )
         }
     }
 }
@@ -487,47 +478,69 @@ mod tests {
         ] {
             assert_eq!(feed.terminal_activity(a), exp);
         }
+        // Initial Connected seeds last_activity without clearing ack marks.
         assert_eq!(
-            update_last_activity(&feed, &mut last, Some(ActivityEvent::InitialSnapshot)),
+            update_last_activity(&feed, &mut last, Some(&FeedAction::Snapshot)),
             (vec![], true)
         );
+        let mut step = |ev: StreamEvent| {
+            let action = classify_event(&ev);
+            feed.apply_for_test(ev);
+            update_last_activity(&feed, &mut last, action.as_ref())
+        };
         // Idle -> Done keeps mapped activity unchanged (no clear).
-        feed.apply_for_test(StreamEvent::StatusChanged {
-            terminal: "pi".into(),
-            status: Some(TerminalStatus {
-                app: None,
-                state: StatusState::Done,
-            }),
-            status_ms: Some(25),
-        });
         assert_eq!(
-            update_last_activity(
-                &feed,
-                &mut last,
-                Some(ActivityEvent::TerminalUpdated("pi".into()))
-            ),
+            step(StreamEvent::StatusChanged {
+                terminal: "pi".into(),
+                status: Some(TerminalStatus {
+                    app: None,
+                    state: S::Done
+                }),
+                status_ms: Some(25),
+            }),
             (vec![], false)
         );
-        // Disconnected suppresses reads while preserving last_activity.
-        feed.apply_for_test(StreamEvent::Disconnected);
-        assert_eq!(feed.terminal_activity("pw"), (None, None));
+        // TerminalEnded prunes last_activity; TerminalRestarted treats unseen address as changed.
         assert_eq!(
-            update_last_activity(&feed, &mut last, Some(ActivityEvent::Disconnected)),
-            (vec![], true)
+            step(StreamEvent::TerminalEnded {
+                terminal: "pw".into(),
+                end: airport_machine::TerminalEnd {
+                    reason: None,
+                    exit_code: Some(0),
+                    signal: None,
+                    finished_ms: Some(26)
+                },
+            }),
+            (vec![], false)
         );
-        // Reconnected with unchanged pi preserves ack; changed pb->Error clears pb only.
-        feed.apply_for_test(StreamEvent::Reconnected(snap(vec![
-            mk("pi", TerminalState::Live, Some(StatusState::Idle), Some(25)),
-            mk(
-                "pb",
-                TerminalState::Live,
-                Some(StatusState::Error),
-                Some(99),
-            ),
-        ])));
         assert_eq!(
-            update_last_activity(&feed, &mut last, Some(ActivityEvent::RefreshSnapshot)),
-            (vec!["pb".to_string()], true)
+            step(StreamEvent::TerminalRestarted(live(
+                "pw",
+                Some(S::Working),
+                Some(27)
+            ))),
+            (vec!["pw".into()], false)
+        );
+        // Disconnected suppresses reads while preserving last_activity.
+        assert_eq!(step(StreamEvent::Disconnected), (vec![], true));
+        assert_eq!(feed.terminal_activity("pw"), (None, None));
+        // Reconnected with unchanged pi preserves ack; new px ignores; changed pb->Error clears pb only.
+        assert_eq!(
+            step(StreamEvent::Reconnected(snap(vec![
+                live("pi", Some(S::Idle), Some(25)),
+                live("pb", Some(S::Error), Some(99)),
+                live("px", Some(S::Blocked), Some(100)),
+            ]))),
+            (vec!["pb".into()], true)
+        );
+        // Missed with changed pi->Working clears pi.
+        assert_eq!(
+            step(StreamEvent::Missed(snap(vec![live(
+                "pi",
+                Some(S::Working),
+                Some(101)
+            )]))),
+            (vec!["pi".into()], true)
         );
     }
 
@@ -551,10 +564,12 @@ mod tests {
                      INSERT INTO towers(id, place_key, place_path, created_at, ended_at) VALUES ('t_old', '/p2', '/p2', 1, 2);
                      INSERT INTO flights(tower_id, id, title, charter, repo_json, effort, terminal, launched, copy_json)
                        VALUES ('t1', 'f1', 'a', 'c', '{}', 'med', 'p1', 1, '{}'),
+                              ('t1', 'f2', 'a', 'c', '{}', 'med', 'p2', 1, '{}'),
                               ('t_old', 'fo', 'a', 'c', '{}', 'med', 'p1', 1, '{}');
                      INSERT INTO flight_conditions(tower_id, flight_terminal, condition)
                        VALUES ('t1', 'f1@p1', 'idle'), ('t1', 'f1@p1', 'blocked'),
                               ('t1', 'f1@p1', 'error'), ('t1', 'f1@p1', 'held'),
+                              ('t1', 'f1@p1', 'out_of_contact'), ('t1', 'f2@p2', 'idle'),
                               ('t_old', 'fo@p1', 'idle');",
                 )
                 .map_err(crate::store::internal)
@@ -565,17 +580,19 @@ mod tests {
             clear_terminal_activity_marks(&store, &["p1".into()]).unwrap(),
             vec!["t1"]
         );
-        let remaining: Vec<(String, String)> = store
+        let remaining: Vec<(String, String, String)> = store
             .with_conn(|c| {
-                let mut st = c.prepare("SELECT tower_id, condition FROM flight_conditions ORDER BY tower_id, condition").map_err(crate::store::internal)?;
-                st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(crate::store::internal)?.collect::<Result<Vec<_>, _>>().map_err(crate::store::internal)
+                let mut st = c.prepare("SELECT tower_id, flight_terminal, condition FROM flight_conditions ORDER BY tower_id, flight_terminal, condition").map_err(crate::store::internal)?;
+                st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(crate::store::internal)?.collect::<Result<Vec<_>, _>>().map_err(crate::store::internal)
             })
             .unwrap();
         assert_eq!(
             remaining,
             vec![
-                ("t1".into(), "held".into()),
-                ("t_old".into(), "idle".into())
+                ("t1".into(), "f1@p1".into(), "held".into()),
+                ("t1".into(), "f1@p1".into(), "out_of_contact".into()),
+                ("t1".into(), "f2@p2".into(), "idle".into()),
+                ("t_old".into(), "fo@p1".into(), "idle".into()),
             ]
         );
 

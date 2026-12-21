@@ -1440,9 +1440,6 @@ pub(crate) fn clear_terminal_activity_marks(
     store: &Store,
     terminals: &[String],
 ) -> Result<Vec<String>, StoreError> {
-    if terminals.is_empty() {
-        return Ok(Vec::new());
-    }
     store.with_conn(|conn| {
         let tx = conn.transaction().map_err(internal)?;
         let mut towers = Vec::new();
