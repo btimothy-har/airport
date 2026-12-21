@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use airport_machine::{
-    EventStream, FinishReason, HerdrClient, HerdrEndpoint, ReconnectPolicy, RunTerminal,
-    StatusState, StreamEvent, TerminalState, WaitReason,
+    EventStream, FinishReason, HerdrClient, HerdrEndpoint, HerdrError, ReconnectPolicy,
+    RpcErrorKind, RunTerminal, StatusState, StreamEvent, TerminalState, WaitReason,
 };
 
 struct ScratchHerdr {
@@ -289,18 +289,25 @@ async fn sends_kills_removes_and_ends_terminals_against_real_scratch_herdr_core(
     let t1 = c.run_terminal(&sh("action-send", "cat")).await.unwrap();
     let sent = c.send_text(&t1.address, "hello-rpc").await.unwrap();
     assert_eq!(sent.turn, 0);
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(
-        c.read_terminal(&t1.address, 0)
-            .await
-            .unwrap()
-            .text
-            .contains("hello-rpc")
-    );
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if c.read_terminal(&t1.address, 0)
+                .await
+                .unwrap()
+                .text
+                .contains("hello-rpc")
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("timed out waiting for sent text");
     assert!(matches!(
         c.remove_terminal(&t1.address).await,
-        Err(airport_machine::HerdrError::Rpc {
-            kind: airport_machine::RpcErrorKind::Live,
+        Err(HerdrError::Rpc {
+            kind: RpcErrorKind::Live,
             ..
         })
     ));

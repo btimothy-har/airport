@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 
 use super::client::{HerdrClient, validate_terminal};
 use super::types::{HerdrError, RpcErrorKind, Terminal};
-use super::wire::WireTerminal;
+use super::wire::{WireRemoveResult, WireTerminal};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunTerminal {
@@ -68,14 +68,9 @@ pub struct ReadOutput {
 pub struct SendOutcome {
     pub turn: u64,
     pub status: Option<String>,
+    /// Whether Herdr core saw the program go `working`; unreliable for deciding delivery (see `docs/refs/observed/herdr.md`).
     pub started: Option<bool>,
 }
-
-#[derive(Deserialize)]
-struct WireRemoveResult {
-    removed: String,
-}
-
 impl HerdrClient {
     /// Starts a terminal via `terminal.run` without waiting for it to finish.
     pub async fn run_terminal(&self, req: &RunTerminal) -> Result<Terminal, HerdrError> {
@@ -143,7 +138,9 @@ impl HerdrClient {
         self.call("terminal.read", params).await
     }
 
-    /// Pastes `text` into `terminal` and submits it with Enter via `terminal.send`.
+    /// Pastes `text` into `terminal` and presses Enter via `terminal.send`. Whether the program
+    /// submits the paste depends on the program; a `TimedOut` error does not guarantee the text
+    /// was not typed, so callers must not retry blindly (see `docs/refs/observed/herdr.md`).
     pub async fn send_text(&self, terminal: &str, text: &str) -> Result<SendOutcome, HerdrError> {
         validate_terminal(terminal)?;
         let params = json!({ "terminal": terminal, "text": text });
@@ -176,9 +173,12 @@ impl HerdrClient {
         terminal: &str,
         wait_timeout: Duration,
     ) -> Result<(), HerdrError> {
-        validate_terminal(terminal)?;
-        let mut first_err: Option<HerdrError> = None;
-        let mut record = |res: Result<(), HerdrError>| {
+        let steps = [
+            self.kill_terminal(terminal).await.map(drop),
+            self.wait_terminal(terminal, wait_timeout).await.map(drop),
+            self.remove_terminal(terminal).await.map(drop),
+        ];
+        for res in steps {
             if let Err(err) = res
                 && !matches!(
                     err,
@@ -187,17 +187,10 @@ impl HerdrClient {
                         ..
                     }
                 )
-                && first_err.is_none()
             {
-                first_err = Some(err);
+                return Err(err);
             }
-        };
-        record(self.kill_terminal(terminal).await.map(|_| ()));
-        record(self.wait_terminal(terminal, wait_timeout).await.map(|_| ()));
-        record(self.remove_terminal(terminal).await.map(|_| ()));
-        match first_err {
-            Some(err) => Err(err),
-            None => Ok(()),
         }
+        Ok(())
     }
 }
