@@ -21,10 +21,6 @@ describe("flight", () => {
 		const asked: [object, string[]][] = [
 			[{ op: "new", flight: "a", title: "t", charter: "c", text: "x", ticket: 3 }, ["new"]],
 			[{ op: "start", flight: "a", ticket: 3, text: "x", title: "t" }, ["start", "a"]],
-			[{ op: "assign", flight: "a", ticket: 7, text: "x", title: "t" }, ["assign", "a", "7", "x"]],
-			[{ op: "assign", flight: "b-2", ticket: 0 }, ["assign", "b-2", "0"]],
-			[{ op: "assign", flight: "b-2", ticket: 5, text: awkward }, ["assign", "b-2", "5", awkward]],
-			[{ op: "assign", flight: "a", ticket: 4, text: "" }, ["assign", "a", "4"]],
 			[{ op: "close", flight: "a", text: "ignored", ticket: 3, title: "t", charter: "c" }, ["close", "a"]],
 			[{ op: "status", flight: "ignored", ticket: 3, text: "x", title: "t" }, ["status"]],
 		];
@@ -118,7 +114,7 @@ describe("flight", () => {
 	test("a program that cannot be started is a refusal with a text, whichever operation runs it", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		fs.rmSync(path.join(controller.dir, "airport"));
-		for (const params of [{ op: "new", flight: "a", title: "t", charter: "c" }, { op: "start", flight: "a" }, { op: "assign", flight: "a", ticket: 1 }, { op: "close", flight: "a" }, { op: "status" }]) {
+		for (const params of [{ op: "new", flight: "a", title: "t", charter: "c" }, { op: "start", flight: "a" }, { op: "close", flight: "a" }, { op: "status" }]) {
 			const outcome = await controller.run("flight", params);
 			expect(outcome.isError).toBe(true);
 			expect(outcome.text).not.toBe("");
@@ -155,27 +151,71 @@ describe("flight", () => {
 		expect(controller.calls()).toEqual([]);
 	});
 
-	test("sessions runs the program with sessions, the flight when given and --limit when given, answers what it printed, and refuses with the program's text when it fails", async () => {
+	test("sessions queries the machine sessions route with optional flight and limit, returns its text, and refuses invalid limits without spawning the CLI", async () => {
 		const controller = await boot(CONTROLLER_ENV);
-		controller.program({ out: "Earlier sessions of the alpha tower's folder\nf1 [listed]\n" });
-		const asked: [object, string[]][] = [
-			[{ op: "sessions" }, ["sessions"]],
-			[{ op: "sessions", limit: 1 }, ["sessions", "--limit", "1"]],
-			[{ op: "sessions", flight: "f1" }, ["sessions", "f1"]],
-			[{ op: "sessions", flight: "f1", limit: 50, text: "ignored", ticket: 3 }, ["sessions", "f1", "--limit", "50"]],
-			[{ op: "sessions", flight: "", limit: 7 }, ["sessions", "--limit", "7"]],
-			[{ op: "sessions", flight: "controller" }, ["sessions", "controller"]],
-		];
-		for (const [params] of asked) expect(await controller.run("flight", params)).toEqual({ text: "Earlier sessions of the alpha tower's folder\nf1 [listed]" });
-		const calls = controller.calls();
-		expect(calls.map(call => call.args)).toEqual(asked.map(([, args]) => args));
-		for (const call of calls) {
-			expect(call.stdin).toBe("");
-			expect(call.env).toMatchObject({ OMPCODE: "unset", AIRPORT_HOME: controller.home });
+		const realFetch = globalThis.fetch;
+		const seen: string[] = [];
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (url.includes(`/api/v1/machine/towers/${SPACE}/sessions`)) {
+				seen.push(new URL(url).search);
+				if (url.includes("limit=0")) return realFetch(input, init);
+				return new Response(JSON.stringify({ sessions: [], more: 0, text: "Earlier sessions of the alpha tower's folder\nf1 [listed]" }), {
+					status: 200,
+					headers: { "content-type": "application/json" },
+				});
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			const asked: [object, string][] = [
+				[{ op: "sessions" }, ""],
+				[{ op: "sessions", limit: 1 }, "?limit=1"],
+				[{ op: "sessions", flight: "f1" }, "?flight=f1"],
+				[{ op: "sessions", flight: "f1", limit: 50, text: "ignored", ticket: 3 }, "?flight=f1&limit=50"],
+				[{ op: "sessions", flight: "", limit: 7 }, "?limit=7"],
+				[{ op: "sessions", flight: "controller" }, "?flight=controller"],
+			];
+			for (const [params] of asked) expect(await controller.run("flight", params)).toEqual({ text: "Earlier sessions of the alpha tower's folder\nf1 [listed]" });
+			expect(seen).toEqual(asked.map(([, search]) => search));
+			expect(await controller.run("flight", { op: "sessions", limit: 0 })).toEqual(refused("sessions needs a limit of 1 to 50"));
+			expect(controller.calls()).toEqual([]);
+		} finally {
+			globalThis.fetch = realFetch;
 		}
-		controller.program({ err: "sessions needs a limit of 1 to 50", exit: 1 });
-		expect(await controller.run("flight", { op: "sessions", limit: 0 })).toEqual(refused("sessions needs a limit of 1 to 50"));
-		expect(controller.calls().at(-1)?.args).toEqual(["sessions", "--limit", "0"]);
+	});
+
+	test("assign posts to the machine assign route with ticket and optional text without spawning the CLI, preserving refusals", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		const realFetch = globalThis.fetch;
+		const seen: { url: string; method?: string; body?: string }[] = [];
+		let next: () => Response = () => new Response(JSON.stringify({ recorded: true, sent_back: false, text: "assigned #7 to a" }), { status: 200, headers: { "content-type": "application/json" } });
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (url.includes(`/api/v1/machine/towers/${SPACE}/flights/`) && url.endsWith("/assign")) {
+				seen.push({ url, method: init?.method, body: typeof init?.body === "string" ? init.body : undefined });
+				return next();
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			const awkward = "  two words; $(not run) `x` 'q' \"d\"\nline two\t ";
+			expect(await controller.run("flight", { op: "assign", flight: "a", ticket: 7, text: "x", title: "t" })).toEqual({ text: "assigned #7 to a" });
+			expect(await controller.run("flight", { op: "assign", flight: "b-2", ticket: 0 })).toEqual({ text: "assigned #7 to a" });
+			expect(await controller.run("flight", { op: "assign", flight: "b-2", ticket: 5, text: awkward })).toEqual({ text: "assigned #7 to a" });
+			expect(await controller.run("flight", { op: "assign", flight: "a", ticket: 4, text: "" })).toEqual({ text: "assigned #7 to a" });
+			expect(seen).toEqual([
+				{ url: `${controller.server!.running.url}/api/v1/machine/towers/${SPACE}/flights/a/assign`, method: "POST", body: JSON.stringify({ ticket: 7, text: "x" }) },
+				{ url: `${controller.server!.running.url}/api/v1/machine/towers/${SPACE}/flights/b-2/assign`, method: "POST", body: JSON.stringify({ ticket: 0 }) },
+				{ url: `${controller.server!.running.url}/api/v1/machine/towers/${SPACE}/flights/b-2/assign`, method: "POST", body: JSON.stringify({ ticket: 5, text: awkward }) },
+				{ url: `${controller.server!.running.url}/api/v1/machine/towers/${SPACE}/flights/a/assign`, method: "POST", body: JSON.stringify({ ticket: 4 }) },
+			]);
+			next = () => new Response(JSON.stringify({ error: "conflict", message: "ticket #7 is held by flight b" }), { status: 409, headers: { "content-type": "application/json" } });
+			expect(await controller.run("flight", { op: "assign", flight: "a", ticket: 7 })).toEqual(refused("ticket #7 is held by flight b"));
+			expect(controller.calls()).toEqual([]);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
 	});
 
 	test("send posts to the machine messages route through the HTTP client without spawning the CLI, preserving machine refusals and hiding 5xx details", async () => {

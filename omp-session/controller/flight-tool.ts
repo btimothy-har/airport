@@ -39,13 +39,21 @@ export function registerFlightTool(s: AirportSession, look: Look): void {
 		}
 		if (op === "updates") return updatesAnswer(s, signal, Boolean(status), () => look.clearPending(ctx));
 		if (op === "send") return store.sendMessage(space, { to: flight, text }, { signal });
+		if (op === "sessions") {
+			return store.listMachineSessions(space, {
+				...(flight ? { flight } : {}),
+				...(limit === undefined ? {} : { limit }),
+				signal,
+			});
+		}
+		if (op === "assign") {
+			return store.assignFlight(space, flight, { ticket, ...(text ? { text } : {}) }, { signal });
+		}
 		const args = {
 			new: ["new"],
 			start: ["start", flight],
-			assign: ["assign", flight, String(ticket), ...(text ? [text] : [])],
 			close: ["close", flight],
 			status: ["status"],
-			sessions: ["sessions", ...(flight ? [flight] : []), ...(limit === undefined ? [] : ["--limit", String(limit)])],
 		}[op];
 		// A launch that is ended between its terminal and its record leaves a running session no store lists, and a close that is ended after the flight left the store loses its answer and orphans its git child: `new`, `start` and `close` run to their end whatever happens to the call.
 		const signalFor = op === "new" || op === "start" || op === "close" ? undefined : signal;

@@ -1447,6 +1447,10 @@ describe("omp-session against the server", () => {
 		});
 		expect(await controller.run("flight", { op: "send", flight: "missing", text: "hello" })).toEqual(refused("no flight missing"));
 		expect(await controller.run("flight", { op: "send", flight: "a", text: "hello" })).toEqual(refused("cannot reach Herdr core: try again shortly"));
+		expect((await controller.run("flight", { op: "sessions" })).isError).toBeUndefined();
+		expect(await controller.run("flight", { op: "sessions", limit: 0 })).toEqual(refused("sessions needs a limit of 1 to 50"));
+		expect(await controller.run("flight", { op: "assign", flight: "missing", ticket: 1 })).toEqual(refused("no flight missing"));
+		expect(await controller.run("flight", { op: "assign", flight: "a", ticket: 1 })).toEqual(refused("cannot reach Herdr core: try again shortly"));
 		expect(flight.calls()).toEqual([]);
 		expect(controller.calls()).toEqual([]);
 	}, 15_000);

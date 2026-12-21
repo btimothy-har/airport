@@ -5,7 +5,7 @@ import { AirportError } from "../../../core/store/store.ts";
 import type { SessionStore } from "../store.ts";
 import { fixedServerErrorMessage } from "./index.ts";
 
-type MachineDomain = Pick<SessionStore, "sendMessage">;
+type MachineDomain = Pick<SessionStore, "sendMessage" | "listMachineSessions" | "assignFlight">;
 
 /** Machine route refusals (400/403/404/409 and Herdr unavailability) carry program refusal words with no other session's free text. */
 function machineRefusalMessage(error: ClientError): string {
@@ -37,6 +37,22 @@ export function serverMachine(client: AirportClient): MachineDomain {
 		async sendMessage(space, req, opts) {
 			try {
 				const res = await client.machine.sendMessage(space, req, opts);
+				return res.text;
+			} catch (error) {
+				throwMachineError(error, opts?.signal);
+			}
+		},
+		async listMachineSessions(space, opts) {
+			try {
+				const res = await client.machine.listSessions(space, opts);
+				return res.text;
+			} catch (error) {
+				throwMachineError(error, opts?.signal);
+			}
+		},
+		async assignFlight(space, flightId, req, opts) {
+			try {
+				const res = await client.machine.assignFlight(space, flightId, req, opts);
 				return res.text;
 			} catch (error) {
 				throwMachineError(error, opts?.signal);
