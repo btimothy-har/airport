@@ -50,6 +50,24 @@ impl HerdrFeed {
         })
     }
 
+    /// Returns `true` iff `terminal` is a Herdr address, the feed is connected, and Herdr
+    /// positively reports `terminal` as `Finished` (never `None` / absent, `Live`, or `Other`).
+    pub fn is_terminal_finished(&self, terminal: &str) -> bool {
+        if terminal.starts_with("controller:") {
+            return false;
+        }
+        self.read_table(|t| {
+            t.is_connected()
+                && matches!(
+                    t.get(terminal),
+                    Some(Terminal {
+                        state: TerminalState::Finished,
+                        ..
+                    })
+                )
+        })
+    }
+
     /// Copies the set of live terminal addresses while connected; returns `None` when disconnected.
     pub fn live_terminals_snapshot(&self) -> Option<HashSet<String>> {
         self.read_table(|t| {

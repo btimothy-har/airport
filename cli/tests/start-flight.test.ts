@@ -31,20 +31,20 @@ describeCli("airport start", target => {
 		const liveTerm = f.world.shell(f.repo);
 		f.world.setState(liveTerm, "live", "idle");
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-		await admin.agents.updateTower("sp1", {
+		const tower = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		await admin.agents.updateTower(tower.id, {
 			label: "alpha", folder: f.repo, space_folder: f.repo,
 			repo: { key: f.placeKey, label: "alpha", main: f.repo },
 			controller: { terminal: ctrlTerm, tab: sp.tabs[0].id, since: 1000, launched: 1000 },
 		});
-		await admin.agents.upsertFlight("sp1", "kestrel-10", {
+		await admin.agents.upsertFlight(tower.id, "kestrel-10", {
 			id: "kestrel-10", title: "Fix parser", charter: "Ship it",
 			repo: { key: f.placeKey, label: "alpha", main: f.repo },
 			terminal: liveTerm, launched: 1000,
 			copy: { kind: "full", path: f.repo, branch: "wt/kestrel-10", base: "refs/heads/main" },
 		});
 
-		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
+		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: tower.id, HC_TERMINAL_ID: ctrlTerm };
 		const runStart = (args: string[], extra: Record<string, string> = {}) =>
 			f.run(target, ["start", ...args], { env: { ...env, ...extra } });
 
@@ -65,8 +65,8 @@ describeCli("airport start", target => {
 		const endedTerm = f.world.shell(f.repo);
 		f.world.setState(endedTerm, "finished", "idle");
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
-		await admin.agents.updateTower("sp1", {
+		const tower = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		await admin.agents.updateTower(tower.id, {
 			label: "alpha", folder: f.repo, space_folder: f.repo,
 			repo: { key: f.placeKey, label: "alpha", main: f.repo },
 			controller: { terminal: ctrlTerm, tab: sp.tabs[0].id, since: 1000, launched: 1000 },
@@ -79,7 +79,7 @@ describeCli("airport start", target => {
 		const existingCopy = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "airport-start-copy-")));
 		tempDirs.push(existingCopy);
 		fs.writeFileSync(path.join(existingCopy, ".git"), "gitdir: ../.git/worktrees/x\n");
-		await admin.agents.upsertFlight("sp1", "kestrel-10", {
+		await admin.agents.upsertFlight(tower.id, "kestrel-10", {
 			id: "kestrel-10", title: "Fix parser", charter: "Ship it",
 			repo: { key: f.placeKey, label: "alpha", main: f.repo },
 			terminal: endedTerm, launched: 1000,
@@ -88,14 +88,14 @@ describeCli("airport start", target => {
 		// Claimed ticket goes back in queue; assigned-only ticket is reported.
 		const claimed = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Claimed", body: "body" });
 		await admin.tickets.postUpdate(claimed.id, { state: "ready", text: "ready" });
-		const pilotTok = await admin.http.mintToken({ role: "pilot", tower_id: "sp1", flight_id: "kestrel-10", terminal_key: endedTerm });
+		const pilotTok = await admin.http.mintToken({ role: "pilot", tower_id: tower.id, flight_id: "kestrel-10", terminal_key: endedTerm });
 		const pilot = createClient({ baseUrl: f.server!.url, tokenFile: pilotTok.token_file });
 		await pilot.tickets.postUpdate(claimed.id, { state: "claimed", text: "working" });
 		const assigned = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Assigned", body: "body" });
 		await admin.tickets.postUpdate(assigned.id, { state: "ready", text: "ready" });
 		await admin.tickets.assign(assigned.id, { terminal_key: endedTerm, text: "take it" });
 
-		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp1", HC_TERMINAL_ID: ctrlTerm };
+		const env = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: tower.id, HC_TERMINAL_ID: ctrlTerm };
 		const wrapped = withTempInstall(target);
 
 		const cont = await f.run(wrapped, ["start", "kestrel-10"], { env });
@@ -105,7 +105,7 @@ describeCli("airport start", target => {
 		expect(cont.stdout).toContain(`Assigned to its earlier session and not claimed: #${assigned.id}: assign them again`);
 
 		// Remove the copy folder and mark the new terminal finished -> remade start.
-		const afterCont = (await admin.agents.listFlights("sp1")).find(fl => fl.id === "kestrel-10")!;
+		const afterCont = (await admin.agents.listFlights(tower.id)).find(fl => fl.id === "kestrel-10")!;
 		expect(afterCont.copy.path).toBe(existingCopy);
 		f.world.setState(afterCont.terminal, "finished", "idle");
 		fs.rmSync(existingCopy, { recursive: true, force: true });
@@ -115,7 +115,7 @@ describeCli("airport start", target => {
 		expect(remade.stderr).toBe("");
 		expect(remade.stdout).toContain(`Its working copy ${existingCopy} was gone: made `);
 		expect(remade.stdout).toContain("; the branches stay in the repository");
-		const afterRemade = (await admin.agents.listFlights("sp1")).find(fl => fl.id === "kestrel-10")!;
+		const afterRemade = (await admin.agents.listFlights(tower.id)).find(fl => fl.id === "kestrel-10")!;
 		expect(afterRemade.copy.path.startsWith(customWt)).toBe(true);
 	}, 45_000);
 

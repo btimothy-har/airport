@@ -47,22 +47,24 @@ async function setupWithHeldPlan(holdKind: "request" | "failed") {
 	const home = mkHome();
 	const srv = await startServer(home); // Herdr intentionally disconnected
 	const place = fs.mkdtempSync(path.join(home, "repo-"));
-	expect((await api(srv, srv.humanToken, "POST", "/api/v1/towers", { id: "tw_1", place_key: place, place_path: place })).status).toBe(201);
+	const towerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: place, place_path: place });
+	expect(towerRes.status).toBe(201);
+	const towerId = towerRes.body.id;
 	const mint = (role: "controller" | "pilot", tower_id: string, flight_id: string | null, terminal_key: string) =>
 		mintTokenFile(srv, { role, tower_id, flight_id, terminal_key }).then(r => r.token);
 	const [ctrl, pilot] = await Promise.all([
-		mint("controller", "tw_1", null, "controller:tw_1"),
-		mint("pilot", "tw_1", "owl-1", "t1"),
+		mint("controller", towerId, null, `controller:${towerId}`),
+		mint("pilot", towerId, "owl-1", "t1"),
 	]);
 	const wt = path.join(place, "wt-owl-1");
 	fs.mkdirSync(wt, { recursive: true });
-	expect((await api(srv, ctrl, "PUT", "/api/v1/towers/tw_1/flights/owl-1", {
+	expect((await api(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/owl-1`, {
 		id: "owl-1", title: "owl-1", charter: "work", repo: { key: place, label: "repo", main: place, folder: null },
 		effort: "med", terminal: "t1", launched: Date.now(),
 		copy: { kind: "full", path: wt, branch: "wt/owl-1", base: "origin/main", custom: null },
 	})).status).toBe(200);
-	expect((await api(srv, pilot, "POST", "/api/v1/towers/tw_1/sessions", {
-		key: "tw_1/owl-1@t1", terminal: "t1", worktree: wt, omp_session_id: "omp-owl-1",
+	expect((await api(srv, pilot, "POST", `/api/v1/towers/${towerId}/sessions`, {
+		key: `${towerId}/owl-1@t1`, terminal: "t1", worktree: wt, omp_session_id: "omp-owl-1",
 	})).status).toBe(201);
 	const created = await api<Plan>(srv, pilot, "POST", "/api/v1/plans", {
 		omp_session_id: "omp-owl-1",
@@ -94,14 +96,14 @@ async function setupWithHeldPlan(holdKind: "request" | "failed") {
 			})).status).toBe(200);
 		}
 	}
-	return { srv, place, ctrl, pilot, mint, planId };
+	return { srv, towerId, place, ctrl, pilot, mint, planId };
 }
 
 describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/plan-answer", () => {
 	test("approve, refuse, and continue work while Herdr is disconnected and handle failed delivery as 200 delivered:false", async () => {
-		const { srv, ctrl, pilot } = await setupWithHeldPlan("request");
+		const { srv, towerId, ctrl, pilot } = await setupWithHeldPlan("request");
 		const p1 = ackNext(srv, pilot, "t1", "idle_started");
-		const r1 = await api<AnswerRes>(srv, ctrl, "POST", "/api/v1/machine/towers/tw_1/flights/owl-1/plan-answer", {
+		const r1 = await api<AnswerRes>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/flights/owl-1/plan-answer`, {
 			action: "approve",
 			holds: 1,
 		});
@@ -117,7 +119,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/plan-answer
 		// Human token answering refuse (PlanActor::Person) delivers as "human" / "The person …"
 		const refused = await setupWithHeldPlan("request");
 		const pRef = ackNext(refused.srv, refused.pilot, "t1", "idle_started");
-		const rRef = await api<AnswerRes>(refused.srv, refused.srv.humanToken, "POST", "/api/v1/machine/towers/tw_1/flights/owl-1/plan-answer", {
+		const rRef = await api<AnswerRes>(refused.srv, refused.srv.humanToken, "POST", `/api/v1/machine/towers/${refused.towerId}/flights/owl-1/plan-answer`, {
 			action: "refuse",
 			holds: 1,
 			words: "keep original criteria",
@@ -133,7 +135,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/plan-answer
 		// Failed delivery on continue still returns 200 with delivered:false and continue guidance
 		const failed = await setupWithHeldPlan("failed");
 		const p2 = ackNext(failed.srv, failed.pilot, "t1", "failed");
-		const r2 = await api<AnswerRes>(failed.srv, failed.ctrl, "POST", "/api/v1/machine/towers/tw_1/flights/owl-1/plan-answer", {
+		const r2 = await api<AnswerRes>(failed.srv, failed.ctrl, "POST", `/api/v1/machine/towers/${failed.towerId}/flights/owl-1/plan-answer`, {
 			action: "continue",
 			holds: 1,
 			words: "fix the parser directly",
@@ -149,9 +151,9 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/plan-answer
 	});
 
 	test("authorization, validation, refusal order, no-plan, stale hold, and closed-plan rules", async () => {
-		const { srv, place, ctrl, pilot, mint, planId } = await setupWithHeldPlan("request");
+		const { srv, towerId, place, ctrl, pilot, mint, planId } = await setupWithHeldPlan("request");
 		const otherCtrl = await mint("controller", "tw_2", null, "controller:tw_2");
-		expect((await api(srv, ctrl, "PUT", "/api/v1/towers/tw_1/flights/wren-2", {
+		expect((await api(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/wren-2`, {
 			id: "wren-2", title: "wren-2", charter: "work", repo: { key: place, label: "repo", main: place, folder: null },
 			effort: "med", terminal: "t2", launched: Date.now(),
 			copy: { kind: "full", path: path.join(place, "wt-wren-2"), branch: "wt/wren-2", base: "origin/main", custom: null },
@@ -169,7 +171,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/plan-answer
 			["continue on request hold", ctrl, "owl-1", { action: "continue", holds: 1, words: "go" }, 409, "answer approve or refuse"],
 		];
 		for (const [label, tok, flight, payload, status, needle] of cases) {
-			const res = await api<Err>(srv, tok, "POST", `/api/v1/machine/towers/tw_1/flights/${flight}/plan-answer`, payload);
+			const res = await api<Err>(srv, tok, "POST", `/api/v1/machine/towers/${towerId}/flights/${flight}/plan-answer`, payload);
 			expect(res.status, label).toBe(status);
 			expect(res.body.message.toLowerCase(), label).toContain(needle.toLowerCase());
 		}
@@ -179,7 +181,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/plan-answer
 			by: "person",
 			act: { op: "stop", reason: "stopping" },
 		})).status).toBe(200);
-		const closed = await api<Err>(srv, ctrl, "POST", "/api/v1/machine/towers/tw_1/flights/owl-1/plan-answer", {
+		const closed = await api<Err>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/flights/owl-1/plan-answer`, {
 			action: "refuse",
 			holds: 1,
 			words: "   ",

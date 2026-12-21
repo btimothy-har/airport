@@ -14,7 +14,7 @@ describeCli("airport CLI behaviour specs", target => {
 		const terminal = sp.tabs[0].terminals[0];
 
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ id: "sp1", workspace_id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		await admin.agents.createTower({ workspace_id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
 		const ticket = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Ready one", body: "about ready" });
 
 		const listed = await f.run(target, ["tickets"], { env: { HC_TERMINAL_ID: terminal, OMPCODE: "1" } });
@@ -78,10 +78,10 @@ describeCli("airport CLI behaviour specs", target => {
 
 		// Controller `place show` with no folder defaults to its tower's own folder.
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		await admin.agents.createTower({ id: "sp-nested", place_key: sub, place_path: sub, repo_label: "team-a" });
-		const minted = await admin.http.mintToken({ role: "controller", tower_id: "sp-nested", flight_id: null, terminal_key: "controller:sp-nested" });
+		const nestedTower = await admin.agents.createTower({ place_key: sub, place_path: sub, repo_label: "team-a" });
+		const minted = await admin.http.mintToken({ role: "controller", tower_id: nestedTower.id, flight_id: null, terminal_key: `controller:${nestedTower.id}` });
 		const ctrlShow = await f.run(target, ["place", "show"], {
-			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: "sp-nested", AIRPORT_TOKEN_FILE: minted.token_file, AIRPORT_ADMIN_TOKEN_FILE: "" },
+			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: nestedTower.id, AIRPORT_TOKEN_FILE: minted.token_file, AIRPORT_ADMIN_TOKEN_FILE: "" },
 		});
 		expect(ctrlShow).toEqual({
 			code: 0,
