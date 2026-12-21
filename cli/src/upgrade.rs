@@ -8,7 +8,7 @@ mod tests {
     use super::*;
     use crate::SystemClock;
     use crate::cli::run_cli;
-    use crate::run::SystemRunner;
+    use airport_machine::run::SystemRunner;
     use std::collections::HashMap;
 
     fn args(xs: &[&str]) -> Vec<String> {

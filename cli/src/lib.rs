@@ -21,7 +21,6 @@ pub mod page;
 pub mod park;
 pub mod places;
 pub mod plan_format;
-pub mod run;
 pub mod scratchpad;
 pub mod server_agent;
 pub mod sessions;
@@ -154,7 +153,7 @@ fn wait_any_key() {
 
 pub fn run_process() -> ExitCode {
     let env = ProcessEnv;
-    let runner = run::SystemRunner;
+    let runner = airport_machine::run::SystemRunner;
     let clock = SystemClock;
     let exe = std::env::current_exe().ok();
     let install_dir = version::resolve_install_dir(exe.as_deref());

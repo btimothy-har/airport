@@ -28,6 +28,7 @@ dependencies = [
 name = "airport"
 version = "0.1.0"
 dependencies = [
+ "airport-machine",
  "airport-protocol",
  "getrandom 0.2.17",
  "libc",
@@ -45,6 +46,7 @@ dependencies = [
 name = "airport-machine"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "tokio",

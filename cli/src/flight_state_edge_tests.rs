@@ -1,6 +1,6 @@
 use super::*;
-use crate::run::{CommandOutput, RunOptions};
 use crate::test_support::FakeClock;
+use airport_machine::run::{CommandOutput, RunOptions};
 use std::collections::HashMap;
 use std::fs;
 use std::sync::Mutex;

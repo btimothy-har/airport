@@ -3,9 +3,9 @@
 use crate::copies::real;
 use crate::herdr::{TerminalInfo, hc_json, live_terminals};
 use crate::http::{HttpClient, encode_segment};
-use crate::run::CommandRunner;
 use crate::ticket_format::flight_of_session;
 use crate::{AirportError, Clock};
+use airport_machine::run::CommandRunner;
 use airport_protocol::{
     FlightRecord, SessionListResponse, SessionRecord, TicketListResponse, Tower, TowerListResponse,
 };
@@ -266,7 +266,7 @@ pub fn assigned_tickets(caller: &HttpClient, terminal: &str) -> Result<Vec<i64>,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::run::{CommandOutput, RunOptions};
+    use airport_machine::run::{CommandOutput, RunOptions};
     use std::fs;
     use std::sync::Mutex;
     use std::time::{Duration, Instant};

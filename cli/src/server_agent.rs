@@ -4,9 +4,9 @@ use crate::http::{
     ADMIN_TOKEN_FILE_ENV, BaseUrl, HttpClient, RetryPolicy, SERVER_HOME_ENV, SERVER_URL_FILE_ENV,
     Transport, UreqTransport, trimmed_env as trimmed,
 };
-use crate::run::{CommandOutput, CommandRunner, RunOptions, SystemRunner};
 use crate::version::short_commit;
 use crate::{AirportError, Clock, Env, SystemClock};
+use airport_machine::run::{CommandOutput, CommandRunner, RunOptions, SystemRunner};
 use airport_protocol::HealthResponse;
 use std::collections::BTreeMap;
 use std::ffi::OsString;

@@ -1,8 +1,8 @@
 use super::controller_command::{CONTROLLER_TEMPLATE, SpacePaths};
 use super::old_files::sessions_on_old_files;
 use crate::http::RawResponse;
-use crate::run::{CommandOutput, CommandRunner, RunOptions};
 use crate::test_support::FakeHttp;
+use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_protocol::{
     ControllerRecord, FlightRecord, PlaceRef, Tower, WorkingCopyKind, WorkingCopyRecord,
 };

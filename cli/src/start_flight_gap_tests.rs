@@ -1,9 +1,9 @@
 use super::tests::{ScriptedRunner, out, setup};
 use super::*;
 use crate::http::{ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, TOKEN_FILE_ENV};
-use crate::run::RunOptions;
 use crate::test_env::env_of;
 use crate::test_support::{FakeClock, RecordingHttp, run_git_isolated, spawn_http_with_body};
+use airport_machine::run::RunOptions;
 use airport_protocol::{FlightEffort, FlightRecord, Tower};
 use std::fs;
 use std::sync::{Arc, Mutex};
