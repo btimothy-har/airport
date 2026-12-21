@@ -69,7 +69,7 @@ fn assert_reqs(rec: RecordingHttp, spec: &str, default_auth: Option<&str>) {
     assert_eq!(got, want);
 }
 
-struct Runner(String, bool, String);
+struct Runner(String);
 
 impl CommandRunner for Runner {
     fn run(&self, prog: &str, args: &[&str], opts: RunOptions<'_>) -> CommandOutput {
@@ -77,15 +77,7 @@ impl CommandRunner for Runner {
             return run_git_isolated(args, opts);
         }
         let s = match (prog, args) {
-            ("hc", ["get", _, "--json"]) if self.1 => {
-                r#"{"state":"live","status":"idle","labels":{"herdr.space":"sp1","herdr.tab":"tab-1"}}"#
-            }
-            ("hc", ["get", _, "--json"]) => {
-                r#"{"state":"live","status":"idle","labels":{"herdr.space":"sp1"}}"#
-            }
-            ("hc", ["ls", "--all", "--json"]) => &self.0,
-            ("hc", ["run", ..]) => r#"{"address":"t-new"}"#,
-            ("herdr-app", ["ls"]) => &self.2,
+            ("herdr-app", ["ls"]) => &self.0,
             other => panic!("unexpected command {other:?}"),
         };
         CommandOutput {
@@ -99,7 +91,7 @@ impl CommandRunner for Runner {
 struct Fx(PathBuf, Runner);
 
 impl Fx {
-    fn new(tag: &str, terms: &str, tab: bool) -> Self {
+    fn new(tag: &str) -> Self {
         let n = SEQ.fetch_add(1, Ordering::Relaxed);
         let dir = format!("airport-caller-tok-{tag}-{}-{n}", std::process::id());
         let base = std::env::temp_dir().join(dir);
@@ -110,10 +102,8 @@ impl Fx {
         }
         let base = fs::canonicalize(&base).unwrap();
         init_git_repo(&base.join("repo"), true);
-        let tmpl = "install/prompts/templates/FLIGHT_TEMPLATE.md";
         let ctrl_tmpl = "install/prompts/templates/CONTROLLER_TEMPLATE.md";
         for (rel, body) in [
-            (tmpl, "flight {{flight}} {{tower}} {{where}}\n"),
             (ctrl_tmpl, "controller {{tower}}\n"),
             ("install/omp-session/controller.ts", "// controller\n"),
             ("ctrl.token", "ctrl-secret\n"),
@@ -128,10 +118,7 @@ impl Fx {
             r#"{{"spaces":[{{"id":"sp1","folder":{:?},"machine":null,"active":true,"tabs":[]}}]}}"#,
             base.join("repo").display().to_string()
         );
-        Self(
-            base,
-            Runner(format!(r#"{{"terminals":[{terms}]}}"#), tab, ls_json),
-        )
+        Self(base, Runner(ls_json))
     }
 
     fn p(&self, rel: &str) -> PathBuf {
@@ -212,11 +199,7 @@ impl Drop for Fx {
 
 #[test]
 fn controller_ops_carry_controller_token() {
-    let f = Fx::new(
-        "ctrl-ops",
-        r#"{"address":"t-1","state":"live","status":"idle"}"#,
-        false,
-    );
+    let f = Fx::new("ctrl-ops");
     let (tj, enc) = (f.tower(), f.enc());
     let rq = format!("/api/v1/places/resolve?folder={enc}");
     let s_ps = format!("GET /api/v1/towers/sp1; GET {rq}");
@@ -225,8 +208,7 @@ fn controller_ops_carry_controller_token() {
 
 #[test]
 fn pilot_session_bypass_and_plain_terminal_carry_expected_tokens() {
-    let terms = r#"{"address":"t-pilot","state":"live","status":"idle"},{"address":"t-2","state":"live","status":"idle"}"#;
-    let f = Fx::new("pilot-plain", terms, true);
+    let f = Fx::new("pilot-plain");
 
     // pilot bypassing env guards: place list, tower release, open tower
     let c0 = r#"{"claims":[]}"#;
@@ -254,7 +236,7 @@ fn pilot_session_bypass_and_plain_terminal_carry_expected_tokens() {
 
 #[test]
 fn controller_session_without_token_file_fails_closed_with_zero_requests() {
-    let f = Fx::new("ctrl-no-tok", "", false);
+    let f = Fx::new("ctrl-no-tok");
     fs::write(f.p("ahome/spaces/sp1/controller.token"), "ctrl-secret\n").unwrap();
     let expected = "AIRPORT_TOKEN_FILE is required inside an airport session";
     let (repo, inst, clk) = (f.p("repo"), f.p("install"), FakeClock::new(10_000));
@@ -273,25 +255,23 @@ fn controller_session_without_token_file_fails_closed_with_zero_requests() {
             env
         };
 
-        {
-            let cmd = "place show";
-            let rec = RecordingHttp::with_responses(Vec::new());
-            let env = make_env(&rec.url);
-            let mut args = vec!["airport".to_string()];
-            args.extend(cmd.split_whitespace().map(str::to_string));
-            let io = CliIo {
-                cwd: Some(&repo),
-                user_home: Some(&f.0),
-            };
-            let res = run_cli_with_io(&args, &env, Some(&inst), &f.1, &clk, io);
-            assert_eq!(res.code, 1, "{cmd} ({tok_val:?}) should fail");
-            assert!(
-                res.stderr.iter().any(|l| l.contains(expected)),
-                "{cmd} ({tok_val:?}) stderr: {:?}",
-                res.stderr
-            );
-            assert_reqs(rec, "", None);
-        }
+        let cmd = "place show";
+        let rec = RecordingHttp::with_responses(Vec::new());
+        let env = make_env(&rec.url);
+        let mut args = vec!["airport".to_string()];
+        args.extend(cmd.split_whitespace().map(str::to_string));
+        let io = CliIo {
+            cwd: Some(&repo),
+            user_home: Some(&f.0),
+        };
+        let res = run_cli_with_io(&args, &env, Some(&inst), &f.1, &clk, io);
+        assert_eq!(res.code, 1, "{cmd} ({tok_val:?}) should fail");
+        assert!(
+            res.stderr.iter().any(|l| l.contains(expected)),
+            "{cmd} ({tok_val:?}) stderr: {:?}",
+            res.stderr
+        );
+        assert_reqs(rec, "", None);
 
         let rec = RecordingHttp::with_responses(Vec::new());
         let env = make_env(&rec.url);

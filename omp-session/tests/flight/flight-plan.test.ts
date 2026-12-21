@@ -84,7 +84,7 @@ case "$1" in
 esac
 `;
 
-/** A tower of one flight, `a`, in the repository `alpha` and its linked worktree, backed by a scratch server and the Rust CLI. */
+/** A tower of one flight, `a`, in the repository `alpha` and its linked worktree, backed by a scratch server. */
 async function rig() {
 	const server = await startServer(mkHome());
 	const admin = createClient({ baseUrl: server.url, tokenFile: server.humanTokenFile });
@@ -279,6 +279,7 @@ describe("a flight plan, end to end", () => {
 		expect(await currentPlan()).toMatchObject({ state: "held", holds: 1 });
 		const liveStream = await connectLive();
 		try {
+			// Reads server status and enriches plans directly (the controller tool's own enrichment path is covered by omp-session/tests/controller/flight-tool.test.ts).
 			const view = await ctrl.agents.getTowerStatus("sp1");
 			const plans = new Map<string, Plan>();
 			for (const found of view.flights) {

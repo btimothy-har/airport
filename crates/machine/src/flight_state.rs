@@ -272,7 +272,10 @@ mod tests {
         let gone_f = sample(&gone_a, None, None);
         assert!(is_main(&gone_f, &gone_a));
         assert!(!is_main(&gone_f, &gone_b));
-
+        assert!(!is_main(
+            &sample(&base.join("absent/repo"), None, None),
+            &base.join("absent/REPO")
+        ));
         // Custom-command and folder flights compare exact real paths rather than walking up.
         let custom_f = sample(&repo, Some("custom"), None);
         assert!(!is_main(&custom_f, &sub));

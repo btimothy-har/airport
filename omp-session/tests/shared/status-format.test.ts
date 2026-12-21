@@ -119,4 +119,37 @@ describe("status-format", () => {
 		expect(ctrl).toContain("  plan 8 · review · holds 2");
 		expect(ctrl).toContain("Queue of alpha\nready: #6\nnew: none\ndone: #9 (a)");
 	});
+
+	test("scrubs control and bidi characters from flight fields and omits ticket titles", () => {
+		const status = baseStatus(
+			[
+				baseFlight("a", {
+					title: "Fix \u001b[31mred\u202e",
+					worktree: "/wt/\u001b[31ma\u202e",
+					omp_session_id: "omp-\u001b[31m1\u202e",
+					session_file: "/tmp/\u001b[31ms\u202e.jsonl",
+					holds: [{ id: 4, title: "SECRET hold title", state: "claimed", assigned_to: null, done_by: null }],
+					assigned: [{ id: 6, title: "SECRET assigned title", state: "ready", assigned_to: "a", done_by: null }],
+				}),
+			],
+			{
+				queue: {
+					ready: [{ id: 6, title: "SECRET ready title", state: "ready", assigned_to: "a", done_by: null }],
+					fresh: [{ id: 7, title: "SECRET fresh title", state: "new", assigned_to: null, done_by: null }],
+					done: [{ id: 9, title: "SECRET done title", state: "done", assigned_to: null, done_by: "tw_1/a@t-a" }],
+				},
+			},
+		);
+
+		const ctrl = formatControllerStatus(status, { version: "0.2.0 (0123456)", plans: new Map(), now: 10_000 });
+		expect(ctrl).not.toContain("\u001b");
+		expect(ctrl).not.toContain("\u202e");
+		expect(ctrl).not.toContain("SECRET");
+		expect(ctrl).toContain("Fix \ufffd[31mred\ufffd");
+		expect(ctrl).toContain("/wt/\ufffd[31ma\ufffd");
+		expect(ctrl).toContain("omp-\ufffd[31m1\ufffd");
+		expect(ctrl).toContain("/tmp/\ufffd[31ms\ufffd.jsonl");
+		expect(ctrl).toContain("holds: #4 claimed");
+		expect(ctrl).toContain("assigned, not claimed yet: #6");
+	});
 });

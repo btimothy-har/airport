@@ -1,7 +1,6 @@
 //! Reports live controller and flight sessions still running on old installed files.
 
 use crate::AirportError;
-use crate::flight_state::tower_label;
 use crate::herdr::{hc_json, live_terminals};
 use crate::http::Transport;
 use crate::tower::folder_claim::FolderClaimError;
@@ -11,6 +10,14 @@ use airport_machine::controller::{SpacePaths, write_role};
 use airport_machine::run::CommandRunner;
 use serde_json::Value;
 use std::path::Path;
+
+fn tower_label(tower: &Tower) -> Option<&str> {
+    tower
+        .label
+        .as_deref()
+        .or(tower.repo_label.as_deref())
+        .or_else(|| Path::new(&tower.place_path).file_name()?.to_str())
+}
 
 fn array_contains_str(val: Option<&Value>, needle: &str) -> bool {
     val.and_then(Value::as_array)

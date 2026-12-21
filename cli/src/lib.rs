@@ -1,7 +1,6 @@
 pub mod auth;
 pub mod cli;
 pub mod extras;
-pub mod flight_state;
 pub mod guards;
 pub mod herdr;
 pub mod http;
@@ -24,12 +23,6 @@ impl AirportError {
         Self {
             message: message.into(),
         }
-    }
-}
-
-impl From<airport_machine::copies::CopyError> for AirportError {
-    fn from(error: airport_machine::copies::CopyError) -> Self {
-        Self::new(error.message)
     }
 }
 

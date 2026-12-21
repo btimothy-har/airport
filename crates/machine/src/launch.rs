@@ -462,8 +462,12 @@ mod tests {
             },
         };
         assert_eq!(
-            flight_role("{{{flight}} of {{tower}} {{where}}", &flight, "alpha"),
-            "{owl-1 of alpha in the alpha repository"
+            flight_role(
+                "hi {{{flight}} on {{tower}} {{where}} {{unknown}}",
+                &flight,
+                "t{{x}}{%y}{#z}",
+            ),
+            "hi {owl-1 on t{ {x}}{ %y}{ #z} in the alpha repository {{unknown}}"
         );
         assert_eq!(
             flight_charter(&flight, None),
@@ -473,5 +477,29 @@ mod tests {
         let remade = flight_charter(&flight, Some(&LaunchRestart::Remade { was: "/old".into() }));
         assert!(remade.contains("earlier working copy /old was gone"));
         assert!(remade.ends_with("# Assigned scope: Task\n\nShip it"));
+    }
+
+    #[test]
+    fn normalizes_control_characters_and_blank_bom_in_title() {
+        assert_eq!(normalize_title("a\u{7f}b\u{85}c"), "a b c");
+        assert_eq!(normalize_title("\u{feff} \t\n"), "");
+    }
+
+    #[test]
+    fn pick_callsign_falls_back_to_used_bird_when_no_fresh_bird_remains() {
+        let mut taken = HashSet::new();
+        for bird in BIRDS {
+            for n in 10..=99u32 {
+                let cs = format!("{bird}-{n}");
+                if cs != "kestrel-99" {
+                    taken.insert(cs);
+                }
+            }
+        }
+        let beside: HashSet<String> = ["kestrel".into()].into_iter().collect();
+        assert_eq!(
+            pick_callsign(&taken, &beside, 0.0),
+            Some("kestrel-99".into())
+        );
     }
 }
