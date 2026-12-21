@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{broadcast, watch};
 
-const SESSION_COLS: &str = "key, terminal, worktree, omp_session_id, run_id, presence, presence_changed_at, grace_until, ended_reason, activity, activity_changed_at";
+pub(crate) const SESSION_COLS: &str = "key, terminal, worktree, omp_session_id, run_id, presence, presence_changed_at, grace_until, ended_reason, activity, activity_changed_at";
 
 fn str_to_presence(s: &str) -> rusqlite::Result<SessionPresence> {
     match s {
@@ -94,7 +94,7 @@ fn clear_condition_marks(
     Ok(())
 }
 
-fn row_to_session(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionView> {
+pub(crate) fn row_to_session(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionView> {
     let presence_s: String = r.get(5)?;
     let reason_s: Option<String> = r.get(8)?;
     let activity_s: Option<String> = r.get(9)?;
@@ -133,7 +133,7 @@ pub fn validate_run_id(raw: Option<String>) -> Result<Option<String>, StoreError
     }
 }
 
-fn insert_presence_event(
+pub(crate) fn insert_presence_event(
     tx: &Transaction<'_>,
     cfg: crate::store::StoreConfig,
     tower_id: &str,

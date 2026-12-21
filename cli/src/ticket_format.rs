@@ -1,8 +1,9 @@
 //! Shared ticket option parsing, text/time/URL formatting, badges, and update mapping.
 
 use crate::AirportError;
-use crate::text::trim_js;
+use airport_machine::flight_state::flight_of_session;
 use airport_machine::text::scrub;
+use airport_machine::text::trim_js;
 use airport_protocol::{
     CloseReason, FlightRecord, LabelColour, ListedTicket, TicketLabel, TicketState, TicketUpdate,
     TicketUpdateKind,
@@ -102,17 +103,6 @@ pub fn pull_text(pull: &str) -> String {
         }
     }
     "pull request".into()
-}
-
-pub(crate) fn flight_of_session(name: &str) -> &str {
-    match (name.find('/'), name.rfind('@')) {
-        (Some(s), Some(a)) if s < a => &name[s + 1..a],
-        _ => name,
-    }
-}
-
-pub fn terminal_of_session(name: &str) -> Option<&str> {
-    name.rfind('@').map(|at| &name[at + 1..])
 }
 
 pub fn who<'a>(name: &'a str, space: Option<&str>) -> &'a str {
