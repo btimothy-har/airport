@@ -11,6 +11,7 @@ use airport_machine::launch::{
     acquire_launch_lock, flight_shell_argv, flight_shell_line, launch_cwd, new_run_id,
     terminal_name,
 };
+use airport_machine::text::prompt_line;
 use airport_machine::{HerdrClient, HerdrError, RunTerminal, WaitReason};
 use airport_protocol::{FlightRecord, Tower};
 use rusqlite::TransactionBehavior;
@@ -307,8 +308,9 @@ where
                         return Err((
                             LaunchErrorKind::SharedWorktree,
                             format!(
-                                "flight {} did not start: it went back into {wt}, the worktree of {}; bring it to the user",
+                                "flight {} did not start: it went back into {}, the worktree of {}; bring it to the user",
                                 flight_owned.id,
+                                prompt_line(&wt),
                                 others.join(", ")
                             ),
                         ));
