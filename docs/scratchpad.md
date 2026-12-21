@@ -4,7 +4,7 @@ The controller's log of what it must remember, and how you read it.
 
 The scratchpad keeps track of what the controller is waiting for, what it promised or still needs to tell you, and your approvals and standing rules. A standing rule is a long-term arrangement or way of working you agreed on.
 
-The scratchpad belongs to the folder and is stored on `airport-server`. The tower working there writes it, and the next tower at that folder uses the same log even if it does not take up the earlier conversation.
+The scratchpad belongs to the folder and is stored on `airport-server`. The tower working there writes it, and any new tower at that folder uses the same log.
 
 The scratchpad is an append-only log with at most 50 standing entries, rules and other entries combined. An entry is free text of 1 to 1000 characters, kept with the time it was written and never edited or deleted. Whether an entry is a standing rule is set when it is written. An entry may carry evidence, free text of 1 to 3000 characters written with it and never changed: what was said and by whom, such as your words for a rule or a yes. An entry that is done, withdrawn or replaced is struck off with a reason of 1 to 200 characters: it stays in the log, with its evidence, is shown as `~~<text>~~ [<reason>]`, and a search finds it only when asked to.
 

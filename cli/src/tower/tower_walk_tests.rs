@@ -491,10 +491,6 @@ fn open_tower_multi_step_walk_preserves_all_safety_invariants() {
             );
             let paths = SpacePaths::new(&home, id).unwrap();
             assert!(paths.role.exists(), "{step}: role file kept");
-            assert!(
-                !paths.dir.join("taken-from").exists(),
-                "{step}: taken-from marker must be absent after open"
-            );
             let fg = st.terminals[&ctrl.terminal]["foreground"]["name"].as_str();
             assert_eq!(fg, Some("omp"), "{step}: controller terminal must run omp");
         }
@@ -507,7 +503,6 @@ fn open_tower_multi_step_walk_preserves_all_safety_invariants() {
             true,
             None::<fn() -> Result<String, FolderClaimError>>,
             None,
-            Vec::new,
         )
     };
 

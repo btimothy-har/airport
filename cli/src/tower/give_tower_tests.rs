@@ -190,7 +190,7 @@ fn run_open_tower_enforces_install_layout_order_and_api_version_before_herdr_or_
 
     // Ruling 4: missing install refuses before server or Herdr calls.
     let store_called = Cell::new(false);
-    let err = run_open_tower_with::<FakeHttp, SystemClock, _, _>(
+    let err = run_open_tower_with::<FakeHttp, SystemClock, _>(
         None,
         &f.home,
         &f.root,
@@ -201,7 +201,6 @@ fn run_open_tower_enforces_install_layout_order_and_api_version_before_herdr_or_
         &noop,
         &f.clock,
         |_| Ok(()),
-        Vec::new,
     )
     .unwrap_err();
     assert_eq!(
@@ -234,7 +233,6 @@ fn run_open_tower_enforces_install_layout_order_and_api_version_before_herdr_or_
                 ev_l.lock().unwrap().push("layout");
                 Ok(())
             },
-            Vec::new,
         )
         .unwrap_err();
         assert_eq!(err.message, SERVER_OLDER_MESSAGE);
@@ -277,7 +275,6 @@ fn give_tower_guards_lock_omitted_machine_named_workspace_and_chosen_folder() {
             true,
             no_made(),
             None,
-            Vec::new
         )
         .unwrap_err()
         .message,
@@ -304,7 +301,6 @@ fn give_tower_guards_lock_omitted_machine_named_workspace_and_chosen_folder() {
             true,
             no_made(),
             None,
-            Vec::new
         )
         .unwrap_err()
         .message,
@@ -320,7 +316,6 @@ fn give_tower_guards_lock_omitted_machine_named_workspace_and_chosen_folder() {
             true,
             Some(|| Ok("sp9".into())),
             None,
-            Vec::new
         )
         .unwrap_err()
         .message,
@@ -350,7 +345,6 @@ fn give_tower_guards_lock_omitted_machine_named_workspace_and_chosen_folder() {
             Ok("sp2".into())
         }),
         Some(&f.repo),
-        Vec::new,
     )
     .unwrap_err();
     assert_eq!(
@@ -364,7 +358,7 @@ fn give_tower_guards_lock_omitted_machine_named_workspace_and_chosen_folder() {
 }
 
 #[test]
-fn give_tower_handles_plain_omp_allow_home_and_starting_message_with_sweep_errors() {
+fn give_tower_handles_plain_omp_allow_home_and_starting_message() {
     let f = GiveFixture::new("plain-start", 5_000);
     let (home_s, repo_s) = (f.root.display().to_string(), f.repo.display().to_string());
     let not_git = "fatal: not a git repository (or any of the parent directories): .git\n";
@@ -378,21 +372,16 @@ fn give_tower_handles_plain_omp_allow_home_and_starting_message_with_sweep_error
         ("git", "rev-parse") => fail(not_git),
         _ => fail("unexpected"),
     });
-    let sweep_ran = Cell::new(false);
     let said = give_tower(
         &f.ctx(&r_p1),
         &FakeHttp::new(&[raw(200, r#"{"towers":[]}"#)]).store(&f.home),
         true,
         no_made(),
         None,
-        || {
-            sweep_ran.set(true);
-            vec!["err".into()]
-        },
     )
     .unwrap()
     .unwrap();
-    assert!(said.contains(&home_s) && !sweep_ran.get());
+    assert!(said.contains(&home_s));
     let tab_new = &r_p1.ran("herdr-app", "do")[0];
     assert_eq!(tab_new[2], "tab.new");
     let payload: serde_json::Value = serde_json::from_str(&tab_new[3]).unwrap();
@@ -446,185 +435,27 @@ fn give_tower_handles_plain_omp_allow_home_and_starting_message_with_sweep_error
         raw(200, &t_json),
         raw(200, &t_json),
     ]);
-    let sweep_saw_lock = Cell::new(true);
     let out = give_tower(
         &f.ctx(&r_st),
         &http_st.store(&f.home),
         true,
         no_made(),
         None,
-        || {
-            sweep_saw_lock.set(lock_path.exists());
-            vec!["sweep note".into()]
-        },
     )
     .unwrap()
     .unwrap();
-    assert!(out.contains("still starting") && out.contains("sweep note"));
-    // Ruling 2: lock held on every herdr-app call inside give_tower and released before sweep.
+    assert!(out.contains("still starting"));
+    // Ruling 2: lock held on every herdr-app call inside give_tower and released afterwards.
     let seen = lock_held_on_herdr.lock().unwrap();
     assert!(!seen.is_empty() && seen.iter().all(|&held| held));
-    assert!(!sweep_saw_lock.get());
+    assert!(!lock_path.exists());
 }
 
 #[test]
-fn give_tower_earlier_tower_take_up_and_cli_exit_code_1_on_older_server() {
-    let f = GiveFixture::new("earlier", 10_000);
-    let repo_s = f.repo.display().to_string();
+fn give_tower_cli_exit_code_1_on_older_server() {
+    let f = GiveFixture::new("older", 10_000);
     let tok = f.root.join("tok_1.tok");
     fs::write(&tok, "secret").unwrap();
-    let mint = format!(
-        r#"{{"token_id":"tok_1","token_file":"{}","role":"controller","terminal_key":"controller:sp1"}}"#,
-        tok.display()
-    );
-    let not_git = "fatal: not a git repository (or any of the parent directories): .git\n";
-    let old_tower = Tower {
-        id: "sp-old".into(),
-        place_key: repo_s.clone(),
-        place_path: repo_s.clone(),
-        repo_label: Some("alpha".into()),
-        controller_terminal_key: Some("controller:sp-old".into()),
-        taken_from: None,
-        reports_enabled: false,
-        created_at: 1_000,
-        label: Some("alpha".into()),
-        folder: Some(repo_s.clone()),
-        space_folder: Some(repo_s.clone()),
-        repo: None,
-        controller: Some(ControllerRecord {
-            terminal: "t-old".into(),
-            tab: "tb0".into(),
-            since: 2_000,
-            launched: 2_000,
-        }),
-    };
-    let new_ctrl = Tower {
-        id: "sp1".into(),
-        controller_terminal_key: Some("controller:sp1".into()),
-        controller: Some(ControllerRecord {
-            terminal: "t-new".into(),
-            tab: "tb-new".into(),
-            since: 10_000,
-            launched: 10_000,
-        }),
-        ..old_tower.clone()
-    };
-    let old_j = serde_json::to_string(&old_tower).unwrap();
-    let new_j = serde_json::to_string(&new_ctrl).unwrap();
-    let claim_old = format!(
-        r#"{{"claims":[{{"place_key":"{repo_s}","tower_id":"sp-old","token_id":"tok_old","claimed_at":1000}}]}}"#
-    );
-    let claim_new = format!(
-        r#"{{"place_key":"{repo_s}","tower_id":"sp1","token_id":"tok_1","claimed_at":10000}}"#
-    );
-    let ls_init = format!(
-        r#"{{"spaces":[{{"id":"sp1","folder":"{repo_s}","machine":null,"active":true,"tabs":[{{"id":"tb1","name":"1","terminals":[{{"terminal":"t-old","pane":"p-old"}}]}}]}}]}}"#
-    );
-    let ls_after = format!(
-        r#"{{"spaces":[{{"id":"sp1","folder":"{repo_s}","machine":null,"active":true,"tabs":[{{"id":"tb-new","name":"tower","terminals":[{{"terminal":"t-new","pane":"p-new"}},{{"terminal":"t-sh","pane":"p-sh"}}]}}]}}]}}"#
-    );
-
-    // Ruling 3(a)+(c): non-repo folder with unlisted earlier tower takes it up (not plain omp), releases sp-old claim, posts take-up.
-    let old_sessions = super::controller_command::SpacePaths::new(&f.home, "sp-old")
-        .unwrap()
-        .omp_sessions;
-    fs::create_dir_all(&old_sessions).unwrap();
-    fs::write(old_sessions.join("s.jsonl"), "{}\n").unwrap();
-    let ls_i = ls_init.clone();
-    let ls_a = ls_after.clone();
-    let ls_calls = std::sync::atomic::AtomicUsize::new(0);
-    let r_tu = RecordingRunner::new(move |p: &str, a: &[&str]| match (p, a[0]) {
-        ("herdr-app", "ls") => {
-            let n = ls_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            ok(if n == 0 { &ls_i } else { &ls_a })
-        }
-        ("herdr-app", "do") if a[1] == "tab.new" => ok(r#"{"tab":"tb-new","terminal":"t-new"}"#),
-        ("herdr-app", "do") if a[1] == "tab.move" || a[1] == "pane.focus" => ok("{}"),
-        ("hc", "get") => ok(r#"{"created_ms":1500}"#),
-        ("hc", "ls") => ok(r#"{"terminals":[]}"#),
-        ("git", "rev-parse") => fail(not_git),
-        _ => fail("unexpected"),
-    });
-    let http_tu = FakeHttp::new(&[
-        raw(200, &format!(r#"{{"towers":[{old_j}]}}"#)),
-        raw(404, "m"),
-        raw(200, &claim_old),
-        raw(204, ""),
-        raw(201, &new_j),
-        raw(201, &mint),
-        raw(200, &claim_new),
-        raw(200, &format!(r#"{{"towers":[{old_j}]}}"#)),
-        raw(201, &new_j),
-        raw(200, &new_j),
-        raw(204, ""),
-        raw(200, r#"{"moved":0}"#),
-        raw(200, &new_j),
-    ]);
-    assert_eq!(
-        give_tower(
-            &f.ctx(&r_tu),
-            &http_tu.store(&f.home),
-            true,
-            no_made(),
-            None,
-            Vec::new
-        )
-        .unwrap(),
-        None
-    );
-    let calls = http_tu.call_pairs();
-    assert!(calls.iter().any(
-        |(m, p)| m == "DELETE" && p == "/api/v1/towers/sp-old/claim?expected_token_id=tok_old"
-    ));
-    assert!(
-        calls
-            .iter()
-            .any(|(m, p)| m == "POST" && p == "/api/v1/towers/sp1/controller/take-up")
-    );
-    assert!(
-        calls
-            .iter()
-            .any(|(m, p)| m == "POST" && p == "/api/v1/towers/sp1/scratchpad/take-up")
-    );
-    assert!(r_tu.ran("herdr-app", "do")[0][3].contains(r#""name":"tower""#));
-
-    // Ruling 3(b): workspace that already has its own tower does not consult earlier_tower_of or release sp-old's claim.
-    let existing_no_ctrl = Tower {
-        controller: None,
-        ..new_ctrl.clone()
-    };
-    let ex_j = serde_json::to_string(&existing_no_ctrl).unwrap();
-    let r_ex = RecordingRunner::new(move |p: &str, a: &[&str]| match (p, a[0]) {
-        ("herdr-app", "ls") => ok(&ls_init),
-        ("hc", "ls") => ok(r#"{"terminals":[{"address":"t-old","state":"live"}]}"#),
-        _ => fail("unexpected"),
-    });
-    let http_ex = FakeHttp::new(&[
-        raw(200, &format!(r#"{{"towers":[{old_j},{ex_j}]}}"#)),
-        raw(200, &ex_j),
-        raw(200, &claim_old),
-    ]);
-    assert_eq!(
-        give_tower(
-            &f.ctx(&r_ex),
-            &http_ex.store(&f.home),
-            true,
-            no_made(),
-            None,
-            Vec::new
-        )
-        .unwrap_err()
-        .kind,
-        FolderClaimErrorKind::FolderClaimed
-    );
-    assert!(r_ex.ran("hc", "get").is_empty());
-    assert!(
-        !http_ex
-            .call_pairs()
-            .iter()
-            .any(|(m, _)| m == "DELETE" || m == "POST")
-    );
-
     // Ruling 6: command-level run_cli_with_io returns exit code 1 with SERVER_OLDER_MESSAGE on older health & 404.
     for http_resp in [
         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 31\r\n\r\n{\"status\":\"ok\",\"version\":\"0.1\"}",
@@ -699,7 +530,6 @@ fn sync_layout_seam_prints_layout_error_line_when_main_layout_is_unusable() {
         &runner,
         &f.clock,
         super::give_tower::sync_layout_seam,
-        Vec::new,
     )
     .unwrap();
     assert_eq!(out.len(), 1);

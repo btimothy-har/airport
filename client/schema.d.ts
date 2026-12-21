@@ -756,22 +756,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/towers/{tower_id}/controller/take-up": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["take_up_controller"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/towers/{tower_id}/flights": {
         parameters: {
             query?: never;
@@ -862,22 +846,6 @@ export interface paths {
         get: operations["list_scratchpad"];
         put?: never;
         post: operations["create_scratchpad_entry"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/towers/{tower_id}/scratchpad/take-up": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["take_up_scratchpad"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2023,16 +1991,6 @@ export interface components {
         };
         StrikeScratchpadEntryRequest: {
             reason: string;
-        };
-        TakeUpControllerRequest: {
-            from_tower_id: string;
-        };
-        TakeUpScratchpadRequest: {
-            from_tower_id: string;
-        };
-        TakeUpScratchpadResponse: {
-            /** Format: int64 */
-            moved: number;
         };
         Ticket: {
             assigned_to?: string | null;
@@ -5049,53 +5007,6 @@ export interface operations {
             };
         };
     };
-    take_up_controller: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                tower_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TakeUpControllerRequest"];
-            };
-        };
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
     list_flights: {
         parameters: {
             query?: never;
@@ -5491,63 +5402,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScratchpadEntry"];
-                };
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    take_up_scratchpad: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                tower_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TakeUpScratchpadRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TakeUpScratchpadResponse"];
                 };
             };
             400: {

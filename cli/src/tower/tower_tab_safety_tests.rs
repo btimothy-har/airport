@@ -8,10 +8,9 @@ use super::tower_tab_tests::{
 };
 use crate::test_support::FakeHttp;
 use airport_protocol::ControllerRecord;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 
 #[test]
 fn retry_after_failed_tab_move_and_failed_pane_split_makes_no_second_controller_tab() {
@@ -24,7 +23,6 @@ fn retry_after_failed_tab_move_and_failed_pane_split_makes_no_second_controller_
         folder: None,
     });
     fs::create_dir_all(&f.p.dir).unwrap();
-    fs::write(f.p.dir.join("taken-from"), "sp-old").unwrap();
     let tok_link = f.symlink_token();
     let claimed = ClaimTicket {
         token_file: tok_link,
@@ -33,45 +31,27 @@ fn retry_after_failed_tab_move_and_failed_pane_split_makes_no_second_controller_
         claimed_here: true,
     };
 
-    // Part A: open_controller fails at tab.move AFTER saving controller PATCH and clearing taken-from.
-    let marker_path = f.p.dir.join("taken-from");
-    let marker_at_move: Arc<Mutex<Option<bool>>> = Arc::new(Mutex::new(None));
-    let m_a = Arc::clone(&marker_at_move);
+    // Part A: open_controller fails at tab.move AFTER saving controller PATCH.
     let runner_a = RecordingRunner::new(move |prog: &str, args: &[&str]| {
         match (prog, args.first().copied(), args.get(1).copied()) {
             ("herdr-app", Some("do"), Some("tab.new")) => {
                 ok(r#"{"tab":"tb-ctrl","terminal":"t-ctrl"}"#)
             }
-            ("herdr-app", Some("do"), Some("tab.move")) => {
-                *m_a.lock().unwrap() = Some(marker_path.exists());
-                fail("move boom")
-            }
+            ("herdr-app", Some("do"), Some("tab.move")) => fail("move boom"),
             other => panic!("unexpected {other:?}"),
         }
     });
     let base_json = serde_json::to_string(&base).unwrap();
-    let http_a = FakeHttp::new(&[
-        raw(201, &base_json),
-        raw(200, &base_json),
-        raw(200, "null"),
-        raw(200, "{}"),
-    ]);
+    let http_a = FakeHttp::new(&[raw(201, &base_json), raw(200, &base_json)]);
     let err = open_controller(
         &f.ctx(&runner_a),
         &http_a.store(&f.home),
         &f.p,
         &base,
-        Some("sp-old"),
         &claimed,
     )
     .unwrap_err();
     assert!(err.message.contains("move boom"), "got: {}", err.message);
-    assert!(http_a.has("POST", "/api/v1/towers/sp1/controller/take-up"));
-    assert_eq!(
-        *marker_at_move.lock().unwrap(),
-        Some(false),
-        "taken-from must be cleared before tab.move"
-    );
 
     // Build `saved` from the exact PATCH body Part A wrote, so a wrong saved controller fails.
     let patch_body = http_a
@@ -107,8 +87,6 @@ fn retry_after_failed_tab_move_and_failed_pane_split_makes_no_second_controller_
         &http_retry.store(&f.home),
         &space_idx1,
         true,
-        &HashSet::from(["sp1".into()]),
-        None,
         None,
     )
     .unwrap();
@@ -156,7 +134,6 @@ fn retry_after_failed_tab_move_and_failed_pane_split_makes_no_second_controller_
         &http_split.store(&f.home),
         &f.p,
         &base,
-        None,
         &claimed,
     )
     .unwrap_err();
@@ -185,7 +162,6 @@ fn retry_after_failed_tab_move_and_failed_pane_split_makes_no_second_controller_
         true,
         None::<fn() -> Result<String, super::folder_claim::FolderClaimError>>,
         None,
-        Vec::new,
     )
     .unwrap();
     assert_eq!(said, None);
@@ -244,7 +220,6 @@ fn retry_after_failed_tab_move_and_failed_pane_split_makes_no_second_controller_
         true,
         None::<fn() -> Result<String, super::folder_claim::FolderClaimError>>,
         None,
-        Vec::new,
     )
     .unwrap_err();
     assert!(focus_err.message.contains("focus boom"));
@@ -291,8 +266,6 @@ fn closed_tower_tab_with_recorded_controller_is_remade_once_in_recorded_folder()
         "place_key": recorded_s, "tower_id": "sp1", "token_id": "tok_1", "claimed_at": 1000
     })
     .to_string();
-    // Extra 200 responses ensure a mutant that calls take-up does not fail on queue exhaustion
-    // and instead fails on the explicit take-up / tower-list assertions below.
     let http = FakeHttp::new(&[
         raw(200, &existing_json),
         raw(200, r#"{"claims":[]}"#),
@@ -300,8 +273,6 @@ fn closed_tower_tab_with_recorded_controller_is_remade_once_in_recorded_folder()
         raw(200, &claim_ok),
         raw(201, &existing_json),
         raw(200, &existing_json),
-        raw(200, "null"),
-        raw(200, "{}"),
     ]);
     let empty_known = HashMap::new();
     let read_live = || Some(HashMap::new());
@@ -312,8 +283,6 @@ fn closed_tower_tab_with_recorded_controller_is_remade_once_in_recorded_folder()
         &http.store(&f.home),
         &space,
         true,
-        &HashSet::from(["sp1".into()]),
-        None,
         Some(&claim_ctx),
     )
     .unwrap();
@@ -327,14 +296,6 @@ fn closed_tower_tab_with_recorded_controller_is_remade_once_in_recorded_folder()
     assert_eq!(tab_news.len(), 1);
     assert_eq!(tab_news[0]["folder"], recorded_s);
     assert_eq!(tab_news[0]["focus"], false);
-    assert!(
-        !http.calls().iter().any(|(_, p, _)| p.contains("take-up")),
-        "remade closed tab must never call any take-up endpoint"
-    );
-    assert!(
-        !http.has("GET", "/api/v1/towers"),
-        "remade closed tab must not list towers for take-up"
-    );
 }
 
 #[test]
@@ -413,16 +374,7 @@ fn allow_home_handles_symlinked_home_symlinked_folder_and_home_space_elsewhere()
             raw(200, &t_json),
         ]);
         let sp = mk_space("sp1", sp_folder, vec![("tb-ctrl", "tower", vec!["t-ctrl"])]);
-        ensure_controller(
-            &ctx,
-            &http.store(&f.home),
-            &sp,
-            true,
-            &HashSet::from(["sp1".into()]),
-            None,
-            Some(&claim_ctx),
-        )
-        .unwrap();
+        ensure_controller(&ctx, &http.store(&f.home), &sp, true, Some(&claim_ctx)).unwrap();
         let send_calls = runner.ran("hc", "send");
         assert_eq!(send_calls.len(), 1);
         assert_eq!(
@@ -470,7 +422,6 @@ fn allow_home_handles_symlinked_home_symlinked_folder_and_home_space_elsewhere()
             &http_open.store(&f.home),
             &f.p,
             &tower,
-            None,
             &claimed_open,
         )
         .unwrap();
@@ -525,8 +476,6 @@ fn failed_hc_send_on_relaunch_leaves_launched_unchanged_and_surfaces_error() {
         &http.store(&f.home),
         &sp,
         true,
-        &HashSet::from(["sp1".into()]),
-        None,
         Some(&claim_ctx),
     )
     .unwrap_err();
@@ -579,8 +528,6 @@ fn relaunch_triggers_for_all_supported_shells() {
             &http.store(&f.home),
             &sp,
             true,
-            &HashSet::from(["sp1".into()]),
-            None,
             Some(&claim_ctx),
         )
         .unwrap();

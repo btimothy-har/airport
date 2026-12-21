@@ -837,28 +837,6 @@ describe("controller news, state, and session rows", () => {
 		expect((await getNews(w.url, ctrl1c, "t1c")).body.updates.map(u => u.ticket_id)).toEqual([t3.id]);
 	});
 
-	test("controller take-up transfers watch and cursors with or without a source row", async () => {
-		const w = await setupWorld();
-		for (const id of ["t1b", "t1c", "t1d"]) await mkTower(w.url, w.humanToken, id, "/work/repo-t1");
-
-		expect((await patchCtrl(w.url, w.humanToken, { watch_seconds: 45 }, "t1")).status).toBe(200);
-		expect((await markRead(w.url, w.humanToken, { cursor: 5, post_cursor: 3 }, "t1")).status).toBe(204);
-		expect((await patchCtrl(w.url, w.humanToken, { watch_seconds: 10 }, "t1b")).status).toBe(200);
-
-		expect(
-			(await api(w.url, "/api/v1/towers/t1b/controller/take-up", "POST", bearer(w.humanToken), { from_tower_id: "t1" })).status,
-		).toBe(204);
-		expect((await getCtrl(w.url, w.humanToken, "t1b")).body).toMatchObject({ watch_seconds: 45, log_cursor: 5, post_cursor: 3 });
-		expect((await getCtrl(w.url, w.humanToken, "t1")).body).toMatchObject({ watch_seconds: 30, log_cursor: 0, post_cursor: 0 });
-
-		// Taking up a source tower with no controller_state row leaves destination state intact.
-		expect((await patchCtrl(w.url, w.humanToken, { watch_seconds: 80 }, "t1d")).status).toBe(200);
-		expect(
-			(await api(w.url, "/api/v1/towers/t1d/controller/take-up", "POST", bearer(w.humanToken), { from_tower_id: "t1c" })).status,
-		).toBe(204);
-		expect((await getCtrl(w.url, w.humanToken, "t1d")).body.watch_seconds).toBe(80);
-	});
-
 	test("condition marks isolate across towers and survive a server restart", async () => {
 		const w = await setupWorld();
 		expect(

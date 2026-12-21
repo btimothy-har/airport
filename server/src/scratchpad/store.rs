@@ -1,7 +1,6 @@
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::scratchpad::contract::{
     CreateScratchpadEntryRequest, ScratchpadEntry, ScratchpadEventData, ScratchpadListResponse,
-    TakeUpScratchpadResponse,
 };
 use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
 use regex::Regex;
@@ -135,11 +134,6 @@ pub struct FindQuery<'a> {
     pub standing_rule: bool,
     pub struck: bool,
     pub limit: i64,
-}
-
-pub enum TakeUpOutcome {
-    Moved(TakeUpScratchpadResponse),
-    Forbidden(String),
 }
 
 enum ScratchpadScope {
@@ -476,96 +470,6 @@ pub fn strike_entry(
         entry.struck_at = Some(at);
         entry.reason = Some(why);
         Ok(Some(entry))
-    })
-}
-
-pub fn take_up(
-    store: &Store,
-    events_tx: &broadcast::Sender<ServerEvent>,
-    to_tower_id: &str,
-    from_tower_id: &str,
-) -> Result<TakeUpOutcome, StoreError> {
-    let from = from_tower_id.trim();
-    if from.is_empty() || from == to_tower_id {
-        return Err(StoreError::BadRequest(
-            "from_tower_id must be a non-empty tower id different from the destination".into(),
-        ));
-    }
-    let at = now_ms();
-    let cfg = store.cfg();
-
-    store.with_conn(|conn| {
-        let tx = conn.transaction().map_err(internal)?;
-        let to_tower: Option<(String, Option<String>)> = tx
-            .query_row(
-                "SELECT place_key, taken_from FROM towers WHERE id = ?1",
-                params![to_tower_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()
-            .map_err(internal)?;
-        let from_place: Option<String> = tx
-            .query_row(
-                "SELECT place_key FROM towers WHERE id = ?1",
-                params![from],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(internal)?;
-        match (to_tower, from_place) {
-            (Some((to_place, Some(taken_from))), Some(from_place))
-                if to_place == from_place && taken_from == from => {}
-            _ => {
-                return Ok(TakeUpOutcome::Forbidden(
-                    "destination tower is not authorized to take up from that tower".into(),
-                ));
-            }
-        }
-        let dest_count: i64 = tx
-            .query_row(
-                "SELECT COUNT(*) FROM scratchpad_entries WHERE tower_id = ?1",
-                params![to_tower_id],
-                |r| r.get(0),
-            )
-            .map_err(internal)?;
-        if dest_count > 0 {
-            return Err(StoreError::Conflict(
-                "destination tower already has scratchpad entries".into(),
-            ));
-        }
-        let moved = tx
-            .execute(
-                "UPDATE scratchpad_entries SET tower_id = ?1 WHERE tower_id = ?2",
-                params![to_tower_id, from],
-            )
-            .map_err(internal)? as i64;
-        let event = if moved > 0 {
-            let max_id: i64 = tx
-                .query_row(
-                    "SELECT MAX(id) FROM scratchpad_entries WHERE tower_id = ?1",
-                    params![to_tower_id],
-                    |r| r.get(0),
-                )
-                .map_err(internal)?;
-            Some(insert_event_tx(
-                &tx,
-                cfg,
-                EventType::ScratchpadUpdated,
-                Some(to_tower_id.to_string()),
-                at,
-                ServerEventData::ScratchpadUpdated(ScratchpadEventData {
-                    tower_id: to_tower_id.to_string(),
-                    entry_id: max_id,
-                }),
-            )?)
-        } else {
-            None
-        };
-        tx.commit().map_err(internal)?;
-        if let Some(ev) = event {
-            let _ = events_tx.send(ev);
-        }
-        Ok(TakeUpOutcome::Moved(TakeUpScratchpadResponse { moved }))
     })
 }
 

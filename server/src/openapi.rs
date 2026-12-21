@@ -166,9 +166,6 @@ mod paths {
     #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/scratchpad/{entry_id}/strike", params(("tower_id" = String, Path), ("entry_id" = i64, Path)), request_body = StrikeScratchpadEntryRequest, responses((status = 200, body = ScratchpadEntry), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn strike_scratchpad_entry() {}
 
-    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/scratchpad/take-up", params(("tower_id" = String, Path)), request_body = TakeUpScratchpadRequest, responses((status = 200, body = TakeUpScratchpadResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn take_up_scratchpad() {}
-
     // --- Flights, Sessions, Tower & Controller State ---
 
     #[utoipa::path(patch, path = "/api/v1/towers/{tower_id}", params(("tower_id" = String, Path)), request_body = UpdateTowerRequest, responses((status = 200, body = TowerView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
@@ -221,9 +218,6 @@ mod paths {
 
     #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/status", params(("tower_id" = String, Path)), responses((status = 200, body = TowerStatusResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
     pub async fn get_tower_status() {}
-
-    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/controller/take-up", params(("tower_id" = String, Path)), request_body = TakeUpControllerRequest, responses((status = 204), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn take_up_controller() {}
 
     #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/scrub-context", params(("tower_id" = String, Path)), responses((status = 200, body = ScrubContextResponse), (status = 501, body = ErrorResponse)))]
     pub async fn get_scrub_context() {}
@@ -336,12 +330,11 @@ impl Modify for SecurityAddon {
         paths::list_message_board_topics, paths::create_message_board_topic, paths::get_message_board_topic,
         paths::post_message_board_message, paths::subscribe_message_board_topic, paths::unsubscribe_message_board_topic,
         paths::list_scratchpad, paths::create_scratchpad_entry, paths::strike_scratchpad_entry,
-        paths::take_up_scratchpad,
         paths::update_tower, paths::list_flights, paths::upsert_flight, paths::delete_flight,
         paths::list_sessions, paths::register_session, paths::forget_sessions, paths::update_session,
         paths::goodbye_session, paths::ended_session, paths::report_session_activity,
         paths::get_controller_state, paths::update_controller_state, paths::get_controller_news,
-        paths::mark_controller_read, paths::get_controller_inbox, paths::mark_inbox_read, paths::get_tower_status, paths::take_up_controller, paths::get_scrub_context,
+        paths::mark_controller_read, paths::get_controller_inbox, paths::mark_inbox_read, paths::get_tower_status, paths::get_scrub_context,
         paths::create_plan, paths::get_plan, paths::get_plan_by_session, paths::act_on_plan,
         paths::list_folder_claims, paths::claim_folder, paths::release_folder_claim,
         paths::list_places, paths::resolve_place, paths::put_place, paths::patch_place, paths::delete_place,
@@ -378,7 +371,7 @@ impl Modify for SecurityAddon {
         MessageBoardTopicListResponse, MessageBoardTopicView,
         CreateMessageBoardTopicRequest, PostMessageBoardMessageRequest,
         ScratchpadEntry, ScratchpadListResponse, CreateScratchpadEntryRequest,
-        StrikeScratchpadEntryRequest, TakeUpScratchpadRequest, TakeUpScratchpadResponse,
+        StrikeScratchpadEntryRequest,
         FlightEffort, FlightCondition, InboxCondition, InboxConditionEntry, PlaceRef, WorkingCopyKind, WorkingCopyRecord, FlightRecord,
         FlightListResponse, FlightView, FlightViewListResponse, ControllerRecord, UpdateTowerRequest, SessionRecord,
         SessionListResponse, SessionPresence, SessionEndedReason, SessionActivity, ReportSessionActivityRequest, SessionView,
@@ -386,7 +379,7 @@ impl Modify for SecurityAddon {
         ConditionEntry, ControllerState, UpdateControllerStateRequest, ControllerNewsResponse,
         MarkControllerReadRequest, InboxUnreadCounts, ControllerInboxResponse, MarkInboxReadRequest,
         TowerStatusTicketRef, TowerStatusPlanSummary, TowerStatusFlight, TowerStatusQueue, TowerStatusResponse,
-        TakeUpControllerRequest, ScrubContextResponse,
+        ScrubContextResponse,
         PlanText, PlanStepKind, PlanStepState, PlanState, PlanHoldReason, PlanActor, PlanPriority,
         PlanVerdict, PlanAnswerAction, PlanLogWhat, PlanFindingDisposition, PlanFindingAnswer,
         PlanFinding, PlanCommandResult, PlanCheck,
@@ -437,7 +430,7 @@ mod tests {
             .values()
             .map(|item| item.as_object().expect("path item").len())
             .sum();
-        assert_eq!(op_count, 90);
+        assert_eq!(op_count, 88);
     }
 
     #[tokio::test]
@@ -536,7 +529,6 @@ mod tests {
                 "post",
                 "/api/v1/towers/{tower_id}/scratchpad/{entry_id}/strike",
             ),
-            ("post", "/api/v1/towers/{tower_id}/scratchpad/take-up"),
             ("get", "/api/v1/towers/{tower_id}/flights"),
             ("put", "/api/v1/towers/{tower_id}/flights/{flight_id}"),
             ("delete", "/api/v1/towers/{tower_id}/flights/{flight_id}"),
@@ -549,7 +541,6 @@ mod tests {
             ("patch", "/api/v1/towers/{tower_id}/controller"),
             ("get", "/api/v1/towers/{tower_id}/controller/news"),
             ("post", "/api/v1/towers/{tower_id}/controller/read"),
-            ("post", "/api/v1/towers/{tower_id}/controller/take-up"),
             ("get", "/api/v1/towers/{tower_id}/scrub-context"),
             ("get", "/api/v1/folder-claims"),
             ("post", "/api/v1/towers/{tower_id}/claim"),

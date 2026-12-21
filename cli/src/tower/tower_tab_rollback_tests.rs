@@ -8,7 +8,7 @@ use crate::http::RawResponse;
 use crate::run::{CommandOutput, CommandRunner, RunOptions};
 use crate::test_support::FakeHttp;
 use airport_protocol::{ControllerRecord, Tower};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -121,7 +121,6 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
         "token_id": "tok_new", "token_file": tok_new.display().to_string(), "role": "controller", "terminal_key": null
     }))
     .unwrap();
-    let listed = HashSet::from(["sp1".to_string()]);
     let known = HashMap::new();
     let no_live = || None;
     let cc = FolderClaimContext::new(&[], &known, &no_live);
@@ -145,17 +144,7 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
         minted_here: true,
         claimed_here: true,
     };
-    assert!(
-        open_controller(
-            &ctx!(&noop),
-            &h_open_m.store(&home),
-            &p,
-            &base,
-            None,
-            &t_minted
-        )
-        .is_err()
-    );
+    assert!(open_controller(&ctx!(&noop), &h_open_m.store(&home), &p, &base, &t_minted).is_err());
     assert!(h_open_m.has("DELETE", "/api/v1/tokens/tok_1") && fs::symlink_metadata(&link).is_err());
 
     link_reused();
@@ -166,17 +155,7 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
         minted_here: false,
         claimed_here: false,
     };
-    assert!(
-        open_controller(
-            &ctx!(&noop),
-            &h_open_h.store(&home),
-            &p,
-            &base,
-            None,
-            &t_preheld
-        )
-        .is_err()
-    );
+    assert!(open_controller(&ctx!(&noop), &h_open_h.store(&home), &p, &base, &t_preheld).is_err());
     assert!(!h_open_h.has_delete() && link.exists());
 
     // 2. Adopt: minted token rolled back; reused pre-held claim survives with zero DELETE.
@@ -215,16 +194,7 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
         raw(204, ""),
     ]);
     assert!(
-        ensure_controller(
-            &ctx!(&r_ad),
-            &h_ad_m.store(&home),
-            &sp_ad,
-            false,
-            &listed,
-            None,
-            Some(&cc)
-        )
-        .is_err()
+        ensure_controller(&ctx!(&r_ad), &h_ad_m.store(&home), &sp_ad, false, Some(&cc)).is_err()
     );
     assert!(h_ad_m.has("DELETE", "/api/v1/tokens/tok_new") && fs::symlink_metadata(&link).is_err());
 
@@ -236,16 +206,7 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
         raw(200, &claim_resp),
     ]);
     assert!(
-        ensure_controller(
-            &ctx!(&r_ad),
-            &h_ad_h.store(&home),
-            &sp_ad,
-            false,
-            &listed,
-            None,
-            Some(&cc)
-        )
-        .is_err()
+        ensure_controller(&ctx!(&r_ad), &h_ad_h.store(&home), &sp_ad, false, Some(&cc)).is_err()
     );
     assert!(!h_ad_h.has_delete() && link.exists());
 
@@ -289,8 +250,6 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
             &h_rel_m.store(&home),
             &sp_rel,
             true,
-            &listed,
-            None,
             Some(&cc)
         )
         .is_err()
@@ -312,8 +271,6 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
             &h_rel_h.store(&home),
             &sp_rel,
             true,
-            &listed,
-            None,
             Some(&cc)
         )
         .is_err()
@@ -336,8 +293,6 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
             &h_ad_taken.store(&home),
             &sp_ad,
             false,
-            &listed,
-            None,
             Some(&cc)
         )
         .is_err()
@@ -365,7 +320,6 @@ fn write_role_failure_rolls_back_only_claims_taken_here_across_open_adopt_and_re
             &h_tab_preheld.store(&home),
             &p,
             &base,
-            None,
             &t_preheld
         )
         .is_err()

@@ -3618,69 +3618,6 @@
         }
       }
     },
-    "/api/v1/towers/{tower_id}/controller/take-up": {
-      "post": {
-        "tags": [
-          "paths"
-        ],
-        "operationId": "take_up_controller",
-        "parameters": [
-          {
-            "name": "tower_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TakeUpControllerRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": ""
-          },
-          "400": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/towers/{tower_id}/flights": {
       "get": {
         "tags": [
@@ -4295,86 +4232,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ScratchpadEntry"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/towers/{tower_id}/scratchpad/take-up": {
-      "post": {
-        "tags": [
-          "paths"
-        ],
-        "operationId": "take_up_scratchpad",
-        "parameters": [
-          {
-            "name": "tower_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TakeUpScratchpadRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TakeUpScratchpadResponse"
                 }
               }
             }
@@ -9597,40 +9454,6 @@
             "type": "string",
             "maxLength": 200,
             "minLength": 1
-          }
-        }
-      },
-      "TakeUpControllerRequest": {
-        "type": "object",
-        "required": [
-          "from_tower_id"
-        ],
-        "properties": {
-          "from_tower_id": {
-            "type": "string"
-          }
-        }
-      },
-      "TakeUpScratchpadRequest": {
-        "type": "object",
-        "required": [
-          "from_tower_id"
-        ],
-        "properties": {
-          "from_tower_id": {
-            "type": "string"
-          }
-        }
-      },
-      "TakeUpScratchpadResponse": {
-        "type": "object",
-        "required": [
-          "moved"
-        ],
-        "properties": {
-          "moved": {
-            "type": "integer",
-            "format": "int64"
           }
         }
       },

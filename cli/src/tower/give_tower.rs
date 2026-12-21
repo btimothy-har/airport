@@ -8,7 +8,6 @@ use crate::places::{SERVER_OLDER_MESSAGE, folder_place_key, server_plain_place_t
 use crate::run::CommandRunner;
 use crate::tower::controller_command::{CONTROLLER_TEMPLATE, controller_folder};
 use crate::tower::folder_claim::{FolderClaimError, ensure_folder_available, read_live_terminals};
-use crate::tower::take_up::earlier_tower_of;
 use crate::tower::tower_lock::{TOWER_LOCK_REFRESH_MS, TOWER_LOCK_STALE_MS, with_tower_lock};
 use crate::tower::tower_store::TowerClient;
 use crate::tower::tower_tab::{
@@ -20,7 +19,7 @@ use crate::{AirportError, Clock, Env};
 use airport_protocol::{API_VERSION, HealthResponse};
 use serde::Serialize;
 use std::cell::OnceCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 
 /// Fail-closed check that the running server speaks at least `API_VERSION`.
@@ -63,20 +62,18 @@ struct PlainTabPayload<'a> {
 
 /// Gives a workspace its tower on request and shows its tower tab, serialized under `tower.lock`.
 /// `made` creates the workspace first (`choose`) and returns its id; without it, the active
-/// workspace is given a tower. `earlier_flights_sweep` runs outside the lock when `sweep` is set.
-pub fn give_tower<T, C, M, S>(
+/// workspace is given a tower.
+pub fn give_tower<T, C, M>(
     ctx: &TowerTabContext<'_>,
     store: &TowerClient<T, C>,
     restore: bool,
     made: Option<M>,
     chosen_folder: Option<&Path>,
-    earlier_flights_sweep: S,
 ) -> Result<Option<String>, FolderClaimError>
 where
     T: Transport + Clone,
     C: Clock + Clone,
     M: FnOnce() -> Result<String, FolderClaimError>,
-    S: FnOnce() -> Vec<String>,
 {
     let mut locked_err: Option<FolderClaimError> = None;
     let locked = with_tower_lock(
@@ -95,17 +92,7 @@ where
     if let Some(err) = locked_err {
         return Err(err);
     }
-    let (said, sweep) = locked.expect("Ok(Some) when locked_err is None");
-    if !sweep {
-        return Ok(said);
-    }
-    let closing_errors = earlier_flights_sweep();
-    let mut lines = Vec::new();
-    if let Some(msg) = said {
-        lines.push(msg);
-    }
-    lines.extend(closing_errors);
-    Ok((!lines.is_empty()).then(|| lines.join("\n")))
+    Ok(locked.expect("Ok(Some) when locked_err is None"))
 }
 
 fn give_tower_locked<T, C, M>(
@@ -114,7 +101,7 @@ fn give_tower_locked<T, C, M>(
     restore: bool,
     made: Option<M>,
     chosen_folder: Option<&Path>,
-) -> Result<(Option<String>, bool), FolderClaimError>
+) -> Result<Option<String>, FolderClaimError>
 where
     T: Transport + Clone,
     C: Clock + Clone,
@@ -138,7 +125,6 @@ where
             &before.spaces,
             &before_known,
             read_live_ref,
-            None,
             ctx.clock.epoch_ms(),
         )?;
     }
@@ -164,15 +150,9 @@ where
     }
 
     let known = known_map(store.list_towers()?);
-    let listed: HashSet<String> = resp.spaces.iter().map(|s| s.id.clone()).collect();
     let existing = known.get(&space.id).and_then(|e| e.tower.as_ref());
-    let earlier = if existing.is_some() {
-        None
-    } else {
-        earlier_tower_of(ctx.runner, space, &known, &listed)
-    };
 
-    if existing.is_none() && earlier.is_none() {
+    if existing.is_none() {
         let cf = controller_folder(ctx.runner, ctx.user_home, space, None)?;
         if cf.repo.is_none() {
             if !space.tabs.iter().any(|t| t.name == PLAIN_TAB) {
@@ -195,24 +175,16 @@ where
                 "{} A plain omp session is open there.",
                 server_plain_place_text(Path::new(&cf.folder))
             );
-            return Ok((Some(said), false));
+            return Ok(Some(said));
         }
     }
 
     let claim_ctx = FolderClaimContext::new(&resp.spaces, &known, &read_live);
     let needs_restore = restore || existing.and_then(|t| t.controller.as_ref()).is_none();
-    let outcome = ensure_controller(
-        ctx,
-        store,
-        space,
-        needs_restore,
-        &listed,
-        earlier.as_deref(),
-        Some(&claim_ctx),
-    )?;
+    let outcome = ensure_controller(ctx, store, space, needs_restore, Some(&claim_ctx))?;
     let tower = store.load_tower(&space.id)?;
     let Some(ctrl) = tower.as_ref().and_then(|t| t.controller.as_ref()) else {
-        return Ok((None, false));
+        return Ok(None);
     };
     if outcome != EnsureOutcome::Created && restore {
         ensure_tower_panes(ctx.runner, ctrl, space)?;
@@ -228,11 +200,11 @@ where
         app_json(ctx.runner, &["do", "pane.focus", &focus_payload]).map_err(AirportError::from)?;
     let said = (outcome == EnsureOutcome::Starting)
         .then(|| "the controller is still starting: try again in a few seconds".to_string());
-    Ok((said, true))
+    Ok(said)
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn run_open_tower_with<T, C, L, S>(
+pub(crate) fn run_open_tower_with<T, C, L>(
     install_dir: Option<&Path>,
     home: &Path,
     user_home: &Path,
@@ -240,13 +212,11 @@ pub(crate) fn run_open_tower_with<T, C, L, S>(
     runner: &dyn CommandRunner,
     clock: &dyn Clock,
     layout_sync: L,
-    sweep: S,
 ) -> Result<Vec<String>, AirportError>
 where
     T: Transport + Clone,
     C: Clock + Clone,
     L: FnOnce(&Path) -> Result<(), AirportError>,
-    S: FnOnce() -> Vec<String>,
 {
     let install = require_install_dir(install_dir)?;
     let layout_error = install
@@ -269,7 +239,6 @@ where
         true,
         None::<fn() -> Result<String, FolderClaimError>>,
         None,
-        sweep,
     )?;
     let mut lines = Vec::new();
     if let Some(msg) = said {
@@ -305,7 +274,6 @@ pub fn run_open_tower(
         runner,
         clock,
         sync_layout_seam,
-        || crate::tower::earlier_flights::close_earlier_flights(env, runner, clock),
     )
 }
 
@@ -338,7 +306,6 @@ pub fn run_choose_give_tower(
         false,
         Some(|| make_space().map_err(FolderClaimError::from)),
         Some(Path::new(folder)),
-        || crate::tower::earlier_flights::close_earlier_flights(env, runner, clock),
     )
 }
 
