@@ -37,7 +37,7 @@ With the login agent enabled, the server restarts every four hours by default. I
 
 Pull the repository and run `make airport` (or `make airport SERVER=0`) from the checkout root. This updates the CLI and installed files while keeping the existing server binary, `server-version`, and server URL file setting. To rebuild the server binary too, use `make airport SERVER=1`, then run `airport server-agent restart` (or `airport server-agent on` to rewrite the launchd plist) in a plain terminal, or restart the server through your service manager. Copying a new binary does not restart a running server.
 
-After updating, restart the controllers and flights as described below, and close and reopen any open ticket board tab so it loads the new script.
+After updating, restart the controllers and flights as described below.
 
 ### Live sessions
 

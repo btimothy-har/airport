@@ -87,7 +87,7 @@ impl CommandRunner for HerdrHomeRunner<'_> {
     }
 }
 
-/// Installs the airport mods, program, wrapper, server binary, layout, keys, and extras
+/// Installs the keeper mod, program, wrapper, server binary, layout, keys, and extras
 /// into `herdr_home` from a checkout `source`.
 pub fn install(
     herdr_home: &Path,

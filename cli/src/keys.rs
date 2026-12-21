@@ -179,7 +179,7 @@ fn by_hand(file: &Path, why: &str) -> Vec<String> {
 /// Writes the airport's keys into the `layout:airport` section of `<herdr_home>/keys.json`
 /// only when that section is absent, keeping the other sections, their order, the file's
 /// indent and final newline. Anything else leaves the file untouched and returns the keys
-/// to add by hand. A section that already holds all four bindings returns empty.
+/// to add by hand. A section that already holds all three bindings returns empty.
 pub fn set_up_keys(herdr_home: &Path) -> Vec<String> {
     let file = herdr_home.join("keys.json");
     let text = match fs::read_to_string(&file) {

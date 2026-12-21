@@ -313,6 +313,11 @@ mod tests {
                 "server URL is not configured",
             ),
             (
+                &["airport", "ticket", "5"],
+                &[("AIRPORT_ROLE", "flight")],
+                "airport sessions read tickets with the ticket tool",
+            ),
+            (
                 &["airport", "tickets", "--closed"],
                 &[("AIRPORT_ROLE", "flight")],
                 "airport sessions read tickets with the ticket tool",
