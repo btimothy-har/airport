@@ -1,7 +1,7 @@
 //! Session and agent-shell accident guards.
 //!
-//! These are guards against mistakes, not security barriers: they rest on `AIRPORT_ROLE`,
-//! `AIRPORT_FLIGHT`, and `OMPCODE`, which a session can set or unset.
+//! These are guards against mistakes, not security barriers: they rest on `AIRPORT_ROLE` and
+//! `OMPCODE`, which a session can set or unset.
 
 use crate::AirportError;
 use airport_machine::Env;
@@ -10,26 +10,6 @@ pub const CONTROLLER_ROLE: &str = "controller";
 
 fn non_empty(env: &dyn Env, key: &str) -> bool {
     env.get(key).is_some_and(|v| !v.is_empty())
-}
-
-/// Of `new`, `start`, `close`, and `status`, a flight runs `status` and nothing else.
-/// Checked first, before reading arguments or stdin.
-pub fn refuse_from_flight(op: &str, env: &dyn Env) -> Result<(), AirportError> {
-    if !non_empty(env, "AIRPORT_FLIGHT") || op == "status" {
-        return Ok(());
-    }
-    Err(AirportError::new("flights do not change the tower"))
-}
-
-/// `new`, `start`, and `close` are the `flight` tool's in an agent's shell.
-/// The extension runs without `OMPCODE`.
-pub fn refuse_change_in_agent_shell(op: &str, env: &dyn Env) -> Result<(), AirportError> {
-    if non_empty(env, "OMPCODE") && op != "status" {
-        return Err(AirportError::new(format!(
-            "{op} is refused in an agent's shell: use the flight tool"
-        )));
-    }
-    Ok(())
 }
 
 /// Person-only commands refused in an airport session or an omp agent's shell.
@@ -53,29 +33,9 @@ pub fn refuse_server_agent_in_session(action: &str, env: &dyn Env) -> Result<(),
 mod tests {
     use super::*;
     use airport_machine::env_of;
-
-    #[test]
-    fn flight_guard_allows_status_and_refuses_others() {
-        let flight = env_of(&[("AIRPORT_FLIGHT", "owl-1")]);
-        assert!(refuse_from_flight("status", &flight).is_ok());
-        assert_eq!(
-            refuse_from_flight("new", &flight).unwrap_err().message,
-            "flights do not change the tower"
-        );
-        assert!(refuse_from_flight("new", &env_of(&[("AIRPORT_FLIGHT", "")])).is_ok());
-    }
-
     #[test]
     fn agent_shell_and_role_guards_refuse_expected_environments() {
         let omp = env_of(&[("OMPCODE", "1")]);
-        assert!(refuse_change_in_agent_shell("status", &omp).is_ok());
-        assert_eq!(
-            refuse_change_in_agent_shell("new", &omp)
-                .unwrap_err()
-                .message,
-            "new is refused in an agent's shell: use the flight tool"
-        );
-
         let flight_role = env_of(&[("AIRPORT_ROLE", "flight")]);
         assert!(refuse_server_agent_in_session("status", &flight_role).is_ok());
         for action in ["on", "off", "restart"] {

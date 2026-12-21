@@ -1,13 +1,10 @@
 use crate::server_agent::{ServerAgentAction, run_server_agent_process};
-use crate::{
-    AirportError, close_flight, guards, new_flight, ops, park, places, start_flight, status, tower,
-    version,
-};
+use crate::{AirportError, guards, places, tower, version};
 use airport_machine::run::CommandRunner;
 use airport_machine::{Clock, Env};
 use std::path::Path;
 
-pub const USAGE: &str = "usage: airport new | start <flight> | close <flight> | status [--json [--with-text]] | open <yazi|lazygit|tower> | tower release|end [<folder>] | place set|list|show|remove ... | install <herdr home> [--server <path>] | server-agent <on|off|restart|status> | park | version";
+pub const USAGE: &str = "usage: airport open <yazi|lazygit|tower> | tower release|end [<folder>] | place set|list|show|remove ... | install <herdr home> [--server <path>] | server-agent <on|off|restart|status> | version";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CliOutput {
@@ -104,75 +101,6 @@ fn dispatch(
         "install" => {
             crate::install::run_install(args, env, runner, &airport_machine::SystemClock, io)
         }
-        op @ ("new" | "start" | "close" | "status") => {
-            // Accident guards, not barriers; run in this order before reading arguments or stdin.
-            if let Err(err) = guards::refuse_from_flight(op, env) {
-                return Some(Err(err));
-            }
-            if let Err(err) = guards::refuse_change_in_agent_shell(op, env) {
-                return Some(Err(err));
-            }
-            match op {
-                "new" => {
-                    let mut bytes = Vec::new();
-                    std::io::Read::read_to_end(&mut std::io::stdin(), &mut bytes)
-                        .map_err(|e| AirportError::new(e.to_string()))
-                        .and_then(|_| {
-                            new_flight::parse_new_flight(&String::from_utf8_lossy(&bytes))
-                        })
-                        .and_then(|input| {
-                            ops::run_flight_op(runner, env, |cfg, ctx| {
-                                new_flight::create(
-                                    cfg,
-                                    ctx,
-                                    input,
-                                    env,
-                                    runner,
-                                    clock,
-                                    install_dir,
-                                    io.user_home,
-                                )
-                            })
-                        })
-                        .map(|s| vec![s])
-                }
-                "start" => args
-                    .iter()
-                    .find(|a| !a.starts_with("--"))
-                    .filter(|a| !a.is_empty())
-                    .ok_or_else(|| AirportError::new("start needs flight"))
-                    .and_then(|id| {
-                        ops::run_flight_op(runner, env, |cfg, ctx| {
-                            start_flight::start(
-                                cfg,
-                                ctx,
-                                id,
-                                env,
-                                runner,
-                                clock,
-                                install_dir,
-                                io.user_home,
-                            )
-                        })
-                    })
-                    .map(|s| vec![s]),
-                "close" => args
-                    .iter()
-                    .find(|a| !a.starts_with("--"))
-                    .filter(|a| !a.is_empty())
-                    .ok_or_else(|| AirportError::new("close needs flight"))
-                    .and_then(|id| {
-                        ops::run_flight_op(runner, env, |cfg, ctx| {
-                            close_flight::close(cfg, ctx, id, env, runner, clock, io.user_home)
-                        })
-                    })
-                    .map(|s| vec![s]),
-                "status" => status::run_status(args, env, install_dir, runner, clock, io.user_home)
-                    .map(|s| vec![s]),
-                _ => Err(AirportError::new(format!("{op} is not implemented yet"))),
-            }
-        }
-        "park" => park::run_park(runner, env).map(|s| vec![s]),
         "place" => places::run_place(args, env, io.cwd, io.user_home),
         "tower" => tower::run_tower(args, env, io.cwd, clock),
         "open" => tower::open::run_open(args, env, install_dir, runner, clock, io.user_home),
@@ -195,16 +123,6 @@ mod tests {
         type DispatchCase<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)], &'a str);
         let cases: &[DispatchCase<'_>] = &[
             (
-                &["airport", "start", "owl-1"],
-                &[("AIRPORT_FLIGHT", "owl-1")],
-                "flights do not change the tower",
-            ),
-            (
-                &["airport", "close", "owl-1"],
-                &[("AIRPORT_ROLE", "controller"), ("OMPCODE", "1")],
-                "close is refused in an agent's shell: use the flight tool",
-            ),
-            (
                 &["airport", "server-agent", "on", "extra"],
                 &[],
                 "server-agent needs on | off | restart | status",
@@ -213,11 +131,6 @@ mod tests {
                 &["airport", "server-agent", "--", "on"],
                 &[],
                 "server-agent needs on | off | restart | status",
-            ),
-            (
-                &["airport", "status", "--json"],
-                &[],
-                "no tower here: run this in a terminal of a Herdr workspace",
             ),
         ];
 

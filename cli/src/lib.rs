@@ -1,6 +1,5 @@
 pub mod auth;
 pub mod cli;
-pub mod close_flight;
 pub mod extras;
 pub mod flight_state;
 pub mod guards;
@@ -8,16 +7,9 @@ pub mod herdr;
 pub mod http;
 pub mod install;
 pub mod keys;
-pub mod launch;
-pub mod new_flight;
 pub mod ops;
-pub mod park;
 pub mod places;
-pub mod plan_format;
 pub mod server_agent;
-pub mod start_flight;
-pub mod status;
-pub mod text;
 pub mod tower;
 pub mod version;
 
@@ -104,9 +96,6 @@ pub fn run_process() -> ExitCode {
     }
     ExitCode::from(out.code)
 }
-
-#[cfg(test)]
-mod guards_dispatch_tests;
 
 #[cfg(test)]
 pub(crate) mod test_support;

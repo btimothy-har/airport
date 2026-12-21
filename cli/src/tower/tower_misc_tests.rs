@@ -1,9 +1,8 @@
 use super::old_files::sessions_on_old_files;
 use crate::http::RawResponse;
-use crate::park::run_park;
 use crate::test_support::FakeHttp;
 use airport_machine::controller::{CONTROLLER_TEMPLATE, SpacePaths};
-use airport_machine::env_of;
+
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions, SystemRunner};
 use airport_protocol::{
     ControllerRecord, FlightRecord, PlaceRef, Tower, WorkingCopyKind, WorkingCopyRecord,
@@ -84,32 +83,6 @@ fn raw(status: u16, body: &str) -> RawResponse {
 }
 
 #[test]
-fn run_park_surfaces_herdr_error_and_never_calls_herdr_when_not_in_tab() {
-    let env = env_of(&[("AIRPORT_ROLE", "flight"), ("HC_TERMINAL_ID", "t-1")]);
-
-    // 1. Terminal not in a tab -> refuses and never calls herdr-app.
-    let r_notab = RecordingRunner::new(|prog: &str, args: &[&str]| match (prog, args[0]) {
-        ("hc", "get") => ok(r#"{"labels":{}}"#),
-        other => panic!("must not call {other:?}"),
-    });
-    let err_notab = run_park(&r_notab, &env).unwrap_err();
-    assert_eq!(err_notab.message, "t-1 is in no tab: nothing to park");
-    assert!(!r_notab.calls().iter().any(|c| c[0] == "herdr-app"));
-
-    // 2. herdr-app terminal.park failure is surfaced end-to-end.
-    let r_fail = RecordingRunner::new(|prog: &str, args: &[&str]| match (prog, args[0]) {
-        ("hc", "get") => ok(r#"{"labels":{"herdr.tab":"tb-1"}}"#),
-        ("herdr-app", "do") => fail("tab busy"),
-        other => panic!("unexpected {other:?}"),
-    });
-    let err_park = run_park(&r_fail, &env).unwrap_err();
-    assert!(
-        err_park.message.contains("tab busy"),
-        "got: {}",
-        err_park.message
-    );
-}
-
 #[test]
 fn sessions_on_old_files_covers_store_order_missing_term_mismatches_role_rewrite_and_readonly_hc() {
     let tmp = TempRoot::new("old-files");

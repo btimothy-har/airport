@@ -41,7 +41,7 @@ After updating, restart the controllers and flights as described below.
 
 ### Live sessions
 
-An install never restarts a session or types into one. It lists the live controllers and flights it can find. In each controller, type `/restart` with the input box empty to resume the same conversation in place with the new files. End each flight's omp and run `airport start <id>` to relaunch it with its newly rendered prompt and launch command; `/restart` alone does not do that. If changing state folders, end and start sessions afresh instead of using `/restart`, which keeps their old environment.
+An install never restarts a session or types into one. It lists the live controllers and flights it can find. In each controller, type `/restart` with the input box empty to resume the same conversation in place with the new files. End each flight's omp and have the controller start it again (`flight start`) to relaunch it with its newly rendered prompt and launch command; `/restart` alone does not do that. If changing state folders, end and start sessions afresh instead of using `/restart`, which keeps their old environment.
 
 The session footer warns when its airport build no longer matches the installed build or when the running server is out of date. If a plain `make airport` left an older server binary installed, the footer tells you to run `make airport SERVER=1` before `airport server-agent restart`. Run those commands in a plain terminal, not in omp's input box.
 
