@@ -73,6 +73,7 @@ describe("machine client", () => {
 				method: "POST",
 				path: "/api/v1/machine/towers/t1/flights/falcon-10/close",
 				body: undefined,
+				error: AirportError,
 			},
 			{
 				name: "parkFlight",

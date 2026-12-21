@@ -61,7 +61,11 @@ pub(crate) fn classify_server_error(status: axum::http::StatusCode, msg: &str) -
         return "herdr_unavailable";
     }
     if status == axum::http::StatusCode::BAD_GATEWAY {
-        return "herdr_app_error";
+        return if msg.contains("herdr-app") {
+            "herdr_app_error"
+        } else {
+            "herdr_error"
+        };
     }
     let lower = msg.to_ascii_lowercase();
     const RULES: &[(&str, &[&str])] = &[
@@ -575,6 +579,16 @@ mod tests {
                 S::SERVICE_UNAVAILABLE,
                 "cannot reach Herdr core: try again shortly",
                 "herdr_unavailable",
+            ),
+            (
+                S::BAD_GATEWAY,
+                "herdr-app terminal.park failed: no such tab",
+                "herdr_app_error",
+            ),
+            (
+                S::BAD_GATEWAY,
+                "flight hawk-1: terminal t1 could not be ended (unavailable)",
+                "herdr_error",
             ),
             (
                 S::INTERNAL_SERVER_ERROR,
