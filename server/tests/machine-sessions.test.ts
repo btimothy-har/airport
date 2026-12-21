@@ -77,10 +77,9 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 		await pilotClient.tickets.postUpdate(tkClaimed.id, { state: "claimed", text: "taking" });
 		const tkReady = await client.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Ready", body: "b" });
 		await client.tickets.postUpdate(tkReady.id, { state: "ready", text: "ready" });
-		const dbPath = path.join(home, "airport.db");
 		const snapFs = () => [
-			fs.statSync(dbPath).size,
-			fs.statSync(dbPath).mtimeMs,
+			fs.existsSync(path.join(home, "airport.db")) ? fs.readFileSync(path.join(home, "airport.db")) : null,
+			fs.existsSync(path.join(home, "airport.db-wal")) ? fs.readFileSync(path.join(home, "airport.db-wal")) : null,
 			fs.readdirSync(path.join(ompDir, "sessions", "p")).sort(),
 			fs.readdirSync(path.join(airportHome, "spaces", newTower.id, "sessions")).sort(),
 		];
