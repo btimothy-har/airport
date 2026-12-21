@@ -1,7 +1,6 @@
 //! Shared flight session state, worktree normalization, session-key, and delivery wait helpers.
 
 use crate::copies::real;
-use crate::herdr::{Terminal, TerminalState};
 use airport_protocol::{FlightRecord, WaitOutcome};
 use std::path::{Path, PathBuf};
 
@@ -34,22 +33,6 @@ pub fn session_state_of_parts(
     } else {
         SessionState::Ended
     }
-}
-
-pub fn session_state_of_terminal(
-    term: Option<&Terminal>,
-    launched_ms: i64,
-    now_ms: i64,
-) -> SessionState {
-    let Some(t) = term else {
-        return SessionState::Ended;
-    };
-    session_state_of_parts(
-        t.state == TerminalState::Live,
-        t.status.is_some(),
-        launched_ms,
-        now_ms,
-    )
 }
 
 /// The Git worktree root holding `dir`: walks up from `real(dir)` to the nearest folder
