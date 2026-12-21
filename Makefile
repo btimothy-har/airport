@@ -11,6 +11,14 @@ OMP_OFFLINE_TESTS := omp-session/tests/controller/scratchpad-show.test.ts \
 	omp-session/tests/flight/plan-view-model.test.ts omp-session/tests/flight/plan-view.test.ts \
 	omp-session/tests/reporter/publish.test.ts omp-session/tests/shared/omp-commands.test.ts
 OMP_SERVER_TESTS := $(filter-out $(OMP_OFFLINE_TESTS),$(shell find omp-session/tests -name '*.test.ts' | sort))
+# Server-backed tests partitioned into four disjoint shards; server-rest catches any remainder.
+ALL_SERVER_TESTS := $(sort $(shell find server/tests client/tests cli/tests -name '*.test.ts') $(OMP_SERVER_TESTS) extras/tests/extras-omp.test.ts)
+SERVER_TEST_SHARD_extension-omp := $(filter omp-session/tests/shared/extension-omp.test.ts,$(ALL_SERVER_TESTS))
+SERVER_TEST_SHARD_omp-session-shared := $(filter omp-session/tests/shared/%,$(filter-out $(SERVER_TEST_SHARD_extension-omp),$(ALL_SERVER_TESTS)))
+SERVER_TEST_SHARD_cli := $(filter cli/tests/%,$(filter-out $(SERVER_TEST_SHARD_extension-omp) $(SERVER_TEST_SHARD_omp-session-shared),$(ALL_SERVER_TESTS)))
+SERVER_TEST_SHARD_server-rest := $(filter-out $(SERVER_TEST_SHARD_extension-omp) $(SERVER_TEST_SHARD_omp-session-shared) $(SERVER_TEST_SHARD_cli),$(ALL_SERVER_TESTS))
+SERVER_TEST_SHARD ?=
+SERVER_TESTS ?= $(if $(SERVER_TEST_SHARD),$(SERVER_TEST_SHARD_$(SERVER_TEST_SHARD)),$(ALL_SERVER_TESTS))
 # Defaults to the container-tested TypeScript areas; CI passes one area's folders or files.
 TESTS ?= core/tests $(OMP_OFFLINE_TESTS) herdr-views/tests prompts/tests $(shell find extras/tests -name '*.test.ts' ! -name 'extras-omp.test.ts' | sort) imports.test.ts
 # The tag hashes the Containerfile's text, ci/package.json (the only file the Containerfile copies from the build context)
@@ -19,7 +27,7 @@ TESTS ?= core/tests $(OMP_OFFLINE_TESTS) herdr-views/tests prompts/tests $(shell
 IMAGE := airport-ci:$(shell { cat Containerfile ci/package.json; echo '$(OMP_VERSION)'; } | git hash-object --stdin | cut -c1-12)
 RUN := $(CONTAINER) run --rm -v "$(CURDIR)":/repo:ro $(IMAGE)
 
-.PHONY: airport template image check check-omp-session typecheck server-check
+.PHONY: airport template image check check-omp-session typecheck rust-check server-test server-check
 
 # The development install: builds the Rust `airport` binary (and `airport-server` when SERVER=1) and records the version `dev`. It builds the prompt templates first (`make template`, which needs the test image), so it stays one command. Herdr must be running for that home: it makes the airport layout. It also links $XDG_BIN_HOME/airport (default ~/.local/bin/airport) and binds the airport's keys in <herdr home>/keys.json when its layout:airport section is absent.
 airport: template
@@ -46,8 +54,8 @@ check-omp-session: check
 typecheck: image
 	$(RUN) tsc -p .
 
-# Rust server checks, OpenAPI/TypeScript schema freshness, HTTP behaviour tests, and live pinned-omp server tests run natively on the host/runner.
-server-check:
+# Rust workspace checks, OpenAPI/TypeScript schema freshness, and binary build (runs once in CI).
+rust-check:
 	cargo fmt --check
 	cargo clippy --workspace --all-targets -- -D warnings
 	cargo test --workspace
@@ -55,6 +63,16 @@ server-check:
 	bun install --cwd client --frozen-lockfile
 	tmp=$$(mktemp) && trap 'rm -f "$$tmp"' EXIT && ./client/node_modules/.bin/openapi-typescript contract/openapi.json -o "$$tmp" && diff -u client/schema.d.ts "$$tmp"
 	cargo build --workspace
+
+# Native server-backed and live pinned-omp tests; pass SERVER_TEST_SHARD=<name> or SERVER_TESTS=<paths> to run a subset.
+server-test:
+	@test -n "$(SERVER_TESTS)" || { echo "Unknown or empty SERVER_TEST_SHARD: $(SERVER_TEST_SHARD)" >&2; exit 1; }
+	cargo build --workspace
 	# Override any host bunfig minimumReleaseAge so freshly bumped ci/package.json pins and OMP_VERSION=latest install.
 	mkdir -p server/target/omp && cp ci/package.json server/target/omp/ && bun install --cwd server/target/omp --minimum-release-age=0 $(if $(OMP_VERSION),&& bun add --cwd server/target/omp --minimum-release-age=0 @oh-my-pi/pi-coding-agent@$(OMP_VERSION))
-	ANTHROPIC_API_KEY=placeholder-no-requests-are-sent PATH="$(CURDIR)/server/target/omp/node_modules/.bin:$(PATH)" bun test server/tests client/tests cli/tests $(OMP_SERVER_TESTS) extras/tests/extras-omp.test.ts
+	ANTHROPIC_API_KEY=placeholder-no-requests-are-sent PATH="$(CURDIR)/server/target/omp/node_modules/.bin:$(PATH)" bun test $(SERVER_TESTS)
+
+# Full native check on a laptop: Rust checks, schema freshness, and every server-backed test.
+server-check:
+	$(MAKE) rust-check
+	$(MAKE) server-test
