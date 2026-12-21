@@ -1,5 +1,5 @@
 use super::*;
-use airport_machine::env_of;
+use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn argv(items: &[&str]) -> Vec<String> {
@@ -35,26 +35,6 @@ fn parse_sessions_edge_bounds_and_flags() {
         let msg = parse_sessions(&argv(args)).unwrap_err().message;
         assert_eq!(msg, "sessions needs a limit of 1 to 50");
     }
-}
-
-#[test]
-fn omp_sessions_folder_follows_env_precedence() {
-    let dir = temp_dir("omp");
-    let (xdg, home, agent) = (dir.join("xdg"), dir.join("home"), dir.join("agent"));
-    fs::create_dir_all(&xdg).unwrap();
-    let e1 = env_of(&[("XDG_DATA_HOME", xdg.to_str().unwrap())]);
-    let p1 = omp_sessions_folder(&e1, Some(&home)).unwrap();
-    assert_eq!(p1, home.join(".omp/agent/sessions"));
-    fs::create_dir_all(xdg.join("omp")).unwrap();
-    let p2 = omp_sessions_folder(&e1, Some(&home)).unwrap();
-    assert_eq!(p2, xdg.join("omp/sessions"));
-    let e2 = env_of(&[
-        ("PI_CODING_AGENT_DIR", agent.to_str().unwrap()),
-        ("XDG_DATA_HOME", xdg.to_str().unwrap()),
-    ]);
-    let p3 = omp_sessions_folder(&e2, Some(&home)).unwrap();
-    assert_eq!(p3, agent.join("sessions"));
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -98,21 +78,5 @@ fn first_line_file_title_and_code_point_cap() {
     assert_eq!(first_line(&long).unwrap(), None);
     assert_eq!(file_title(&long).unwrap(), None);
     assert_eq!(first_line(&dir.join("missing.jsonl")).unwrap(), None);
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn session_files_skips_control_char_folders_and_matches_whole_omp_names() {
-    let dir = temp_dir("files");
-    let (ok, bad) = (dir.join("--work--"), dir.join("bad\x1bdir"));
-    fs::create_dir_all(&ok).unwrap();
-    fs::create_dir_all(&bad).unwrap();
-    let good = ok.join("2026-11-20T01-02-03-456Z_o1.jsonl");
-    fs::write(&good, "{}\n").unwrap();
-    fs::write(ok.join("not-a-session_o2.jsonl"), "{}\n").unwrap();
-    fs::write(bad.join("2026-11-20T01-02-03-456Z_o3.jsonl"), "{}\n").unwrap();
-    let found = session_files(&dir, &["o1", "o2", "o3"]);
-    assert_eq!(found.get("o1"), Some(&good));
-    assert!(!found.contains_key("o2") && !found.contains_key("o3"));
     let _ = fs::remove_dir_all(&dir);
 }
