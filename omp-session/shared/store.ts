@@ -61,6 +61,7 @@ export interface SessionStore {
 
 	// Plans
 	planCurrent(space: string, ompSessionId: string): Promise<Plan | undefined>;
+	planByFlight(space: string, flightId: string): Promise<Plan | undefined>;
 	planFile(space: string, ompSessionId: string, input: FileInput): Promise<{ plan: Plan } | { why: string }>;
 	planAct(space: string, ompSessionId: string, act: Act, who: Who): Promise<{ plan: Plan } | { why: string }>;
 
