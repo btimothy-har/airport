@@ -411,7 +411,22 @@ async fn launch_turn_spaces_concurrent_and_failed_launches_across_towers_without
     let timeout_err = launch_flight(&h.state, &client, &h.tower, &f1, spec_timeout, |_| Ok(()))
         .await
         .unwrap_err();
-    assert!(err.message.contains("other launches held") && err.message.contains("for a minute"));
+    assert_eq!(
+        timeout_err.message,
+        "flight falcon-10 did not start: other launches held the launch turn for a minute: try again shortly"
+    );
+    drop(held);
+
+    assert!(
+        !h.user_home
+            .join(".local/state/airport-launch.lock")
+            .exists()
+    );
+    assert!(
+        !h.user_home
+            .join(".local/state/airport-launch-settled")
+            .exists()
+    );
 }
 
 #[tokio::test]
@@ -457,4 +472,23 @@ async fn dropping_caller_future_mid_wait_still_completes_record_in_spawned_task(
     tokio::time::timeout(Duration::from_secs(2), recorded.notified())
         .await
         .expect("spawned launch task must still finish and call record after caller drop");
+
+    // The dropped-caller launch also recorded its settle time on the in-memory launch turn.
+    let t0 = Instant::now();
+    let _next = h
+        .state
+        .machine
+        .launch_turn()
+        .acquire(
+            "heron-11",
+            Duration::from_millis(200),
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap();
+    assert!(
+        t0.elapsed() >= Duration::from_millis(90),
+        "expected next launch to wait for remaining gap after dropped caller settled, got {:?}",
+        t0.elapsed()
+    );
 }
