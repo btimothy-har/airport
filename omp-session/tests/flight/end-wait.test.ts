@@ -193,23 +193,16 @@ describe("flightplan end wait and cancellation", () => {
 		}
 	});
 
-	test("definitive 400 and 409 rule refusals remain unchanged verbatim errors", async () => {
-		let refusal: { status: number; body: unknown } = { status: 400, body: { error: "invalid_input", message: "item B1 has no answer" } };
+	test.each([
+		["an unanswered item", "held", 400, "invalid_input", "item B1 has no answer"],
+		["an end with a result while checking", "checking", 409, "conflict", "step build is already checking; omit the result and answers to wait"],
+		["a person stopping the plan during the wait", "open", 409, "conflict", "plan stopped by a person: work is no longer needed"],
+	] as const)("end shows the server refusal for %s without a running-check notice", async (_name, state, status, error, message) => {
 		const w = setupServerTool({
-			plan: makePlan([makeStep("build", "build", "held")]),
-			onEnd: () => json(refusal.body, refusal.status),
+			plan: makePlan([makeStep("build", "build", state)]),
+			onEnd: () => json({ error, message }, status),
 		});
-
-		expect(await w.run({ op: "end", id: "build", result: "Done." })).toEqual({
-			isError: true,
-			text: "item B1 has no answer",
-		});
-
-		refusal = { status: 409, body: { error: "conflict", message: "step build is not open" } };
-		expect(await w.run({ op: "end", id: "build", result: "Done." })).toEqual({
-			isError: true,
-			text: "step build is not open",
-		});
+		expect(await w.run({ op: "end", id: "build", result: "Done." })).toEqual({ isError: true, text: message });
 	});
 
 	test("research step never claims a check is running on abort, disconnect, or server 5xx", async () => {
