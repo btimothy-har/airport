@@ -1,7 +1,7 @@
 /** Shared flight plan types and text for the tower, pilot and controller. */
 
-export const STEP_KINDS = ["research", "design", "spec", "build", "review"] as const;
-export type StepKind = (typeof STEP_KINDS)[number];
+export const STEP_KINDS = ["research", "design", "spec", "build"] as const;
+export type StepKind = (typeof STEP_KINDS)[number] | "review";
 export const CHECKED: Record<StepKind, boolean> = { research: false, design: true, spec: true, build: true, review: false };
 export type StepState = "planned" | "open" | "checking" | "held" | "completed" | "dropped";
 export type PlanState = "active" | "held" | "complete" | "ended";
@@ -12,13 +12,27 @@ export type Priority = (typeof PRIORITIES)[number];
 export type FindingDisposition = "fixed" | "declined";
 export interface FindingAnswer { disposition: FindingDisposition; reason?: string }
 export interface Finding { priority: Priority; title: string; evidence: string; answer?: FindingAnswer }
+export type ItemKind = "blocking" | "suggestion";
+export type ItemState = "open" | "fixed" | "declined" | "accepted" | "resolved" | "still_standing" | "actioned" | "ignored" | "duplicate";
+export type ItemEvent = "raised" | "fixed" | "declined" | "accepted" | "reopened" | "resolved" | "still_standing" | "actioned" | "ignored" | "duplicate";
+export type ItemDisposition = "fixed" | "declined" | "actioned" | "ignored" | "duplicate";
+export interface ItemHistoryEntry { at: number; by: Who; event: ItemEvent; text?: string; look?: number }
+export interface Item { id: string; kind: ItemKind; title: string; evidence: string; state: ItemState; history: ItemHistoryEntry[]; duplicateOf?: string }
+export interface ItemAnswer { id: string; disposition: ItemDisposition; reason?: string; duplicateOf?: string }
+export interface StepCheckState { look: number; terminal?: string; resultFile?: string; attempt: number; patchId?: string; wholeChange: boolean; startedAt: number }
+export interface StepPatch { patchId: string; added: number; deleted: number; file: string }
+export type EndOutcome = "completed" | "await_pilot_answers" | "held_for_pilot" | "held_for_controller";
+export interface BlockingItemView { id: string; title: string; evidence: string }
+export interface SuggestionItemView { id: string; title: string }
+export interface EndStepResult { plan: Plan; outcome: EndOutcome; summary?: string; blocking: BlockingItemView[]; suggestions: SuggestionItemView[]; sizeNotice?: string }
+export interface StartStepResult { plan: Plan; prompt: string }
 export interface Check { n: number; started: number; commits: string[]; verdict?: "pass" | "fail"; at?: number; explanation?: string; findings: Finding[]; corrections: string[]; checker?: string }
-export interface Step { id: string; kind: StepKind; state: StepState; goal: string; criteria: string[]; spec?: string; result?: string; dropped?: string; fails: number; holdsAt: number; started?: number; finished?: number; checks: Check[] }
+export interface Step { id: string; kind: StepKind; state: StepState; goal: string; criteria: string[]; spec?: string; result?: string; dropped?: string; fails: number; holdsAt: number; started?: number; finished?: number; checks: Check[]; items?: Item[]; checkState?: StepCheckState; patch?: StepPatch; estimateLines?: number; looks?: number }
 export type LogWhat = "filed" | "started" | "checking" | "passed" | "failed" | "held" | "continued" | "asked" | "approved" | "refused" | "added" | "moved" | "dropped" | "changed" | "completed" | "stopped";
 export interface Entry { seq: number; at: number; who: Who; what: LogWhat; step?: string; text: string }
 /** `hold.value` is the new list of a criteria or objective ask. */
-export interface Plan { id: number; session: string; state: PlanState; base: string; filed: number; closed?: number; ended?: { by: Who; reason: string }; hold?: { reason: HoldReason; step?: string; text: string; value?: string[]; since: number }; holds: number; objectives: string[]; tickets: number[]; steps: Step[]; log: Entry[] }
-export interface NewStep { id: string; kind: StepKind; goal: string; criteria: string[] }
+export interface Plan { id: number; session: string; flightId?: string; state: PlanState; base: string; filed: number; closed?: number; ended?: { by: Who; reason: string }; hold?: { reason: HoldReason; step?: string; text: string; value?: string[]; since: number }; holds: number; objectives: string[]; tickets: number[]; steps: Step[]; log: Entry[] }
+export interface NewStep { id: string; kind: StepKind; goal: string; criteria: string[]; estimateLines?: number }
 export interface FileInput { objectives: string[]; tickets: number[]; steps: NewStep[]; base: string }
 export type Act =
 	| { do: "file" }
@@ -93,7 +107,13 @@ export function nextText(plan: Plan): string {
 	if (refused !== undefined) return refused;
 	const step = current(plan)!;
 	const name = stepName(step.kind, step.id);
-	return step.state === "planned" ? `start ${name}` : step.state === "open" ? `end ${name}` : `wait for the verdict on ${name}`;
+	return step.state === "planned"
+		? `start ${name}`
+		: step.state === "open"
+			? `end ${name}`
+			: step.state === "held"
+				? `answer open items and end ${name}`
+				: `wait for the verdict on ${name}`;
 }
 
 const TRIES = 2;
@@ -139,15 +159,21 @@ export const headline = (text: string): string => {
 	return `${kept.slice(0, space > 0 && !longWord ? space : kept.length).join("")}…`;
 };
 
-/** Every declined finding across the plan, formatted as `- <step>#<n> <priority> <title> — <reason>`. */
+/** Every declined finding or item across the plan. */
 export function declinedFindings(plan: Plan): string[] {
-	return plan.steps.flatMap(step =>
-		step.checks.flatMap(check =>
+	return plan.steps.flatMap(step => [
+		...step.checks.flatMap(check =>
 			check.findings
 				.filter(f => f.answer?.disposition === "declined")
 				.map(f => `- ${step.id}#${check.n} ${f.priority} ${f.title} — ${f.answer!.reason ?? ""}`),
 		),
-	);
+		...(step.items ?? [])
+			.filter(item => item.state === "declined" || item.history.some(entry => entry.event === "declined"))
+			.map(item => {
+				const reason = item.history.findLast(entry => entry.event === "declined")?.text ?? "";
+				return `- ${step.id} ${item.id} ${item.title} — ${reason}`;
+			}),
+	]);
 }
 
 /** The `\nDeclined findings ...` block appended to completion notices when the plan has declined findings, else `""`. */

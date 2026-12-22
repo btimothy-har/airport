@@ -16,16 +16,17 @@ const DROP: Hold = { reason: "drop", step: "build", text: "wrong approach", sinc
 const CRITERIA: Hold = { reason: "criteria", step: "build", text: "sharper", value: ["a", "b"], since: 1000 };
 const OBJECTIVE: Hold = { reason: "objective", text: "smaller scope", value: ["Ship less"], since: 1000 };
 
-const allPlanned = (): Plan => aPlan([aStep("build", "planned"), aStep("review", "planned")]);
-const buildOpen = (): Plan => aPlan([aStep("build", "open", { started: 1100 }), aStep("review", "planned")]);
-const buildChecking = (): Plan => aPlan([aStep("build", "checking", { started: 1100, checks: [aCheck(1, { commits: ["abc"] })] }), aStep("review", "planned")]);
-const heldOn = (hold: Hold, build: Partial<Step> = {}): Plan => aPlan([aStep("build", "open", build), aStep("review", "planned")], { state: "held", holds: 1, hold });
+const allPlanned = (): Plan => aPlan([aStep("design", "planned"), aStep("build", "planned")]);
+const buildOpen = (): Plan => aPlan([aStep("build", "open", { started: 1100 })]);
+const buildChecking = (): Plan => aPlan([aStep("build", "checking", { started: 1100, checks: [aCheck(1, { commits: ["abc"] })] })]);
+const heldOn = (hold: Hold, build: Partial<Step> = {}): Plan => aPlan([aStep("build", "open", build)], { state: "held", holds: 1, hold });
 
 describe("parseStep", () => {
-	const bad = (text: string) => `step "${text}" is not kind or kind:id (kinds: research, design, spec, build, review; id: lowercase letters, digits, hyphens)`;
+	const bad = (text: string) => `step "${text}" is not kind or kind:id (kinds: research, design, spec, build; id: lowercase letters, digits, hyphens)`;
 	const cases: [string, string, ReturnType<typeof parseStep>][] = [
 		["a kind alone names its own id", "build", { kind: "build", id: "build" }],
 		["a kind and an id", "build:parser-2", { kind: "build", id: "parser-2" }],
+		["the removed review kind is refused", "review", bad("review")],
 		["an unknown kind", "deploy", bad("deploy")],
 		["an id with a capital", "build:Parser", bad("build:Parser")],
 		["an id that starts with a hyphen", "build:-x", bad("build:-x")],
@@ -49,16 +50,16 @@ describe("texts", () => {
 		expect(holdText(plan)).toBe(text);
 	});
 
-	const settled = [aStep("build", "completed", { fails: 1 }), aStep("research", "dropped", { id: "docs", dropped: "not needed" }), aStep("review", "completed", { fails: 1 })];
+	const settled = [aStep("design", "completed", { fails: 1 }), aStep("research", "dropped", { id: "docs", dropped: "not needed" }), aStep("build", "completed", { fails: 1 })];
 	test.each([
-		["an open step", aPlan([aStep("build", "open"), aStep("review", "planned")], { tickets: [5, 6] }), 'plan 1 "Ship it" (5, 6) · build open · failed checks 0 · holds 0'],
-		["a plan with no tickets", aPlan([aStep("build", "open"), aStep("review", "planned")], { tickets: [] }), 'plan 1 "Ship it" (no tickets) · build open · failed checks 0 · holds 0'],
+		["an open step", aPlan([aStep("build", "open")], { tickets: [5, 6] }), 'plan 1 "Ship it" (5, 6) · build open · failed checks 0 · holds 0'],
+		["a plan with no tickets", aPlan([aStep("build", "open")], { tickets: [] }), 'plan 1 "Ship it" (no tickets) · build open · failed checks 0 · holds 0'],
 		["a first hold", heldOn(FAILED, { fails: 2 }), 'plan 1 "Ship it" (5) · build open · held: failed 5m · failed checks 2 · holds 1'],
 		["a hold after a continue", heldOn(FAILED, { fails: 3, holdsAt: 3 }), 'plan 1 "Ship it" (5) · build open · held: failed 5m; held again after a continue: it may be going in circles · failed checks 3 · holds 1'],
 		["an ask", heldOn(OBJECTIVE), 'plan 1 "Ship it" (5) · build open · held: objective 5m · failed checks 0 · holds 1'],
 		["an ask on a step that was continued is not a hold after a continue", heldOn(DROP, { fails: 3, holdsAt: 3 }), 'plan 1 "Ship it" (5) · build open · held: drop 5m · failed checks 3 · holds 1'],
 		["a complete plan lists its dropped steps", aPlan(settled, { state: "complete", holds: 1 }), 'plan 1 "Ship it" (5) · complete · failed checks 2 · holds 1 · dropped: research:docs "not needed"'],
-		["an ended plan shows who ended it and why", aPlan([aStep("build", "open"), aStep("review", "planned")], { state: "ended", ended: { by: "person", reason: "enough" } }), 'plan 1 "Ship it" (5) · ended by person: "enough" · failed checks 0 · holds 0'],
+		["an ended plan shows who ended it and why", aPlan([aStep("build", "open")], { state: "ended", ended: { by: "person", reason: "enough" } }), 'plan 1 "Ship it" (5) · ended by person: "enough" · failed checks 0 · holds 0'],
 		[
 			"a quote, a newline and a control character in the pilot's words cannot pass for a field",
 			aPlan([aStep("research", "dropped", { id: "docs", dropped: 'a"\nb\tc' }), aStep("build", "completed")], { state: "complete", objectives: ['Ship "it"\u001b[2J\nplan 9 is complete'] }),
@@ -69,13 +70,14 @@ describe("texts", () => {
 	});
 
 	test.each([
-		["a planned step is started", allPlanned(), "start build"],
-		["a step whose id is not its kind is named with both", aPlan([aStep("build", "planned", { id: "parser" }), aStep("review", "planned")]), "start build:parser"],
+		["a planned step is started", allPlanned(), "start design"],
+		["a step whose id is not its kind is named with both", aPlan([aStep("build", "planned", { id: "parser" })]), "start build:parser"],
 		["an open step is ended", buildOpen(), "end build"],
+		["a held step awaiting pilot fixes is ended with answers", aPlan([aStep("build", "held", { started: 1100 })]), "answer open items and end build"],
 		["a step being checked is waited for", buildChecking(), "wait for the verdict on build"],
 		["a held plan says it is held", heldOn(FAILED, { fails: 2 }), HELD],
-		["a complete plan is done", aPlan([aStep("build", "completed"), aStep("review", "completed")], { state: "complete" }), "the plan is complete"],
-		["an ended plan says who ended it", aPlan([aStep("build", "open"), aStep("review", "planned")], { state: "ended", ended: { by: "person", reason: "enough" } }), 'the plan was ended by person: "enough"'],
+		["a complete plan is done", aPlan([aStep("build", "completed")], { state: "complete" }), "the plan is complete"],
+		["an ended plan says who ended it", aPlan([aStep("build", "open")], { state: "ended", ended: { by: "person", reason: "enough" } }), 'the plan was ended by person: "enough"'],
 	])("nextText: %s", (_name, plan, text) => {
 		expect(nextText(plan)).toBe(text);
 	});
@@ -91,8 +93,31 @@ describe("declinedFindings", () => {
 				{ priority: "P3", title: "nit", evidence: "a:3", answer: { disposition: "declined", reason: "out of scope" } },
 			],
 		});
-		const plan = aPlan([aStep("build", "checking", { checks: [check, aCheck(2)] }), aStep("review", "planned")]);
+		const plan = aPlan([aStep("build", "checking", { checks: [check, aCheck(2)] })]);
 		expect(declinedFindings(plan)).toEqual(["- build#1 P1 edge crash — handled upstream", "- build#1 P3 nit — out of scope"]);
+	});
+
+	test("declinedFindings includes declined plan items with their reason", () => {
+		const plan = aPlan([
+			aStep("build", "completed", {
+				items: [
+					{
+						id: "B1",
+						kind: "blocking",
+						title: "Null deref",
+						evidence: "src/a.ts:12",
+						state: "accepted",
+						history: [
+							{ at: 1000, by: "checker", event: "raised", look: 1 },
+							{ at: 2000, by: "pilot", event: "declined", text: "guarded by caller" },
+							{ at: 3000, by: "controller", event: "accepted", text: "ok" },
+						],
+					},
+					{ id: "S1", kind: "suggestion", title: "Rename var", evidence: "src/a.ts:20", state: "ignored", history: [] },
+				],
+			}),
+		]);
+		expect(declinedFindings(plan)).toEqual(["- build B1 Null deref — guarded by caller"]);
 	});
 });
 

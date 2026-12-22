@@ -74,8 +74,8 @@ export interface RequestOptions {
 	auth?: boolean;
 	errorClass?: ClientErrorConstructor;
 	signal?: AbortSignal;
-	/** Optional per-request timeout override in milliseconds for non-SSE requests. */
-	timeoutMs?: number;
+	/** Optional per-request timeout override in milliseconds for non-SSE requests; `null` disables timeout. */
+	timeoutMs?: number | null;
 }
 
 /** Returns a `baseUrl` resolver that reads and trims a server URL file on demand. */
@@ -186,7 +186,7 @@ export class HttpClient {
 	): { signal?: AbortSignal; timeout?: AbortSignal } {
 		const accept = Object.entries(headers).find(([k]) => k.toLowerCase() === "accept")?.[1];
 		const isEventStream = accept !== undefined && accept.toLowerCase().includes("text/event-stream");
-		const timeoutMs = isEventStream ? undefined : (opts.timeoutMs ?? this.timeoutMsOption);
+		const timeoutMs = isEventStream || opts.timeoutMs === null ? undefined : (opts.timeoutMs ?? this.timeoutMsOption);
 		if (timeoutMs === undefined) return { signal: opts.signal };
 		const timeout = AbortSignal.timeout(timeoutMs);
 		const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;

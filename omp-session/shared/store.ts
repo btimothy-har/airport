@@ -20,7 +20,7 @@ import type {
 	TowerStatusResponse,
 } from "../../client/index.ts";
 import { serverConfigOf } from "../../core/host/server-env.ts";
-import type { Act, FileInput, Plan, Who } from "../../core/store/plans.ts";
+import type { Act, EndStepResult, FileInput, Item, ItemAnswer, Plan, StartStepResult, Who } from "../../core/store/plans.ts";
 import type { Entry as PadEntry, Found } from "../../core/store/scratchpad.ts";
 import { AirportError, type Tower } from "../../core/store/store.ts";
 import type { CloseReason, FileTicketInput, Label, LabelColour, LabelInUse, ListedTicket, LogEntry, LogKind, Message, Note, SessionRow, Ticket, TicketDetail, TicketState, WaitRef } from "../../core/store/tickets/types.ts";
@@ -63,7 +63,12 @@ export interface SessionStore {
 	planCurrent(space: string, ompSessionId: string): Promise<Plan | undefined>;
 	planFile(space: string, ompSessionId: string, input: FileInput): Promise<{ plan: Plan } | { why: string }>;
 	planAct(space: string, ompSessionId: string, act: Act, who: Who): Promise<{ plan: Plan } | { why: string }>;
-
+	planByFlight(space: string, flightId: string): Promise<Plan | undefined>;
+	planFileFlight(space: string, flightId: string, input: FileInput): Promise<{ plan: Plan } | { why: string }>;
+	planStartStep(space: string, flightId: string, stepId: string, spec?: string): Promise<StartStepResult | { why: string }>;
+	planEndStep(space: string, flightId: string, stepId: string, result: string, answers?: ItemAnswer[], signal?: AbortSignal): Promise<EndStepResult | { why: string }>;
+	planItem(space: string, flightId: string, stepId: string, itemId: string): Promise<{ item: Item } | { why: string }>;
+	planActFlight(space: string, flightId: string, act: Act, who: Who): Promise<{ plan: Plan } | { why: string }>;
 	// Scratchpad
 	writeScratchpad(space: string, text: string, standingRule: boolean, evidence?: string): Promise<PadEntry>;
 	findScratchpad(space: string, query: { text?: string; standingRule?: boolean; struck?: boolean; limit?: number }): Promise<Found>;

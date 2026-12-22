@@ -490,4 +490,44 @@ describe("http client", () => {
 			message: "server request timed out",
 		});
 	});
+
+	test("PlansClient.endStep disables the client default timeout while still honoring caller AbortSignal", async () => {
+		// Exercises real AbortSignal.timeout(20) against the platform clock to prove endStep passes timeoutMs: null.
+		const responsePayload = {
+			plan: { id: 1, omp_session_id: "s1", flight_id: "a", state: "complete", base: "main", filed: 1000, holds: 0, objectives: ["Ship"], tickets: [], steps: [], log: [] },
+			outcome: "completed",
+			blocking: [],
+			suggestions: [],
+		};
+		const slowFetch: FetchLike = (_input, init) => {
+			const { promise, resolve, reject } = Promise.withResolvers<Response>();
+			const timer = setTimeout(
+				() => resolve(new Response(JSON.stringify(responsePayload), { status: 200, headers: { "content-type": "application/json" } })),
+				60,
+			);
+			init?.signal?.addEventListener(
+				"abort",
+				() => {
+					clearTimeout(timer);
+					reject(init.signal!.reason);
+				},
+				{ once: true },
+			);
+			return promise;
+		};
+
+		const client = createClient({
+			baseUrl: "http://127.0.0.1:7420",
+			token: "tok",
+			timeoutMs: 20,
+			fetch: slowFetch,
+		});
+
+		await expect(client.plans.endStep(1, "build", { result: "done" })).resolves.toMatchObject({ outcome: "completed" });
+
+		const ac = new AbortController();
+		const pending = client.plans.endStep(1, "build", { result: "done" }, { signal: ac.signal });
+		ac.abort();
+		await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+	});
 });
