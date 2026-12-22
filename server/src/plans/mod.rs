@@ -1,4 +1,5 @@
 pub mod checks;
+mod checks_failures;
 #[cfg(test)]
 mod checks_tests;
 pub mod contract;
