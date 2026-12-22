@@ -14,6 +14,7 @@ pub struct RunTerminal {
     pub cwd: Option<String>,
     pub name: Option<String>,
     pub labels: BTreeMap<String, String>,
+    pub env: BTreeMap<String, String>,
     pub parent: Option<String>,
     pub no_parent: bool,
     pub outlive_parent: bool,
@@ -63,6 +64,14 @@ pub struct SendOutcome {
     /// Whether Herdr core saw the program go `working`; unreliable for deciding delivery (see `docs/refs/observed/herdr.md`).
     pub started: Option<bool>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ReadOutcome {
+    pub text: String,
+    pub complete: bool,
+    pub how: String,
+    pub why: Option<String>,
+}
 impl HerdrClient {
     /// Starts a terminal via `terminal.run` without waiting for it to finish.
     pub async fn run_terminal(&self, req: &RunTerminal) -> Result<Terminal, HerdrError> {
@@ -92,6 +101,9 @@ impl HerdrClient {
         }
         if !req.labels.is_empty() {
             p.insert("labels".into(), json!(req.labels));
+        }
+        if !req.env.is_empty() {
+            p.insert("env".into(), json!(req.env));
         }
         for (k, on) in [
             ("no_parent", req.no_parent),
@@ -126,6 +138,17 @@ impl HerdrClient {
         validate_terminal(terminal)?;
         let params = json!({ "terminal": terminal, "text": text });
         self.call("terminal.send", params).await
+    }
+
+    /// Reads the screen plus `lines` of history for `terminal` via `terminal.read`.
+    pub async fn read_terminal(
+        &self,
+        terminal: &str,
+        lines: u32,
+    ) -> Result<ReadOutcome, HerdrError> {
+        validate_terminal(terminal)?;
+        let params = json!({ "terminal": terminal, "lines": lines });
+        self.call("terminal.read", params).await
     }
 
     /// Kills `terminal` via `terminal.kill` and returns its updated [`Terminal`].

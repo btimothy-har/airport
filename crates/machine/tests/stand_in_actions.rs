@@ -134,6 +134,7 @@ async fn rejects_invalid_inputs_before_connecting() {
         assert!(is_invalid(c.wait_terminal(bad, ms(1000)).await));
         assert!(is_invalid(c.send_text(bad, "hi").await));
         assert!(is_invalid(c.kill_terminal(bad).await));
+        assert!(is_invalid(c.read_terminal(bad, 10).await));
         assert!(is_invalid(c.remove_terminal(bad).await));
         assert!(is_invalid(c.end_terminal(bad, ms(1000)).await));
     }
