@@ -5952,6 +5952,16 @@
           "summary"
         ],
         "properties": {
+          "estimates": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
           "items": {
             "type": "array",
             "items": {
@@ -6761,7 +6771,8 @@
           "direct",
           "board",
           "workspace_send_now",
-          "plan_hold"
+          "plan_hold",
+          "plan_check"
         ]
       },
       "DeliveryListResponse": {
@@ -7539,7 +7550,8 @@
         "type": "string",
         "enum": [
           "controller",
-          "pilot"
+          "pilot",
+          "program"
         ]
       },
       "MessageBoardPost": {
@@ -9158,6 +9170,12 @@
             ],
             "maxLength": 4000
           },
+          "start_tree": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "started": {
             "type": [
               "integer",
@@ -9183,6 +9201,12 @@
             "type": "integer",
             "format": "int64"
           },
+          "failure_notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "look": {
             "type": "integer",
             "format": "int64"
@@ -9204,6 +9228,12 @@
             "format": "int64"
           },
           "terminal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tree": {
             "type": [
               "string",
               "null"
@@ -9246,6 +9276,12 @@
           },
           "patch_id": {
             "type": "string"
+          },
+          "tree": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

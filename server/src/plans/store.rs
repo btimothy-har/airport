@@ -1,6 +1,9 @@
 use crate::agents::pilot_session_key_matches;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::plans::contract::{CreatePlanRequest, Plan, PlanActRequest, PlanEventData, PlanState};
+pub use crate::plans::flight_store::{
+    create_flight_plan, get_plan_by_flight, get_plan_item, update_flight_plan,
+};
 use crate::plans::rules::{apply_act, new_plan};
 use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
 use rusqlite::{ErrorCode, OptionalExtension, TransactionBehavior, params};
@@ -18,9 +21,14 @@ CREATE TABLE IF NOT EXISTS flight_plans (
     doc TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_flight_plans_open
-    ON flight_plans (omp_session_id) WHERE state IN ('active', 'held');
+    ON flight_plans (omp_session_id) WHERE omp_session_id != '' AND state IN ('active', 'held');
 CREATE INDEX IF NOT EXISTS idx_flight_plans_session
-    ON flight_plans (omp_session_id);
+    ON flight_plans (omp_session_id) WHERE omp_session_id != '';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_flight_plans_open_flight
+    ON flight_plans (tower_id, flight_id)
+    WHERE omp_session_id = '' AND tower_id IS NOT NULL AND flight_id IS NOT NULL AND state IN ('active', 'held');
+CREATE INDEX IF NOT EXISTS idx_flight_plans_flight
+    ON flight_plans (tower_id, flight_id) WHERE flight_id IS NOT NULL;
 ";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,7 +44,7 @@ pub struct PlanRecord {
     pub owner: PlanOwner,
 }
 
-fn state_to_str(s: PlanState) -> &'static str {
+pub(super) fn state_to_str(s: PlanState) -> &'static str {
     match s {
         PlanState::Active => "active",
         PlanState::Held => "held",
@@ -45,9 +53,9 @@ fn state_to_str(s: PlanState) -> &'static str {
     }
 }
 
-const SELECT_COLS: &str = "id, omp_session_id, tower_id, flight_id, terminal_key, doc";
+pub(super) const SELECT_COLS: &str = "id, omp_session_id, tower_id, flight_id, terminal_key, doc";
 
-fn row_to_record(r: &rusqlite::Row<'_>) -> rusqlite::Result<PlanRecord> {
+pub(super) fn row_to_record(r: &rusqlite::Row<'_>) -> rusqlite::Result<PlanRecord> {
     let id: i64 = r.get(0)?;
     let session: String = r.get(1)?;
     let tower_id: Option<String> = r.get(2)?;
@@ -72,7 +80,7 @@ fn row_to_record(r: &rusqlite::Row<'_>) -> rusqlite::Result<PlanRecord> {
     })
 }
 
-fn plan_event_data(plan: &Plan) -> PlanEventData {
+pub(super) fn plan_event_data(plan: &Plan) -> PlanEventData {
     PlanEventData {
         plan_id: plan.id,
         omp_session_id: plan.omp_session_id.clone(),

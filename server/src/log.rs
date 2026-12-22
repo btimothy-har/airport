@@ -525,17 +525,24 @@ mod tests {
             std::sync::Arc::clone(&herdr),
         ));
         let app = build_router(AppState {
-            store,
-            events_tx,
-            shutdown_tx,
+            store: std::sync::Arc::clone(&store),
+            events_tx: events_tx.clone(),
+            shutdown_tx: shutdown_tx.clone(),
             on_delivery_acked: None,
             request_log: log.clone(),
             in_flight: crate::restart::InFlightTracker::new(),
             connections: crate::connections::ConnectionRegistry::new(),
             inbox_notifier,
             clock: crate::agents::towers::store::ClockConfig::default(),
-            herdr,
+            herdr: std::sync::Arc::clone(&herdr),
             machine: std::sync::Arc::new(crate::machine::MachineRuntime::for_tests()),
+            plan_checks: crate::machine::plan_checks::PlanCheckCoordinator::new(
+                std::sync::Arc::clone(&store),
+                events_tx.clone(),
+                shutdown_tx.clone(),
+                herdr,
+                std::sync::Arc::new(crate::machine::MachineRuntime::for_tests()),
+            ),
         });
 
         let req = Request::builder()

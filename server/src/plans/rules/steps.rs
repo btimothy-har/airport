@@ -1,11 +1,17 @@
+use crate::plans::checks::begin_check_state;
 use crate::plans::contract::{
-    Plan, PlanActor, PlanCheck, PlanFindingAnswer, PlanFindingDisposition, PlanLogWhat,
-    PlanStepKind, PlanStepState, PlanText, PlanVerdict,
+    Plan, PlanActor, PlanCheck, PlanFindingAnswer, PlanFindingDisposition, PlanHoldReason,
+    PlanItemAnswer, PlanItemKind, PlanItemState, PlanLogWhat, PlanState, PlanStepKind,
+    PlanStepState, PlanText, PlanVerdict,
 };
+use crate::plans::items::{apply_item_answers, is_item_open};
 use crate::plans::rules::amend::waiting_for;
+use crate::plans::rules::holds::hold_plan;
 use crate::plans::rules::{
-    filled_strings, is_checked, is_done, kind_to_str, opt_non_blank, push_log, target_index,
+    ApplyOutcome, MAX_TEXT, complete_step, filled_strings, is_checked, is_done, kind_to_str,
+    opt_non_blank, push_log, target_index,
 };
+use crate::plans::seams::EndStepDecision;
 use crate::store::StoreError;
 
 fn step_state_to_str(s: PlanStepState) -> &'static str {
@@ -32,7 +38,10 @@ pub(super) fn start_step(
         return Err(waiting_for(next, "")
             .unwrap_or_else(|| StoreError::Conflict(format!("step {id} is being checked"))));
     }
-    if next.steps[idx].state == PlanStepState::Open {
+    if matches!(
+        next.steps[idx].state,
+        PlanStepState::Open | PlanStepState::Held
+    ) {
         return Ok(false);
     }
     if let Some(before) = next.steps[..idx].iter().find(|s| !is_done(s)) {
@@ -159,4 +168,178 @@ pub(super) fn end_step(
         push_log(next, at, by, PlanLogWhat::Completed, Some(id), result);
     }
     Ok(())
+}
+
+/// Starts a step on a flight-keyed plan (idempotent when already `Open`).
+pub fn start_flight_step(
+    plan: &Plan,
+    step_id: &str,
+    spec: Option<String>,
+    at: i64,
+) -> Result<ApplyOutcome, StoreError> {
+    if plan.state != PlanState::Active {
+        return Err(StoreError::Conflict(
+            "the plan is not active and cannot start a step".into(),
+        ));
+    }
+    if let Some(s) = &spec
+        && s.chars().count() > MAX_TEXT
+    {
+        return Err(StoreError::BadRequest(format!(
+            "spec is {} characters; keep it to {MAX_TEXT} or fewer",
+            s.chars().count()
+        )));
+    }
+    let mut next = plan.clone();
+    let mutated = start_step(&mut next, PlanActor::Pilot, at, step_id.into(), spec, None)?;
+    Ok(ApplyOutcome {
+        plan: next,
+        mutated,
+    })
+}
+
+/// Ends a step on a flight-keyed plan: no commits required; validates answers to all open items.
+pub fn end_flight_step(
+    plan: &Plan,
+    step_id: &str,
+    result: String,
+    item_answers: Vec<PlanItemAnswer>,
+    at: i64,
+) -> Result<EndStepDecision, StoreError> {
+    if plan.state != PlanState::Active {
+        return Err(StoreError::Conflict(
+            "the plan is held or closed: cannot end a step".into(),
+        ));
+    }
+    if result.trim().is_empty() {
+        return Err(StoreError::BadRequest("end needs result".into()));
+    }
+    if result.chars().count() > MAX_TEXT {
+        return Err(StoreError::BadRequest(format!(
+            "result is {} characters; keep it to {MAX_TEXT} or fewer",
+            result.chars().count()
+        )));
+    }
+    for ans in &item_answers {
+        if let Some(r) = &ans.reason
+            && r.chars().count() > MAX_TEXT
+        {
+            return Err(StoreError::BadRequest(format!(
+                "reason is {} characters; keep it to {MAX_TEXT} or fewer",
+                r.chars().count()
+            )));
+        }
+    }
+
+    let mut next = plan.clone();
+    let idx = target_index(&next, step_id)?;
+    match next.steps[idx].state {
+        PlanStepState::Planned => {
+            return Err(StoreError::Conflict(format!(
+                "step {step_id} is not started"
+            )));
+        }
+        PlanStepState::Checking => {
+            return Err(StoreError::Conflict(format!(
+                "step {step_id} is already being checked"
+            )));
+        }
+        PlanStepState::Open | PlanStepState::Held => {}
+        PlanStepState::Completed | PlanStepState::Dropped => unreachable!("target_index guards"),
+    }
+
+    let kind = next.steps[idx].kind;
+    if !is_checked(kind) {
+        if !item_answers.is_empty() {
+            return Err(StoreError::BadRequest(
+                "item_answers are only given on checked steps with open items".into(),
+            ));
+        }
+        next.steps[idx].result = Some(result.clone());
+        complete_step(
+            &mut next,
+            idx,
+            PlanActor::Pilot,
+            PlanLogWhat::Completed,
+            result,
+            at,
+        );
+        return Ok(EndStepDecision::Completed { plan: next });
+    }
+
+    let has_open_items = next.steps[idx].items.iter().any(is_item_open);
+    if !has_open_items && !item_answers.is_empty() {
+        return Err(StoreError::BadRequest(
+            "item_answers are only given when the step has open items".into(),
+        ));
+    }
+
+    next.steps[idx].result = Some(result.clone());
+    if has_open_items {
+        let summary = apply_item_answers(&mut next.steps[idx], item_answers, at)?;
+        if summary.any_declined {
+            next.steps[idx].state = PlanStepState::Held;
+            let text = format!(
+                "declined blocking item(s): {}",
+                summary.declined_ids.join(", ")
+            );
+            hold_plan(
+                &mut next,
+                PlanHoldReason::Declined,
+                Some(step_id.to_string()),
+                text.clone(),
+                None,
+                at,
+            );
+            push_log(
+                &mut next,
+                at,
+                PlanActor::Pilot,
+                PlanLogWhat::Held,
+                Some(step_id.to_string()),
+                text,
+            );
+            return Ok(EndStepDecision::HeldForController {
+                plan: next,
+                reason: PlanHoldReason::Declined,
+            });
+        }
+        let has_fixed = next.steps[idx]
+            .items
+            .iter()
+            .any(|i| i.kind == PlanItemKind::Blocking && i.state == PlanItemState::Fixed);
+        if has_fixed {
+            let info = begin_check_state(&mut next, idx, at);
+            push_log(
+                &mut next,
+                at,
+                PlanActor::Pilot,
+                PlanLogWhat::Checking,
+                Some(step_id.to_string()),
+                result,
+            );
+            return Ok(EndStepDecision::StartCheck { plan: next, info });
+        }
+        // Only suggestions or duplicates were answered: close with no second look.
+        complete_step(
+            &mut next,
+            idx,
+            PlanActor::Pilot,
+            PlanLogWhat::Completed,
+            result,
+            at,
+        );
+        return Ok(EndStepDecision::Completed { plan: next });
+    }
+
+    let info = begin_check_state(&mut next, idx, at);
+    push_log(
+        &mut next,
+        at,
+        PlanActor::Pilot,
+        PlanLogWhat::Checking,
+        Some(step_id.to_string()),
+        result,
+    );
+    Ok(EndStepDecision::StartCheck { plan: next, info })
 }

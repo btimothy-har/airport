@@ -192,28 +192,11 @@ fn diff_into(
     })
 }
 
-/// Captures `worktree`'s working files (tracked changes and untracked non-ignored files, including
-/// binaries) against the merge base of `HEAD` and `base_ref`, without modifying `HEAD`, the real
-/// index, working files, stashes, or hooks.
-///
-/// A nested git repository or submodule is recorded only as a gitlink; its files are not included
-/// in the patch.
-pub fn capture_patch(
+fn write_worktree_tree(
     worktree: &Path,
-    base_ref: &str,
+    tmp_dir: &Path,
     runner: &dyn CommandRunner,
-) -> Result<CapturedPatch, PatchError> {
-    let base = git_ok(
-        runner,
-        worktree,
-        &["merge-base", "HEAD", base_ref],
-        None,
-        &[],
-        None,
-    )?
-    .stdout
-    .trim()
-    .to_string();
+) -> Result<String, PatchError> {
     let idx_rel = git_ok(
         runner,
         worktree,
@@ -227,8 +210,7 @@ pub fn capture_patch(
     .to_string();
     let real_index = worktree.join(idx_rel);
 
-    let tmp = TempDir::new()?;
-    let tmp_index = tmp.0.join("index");
+    let tmp_index = tmp_dir.join("index");
     if real_index.is_file() {
         fs::copy(&real_index, &tmp_index)
             .map_err(|e| PatchError::new(format!("copy index: {}", io_error_code(&e))))?;
@@ -255,7 +237,7 @@ pub fn capture_patch(
         &idx_env,
         None,
     )?;
-    let tree = git_ok(
+    Ok(git_ok(
         runner,
         worktree,
         &[
@@ -271,8 +253,41 @@ pub fn capture_patch(
     )?
     .stdout
     .trim()
-    .to_string();
+    .to_string())
+}
 
+/// Captures `worktree`'s working files (tracked changes and untracked non-ignored files) as an
+/// unreachable git tree OID without running `git diff` or modifying `HEAD`, the real index, or
+/// working files. Compare two tree OIDs for an exact files-unchanged check.
+pub fn capture_tree(worktree: &Path, runner: &dyn CommandRunner) -> Result<String, PatchError> {
+    let tmp = TempDir::new()?;
+    write_worktree_tree(worktree, &tmp.0, runner)
+}
+
+/// Captures `worktree`'s working files (tracked changes and untracked non-ignored files, including
+/// binaries) against the merge base of `HEAD` and `base_ref`, without modifying `HEAD`, the real
+/// index, working files, stashes, or hooks.
+///
+/// A nested git repository or submodule is recorded only as a gitlink; its files are not included
+/// in the patch.
+pub fn capture_patch(
+    worktree: &Path,
+    base_ref: &str,
+    runner: &dyn CommandRunner,
+) -> Result<CapturedPatch, PatchError> {
+    let base = git_ok(
+        runner,
+        worktree,
+        &["merge-base", "HEAD", base_ref],
+        None,
+        &[],
+        None,
+    )?
+    .stdout
+    .trim()
+    .to_string();
+    let tmp = TempDir::new()?;
+    let tree = write_worktree_tree(worktree, &tmp.0, runner)?;
     diff_into(worktree, &base, &tree, &tmp.0, runner)
 }
 

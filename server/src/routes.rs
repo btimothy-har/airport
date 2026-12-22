@@ -49,6 +49,7 @@ pub struct AppState {
     pub clock: crate::agents::towers::store::ClockConfig,
     pub herdr: Arc<crate::machine::HerdrFeed>,
     pub machine: Arc<crate::machine::MachineRuntime>,
+    pub plan_checks: Arc<crate::machine::plan_checks::PlanCheckCoordinator>,
 }
 
 fn is_loopback_host(host: &str) -> bool {
@@ -106,6 +107,10 @@ async fn track_in_flight(
     req: Request,
     next: Next,
 ) -> Response {
+    let path = req.uri().path();
+    if path.starts_with("/api/v1/plans/") && path.ends_with("/end") {
+        return next.run(req).await;
+    }
     let _guard = tracker.track();
     next.run(req).await
 }
@@ -653,6 +658,13 @@ mod tests {
             clock: crate::agents::towers::store::ClockConfig::default(),
             herdr: crate::machine::HerdrFeed::new(),
             machine: Arc::new(crate::machine::MachineRuntime::for_tests()),
+            plan_checks: crate::machine::plan_checks::PlanCheckCoordinator::new(
+                Arc::clone(&store),
+                events_tx.clone(),
+                shutdown_tx.clone(),
+                crate::machine::HerdrFeed::new(),
+                Arc::new(crate::machine::MachineRuntime::for_tests()),
+            ),
         });
         let req = Request::builder()
             .uri("/api/v1/events")

@@ -7,6 +7,7 @@ use utoipa::ToSchema;
 pub enum MessageBoardAuthorKind {
     Controller,
     Pilot,
+    Program,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

@@ -1,4 +1,5 @@
 pub mod assign;
+pub mod checker;
 pub mod close;
 pub mod contract;
 pub mod feed;
@@ -12,6 +13,15 @@ pub mod open_tower;
 mod open_tower_claims;
 mod open_tower_tab;
 pub mod park;
+pub mod plan_checks;
+mod plan_checks_apply;
+#[cfg(test)]
+mod plan_checks_delivery_tests;
+mod plan_checks_driver;
+mod plan_checks_recovery;
+#[cfg(test)]
+mod plan_checks_tests;
+pub mod plan_notices;
 pub mod plans;
 pub mod reconcile;
 pub mod routes;

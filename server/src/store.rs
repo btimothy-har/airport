@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
 /// Schema version stored in `PRAGMA user_version`. Raise by 1 on any schema change.
-const SCHEMA_VERSION: i64 = 20;
+const SCHEMA_VERSION: i64 = 22;
 
 const CORE_DDL: &str = "
 CREATE TABLE towers (
@@ -81,6 +81,18 @@ pub enum StoreError {
     NotFound(String),
     Conflict(String),
     Internal(String),
+}
+
+impl StoreError {
+    pub fn message(&self) -> &str {
+        match self {
+            Self::BadRequest(m)
+            | Self::Forbidden(m)
+            | Self::NotFound(m)
+            | Self::Conflict(m)
+            | Self::Internal(m) => m,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -800,7 +812,7 @@ mod tests {
     }
 
     #[test]
-    fn open_initializes_v20_and_reports_existing_on_reopen() {
+    fn open_initializes_v22_and_reports_existing_on_reopen() {
         let home = temp_dir("created-flag");
         let db_path = home.join("airport.db");
         let first =

@@ -219,7 +219,7 @@ test("serve refuses a database of another schema version without changing its by
 
 	expect(result.exitCode).toBe(1);
 	expect(result.stderr.toString()).toBe(
-		"airport-server serve: this database was made by another build of the airport (schema version 18, this build uses 20): move it and its person token aside to start fresh\n",
+		"airport-server serve: this database was made by another build of the airport (schema version 18, this build uses 22): move it and its person token aside to start fresh\n",
 	);
 	expect(readFileSync(dbPath)).toEqual(before);
 });

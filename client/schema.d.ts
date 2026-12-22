@@ -1172,6 +1172,9 @@ export interface components {
             title: string;
         };
         CheckerFirstLookReport: {
+            estimates?: {
+                [key: string]: number;
+            };
             items?: components["schemas"]["CheckerFirstLookItem"][];
             summary: string;
         };
@@ -1360,7 +1363,7 @@ export interface components {
             terminal_key: string;
         };
         /** @enum {string} */
-        DeliveryKind: "assignment" | "direct" | "board" | "workspace_send_now" | "plan_hold";
+        DeliveryKind: "assignment" | "direct" | "board" | "workspace_send_now" | "plan_hold" | "plan_check";
         DeliveryListResponse: {
             deliveries: components["schemas"]["Delivery"][];
         };
@@ -1535,7 +1538,7 @@ export interface components {
             message_ids: number[];
         };
         /** @enum {string} */
-        MessageBoardAuthorKind: "controller" | "pilot";
+        MessageBoardAuthorKind: "controller" | "pilot" | "program";
         MessageBoardPost: {
             /** Format: int64 */
             at: number;
@@ -1902,6 +1905,7 @@ export interface components {
             patch?: null | components["schemas"]["PlanStepPatch"];
             result?: string | null;
             spec?: string | null;
+            start_tree?: string | null;
             /** Format: int64 */
             started?: number | null;
             state: components["schemas"]["PlanStepState"];
@@ -1909,6 +1913,7 @@ export interface components {
         PlanStepCheckState: {
             /** Format: int64 */
             attempt: number;
+            failure_notes?: string[];
             /** Format: int64 */
             look: number;
             patch_id?: string | null;
@@ -1916,6 +1921,7 @@ export interface components {
             /** Format: int64 */
             started_at: number;
             terminal?: string | null;
+            tree?: string | null;
             whole_change: boolean;
         };
         /** @enum {string} */
@@ -1927,6 +1933,7 @@ export interface components {
             deleted: number;
             file: string;
             patch_id: string;
+            tree?: string | null;
         };
         /** @enum {string} */
         PlanStepState: "planned" | "open" | "held" | "checking" | "completed" | "dropped";
