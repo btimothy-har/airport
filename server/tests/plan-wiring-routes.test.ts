@@ -137,7 +137,7 @@ describe("flight-keyed plan filing, routes, and step kinds", () => {
 		expect(e2.body.size_notice).toBeUndefined();
 	});
 
-	test("act amendments, role/scope refusals, pilot verdict refusal, 409 on end while checking, and plain Stop answer", async () => {
+	test("act amendments, role/scope refusals, unknown act op refusal, 409 on end while checking, and plain Stop answer", async () => {
 		const ctx = await setupFlight(() => {});
 		const otherPilot = (await mintTokenFile(ctx.srv, {
 			role: "pilot", tower_id: ctx.towerId, flight_id: "jay-2", terminal_key: "t2",
@@ -229,5 +229,82 @@ describe("flight-keyed plan filing, routes, and step kinds", () => {
 		expect(ended.body.suggestions).toEqual([{ id: "S1", title: "Consider helper" }]);
 		expect(ended.body.summary).toContain("step start tree was no longer available; measured change from plan base");
 		expect(checkerPrompt).toContain("step start tree was no longer available; measured change from plan base");
+	});
+
+	test("held plan refuses amendments without mutating store or events, new plan after stop keeps holds, and act auth/cross-tower refusals", async () => {
+		const ctx = await setupFlight(() => {});
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
+			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			steps: [
+				{ id: "a", kind: "build", goal: "A", criteria: ["ok"] },
+				{ id: "b", kind: "build", goal: "B", criteria: ["ok"] },
+			],
+		})).body.id;
+
+		// No token on /act is 401; another tower's pilot acting on /act is 403.
+		const unauth = await fetch(`${ctx.srv.url}/api/v1/plans/${planId}/act`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ by: "pilot", act: { op: "drop", id: "b", reason: "nope" } }),
+		});
+		expect(unauth.status).toBe(401);
+		const otherTowerPilot = (await mintTokenFile(ctx.srv, {
+			role: "pilot", tower_id: "tw_other", flight_id: "owl-1", terminal_key: "t9",
+		})).token;
+		expect((await api(ctx.srv, otherTowerPilot, "POST", `/api/v1/plans/${planId}/act`, {
+			by: "pilot", act: { op: "drop", id: "b", reason: "cross-tower" },
+		})).status).toBe(403);
+
+		// Put plan on hold (holds = 1), then verify all 5 amendments are refused 409 with no stored or SSE change.
+		const held = await api<Plan>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/act`, {
+			by: "pilot", act: { op: "objective", objectives: ["Smaller"], reason: "scope" },
+		});
+		expect(held.status).toBe(200);
+		expect(held.body.state).toBe("held");
+		expect(held.body.holds).toBe(1);
+
+		const sseAbort = new AbortController();
+		const sse = await fetch(`${ctx.srv.url}/api/v1/events`, {
+			headers: { authorization: `Bearer ${ctx.ctrl}` },
+			signal: sseAbort.signal,
+		});
+		expect(sse.status).toBe(200);
+		const reader = sse.body!.getReader();
+		const before = (await api<Plan>(ctx.srv, ctx.ctrl, "GET", "/api/v1/plans/by-flight/owl-1")).body;
+		for (const act of [
+			{ op: "criteria", id: "b", criteria: ["x"], reason: "r" },
+			{ op: "objective", objectives: ["y"], reason: "r" },
+			{ op: "add", step: { id: "c", kind: "build", goal: "C", criteria: ["ok"] }, reason: "r" },
+			{ op: "move", id: "b", after: "a", reason: "r" },
+			{ op: "drop", id: "b", reason: "r" },
+		]) {
+			expect((await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/act`, { by: "pilot", act })).status).toBe(409);
+		}
+		const after = (await api<Plan>(ctx.srv, ctx.ctrl, "GET", "/api/v1/plans/by-flight/owl-1")).body;
+		expect(after).toEqual(before);
+		let sseText = "";
+		const deadline = Date.now() + 150;
+		while (Date.now() < deadline) {
+			const chunk = await Promise.race([
+				reader.read().then(r => (r.done ? null : new TextDecoder().decode(r.value))),
+				new Promise<null>(r => setTimeout(() => r(null), Math.max(10, deadline - Date.now()))),
+			]);
+			if (chunk === null) break;
+			sseText += chunk;
+		}
+		sseAbort.abort();
+		reader.cancel().catch(() => {});
+		expect(sseText).not.toContain("plan_updated");
+
+		// Stop the plan, then file a new plan for the same flight -> carries forward holds = 1.
+		expect((await api(ctx.srv, ctx.srv.humanToken, "POST", `/api/v1/plans/${planId}/act`, {
+			by: "person", act: { op: "stop", reason: "restart fresh" },
+		})).status).toBe(200);
+		const second = await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
+			flight_id: "owl-1", base: "main", objectives: ["Second try"], tickets: [],
+			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
+		});
+		expect(second.status).toBe(201);
+		expect(second.body.holds).toBe(1);
 	});
 });

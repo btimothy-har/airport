@@ -53,7 +53,6 @@ export function toEndStepResult(res: ServerEndPlanStepResponse): EndStepResult {
 export function toPlan(p: ServerPlan): Plan {
 	return {
 		id: p.id,
-		session: p.omp_session_id,
 		...(p.flight_id !== undefined && p.flight_id !== null ? { flightId: p.flight_id } : {}),
 		state: p.state,
 		objectives: p.objectives,
@@ -68,24 +67,6 @@ export function toPlan(p: ServerPlan): Plan {
 				goal: s.goal,
 				criteria: s.criteria,
 				state: s.state,
-				fails: s.fails,
-				holdsAt: s.holds_at,
-				checks: s.checks.map(c => ({
-					n: c.n,
-					started: c.started,
-					commits: c.commits,
-					...(c.at !== undefined && c.at !== null ? { at: c.at } : {}),
-					...(c.verdict ? { verdict: c.verdict } : {}),
-					...(c.explanation ? { explanation: c.explanation } : {}),
-					...(c.checker ? { checker: c.checker } : {}),
-					findings: c.findings.map(f => ({
-						priority: f.priority,
-						title: f.title,
-						evidence: f.evidence,
-						...(f.answer ? { answer: { disposition: f.answer.disposition, ...(f.answer.reason ? { reason: f.answer.reason } : {}) } } : {}),
-					})),
-					corrections: c.corrections,
-				})),
 				items: (s.items ?? []).map(toPlanItem),
 				...(s.check_state
 					? {

@@ -33,7 +33,6 @@ const USAGE = "usage: /flightplan | /flightplan resume [words] | /flightplan sto
 
 const PLAN: Plan = {
 	id: 3,
-	session: "sess-1",
 	flightId: FLIGHT_ID,
 	state: "active",
 	base: "main",
@@ -48,9 +47,6 @@ const PLAN: Plan = {
 			state: "completed",
 			goal: "Write parser design",
 			criteria: ["design ready"],
-			fails: 0,
-			holdsAt: 2,
-			checks: [],
 			items: [{ id: "S1", kind: "suggestion", title: "Trim prose", evidence: "d.md:1", state: "actioned", history: [] }],
 		},
 		{
@@ -59,9 +55,6 @@ const PLAN: Plan = {
 			state: "checking",
 			goal: "Implement parser",
 			criteria: ["tests pass"],
-			fails: 0,
-			holdsAt: 2,
-			checks: [],
 			items: [{ id: "B1", kind: "blocking", title: "Fix crash", evidence: "a.ts:1", state: "open", history: [] }],
 		},
 	],
@@ -263,7 +256,7 @@ describe("flightplanEngine", () => {
 				...PLAN,
 				state: "held",
 				holds: 1,
-				hold: { reason: "failed", step: "build", text: "still failing", since: 10_000 },
+				hold: { reason: "checker_failed", step: "build", text: "still failing", since: 10_000 },
 				steps: [{ ...PLAN.steps[0]!, state: "dropped" }, { ...PLAN.steps[1]!, state: "held" }],
 			};
 			const m = mountEngine({ initialPlan: held });
@@ -280,7 +273,7 @@ describe("flightplanEngine", () => {
 			]);
 			expect(m.messages[0]!.content).toContain("Flight plan 3 (held)");
 			expect(m.widgets.at(-1)?.[1]).toBe("design ⊘ › build ⏸");
-			expect(m.widgets.at(-1)?.at(-1)).toBe("⏸ held: failed build");
+			expect(m.widgets.at(-1)?.at(-1)).toBe("⏸ held: checker_failed build");
 		});
 
 		test("with no plan sends nothing and clears the widget", async () => {
@@ -433,7 +426,6 @@ describe("flightplanEngine", () => {
 			const posts: { path: string; auth: string | null; body: unknown }[] = [];
 			let serverPlan: ServerPlan = {
 				id: 3,
-				omp_session_id: "sess-1",
 				flight_id: FLIGHT_ID,
 				state: "held",
 				base: "main",
@@ -443,8 +435,8 @@ describe("flightplanEngine", () => {
 				objectives: ["Parse duration strings"],
 				tickets: [1],
 				steps: [
-					{ id: "design", kind: "design", state: "completed", goal: "Design", criteria: ["ok"], fails: 0, holds_at: 2, checks: [], items: [] },
-					{ id: "build", kind: "build", state: "held", goal: "Build", criteria: ["ok"], fails: 0, holds_at: 2, checks: [], items: [] },
+					{ id: "design", kind: "design", state: "completed", goal: "Design", criteria: ["ok"], items: [] },
+					{ id: "build", kind: "build", state: "held", goal: "Build", criteria: ["ok"], items: [] },
 				],
 				log: [],
 			};

@@ -28,23 +28,6 @@ fn single_build_plan_files_without_review_step() {
 }
 
 #[test]
-fn filing_refuses_review_step_kind() {
-    let mut review = build_step("review", None);
-    review.kind = PlanStepKind::Review;
-    let req = CreateFlightPlanRequest {
-        flight_id: "bird-2".into(),
-        base: "main".into(),
-        objectives: vec![PlanText("Obj".into())],
-        tickets: vec![],
-        steps: vec![build_step("build", None), review],
-    };
-    assert!(matches!(
-        new_flight_plan(req, 100),
-        Err(StoreError::BadRequest(_))
-    ));
-}
-
-#[test]
 fn suggestions_only_closes_step_without_second_look() {
     let plan = start_check(&single_build_plan(None), "build", 120);
     let outcome = apply_check_report(
@@ -120,17 +103,6 @@ fn start_on_open_or_held_step_is_idempotent() {
     assert_eq!(on_held.plan.steps[0].state, PlanStepState::Held);
     assert_eq!(on_held.plan.steps[0].started, Some(110));
     assert_eq!(on_held.plan.steps[0].spec.as_deref(), Some("spec-v1.md"));
-}
-
-#[test]
-fn add_flight_step_refuses_review_kind() {
-    let plan = single_build_plan(None);
-    let mut review = build_step("review", None);
-    review.kind = PlanStepKind::Review;
-    assert!(matches!(
-        add_flight_step(&plan, review, None, "want review".into(), 120),
-        Err(StoreError::BadRequest(_))
-    ));
 }
 
 #[test]

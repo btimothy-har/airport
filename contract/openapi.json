@@ -1968,66 +1968,6 @@
         }
       }
     },
-    "/api/v1/plans": {
-      "post": {
-        "tags": [
-          "paths"
-        ],
-        "operationId": "create_plan",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreatePlanRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Plan"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/plans/by-flight/{flight_id}": {
       "get": {
         "tags": [
@@ -2069,56 +2009,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/plans/by-session/{omp_session_id}": {
-      "get": {
-        "tags": [
-          "paths"
-        ],
-        "operationId": "get_plan_by_session",
-        "parameters": [
-          {
-            "name": "omp_session_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Plan"
                 }
               }
             }
@@ -2194,57 +2084,6 @@
             }
           },
           "409": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/plans/{plan_id}": {
-      "get": {
-        "tags": [
-          "paths"
-        ],
-        "operationId": "get_plan",
-        "parameters": [
-          {
-            "name": "plan_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Plan"
-                }
-              }
-            }
-          },
-          "404": {
             "description": "",
             "content": {
               "application/json": {
@@ -6469,53 +6308,6 @@
           }
         }
       },
-      "CreatePlanRequest": {
-        "type": "object",
-        "required": [
-          "omp_session_id",
-          "base",
-          "objectives",
-          "steps"
-        ],
-        "properties": {
-          "base": {
-            "type": "string",
-            "maxLength": 4000
-          },
-          "id": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "minimum": 1
-          },
-          "objectives": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PlanText"
-            },
-            "minItems": 1
-          },
-          "omp_session_id": {
-            "type": "string"
-          },
-          "steps": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/NewPlanStep"
-            },
-            "minItems": 2
-          },
-          "tickets": {
-            "type": "array",
-            "items": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        }
-      },
       "CreateScratchpadEntryRequest": {
         "type": "object",
         "required": [
@@ -8129,7 +7921,6 @@
         "type": "object",
         "required": [
           "id",
-          "omp_session_id",
           "state",
           "base",
           "filed",
@@ -8200,9 +7991,6 @@
               "$ref": "#/components/schemas/PlanText"
             }
           },
-          "omp_session_id": {
-            "type": "string"
-          },
           "state": {
             "$ref": "#/components/schemas/PlanState"
           },
@@ -8223,73 +8011,6 @@
       },
       "PlanAct": {
         "oneOf": [
-          {
-            "type": "object",
-            "required": [
-              "id",
-              "op"
-            ],
-            "properties": {
-              "base_commit": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "maxLength": 4000
-              },
-              "id": {
-                "type": "string"
-              },
-              "op": {
-                "type": "string",
-                "enum": [
-                  "start"
-                ]
-              },
-              "spec": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "maxLength": 4000
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "id",
-              "result",
-              "op"
-            ],
-            "properties": {
-              "answers": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/PlanFindingAnswer"
-                }
-              },
-              "commits": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/PlanText"
-                }
-              },
-              "id": {
-                "type": "string"
-              },
-              "op": {
-                "type": "string",
-                "enum": [
-                  "end"
-                ]
-              },
-              "result": {
-                "type": "string",
-                "maxLength": 4000
-              }
-            }
-          },
           {
             "type": "object",
             "required": [
@@ -8437,60 +8158,6 @@
           },
           {
             "type": "object",
-            "description": "Checker verdict (`core/store/plans.ts`: verdicts are never refused for text length).",
-            "required": [
-              "id",
-              "n",
-              "verdict",
-              "explanation",
-              "checker",
-              "op"
-            ],
-            "properties": {
-              "checker": {
-                "type": "string"
-              },
-              "commands": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/PlanCommandResult"
-                }
-              },
-              "corrections": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "explanation": {
-                "type": "string"
-              },
-              "findings": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/PlanFinding"
-                }
-              },
-              "id": {
-                "type": "string"
-              },
-              "n": {
-                "type": "integer",
-                "format": "int64"
-              },
-              "op": {
-                "type": "string",
-                "enum": [
-                  "verdict"
-                ]
-              },
-              "verdict": {
-                "$ref": "#/components/schemas/PlanVerdict"
-              }
-            }
-          },
-          {
-            "type": "object",
             "required": [
               "action",
               "words",
@@ -8590,97 +8257,6 @@
           }
         }
       },
-      "PlanCheck": {
-        "type": "object",
-        "required": [
-          "n",
-          "started",
-          "commits",
-          "findings",
-          "corrections",
-          "commands"
-        ],
-        "properties": {
-          "at": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
-          },
-          "checker": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "commands": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PlanCommandResult"
-            }
-          },
-          "commits": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "corrections": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "explanation": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "findings": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PlanFinding"
-            }
-          },
-          "n": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "started": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "verdict": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/PlanVerdict"
-              }
-            ]
-          }
-        }
-      },
-      "PlanCommandResult": {
-        "type": "object",
-        "required": [
-          "command",
-          "exit_code"
-        ],
-        "properties": {
-          "command": {
-            "type": "string",
-            "maxLength": 4000
-          },
-          "exit_code": {
-            "type": "integer",
-            "format": "int32"
-          }
-        }
-      },
       "PlanEnded": {
         "type": "object",
         "required": [
@@ -8701,7 +8277,6 @@
         "type": "object",
         "required": [
           "plan_id",
-          "omp_session_id",
           "state",
           "holds"
         ],
@@ -8716,9 +8291,6 @@
             "type": "integer",
             "format": "int64"
           },
-          "omp_session_id": {
-            "type": "string"
-          },
           "plan_id": {
             "type": "integer",
             "format": "int64"
@@ -8727,61 +8299,6 @@
             "$ref": "#/components/schemas/PlanState"
           }
         }
-      },
-      "PlanFinding": {
-        "type": "object",
-        "description": "Verdict finding (`core/store/plans.ts`: checker verdicts are never refused for text length).",
-        "required": [
-          "priority",
-          "title",
-          "evidence"
-        ],
-        "properties": {
-          "answer": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/PlanFindingAnswer"
-              }
-            ]
-          },
-          "evidence": {
-            "type": "string"
-          },
-          "priority": {
-            "$ref": "#/components/schemas/PlanPriority"
-          },
-          "title": {
-            "type": "string"
-          }
-        }
-      },
-      "PlanFindingAnswer": {
-        "type": "object",
-        "required": [
-          "disposition"
-        ],
-        "properties": {
-          "disposition": {
-            "$ref": "#/components/schemas/PlanFindingDisposition"
-          },
-          "reason": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "maxLength": 4000
-          }
-        }
-      },
-      "PlanFindingDisposition": {
-        "type": "string",
-        "enum": [
-          "fixed",
-          "declined"
-        ]
       },
       "PlanHold": {
         "type": "object",
@@ -8825,7 +8342,6 @@
           "declined",
           "blocking_standing",
           "checker_failed",
-          "failed",
           "drop",
           "criteria",
           "objective"
@@ -9033,15 +8549,6 @@
           "stopped"
         ]
       },
-      "PlanPriority": {
-        "type": "string",
-        "enum": [
-          "P0",
-          "P1",
-          "P2",
-          "P3"
-        ]
-      },
       "PlanState": {
         "type": "string",
         "enum": [
@@ -9058,19 +8565,9 @@
           "kind",
           "state",
           "goal",
-          "criteria",
-          "fails",
-          "holds_at",
-          "checks"
+          "criteria"
         ],
         "properties": {
-          "base_commit_at_start": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "maxLength": 4000
-          },
           "check_state": {
             "oneOf": [
               {
@@ -9080,12 +8577,6 @@
                 "$ref": "#/components/schemas/PlanStepCheckState"
               }
             ]
-          },
-          "checks": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PlanCheck"
-            }
           },
           "criteria": {
             "type": "array",
@@ -9107,10 +8598,6 @@
             ],
             "format": "int64"
           },
-          "fails": {
-            "type": "integer",
-            "format": "int64"
-          },
           "finished": {
             "type": [
               "integer",
@@ -9122,10 +8609,6 @@
             "type": "string",
             "maxLength": 4000,
             "minLength": 1
-          },
-          "holds_at": {
-            "type": "integer",
-            "format": "int64"
           },
           "id": {
             "type": "string",
@@ -9250,8 +8733,7 @@
           "research",
           "design",
           "spec",
-          "build",
-          "review"
+          "build"
         ]
       },
       "PlanStepPatch": {
@@ -9314,13 +8796,6 @@
       "PlanText": {
         "type": "string",
         "maxLength": 4000
-      },
-      "PlanVerdict": {
-        "type": "string",
-        "enum": [
-          "pass",
-          "fail"
-        ]
       },
       "PostMessageBoardMessageRequest": {
         "type": "object",

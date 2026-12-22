@@ -27,13 +27,12 @@ const OPAQUE_ZOD = new Proxy(
 export const FLIGHT_ID = "flight-a";
 
 export function makeStep(id: string, kind: "research" | "design" | "spec" | "build", state: ServerPlan["steps"][number]["state"], items: ServerPlanItem[] = []): ServerPlan["steps"][number] {
-	return { id, kind, state, goal: `Goal for ${id}`, criteria: [`${id} works`], fails: 0, holds_at: 2, checks: [], items };
+	return { id, kind, state, goal: `Goal for ${id}`, criteria: [`${id} works`], items };
 }
 
 export function makePlan(steps: ServerPlan["steps"], over: Partial<ServerPlan> = {}): ServerPlan {
 	return {
 		id: 5,
-		omp_session_id: "sess-1",
 		flight_id: FLIGHT_ID,
 		state: "active",
 		base: "main",

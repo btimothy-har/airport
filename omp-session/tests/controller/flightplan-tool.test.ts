@@ -63,15 +63,11 @@ describe("flightplan: the controller's tool", () => {
 						goal: "Implement parser",
 						criteria: ["handles tabs"],
 						spec: null,
-						base_commit_at_start: null,
 						result: null,
 						dropped: null,
-						fails: 0,
-						holds_at: 2,
 						started: 1_000,
 						finished: null,
 						looks: 1,
-						checks: [],
 						items: [
 							{
 								id: "B1",

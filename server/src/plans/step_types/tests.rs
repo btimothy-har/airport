@@ -230,17 +230,6 @@ fn step_specific_rulings_cover_research_design_estimates_blank_spec_and_whole_ch
 fn unsupported_kinds_and_invalid_looks_return_bad_request() {
     let provider = BuiltinStepTypes;
 
-    let review = sample_step("review", PlanStepKind::Review);
-    let plan = sample_plan(vec![review.clone()]);
-    assert!(matches!(
-        provider.start_prompt(&plan, &review),
-        Err(StoreError::BadRequest(_))
-    ));
-    assert!(matches!(
-        provider.check_spec(&plan, &review, 1, false),
-        Err(StoreError::BadRequest(_))
-    ));
-
     let research = sample_step("research", PlanStepKind::Research);
     let plan = sample_plan(vec![research.clone()]);
     assert!(matches!(

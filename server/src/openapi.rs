@@ -224,15 +224,6 @@ mod paths {
 
     // --- Flight Plans ---
 
-    #[utoipa::path(post, path = "/api/v1/plans", request_body = CreatePlanRequest, responses((status = 201, body = Plan), (status = 400, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn create_plan() {}
-
-    #[utoipa::path(get, path = "/api/v1/plans/{plan_id}", params(("plan_id" = i64, Path)), responses((status = 200, body = Plan), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn get_plan() {}
-
-    #[utoipa::path(get, path = "/api/v1/plans/by-session/{omp_session_id}", params(("omp_session_id" = String, Path)), responses((status = 200, body = Plan), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn get_plan_by_session() {}
-
     #[utoipa::path(post, path = "/api/v1/plans/{plan_id}/act", params(("plan_id" = i64, Path)), request_body = PlanActRequest, responses((status = 200, body = Plan), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn act_on_plan() {}
 
@@ -337,7 +328,7 @@ impl Modify for SecurityAddon {
         paths::list_sessions, paths::register_session, paths::forget_sessions, paths::update_session,
         paths::get_controller_state, paths::update_controller_state,
         paths::get_controller_inbox, paths::mark_inbox_read, paths::get_tower_status, paths::get_scrub_context,
-        paths::create_plan, paths::get_plan, paths::get_plan_by_session, paths::act_on_plan,
+        paths::act_on_plan,
         paths::list_folder_claims, paths::claim_folder, paths::release_folder_claim,
         paths::create_flight_plan, paths::get_plan_by_flight, paths::get_plan_item,
         paths::start_plan_step, paths::end_plan_step,
@@ -384,10 +375,9 @@ impl Modify for SecurityAddon {
         InboxUnreadCounts, ControllerInboxResponse, MarkInboxReadRequest,
         TowerStatusTicketRef, TowerStatusPlanSummary, TowerStatusFlight, TowerStatusQueue, TowerStatusResponse,
         ScrubContextResponse,
-        PlanText, PlanStepKind, PlanStepState, PlanState, PlanHoldReason, PlanActor, PlanPriority,
-        PlanVerdict, PlanAnswerAction, PlanLogWhat, PlanFindingDisposition, PlanFindingAnswer,
-        PlanFinding, PlanCommandResult, PlanCheck,
-        PlanStep, PlanLogEntry, PlanHold, PlanEnded, Plan, NewPlanStep, CreatePlanRequest, PlanAct,
+        PlanText, PlanStepKind, PlanStepState, PlanState, PlanHoldReason, PlanActor,
+        PlanAnswerAction, PlanLogWhat,
+        PlanStep, PlanLogEntry, PlanHold, PlanEnded, Plan, NewPlanStep, PlanAct,
         PlanActRequest,
         FolderClaim, FolderClaimHolder, FolderClaimListResponse, FolderClaimConflictResponse,
         PlanItemKind, PlanItemState, PlanItemEvent, PlanItemHistoryEntry, PlanItem,
@@ -441,7 +431,7 @@ mod tests {
             .values()
             .map(|item| item.as_object().expect("path item").len())
             .sum();
-        assert_eq!(op_count, 88);
+        assert_eq!(op_count, 85);
     }
 
     #[tokio::test]
@@ -550,9 +540,6 @@ mod tests {
             ("get", "/api/v1/folder-claims"),
             ("post", "/api/v1/towers/{tower_id}/claim"),
             ("delete", "/api/v1/towers/{tower_id}/claim"),
-            ("post", "/api/v1/plans"),
-            ("get", "/api/v1/plans/{plan_id}"),
-            ("get", "/api/v1/plans/by-session/{omp_session_id}"),
             ("post", "/api/v1/plans/{plan_id}/act"),
             ("post", "/api/v1/plans/flight"),
             ("get", "/api/v1/plans/by-flight/{flight_id}"),
@@ -622,8 +609,7 @@ mod tests {
                 .replace("{session_key}", "s1")
                 .replace("{plan_id}", "1")
                 .replace("{step_id}", "build")
-                .replace("{item_id}", "B1")
-                .replace("{omp_session_id}", "omp-1");
+                .replace("{item_id}", "B1");
             for method_name in item.as_object().expect("path item").keys() {
                 if implemented.contains(&(method_name.as_str(), template.as_str())) {
                     continue;

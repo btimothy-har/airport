@@ -203,25 +203,24 @@ describe("read-only tower status endpoint", () => {
 			method: "PATCH",
 			body: JSON.stringify({ terminal: "p1", omp_session_id: "omp-f1" }),
 		});
-		const plan = await req<{ id: number }>(`${url}/api/v1/plans`, pilot1, {
+		const plan = await req<{ id: number }>(`${url}/api/v1/plans/flight`, pilot1, {
 			method: "POST",
 			body: JSON.stringify({
-				omp_session_id: "omp-f1",
+				flight_id: "f1",
 				base: "main",
 				objectives: ["obj"],
 				tickets: [],
 				steps: [
 					{ id: "build", kind: "build", goal: "g", criteria: ["ok"] },
-					{ id: "review", kind: "review", goal: "r", criteria: [] },
 				],
 			}),
 		});
 		expect(plan.status).toBe(201);
 		expect(
 			(
-				await req(`${url}/api/v1/plans/${plan.body.id}/act`, pilot1, {
+				await req(`${url}/api/v1/plans/${plan.body.id}/steps/build/start`, pilot1, {
 					method: "POST",
-					body: JSON.stringify({ by: "pilot", act: { op: "start", id: "build" } }),
+					body: JSON.stringify({}),
 				})
 			).status,
 		).toBe(200);

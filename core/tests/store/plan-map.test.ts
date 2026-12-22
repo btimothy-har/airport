@@ -5,7 +5,6 @@ import { actOnFlightPlan, fromItemAnswer, fromPlanAct, toEndStepResult, toPlan, 
 function sampleServerPlan(overrides: Partial<ServerPlan> = {}): ServerPlan {
 	return {
 		id: 7,
-		omp_session_id: "sess-1",
 		flight_id: "flight-a",
 		state: "active",
 		base: "main",
@@ -24,16 +23,12 @@ function sampleServerPlan(overrides: Partial<ServerPlan> = {}): ServerPlan {
 				goal: "Build it",
 				criteria: ["tests pass"],
 				spec: null,
-				base_commit_at_start: null,
 				result: null,
 				dropped: null,
-				fails: 0,
-				holds_at: 2,
 				started: 1_100,
 				finished: null,
 				looks: 2,
 				estimate_lines: 180,
-				checks: [],
 				items: [
 					{
 						id: "B1",

@@ -346,7 +346,6 @@ fn step_name(kind: PlanStepKind, id: &str) -> String {
         PlanStepKind::Design => "design",
         PlanStepKind::Spec => "spec",
         PlanStepKind::Build => "build",
-        PlanStepKind::Review => "review",
     };
     if id == k {
         id.to_string()

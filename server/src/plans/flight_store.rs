@@ -40,7 +40,7 @@ pub fn create_flight_plan(
         let existing: Option<(i64, PlanOwner)> = tx
             .query_row(
                 "SELECT id, tower_id, flight_id, terminal_key FROM flight_plans
-                 WHERE omp_session_id = '' AND tower_id IS ?1 AND flight_id = ?2 AND state IN ('active', 'held')",
+                 WHERE tower_id IS ?1 AND flight_id = ?2 AND state IN ('active', 'held')",
                 params![&tower_id, &flight_id],
                 |r| {
                     Ok((
@@ -67,8 +67,8 @@ pub fn create_flight_plan(
         }
 
         let insert_res: rusqlite::Result<(i64, i64)> = tx.query_row(
-            "INSERT INTO flight_plans (omp_session_id, tower_id, flight_id, terminal_key, state, holds, doc)
-             VALUES ('', ?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(holds), 0) FROM flight_plans WHERE tower_id IS ?1 AND flight_id = ?2), '{}')
+            "INSERT INTO flight_plans (tower_id, flight_id, terminal_key, state, holds, doc)
+             VALUES (?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(holds), 0) FROM flight_plans WHERE tower_id IS ?1 AND flight_id = ?2), '{}')
              RETURNING id, holds",
             params![
                 &tower_id,
@@ -122,13 +122,13 @@ pub fn get_plan_by_flight(
         let sql = if tower_id.is_some() {
             format!(
                 "SELECT {SELECT_COLS} FROM flight_plans
-                 WHERE omp_session_id = '' AND tower_id = ?1 AND flight_id = ?2
+                 WHERE tower_id = ?1 AND flight_id = ?2
                  ORDER BY state IN ('active', 'held') DESC, id DESC LIMIT 1"
             )
         } else {
             format!(
                 "SELECT {SELECT_COLS} FROM flight_plans
-                 WHERE omp_session_id = '' AND flight_id = ?1
+                 WHERE flight_id = ?1
                  ORDER BY state IN ('active', 'held') DESC, id DESC LIMIT 1"
             )
         };
@@ -207,9 +207,7 @@ pub fn update_flight_plan_with_delivery<R>(
             .map_err(internal)?;
         let Some(record) = tx
             .query_row(
-                &format!(
-                    "SELECT {SELECT_COLS} FROM flight_plans WHERE id = ?1 AND omp_session_id = ''"
-                ),
+                &format!("SELECT {SELECT_COLS} FROM flight_plans WHERE id = ?1"),
                 params![plan_id],
                 row_to_record,
             )
@@ -310,7 +308,7 @@ pub fn list_checking_flight_plans(store: &Store) -> Result<Vec<PlanRecord>, Stor
     store.with_conn(|conn| {
         let sql = format!(
             "SELECT {SELECT_COLS} FROM flight_plans
-             WHERE omp_session_id = '' AND state = 'active'
+             WHERE state = 'active'
              ORDER BY id ASC"
         );
         let mut stmt = conn.prepare(&sql).map_err(internal)?;

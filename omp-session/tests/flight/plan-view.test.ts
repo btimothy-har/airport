@@ -33,16 +33,12 @@ const step = (id: string, kind: Step["kind"], over: Partial<Step> = {}): Step =>
 	goal: `${id} goal`,
 	criteria: [`${id} works`],
 	state: "planned",
-	fails: 0,
-	holdsAt: 2,
-	checks: [],
 	items: [],
 	...over,
 });
 
 const PLAN: Plan = {
 	id: 0,
-	session: "s1",
 	flightId: "flight-a",
 	state: "active",
 	base: "main",

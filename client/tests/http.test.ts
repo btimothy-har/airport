@@ -212,7 +212,7 @@ describe("http client", () => {
 		["tickets -> TicketError", (c: AirportClient) => c.tickets.list(), TicketError],
 		["messageBoard -> MessageBoardError", (c: AirportClient) => c.messageBoard.getTopic(1), MessageBoardError],
 		["scratchpad -> ScratchpadError", (c: AirportClient) => c.scratchpad.list("t1"), ScratchpadError],
-		["plans -> PlanError", (c: AirportClient) => c.plans.get(1), PlanError],
+		["plans -> PlanError", (c: AirportClient) => c.plans.getByFlight("f1"), PlanError],
 	])("maps non-501 errors to domain subclass (%s)", async (_name, call, ExpectedError) => {
 		const client = createClient({
 			baseUrl: "http://127.0.0.1:1",

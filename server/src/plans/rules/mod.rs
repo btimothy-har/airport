@@ -1,4 +1,6 @@
 mod amend;
+#[cfg(test)]
+mod amend_tests;
 mod filing;
 pub(crate) mod holds;
 #[cfg(test)]
@@ -6,22 +8,35 @@ mod holds_tests;
 mod steps;
 #[cfg(test)]
 mod tests;
-mod verdict;
 
 pub use amend::{add_flight_step, drop_flight_step, move_flight_step};
-pub use filing::{headline, new_flight_plan, new_plan};
+pub use filing::{headline, new_flight_plan};
 pub use holds::answer_flight_hold;
 pub use steps::{end_flight_step, start_flight_step};
 
 use crate::plans::contract::{
-    NewFlightPlanStep, NewPlanStep, Plan, PlanAct, PlanActor, PlanLogEntry, PlanLogWhat, PlanState,
-    PlanStep, PlanStepKind, PlanStepState, PlanText,
+    NewFlightPlanStep, Plan, PlanActor, PlanLogEntry, PlanLogWhat, PlanState, PlanStep,
+    PlanStepKind, PlanStepState, PlanText,
 };
 use crate::store::StoreError;
-
-pub const TRIES: i64 = 2;
 pub const MAX_TEXT: usize = 4000;
 pub(crate) const HEADLINE_MAX: usize = 200;
+
+#[derive(Debug, Clone)]
+pub enum PlanChange {
+    Criteria {
+        id: String,
+        criteria: Vec<PlanText>,
+        reason: String,
+    },
+    Objective {
+        objectives: Vec<PlanText>,
+        reason: String,
+    },
+    Stop {
+        reason: String,
+    },
+}
 
 #[derive(Debug, Clone)]
 pub struct ApplyOutcome {
@@ -35,7 +50,6 @@ fn kind_to_str(k: PlanStepKind) -> &'static str {
         PlanStepKind::Design => "design",
         PlanStepKind::Spec => "spec",
         PlanStepKind::Build => "build",
-        PlanStepKind::Review => "review",
     }
 }
 
@@ -87,39 +101,6 @@ fn filled_texts(items: Vec<PlanText>) -> Vec<PlanText> {
         .collect()
 }
 
-fn filled_strings(items: Vec<String>) -> Vec<String> {
-    items
-        .into_iter()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .collect()
-}
-
-fn planned_step(step: NewPlanStep) -> PlanStep {
-    PlanStep {
-        id: step.id,
-        kind: step.kind,
-        state: PlanStepState::Planned,
-        goal: step.goal,
-        criteria: filled_texts(step.criteria),
-        spec: None,
-        base_commit_at_start: None,
-        start_tree: None,
-        result: None,
-        dropped: None,
-        fails: 0,
-        holds_at: TRIES,
-        started: None,
-        finished: None,
-        checks: Vec::new(),
-        items: Vec::new(),
-        check_state: None,
-        patch: None,
-        estimate_lines: None,
-        looks: None,
-    }
-}
-
 fn planned_flight_step(step: NewFlightPlanStep) -> PlanStep {
     PlanStep {
         id: step.id,
@@ -128,15 +109,11 @@ fn planned_flight_step(step: NewFlightPlanStep) -> PlanStep {
         goal: step.goal,
         criteria: filled_texts(step.criteria),
         spec: None,
-        base_commit_at_start: None,
         start_tree: None,
         result: None,
         dropped: None,
-        fails: 0,
-        holds_at: TRIES,
         started: None,
         finished: None,
-        checks: Vec::new(),
         items: Vec::new(),
         check_state: None,
         patch: None,
@@ -208,80 +185,25 @@ pub(crate) fn complete_step(
 
 pub fn apply_act(
     plan: &Plan,
-    act: PlanAct,
+    change: PlanChange,
     by: PlanActor,
     at: i64,
 ) -> Result<ApplyOutcome, StoreError> {
-    filing::check_plan_state_allows(plan, &act)?;
-    filing::check_act_lengths(&act)?;
+    filing::check_plan_state_allows(plan, &change)?;
+    filing::check_change_lengths(&change)?;
     let mut next = plan.clone();
 
-    match act {
-        PlanAct::Start {
-            id,
-            spec,
-            base_commit,
-        } => {
-            if !steps::start_step(&mut next, by, at, id, spec, base_commit)? {
-                return Ok(ApplyOutcome {
-                    plan: next,
-                    mutated: false,
-                });
-            }
-        }
-        PlanAct::End {
-            id,
-            result,
-            commits,
-            answers,
-        } => steps::end_step(&mut next, by, at, id, result, commits, answers)?,
-        PlanAct::Verdict {
-            id,
-            n,
-            verdict,
-            explanation,
-            findings,
-            corrections,
-            commands,
-            checker,
-        } => verdict::apply_verdict(
-            &mut next,
-            by,
-            at,
-            id,
-            n,
-            verdict,
-            explanation,
-            findings,
-            corrections,
-            commands,
-            checker,
-        )?,
-        PlanAct::Add {
-            step,
-            after,
-            reason,
-        } => amend::add_step(&mut next, by, at, step, after, reason)?,
-        PlanAct::Move { id, after, reason } => {
-            amend::move_step(&mut next, by, at, id, after, reason)?
-        }
-        PlanAct::Drop { id, reason } => amend::drop_step(&mut next, by, at, id, reason)?,
-        PlanAct::Criteria {
+    match change {
+        PlanChange::Criteria {
             id,
             criteria,
             reason,
         } => amend::change_criteria(&mut next, by, at, id, criteria, reason)?,
-        PlanAct::Objective { objectives, reason } => {
+        PlanChange::Objective { objectives, reason } => {
             amend::change_objective(&mut next, by, at, objectives, reason)?
         }
-        PlanAct::Answer {
-            action,
-            words,
-            holds,
-        } => holds::answer_hold(&mut next, by, at, action, words, holds)?,
-        PlanAct::Stop { reason } => holds::stop_plan(&mut next, by, at, reason)?,
+        PlanChange::Stop { reason } => holds::stop_plan(&mut next, by, at, reason)?,
     }
-
     complete_plan_if_done(&mut next, by, at);
 
     Ok(ApplyOutcome {
