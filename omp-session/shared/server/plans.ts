@@ -8,7 +8,7 @@ import { fixedServerErrorMessage } from "./index.ts";
 
 type PlansDomain = Pick<
 	SessionStore,
-	"planCurrent" | "planByFlight" | "planFileFlight" | "planStartStep" | "planEndStep" | "planItem" | "planActFlight"
+	"planByFlight" | "planFileFlight" | "planStartStep" | "planEndStep" | "planItem" | "planActFlight"
 >;
 function throwPlanError(error: unknown): never {
 	if (error instanceof ClientError) throw new PlanError(fixedServerErrorMessage(error));
@@ -43,14 +43,6 @@ export function serverPlans(client: AirportClient): PlansDomain {
 		}, opts);
 
 	return {
-		async planCurrent(_space, ompSessionId) {
-			try {
-				const plan = await client.plans.getBySession(ompSessionId);
-				return plan ? toPlan(plan) : undefined;
-			} catch (error) {
-				throwPlanError(error);
-			}
-		},
 		async planByFlight(_space, flightId) {
 			try {
 				const plan = await client.plans.getByFlight(flightId);

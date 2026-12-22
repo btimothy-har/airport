@@ -43,7 +43,6 @@ const EVENT_MARKS: Record<LogWhat, [mark: string, tone: Tone]> = {
 	stopped: ["■", "bad"],
 };
 const HOLDS: Record<HoldReason, string> = {
-	failed: "the step failed its checks",
 	declined: "the pilot declined a blocking item",
 	blocking_standing: "blocking items remain after 3 or more looks",
 	checker_failed: "the checker failed twice",

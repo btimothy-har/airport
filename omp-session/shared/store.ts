@@ -87,7 +87,6 @@ export interface SessionStore {
 	serverCommit(): Promise<string | undefined>;
 
 	// Plans
-	planCurrent(space: string, ompSessionId: string): Promise<Plan | undefined>;
 	planByFlight(space: string, flightId: string): Promise<Plan | undefined>;
 	planFileFlight(space: string, flightId: string, input: FileInput): Promise<{ plan: Plan } | { why: string }>;
 	planStartStep(space: string, flightId: string, stepId: string, spec?: string): Promise<StartStepResult | { why: string }>;

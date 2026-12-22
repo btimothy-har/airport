@@ -19,9 +19,6 @@ const PLAN = {
 			state: "open",
 			goal: "Build it",
 			criteria: ["passes"],
-			fails: 0,
-			holds_at: 2,
-			checks: [],
 			items: [
 				{
 					id: "S1",

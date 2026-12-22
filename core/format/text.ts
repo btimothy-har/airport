@@ -340,7 +340,7 @@ export function planShowText(plan: Plan, now: number): string {
 			`hold ${plan.holds}: step ${hold.step}'s checker failed: ${quoted(hold.text)}`,
 			"continue (with words): try the check again, or bring it to the user if the checker cannot run.",
 		);
-	} else if (hold && hold.reason !== "failed") {
+	} else if (hold) {
 		const value = hold.value === undefined ? "" : `; new value: ${hold.value.map(quoted).join(" | ")}`;
 		lines.push(`hold ${plan.holds}: the pilot asks ${ASKS[hold.reason](hold.step)}: ${quoted(hold.text)}${value}`, "approve applies the request exactly as asked; refuse, with your reason, leaves the plan as it was. A request that changes the scope of the work you gave the flight goes to the user.");
 	}
