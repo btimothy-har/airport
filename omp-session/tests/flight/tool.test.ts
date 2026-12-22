@@ -7,7 +7,7 @@ import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { createClient } from "../../../client/index.ts";
 import { SERVER_URL_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
 import { type Act, type HoldReason, type NewStep, type Plan, PlanError, type Who } from "../../../core/store/plans.ts";
-import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../../testing/server.ts";
+import { cleanHostEnv, cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../../testing/server.ts";
 import { CHECKER } from "../../flight/checker.ts";
 import type { AsyncPlans } from "../../flight/index.ts";
 import { openSessionStore } from "../../shared/store.ts";
@@ -77,7 +77,7 @@ async function world({ steps = STEPS, agents = [CHECKER], plans }: { steps?: New
 	fs.mkdirSync(repo);
 	fs.mkdirSync(bare);
 	const git = (...args: string[]): string => {
-		const proc = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd: repo });
+		const proc = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd: repo, env: cleanHostEnv({ GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }) });
 		if (proc.exitCode !== 0) throw new Error(proc.stderr.toString());
 		return proc.stdout.toString().trim();
 	};

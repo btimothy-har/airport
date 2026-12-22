@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { testServerEnv } from "../../testing/server.ts";
+import { cleanHostEnv, testServerEnv } from "../../testing/server.ts";
 import type { components } from "../../client/schema.d.ts";
 import { api, bearer, mkTicket, mkTower } from "./tickets-fixture.ts";
 
@@ -12,9 +12,6 @@ type TicketView = components["schemas"]["TicketView"];
 
 const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../../target/debug/airport-server");
 const FIXED_NOW = "1797638400"; // 2026-12-19T00:00:00Z
-const STRIPPED_ENV: Record<string, true> = {
-	AIRPORT_SERVER_HOME: true, AIRPORT_SERVER_DB_PATH: true, AIRPORT_BACKUP_KEEP: true, AIRPORT_BACKUP_NOW_SECS: true,
-};
 const temps: string[] = [];
 const procs: Bun.Subprocess[] = [];
 
@@ -32,14 +29,8 @@ function mkDir(prefix: string): string {
 	return dir;
 }
 
-function cleanEnv(extra: Record<string, string>): Record<string, string> {
-	const env: Record<string, string> = {};
-	for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !STRIPPED_ENV[k]) env[k] = v;
-	return { ...env, ...extra };
-}
-
 async function runCli(args: string[], extraEnv: Record<string, string> = {}, cwd?: string) {
-	const proc = Bun.spawn([BIN, ...args], { env: cleanEnv(extraEnv), cwd, stdout: "pipe", stderr: "pipe" });
+	const proc = Bun.spawn([BIN, ...args], { env: cleanHostEnv(extraEnv), cwd, stdout: "pipe", stderr: "pipe" });
 	procs.push(proc);
 	return {
 		exitCode: await proc.exited,

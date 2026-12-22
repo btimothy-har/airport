@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { components } from "../../client/schema.d.ts";
-import { cleanupTestServers, startServer as startSharedServer } from "../../testing/server.ts";
+import { cleanupTestServers, startServer as startSharedServer, testServerEnv } from "../../testing/server.ts";
 
 type AuthIdentity = components["schemas"]["AuthIdentity"];
 type MintTokenResponse = components["schemas"]["MintTokenResponse"];
@@ -61,13 +61,7 @@ async function startServer(home: string, extraEnv: Record<string, string> = {}) 
 	fs.rmSync(urlFile, { force: true });
 	const tokenFile = extraEnv.AIRPORT_ADMIN_TOKEN_FILE ?? path.join(home, "human-token");
 	const proc = Bun.spawn([BIN, "serve"], {
-		env: {
-			...process.env,
-			AIRPORT_SERVER_HOME: home,
-			AIRPORT_ADMIN_TOKEN_FILE: tokenFile,
-			AIRPORT_BIND: "127.0.0.1:0",
-			...extraEnv,
-		},
+		env: testServerEnv(home, { AIRPORT_ADMIN_TOKEN_FILE: tokenFile, ...extraEnv }),
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -568,13 +562,10 @@ describe("server sign-in tokens and role auth", () => {
 	test("bootstraps 0600 human-token in 0700 XDG_CONFIG_HOME/airport without touching server home", async () => {
 		const home = mkHome();
 		const cfgDir = mkHome();
-		const env: Record<string, string | undefined> = {
-			...process.env,
-			AIRPORT_SERVER_HOME: home,
-			AIRPORT_BIND: "127.0.0.1:0",
+		const env = testServerEnv(home, {
 			XDG_CONFIG_HOME: cfgDir,
-		};
-		delete env.AIRPORT_ADMIN_TOKEN_FILE;
+			AIRPORT_ADMIN_TOKEN_FILE: undefined,
+		});
 		const proc = Bun.spawn([BIN, "serve"], { env, stdout: "pipe", stderr: "pipe" });
 		procs.push(proc);
 		const url = await waitForServerUrl(home, proc);
@@ -602,15 +593,13 @@ describe("server sign-in tokens and role auth", () => {
 	])("refuses to start with %s when neither AIRPORT_ADMIN_TOKEN_FILE nor XDG_CONFIG_HOME is set", async (_label, makeHomeEnv) => {
 		const home = mkHome();
 		const fakeHome = mkHome();
-		const env: Record<string, string | undefined> = {
-			...process.env,
-			HOME: fakeHome,
-			AIRPORT_BIND: "127.0.0.1:0",
+		const env = testServerEnv(fakeHome, {
+			AIRPORT_ADMIN_TOKEN_FILE: undefined,
+			XDG_CONFIG_HOME: undefined,
+			AIRPORT_SERVER_HOME: undefined,
+			XDG_STATE_HOME: undefined,
 			...makeHomeEnv(home),
-		};
-		delete env.AIRPORT_ADMIN_TOKEN_FILE;
-		delete env.XDG_CONFIG_HOME;
-		if (!("AIRPORT_SERVER_HOME" in makeHomeEnv(home))) delete env.AIRPORT_SERVER_HOME;
+		});
 		const proc = Bun.spawn([BIN, "serve"], { env, stdout: "pipe", stderr: "pipe" });
 		procs.push(proc);
 		const code = await proc.exited;
@@ -627,12 +616,7 @@ describe("server sign-in tokens and role auth", () => {
 		const tokenFile = path.join(cfgDir, "human-token");
 		fs.writeFileSync(tokenFile, "existing-secret\n", { mode: 0o600 });
 		const proc = Bun.spawn([BIN, "serve"], {
-			env: {
-				...process.env,
-				AIRPORT_SERVER_HOME: home,
-				AIRPORT_ADMIN_TOKEN_FILE: tokenFile,
-				AIRPORT_BIND: "127.0.0.1:0",
-			},
+			env: testServerEnv(home, { AIRPORT_ADMIN_TOKEN_FILE: tokenFile }),
 			stdout: "pipe",
 			stderr: "pipe",
 		});
@@ -661,12 +645,7 @@ describe("server sign-in tokens and role auth", () => {
 		// Restart pointing at a missing target path; must not mint a second bootstrap token.
 		fs.rmSync(path.join(home, "server.url"), { force: true });
 		const proc = Bun.spawn([BIN, "serve"], {
-			env: {
-				...process.env,
-				AIRPORT_SERVER_HOME: home,
-				AIRPORT_ADMIN_TOKEN_FILE: missingFile,
-				AIRPORT_BIND: "127.0.0.1:0",
-			},
+			env: testServerEnv(home, { AIRPORT_ADMIN_TOKEN_FILE: missingFile }),
 			stdout: "pipe",
 			stderr: "pipe",
 		});
@@ -685,15 +664,12 @@ describe("server sign-in tokens and role auth", () => {
 	test("writes bootstrap human-token to $HOME/.config/airport/human-token when using the default server home", async () => {
 		const fakeHome = mkHome();
 		const defaultHome = path.join(fakeHome, ".local", "state", "airport-server");
-		const env: Record<string, string | undefined> = {
-			...process.env,
-			HOME: fakeHome,
-			AIRPORT_BIND: "127.0.0.1:0",
-		};
-		delete env.AIRPORT_SERVER_HOME;
-		delete env.XDG_STATE_HOME;
-		delete env.XDG_CONFIG_HOME;
-		delete env.AIRPORT_ADMIN_TOKEN_FILE;
+		const env = testServerEnv(fakeHome, {
+			AIRPORT_SERVER_HOME: undefined,
+			XDG_STATE_HOME: undefined,
+			XDG_CONFIG_HOME: undefined,
+			AIRPORT_ADMIN_TOKEN_FILE: undefined,
+		});
 		const proc = Bun.spawn([BIN, "serve"], { env, stdout: "pipe", stderr: "pipe" });
 		procs.push(proc);
 		const url = await waitForServerUrl(defaultHome, proc);

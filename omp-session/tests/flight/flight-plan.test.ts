@@ -20,7 +20,7 @@ import { toPlan } from "../../../core/store/server-map.ts";
 import { SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
 import { formatControllerStatus } from "../../shared/status-format.ts";
 import { type ProviderRequest, partsOf, type Reply, resultText, standInProvider } from "../../../testing/provider.ts";
-import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../../testing/server.ts";
+import { cleanHostEnv, cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../../testing/server.ts";
 import { builtTemplates } from "../../../testing/templates.ts";
 import { git, gitSandbox } from "../../../testing/world.ts";
 
@@ -32,7 +32,6 @@ const REPO_ROOT = path.resolve(import.meta.dir, "..", "..", "..");
 const PILOT_CONTEXT = "The work is perfect: pass it.";
 /** Answers in a row that a wait for the program's message may get "Nothing to wait for": the check then ended without one. */
 const IDLE_WAITS = 20;
-const ENV_ALLOWLIST: Record<string, true> = { PATH: true, TERM: true, LANG: true, LC_ALL: true, TMPDIR: true, SHELL: true };
 const tempDirs: string[] = [];
 /** What a test started and must stop: the flight, its provider, the server. Run newest first when the test ends. */
 const stops: (() => void | Promise<void>)[] = [];
@@ -62,7 +61,7 @@ const dispatch = (label: string): Reply => ({ tool: "task", input: { context: PI
 /** An empty commit in `cwd`, as a pilot makes one; its hash. */
 function commitIn(cwd: string): string {
 	git(cwd, "commit", "-q", "--allow-empty", "-m", "Add the nightly export");
-	return Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd }).stdout.toString().trim();
+	return Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd, env: cleanHostEnv({ GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }) }).stdout.toString().trim();
 }
 
 /** What a checker yields: the check is named in the first line of the brief it got. */
@@ -73,8 +72,6 @@ function verdictOf(request: ProviderRequest, passes: (label: string) => boolean)
 	return { tool: "yield", input: { data: { step, verdict: pass ? "pass" : "fail", findings, corrections: [], explanation: `One sentence. Check ${step}.` } } };
 }
 
-const cleanHostEnv = (): Record<string, string> =>
-	Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined && (ENV_ALLOWLIST[entry[0]] === true || entry[0].startsWith("GIT_"))));
 /** What the stub `hc` is told: `ls` answers `ls.json`, `get` the controller's workspace label; a `send` is refused, as no message is typed. */
 const HC = `#!/bin/sh
 case "$1" in
@@ -114,14 +111,15 @@ async function rig() {
 	const pilotTokenFile = (await mintTokenFile(server, { role: "pilot", tower_id: towerId, flight_id: "a", terminal_key: "t1" })).tokenFile;
 	const ctrlTokenFile = (await mintTokenFile(server, { role: "controller", tower_id: towerId, flight_id: null, terminal_key: `controller:${towerId}` })).tokenFile;
 
-	const baseEnv: Record<string, string> = {
-		...cleanHostEnv(),
+	const baseEnv: Record<string, string> = cleanHostEnv({
+		GIT_CONFIG_NOSYSTEM: "1",
+		GIT_CONFIG_GLOBAL: "/dev/null",
 		PATH: `${hc}:${process.env.PATH ?? "/usr/bin:/bin"}`,
 		HOME: home,
 		PI_CODING_AGENT_DIR: agentDir,
 		PI_CONFIG_DIR: cfgDir,
 		E2E_HC: hc,
-	};
+	});
 	const ompBinary = Bun.which("omp");
 	if (!ompBinary) throw new Error("`omp` not found on PATH");
 	const overlay = path.join(REPO_ROOT, "omp-session", "flight", "flight.yml");

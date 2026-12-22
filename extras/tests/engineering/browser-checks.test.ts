@@ -8,6 +8,7 @@ import { expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { cleanHostEnv } from "../../../testing/server.ts";
 const SOURCE_DIR = path.join(import.meta.dir, "..", "..", "engineering");
 
 const SKILL = path.join(SOURCE_DIR, "skills", "browser-checks", "SKILL.md");
@@ -62,7 +63,7 @@ test("installed omp discovers the skill", () => {
 		fs.writeFileSync(capture, CAPTURE_EXTENSION);
 		const proc = Bun.spawnSync(
 			[omp, "-p", "--no-session", "--no-title", "--plugin-dir", SOURCE_DIR, "-e", capture, "hi"],
-			{ cwd: dir, env: { ...process.env, CAPTURE_OUT: out } },
+			{ cwd: dir, env: cleanHostEnv({ HOME: dir, PI_CODING_AGENT_DIR: path.join(dir, "agent"), PI_CONFIG_DIR: path.join(dir, "cfg"), ANTHROPIC_API_KEY: "test-key", CAPTURE_OUT: out }) },
 		);
 		if (proc.exitCode !== 0) throw new Error(`omp exited ${proc.exitCode}: ${proc.stderr.toString()}`);
 		expect(fs.readFileSync(out, "utf8")).toContain("browser-checks: Use when asked to check, test, QA, or verify a web frontend");

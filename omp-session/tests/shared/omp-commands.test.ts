@@ -6,25 +6,37 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { gitSandbox } from "../../../testing/world.ts";
 import { partsOf, standInProvider } from "../../../testing/provider.ts";
-import { SPACE, CAPTURE_EXTENSION, type Payload, scratch, ompBinary, plainEnv, removeScratch, controllerArgv } from "../../../testing/extension-rig.ts";
+import { cleanHostEnv } from "../../../testing/server.ts";
+import { SPACE, CAPTURE_EXTENSION, type Payload, scratch, ompBinary, removeScratch, controllerArgv } from "../../../testing/extension-rig.ts";
 const SOURCE_DIR = path.join(import.meta.dir, "..", "..", "shared");
 
 gitSandbox();
 afterAll(removeScratch);
 
+function ompScratch(): { dir: string; agent: string; env: (extra?: Record<string, string>) => Record<string, string> } {
+	const dir = scratch();
+	const agent = path.join(dir, "agent");
+	const cfg = path.join(dir, "cfg");
+	fs.mkdirSync(agent);
+	fs.mkdirSync(cfg);
+	return {
+		dir,
+		agent,
+		env: (extra = {}) => cleanHostEnv({ HOME: dir, PI_CODING_AGENT_DIR: agent, PI_CONFIG_DIR: cfg, ANTHROPIC_API_KEY: "test-key", ...extra }),
+	};
+}
+
 describe("the controller's start script", () => {
 	test("it puts omp on the tower model role when omp's settings name one, and starts omp plainly when they do not", () => {
-		const dir = scratch();
+		// An agent folder of its own: the role is set here, not in the settings of the omp this runs on.
+		const { dir, agent, env } = ompScratch();
 		const capture = path.join(dir, "capture.ts");
 		const out = path.join(dir, "payload.json");
-		// An agent folder of its own: the role is set here, not in the settings of the omp this runs on.
-		const agent = path.join(dir, "agent");
-		fs.mkdirSync(agent);
 		fs.writeFileSync(capture, CAPTURE_EXTENSION);
 		const start = (): { model: string; trace: string } => {
 			fs.rmSync(out, { force: true });
 			// `sh -x` traces each command the script runs on stderr: that shows whether it named the role.
-			const proc = Bun.spawnSync(["sh", "-x", path.join(SOURCE_DIR, "..", "controller", "controller.sh"), "-p", "--no-session", "--no-title", "-e", capture, "hi"], { cwd: dir, env: { ...process.env, PI_CODING_AGENT_DIR: agent, CAPTURE_OUT: out } });
+			const proc = Bun.spawnSync(["sh", "-x", path.join(SOURCE_DIR, "..", "controller", "controller.sh"), "-p", "--no-session", "--no-title", "-e", capture, "hi"], { cwd: dir, env: env({ CAPTURE_OUT: out }) });
 			if (proc.exitCode !== 0) throw new Error(`controller.sh exited ${proc.exitCode}: ${proc.stderr.toString()}`);
 			const payload: Payload = JSON.parse(fs.readFileSync(out, "utf8"));
 			return { model: payload.model, trace: proc.stderr.toString() };
@@ -42,13 +54,11 @@ describe("the controller's start script", () => {
 	}, 120_000);
 
 	test("it marks the omp it starts with that omp's own pid, in AIRPORT_PID", () => {
-		const dir = scratch();
-		const agent = path.join(dir, "agent");
+		const { dir, env } = ompScratch();
 		const dump = path.join(dir, "dump.ts");
 		const out = path.join(dir, "mark.json");
-		fs.mkdirSync(agent);
 		fs.writeFileSync(dump, `import * as fs from "node:fs";\nexport default (pi) => pi.on("session_start", () => fs.writeFileSync(process.env.DUMP_OUT, JSON.stringify({ pid: process.pid, mark: process.env.AIRPORT_PID })));\n`);
-		Bun.spawnSync(["sh", path.join(SOURCE_DIR, "..", "controller", "controller.sh"), "-p", "--no-session", "--no-title", "-e", dump, "hi"], { cwd: dir, env: { ...process.env, PI_CODING_AGENT_DIR: agent, DUMP_OUT: out } });
+		Bun.spawnSync(["sh", path.join(SOURCE_DIR, "..", "controller", "controller.sh"), "-p", "--no-session", "--no-title", "-e", dump, "hi"], { cwd: dir, env: env({ DUMP_OUT: out }) });
 		const started: { pid: number; mark: string } = JSON.parse(fs.readFileSync(out, "utf8"));
 		expect(started.mark).toBe(String(started.pid));
 	}, 120_000);
@@ -56,16 +66,14 @@ describe("the controller's start script", () => {
 
 describe("a flight's effort on the pinned omp", () => {
 	test("omp takes --thinking=low and --thinking=high, which a lo or hi flight starts with when no role is set, and sends each as the request's effort", () => {
-		const dir = scratch();
+		// An agent folder of its own, with no roles set, as for a user who has none.
+		const { dir, env } = ompScratch();
 		const capture = path.join(dir, "capture.ts");
 		const out = path.join(dir, "payload.json");
-		// An agent folder of its own, with no roles set, as for a user who has none.
-		const agent = path.join(dir, "agent");
-		fs.mkdirSync(agent);
 		fs.writeFileSync(capture, CAPTURE_EXTENSION);
 		const effort = (level: string): unknown => {
 			fs.rmSync(out, { force: true });
-			const proc = Bun.spawnSync([ompBinary(), `--thinking=${level}`, "-p", "--no-session", "--no-title", "-e", capture, "hi"], { cwd: dir, env: { ...plainEnv(), PI_CODING_AGENT_DIR: agent, CAPTURE_OUT: out } });
+			const proc = Bun.spawnSync([ompBinary(), `--thinking=${level}`, "-p", "--no-session", "--no-title", "-e", capture, "hi"], { cwd: dir, env: env({ CAPTURE_OUT: out }) });
 			if (proc.exitCode !== 0) throw new Error(`omp --thinking=${level} exited ${proc.exitCode}: ${proc.stderr.toString()}`);
 			// The test image's one credential is Anthropic's, whose request carries the thinking level as its effort.
 			return JSON.parse(fs.readFileSync(out, "utf8")).output_config?.effort;
@@ -85,10 +93,10 @@ describe("the controller's commands in an omp of the pinned release", () => {
 			.trim();
 	/** The text of the first user message omp sent its provider after `line` was typed in a session started with `flags`. */
 	const typed = async (flags: string[], line: string): Promise<string> => {
-		const dir = scratch();
+		const { dir, env } = ompScratch();
 		const provider = standInProvider(["text"]);
 		try {
-			const proc = Bun.spawn([ompBinary(), "-p", "--no-session", "--no-title", ...flags, line], { cwd: dir, env: { ...plainEnv(), ANTHROPIC_BASE_URL: provider.url }, stdout: "pipe", stderr: "pipe" });
+			const proc = Bun.spawn([ompBinary(), "-p", "--no-session", "--no-title", ...flags, line], { cwd: dir, env: env({ ANTHROPIC_BASE_URL: provider.url }), stdout: "pipe", stderr: "pipe" });
 			const [stderr, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
 			if (code !== 0) throw new Error(`omp exited ${code}: ${stderr}`);
 			const asked = provider.requests.find(request => request.tools?.length);

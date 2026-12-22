@@ -12,7 +12,7 @@ import { ClientError, createClient } from "../../../client/index.ts";
 import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
 import { AirportError } from "../../../core/store/store.ts";
 import { startHerdrStandIn } from "../../../testing/herdr-standin.ts";
-import { cleanupTestServers, mkHome, startServer } from "../../../testing/server.ts";
+import { cleanHostEnv, cleanupTestServers, mkHome, startServer } from "../../../testing/server.ts";
 import type { Rig } from "../../../testing/extension-rig.ts";
 import { git, gitSandbox } from "../../../testing/world.ts";
 import { openSessionStore } from "../../shared/store.ts";
@@ -334,17 +334,18 @@ describe("omp-session against the server", () => {
 		const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "airport-fp-srv-"));
 		const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "airport-fp-repo-"));
 		// Minimal git repo so `flightplan file` and `end` resolve base/commits cleanly.
-		Bun.spawnSync(["git", "init", "-b", "main"], { cwd: repoDir });
-		Bun.spawnSync(["git", "config", "user.email", "test@example.com"], { cwd: repoDir });
-		Bun.spawnSync(["git", "config", "user.name", "Test"], { cwd: repoDir });
+		const gitEnv = cleanHostEnv({ GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" });
+		Bun.spawnSync(["git", "init", "-b", "main"], { cwd: repoDir, env: gitEnv });
+		Bun.spawnSync(["git", "config", "user.email", "test@example.com"], { cwd: repoDir, env: gitEnv });
+		Bun.spawnSync(["git", "config", "user.name", "Test"], { cwd: repoDir, env: gitEnv });
 		fs.writeFileSync(path.join(repoDir, "a.txt"), "v1\n");
-		Bun.spawnSync(["git", "add", "a.txt"], { cwd: repoDir });
-		Bun.spawnSync(["git", "commit", "-m", "init"], { cwd: repoDir });
-		Bun.spawnSync(["git", "switch", "-c", "feat/test"], { cwd: repoDir });
+		Bun.spawnSync(["git", "add", "a.txt"], { cwd: repoDir, env: gitEnv });
+		Bun.spawnSync(["git", "commit", "-m", "init"], { cwd: repoDir, env: gitEnv });
+		Bun.spawnSync(["git", "switch", "-c", "feat/test"], { cwd: repoDir, env: gitEnv });
 		fs.writeFileSync(path.join(repoDir, "a.txt"), "v2\n");
-		Bun.spawnSync(["git", "add", "a.txt"], { cwd: repoDir });
-		Bun.spawnSync(["git", "commit", "-m", "change"], { cwd: repoDir });
-		const headSha = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: repoDir }).stdout.toString().trim();
+		Bun.spawnSync(["git", "add", "a.txt"], { cwd: repoDir, env: gitEnv });
+		Bun.spawnSync(["git", "commit", "-m", "change"], { cwd: repoDir, env: gitEnv });
+		const headSha = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: repoDir, env: gitEnv }).stdout.toString().trim();
 
 		// Dynamic import so module loading runs after the top-level mock.module stubs for @oh-my-pi/* view packages.
 		const { default: flightplanEntry } = await import("../../flight/index.ts");

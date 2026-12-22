@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { CliTarget } from "../../testing/cli-spec.ts";
+import { cleanHostEnv } from "../../testing/server.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "../..");
 
@@ -22,15 +23,14 @@ export function makeInstallCheckout(tempDirs: string[], opts: { gitInit?: boolea
 	fs.writeFileSync(path.join(dir, "prompts", "templates", "FLIGHT_TEMPLATE.md"), "# Flight template fixture\n");
 	if (!opts.gitInit) return { dir };
 
-	const gitEnv = {
-		...process.env,
+	const gitEnv = cleanHostEnv({
 		GIT_CONFIG_GLOBAL: "/dev/null",
 		GIT_CONFIG_NOSYSTEM: "1",
 		GIT_AUTHOR_NAME: "Test",
 		GIT_AUTHOR_EMAIL: "test@example.com",
 		GIT_COMMITTER_NAME: "Test",
 		GIT_COMMITTER_EMAIL: "test@example.com",
-	};
+	});
 	const gitOpts = { cwd: dir, env: gitEnv, encoding: "utf8" as const, stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"], timeout: 20_000 };
 	for (const args of [
 		["init", "-q"],
