@@ -530,4 +530,39 @@ describe("http client", () => {
 		ac.abort();
 		await expect(pending).rejects.toMatchObject({ name: "AbortError" });
 	});
+
+	test("endStep still gets its answer once the runtime's own idle limit has cut another waiting request", async () => {
+		// The idle limit is read when a process starts, so a child process runs with it lowered. The server
+		// answers endStep only after the plain request beside it was cut, so the wait is known to pass the limit.
+		const script = `
+			import { createClient } from ${JSON.stringify(path.resolve(import.meta.dir, "../index.ts"))};
+			const cut = Promise.withResolvers();
+			const ended = Promise.withResolvers();
+			const server = Bun.serve({
+				port: 0,
+				hostname: "127.0.0.1",
+				idleTimeout: 0,
+				async fetch(request) {
+					if (!request.url.endsWith("/end")) return await new Promise(() => {});
+					ended.resolve();
+					await cut.promise;
+					return Response.json({ outcome: "completed" });
+				},
+			});
+			const client = createClient({ baseUrl: server.url.href, token: "tok" });
+			const end = client.plans.endStep(1, "build", { result: "done" }).then(r => r.outcome, e => e.message);
+			await ended.promise;
+			const plain = await fetch(server.url).catch(e => e.name);
+			cut.resolve();
+			console.log(JSON.stringify({ plain, end: await end }));
+			process.exit(0);
+		`;
+		const child = Bun.spawn([process.execPath, "-e", script], {
+			env: { ...process.env, BUN_CONFIG_HTTP_IDLE_TIMEOUT: "1" },
+			stdout: "pipe",
+			stderr: "inherit",
+		});
+
+		expect(JSON.parse(await new Response(child.stdout).text())).toEqual({ plain: "TimeoutError", end: "completed" });
+	}, 60_000);
 });

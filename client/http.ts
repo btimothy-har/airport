@@ -246,7 +246,9 @@ export class HttpClient {
 		const { signal, timeout } = this.buildAttemptSignal(opts, headers);
 		if (opts.signal?.aborted) throw opts.signal.reason;
 		try {
-			const res = await this.fetchFn(url, { method: opts.method, headers, body, signal });
+			// Bun cuts a request that waits minutes for its answer unless its own `timeout` is off, whatever the signal says.
+			const init = { method: opts.method, headers, body, signal, ...(opts.timeoutMs === null ? { timeout: false } : {}) };
+			const res = await this.fetchFn(url, init);
 			opts.onDelivery?.(res.ok ? "accepted" : "indeterminate");
 			return { res, timeout };
 		} catch (error) {
