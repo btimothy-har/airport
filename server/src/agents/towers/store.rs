@@ -923,12 +923,15 @@ pub(crate) fn read_tower_status_conn(
         };
         let can_see_plan = pilot_flight_id.is_none_or(|pfid| pfid == fr.id.as_str());
         let plan = if can_see_plan {
-            let flight_row = conn
+            let row = conn
                 .query_row(
                     "SELECT id, state, holds, doc FROM flight_plans
-                     WHERE omp_session_id = '' AND tower_id = ?1 AND flight_id = ?2
-                     ORDER BY state IN ('active', 'held') DESC, id DESC LIMIT 1",
-                    params![tower_id, &fr.id],
+                     WHERE tower_id = ?1
+                       AND ((omp_session_id = '' AND flight_id = ?2)
+                            OR (?3 IS NOT NULL AND omp_session_id = ?3))
+                     ORDER BY (omp_session_id = '') DESC, state IN ('active', 'held') DESC, id DESC
+                     LIMIT 1",
+                    params![tower_id, &fr.id, omp_id.as_deref()],
                     |r| {
                         Ok((
                             r.get::<_, i64>(0)?,
@@ -940,29 +943,6 @@ pub(crate) fn read_tower_status_conn(
                 )
                 .optional()
                 .map_err(internal)?;
-            let row = match flight_row {
-                Some(r) => Some(r),
-                None => match omp_id.as_deref() {
-                    Some(omp) => conn
-                        .query_row(
-                            "SELECT id, state, holds, doc FROM flight_plans
-                             WHERE omp_session_id = ?1 AND tower_id = ?2
-                             ORDER BY state IN ('active', 'held') DESC, id DESC LIMIT 1",
-                            params![omp, tower_id],
-                            |r| {
-                                Ok((
-                                    r.get::<_, i64>(0)?,
-                                    r.get::<_, String>(1)?,
-                                    r.get::<_, i64>(2)?,
-                                    r.get::<_, String>(3)?,
-                                ))
-                            },
-                        )
-                        .optional()
-                        .map_err(internal)?,
-                    None => None,
-                },
-            };
             row.and_then(|(id, st, holds, doc)| {
                 Some(TowerStatusPlanSummary {
                     id,

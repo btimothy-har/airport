@@ -16,6 +16,7 @@ type Inbox = components["schemas"]["ControllerInboxResponse"];
 type TopicList = components["schemas"]["MessageBoardTopicListResponse"];
 type TopicView = components["schemas"]["MessageBoardTopicView"];
 
+type TowerStatus = components["schemas"]["TowerStatusResponse"];
 const standIns: HerdrStandIn[] = [];
 afterEach(async () => {
 	await cleanupTestServers();
@@ -196,6 +197,11 @@ describe("flight-keyed plan wiring", () => {
 		});
 		expect(filed.status).toBe(201);
 		const planId = filed.body.id;
+		const statusRes = await api<TowerStatus>(ctx.srv, ctx.ctrl, "GET", `/api/v1/towers/${ctx.towerId}/status`);
+		expect(statusRes.status).toBe(200);
+		expect(statusRes.body.flights.find(f => f.id === "owl-1")?.plan).toMatchObject({
+			id: planId, state: "active", active_step: "build",
+		});
 
 		expect((await api<Plan>(ctx.srv, ctx.ctrl, "GET", "/api/v1/plans/by-flight/owl-1")).body.id).toBe(planId);
 		expect((await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/act`, {
@@ -274,6 +280,55 @@ describe("flight-keyed plan wiring", () => {
 		expect(approved.body.plan.state).toBe("complete");
 	});
 
+	test("controller approve of declined item alongside fixed item launches background check", async () => {
+		const ctx = await setupFlight(({ runIndex, resultFile, finish }) => {
+			if (runIndex === 1) {
+				fs.writeFileSync(resultFile, JSON.stringify({
+					summary: "Two blockers",
+					items: [
+						{ kind: "blocking", title: "Fixable bug", evidence: "line 1" },
+						{ kind: "blocking", title: "Declinable item", evidence: "line 2" },
+					],
+				}));
+			} else {
+				fs.writeFileSync(resultFile, JSON.stringify({
+					summary: "B1 resolved",
+					statuses: [{ id: "B1", status: "resolved", evidence: "verified fixed" }],
+					new_blocking: [],
+				}));
+			}
+			finish(0);
+		});
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
+			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
+		})).body.id;
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "l1", item_answers: [] });
+		const held = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, {
+			result: "fixed B1, declining B2",
+			item_answers: [
+				{ id: "B1", disposition: "fixed" },
+				{ id: "B2", disposition: "declined", reason: "accepted risk" },
+			],
+		});
+		expect(held.body.outcome).toBe("held_for_controller");
+		const ackHold = (async () => {
+			const d = await waitPendingDelivery(ctx.srv, ctx.pilot, "t1", "plan_hold");
+			await api(ctx.srv, ctx.pilot, "POST", `/api/v1/deliveries/${d.id}/claim`);
+			await api(ctx.srv, ctx.pilot, "POST", `/api/v1/deliveries/${d.id}/ack`, { mode: "idle_started" });
+		})();
+		const approved = await api<AnswerRes>(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/flights/owl-1/plan-answer`, {
+			action: "approve", holds: 1, words: "Approved B2; verify B1",
+		});
+		await ackHold;
+		expect(approved.status).toBe(200);
+		const checkDeliv = await waitPendingDelivery(ctx.srv, ctx.pilot, "t1", "plan_check");
+		expect((checkDeliv.payload as Record<string, unknown>).outcome).toBe("completed");
+		expect(ctx.herdr.runs.length).toBe(2);
+		expect((await api<Plan>(ctx.srv, ctx.pilot, "GET", "/api/v1/plans/by-flight/owl-1")).body.state).toBe("complete");
+	});
+
 	test("third look holds for controller (blocking_standing) and approve completes", async () => {
 		const ctx = await setupFlight(({ runIndex, resultFile, finish }) => {
 			if (runIndex === 1) {
@@ -339,6 +394,9 @@ describe("flight-keyed plan wiring", () => {
 		expect(held.body.outcome).toBe("held_for_controller");
 		expect(held.body.plan.hold?.reason).toBe("checker_failed");
 		expect(ctx.herdr.runs.length).toBe(2);
+		const staleMarker = path.join(ctx.home, "plan-checks", `p${planId}-build-l1-a1`, "stale.txt");
+		fs.mkdirSync(path.dirname(staleMarker), { recursive: true });
+		fs.writeFileSync(staleMarker, "leftover");
 
 		const ack = (async () => {
 			const d = await waitPendingDelivery(ctx.srv, ctx.pilot, "t1", "plan_hold");
@@ -353,6 +411,9 @@ describe("flight-keyed plan wiring", () => {
 		const passed = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "retry", item_answers: [] });
 		expect(passed.body.outcome).toBe("completed");
 		expect(passed.body.plan.state).toBe("complete");
+		expect(ctx.herdr.runs[2]!.labels["airport.plan_look"]).toBe("1");
+		expect(ctx.herdr.runs[2]!.labels["airport.plan_attempt"]).toBe("1");
+		expect(fs.existsSync(staleMarker)).toBe(false);
 		expect(ctx.herdr.runs.length).toBe(3);
 	});
 
@@ -371,22 +432,31 @@ describe("flight-keyed plan wiring", () => {
 		expect(ctx.herdr.removed.length).toBeGreaterThanOrEqual(2);
 	});
 
-	test("files changed during check discards result and retries once with fresh tree snapshot", async () => {
+	test("files changed during check retries once cleanly and holds when files change on both attempts", async () => {
 		const ctx = await setupFlight(({ runIndex, resultFile, wt, finish }) => {
-			if (runIndex === 1) {
-				fs.writeFileSync(path.join(wt, "dirty.txt"), "edited mid-check\n");
+			if (runIndex === 1 || runIndex >= 3) {
+				fs.writeFileSync(path.join(wt, `dirty-${runIndex}.txt`), `edit ${runIndex}\n`);
 			}
 			fs.writeFileSync(resultFile, JSON.stringify({ summary: "ok", items: [] }));
 			finish(0);
 		});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
 			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
-			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
+			steps: [
+				{ id: "first", kind: "build", goal: "Retry passes", criteria: ["ok"] },
+				{ id: "second", kind: "build", goal: "Two edits hold", criteria: ["ok"] },
+			],
 		})).body.id;
-		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
-		const done = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "done", item_answers: [] });
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/first/start`, {});
+		const done = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/first/end`, { result: "done", item_answers: [] });
 		expect(done.body.outcome).toBe("completed");
 		expect(ctx.herdr.runs.length).toBe(2);
+
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/second/start`, {});
+		const held = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/second/end`, { result: "dirty twice", item_answers: [] });
+		expect(held.body.outcome).toBe("held_for_controller");
+		expect(held.body.plan.hold?.reason).toBe("checker_failed");
+		expect(ctx.herdr.runs.length).toBe(4);
 	});
 
 	test("broken wait delivers PlanCheck; duplicate end calls start one checker; size notice uses airport author", async () => {

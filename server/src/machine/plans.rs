@@ -201,7 +201,7 @@ pub async fn answer_plan(
     if let Some((step_id, look, attempt)) = pending_check {
         state
             .plan_checks
-            .start_after_hold_answer(answered.id, step_id, look, attempt);
+            .spawn_driver(answered.id, step_id, look, attempt, None, true);
     }
     let suffix = if words.is_empty() {
         String::new()

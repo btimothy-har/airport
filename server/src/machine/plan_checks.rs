@@ -350,17 +350,6 @@ impl PlanCheckCoordinator {
         }
     }
 
-    /// Launches a background check after a controller hold answer transitions a step to `Checking`.
-    pub fn start_after_hold_answer(
-        self: &Arc<Self>,
-        plan_id: i64,
-        step_id: String,
-        look: i64,
-        attempt: i64,
-    ) {
-        self.spawn_driver(plan_id, step_id, look, attempt, None, true);
-    }
-
     pub(super) fn spawn_driver(
         self: &Arc<Self>,
         plan_id: i64,
