@@ -291,6 +291,9 @@ export function scratchpadSummary(space: string, label: string | undefined, entr
 
 const times = (count: number): string => `${count} ${count === 1 ? "time" : "times"}`;
 const ASKS: Record<Exclude<HoldReason, "failed">, (step: string | undefined) => string> = {
+	declined: step => `to decline a blocking item on step ${step}`,
+	blocking_standing: step => `how to proceed on step ${step} after 3 or more looks`,
+	checker_failed: step => `to resume step ${step} after two checker failures`,
 	drop: step => `to drop step ${step}`,
 	criteria: step => `to change the criteria of step ${step}`,
 	objective: () => "to change the objective",

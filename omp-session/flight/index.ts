@@ -41,7 +41,7 @@ export interface Flight {
 	personAct: (ask: { op: "resume"; session: string; holds: number; words: string } | { op: "stop"; session: string; reason: string }) => Promise<{ next: string } | { why: string }>;
 }
 
-const MARKS: Record<StepState, string> = { planned: "·", open: "●", checking: "◐", completed: "✓", dropped: "⊘" };
+const MARKS: Record<StepState, string> = { planned: "·", open: "●", checking: "◐", held: "⏸", completed: "✓", dropped: "⊘" };
 const USAGE = "usage: /flightplan | /flightplan resume [words] | /flightplan stop <reason> | /flightplan status";
 
 function widgetLines(plan: Plan, now: number): string[] {
