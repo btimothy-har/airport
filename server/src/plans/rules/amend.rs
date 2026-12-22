@@ -1,11 +1,11 @@
 use crate::plans::contract::{
-    NewPlanStep, Plan, PlanActor, PlanHoldReason, PlanLogWhat, PlanStep, PlanStepKind,
-    PlanStepState, PlanText,
+    NewFlightPlanStep, NewPlanStep, Plan, PlanActor, PlanHoldReason, PlanLogWhat, PlanState,
+    PlanStep, PlanStepKind, PlanStepState, PlanText,
 };
 use crate::plans::rules::holds::hold_plan;
 use crate::plans::rules::{
-    filled_texts, is_checked, is_done, is_valid_step_id, opt_non_blank, planned_step, push_log,
-    step_name, target_index,
+    filled_texts, is_checked, is_done, is_valid_step_id, opt_non_blank, planned_flight_step,
+    planned_step, push_log, step_name, target_index,
 };
 use crate::store::StoreError;
 
@@ -43,7 +43,9 @@ pub(super) fn waiting_for(plan: &Plan, then: &str) -> Option<StoreError> {
 }
 
 fn placement(steps: &[PlanStep], after: Option<&str>, subject: &str) -> Result<usize, StoreError> {
-    let open = steps.iter().position(|s| s.state == PlanStepState::Open);
+    let open = steps
+        .iter()
+        .position(|s| matches!(s.state, PlanStepState::Open | PlanStepState::Held));
     let Some(after_id) = after else {
         return Ok(match open {
             Some(i) => i + 1,
@@ -280,4 +282,184 @@ pub(super) fn change_objective(
     );
     push_log(next, at, by, PlanLogWhat::Asked, None, reason);
     Ok(())
+}
+
+/// Adds a step to a flight-keyed plan (no trailing-review rule; rejects `Review` kind).
+pub fn add_flight_step(
+    plan: &Plan,
+    step: NewFlightPlanStep,
+    after: Option<String>,
+    reason: String,
+    at: i64,
+) -> Result<Plan, StoreError> {
+    if plan.state != PlanState::Active {
+        return Err(StoreError::Conflict(
+            "the plan is held or closed: cannot add a step".into(),
+        ));
+    }
+    if step.kind == PlanStepKind::Review {
+        return Err(StoreError::BadRequest(
+            "review steps are not part of flight plans; checks cover build steps".into(),
+        ));
+    }
+    if reason.trim().is_empty() {
+        return Err(StoreError::BadRequest(
+            "add needs reason: why the plan gets this step".into(),
+        ));
+    }
+    let mut next = plan.clone();
+    if let Some(err) = waiting_for(&next, "") {
+        return Err(err);
+    }
+    if !is_valid_step_id(&step.id) {
+        return Err(StoreError::BadRequest(format!(
+            "step id {:?} is invalid; use lowercase letters, digits and hyphens",
+            step.id
+        )));
+    }
+    if next.steps.iter().any(|s| s.id == step.id) {
+        return Err(StoreError::Conflict(format!(
+            "step id \"{}\" repeats; give each step its own id",
+            step.id
+        )));
+    }
+    if step.goal.trim().is_empty() {
+        return Err(StoreError::BadRequest(format!(
+            "step {} needs a goal",
+            step_name(step.kind, &step.id)
+        )));
+    }
+    if let Some(est) = step.estimate_lines
+        && est < 1
+    {
+        return Err(StoreError::BadRequest(format!(
+            "estimate_lines for step {} must be positive",
+            step.id
+        )));
+    }
+    let after = opt_non_blank(after);
+    let place = placement(&next.steps, after.as_deref(), "a new step")?;
+    let added_id = step.id.clone();
+    next.steps.insert(place, planned_flight_step(step));
+    push_log(
+        &mut next,
+        at,
+        PlanActor::Pilot,
+        PlanLogWhat::Added,
+        Some(added_id),
+        reason,
+    );
+    Ok(next)
+}
+
+/// Moves a planned step on a flight-keyed plan (no trailing-review rule).
+pub fn move_flight_step(
+    plan: &Plan,
+    id: &str,
+    after: Option<String>,
+    reason: String,
+    at: i64,
+) -> Result<Plan, StoreError> {
+    if plan.state != PlanState::Active {
+        return Err(StoreError::Conflict(
+            "the plan is held or closed: cannot move a step".into(),
+        ));
+    }
+    if reason.trim().is_empty() {
+        return Err(StoreError::BadRequest(
+            "move needs reason: why the step moves".into(),
+        ));
+    }
+    let mut next = plan.clone();
+    if let Some(err) = waiting_for(&next, "") {
+        return Err(err);
+    }
+    let from = target_index(&next, id)?;
+    if matches!(
+        next.steps[from].state,
+        PlanStepState::Open | PlanStepState::Held
+    ) {
+        return Err(StoreError::Conflict(format!(
+            "step {id} is open and stays where it is"
+        )));
+    }
+    let after = opt_non_blank(after);
+    let place = placement(&next.steps, after.as_deref(), &format!("step {id}"))?;
+    let step = next.steps.remove(from);
+    let dest = if place > from { place - 1 } else { place };
+    next.steps.insert(dest, step);
+    push_log(
+        &mut next,
+        at,
+        PlanActor::Pilot,
+        PlanLogWhat::Moved,
+        Some(id.to_string()),
+        reason,
+    );
+    Ok(next)
+}
+
+/// Drops a step on a flight-keyed plan (no trailing-review rule; open/held step holds for controller).
+pub fn drop_flight_step(
+    plan: &Plan,
+    id: &str,
+    reason: String,
+    at: i64,
+) -> Result<Plan, StoreError> {
+    if plan.state != PlanState::Active {
+        return Err(StoreError::Conflict(
+            "the plan is held or closed: cannot drop a step".into(),
+        ));
+    }
+    if reason.trim().is_empty() {
+        return Err(StoreError::BadRequest(
+            "drop needs reason: why the step goes".into(),
+        ));
+    }
+    let mut next = plan.clone();
+    if let Some(err) = waiting_for(&next, ", then ask to drop it") {
+        return Err(err);
+    }
+    let idx = target_index(&next, id)?;
+    let others_left = next
+        .steps
+        .iter()
+        .enumerate()
+        .any(|(i, s)| i != idx && s.state != PlanStepState::Dropped);
+    if !others_left {
+        return Err(StoreError::Conflict(
+            "the plan needs a step left: a person stops a plan with /flightplan stop".into(),
+        ));
+    }
+    if next.steps[idx].state == PlanStepState::Planned {
+        next.steps[idx].state = PlanStepState::Dropped;
+        next.steps[idx].dropped = Some(reason.clone());
+        next.steps[idx].finished = Some(at);
+        push_log(
+            &mut next,
+            at,
+            PlanActor::Pilot,
+            PlanLogWhat::Dropped,
+            Some(id.to_string()),
+            reason,
+        );
+    } else {
+        hold_plan(
+            &mut next,
+            PlanHoldReason::Drop,
+            Some(id.to_string()),
+            reason.clone(),
+            None,
+            at,
+        );
+        push_log(
+            &mut next,
+            at,
+            PlanActor::Pilot,
+            PlanLogWhat::Asked,
+            Some(id.to_string()),
+            reason,
+        );
+    }
+    Ok(next)
 }

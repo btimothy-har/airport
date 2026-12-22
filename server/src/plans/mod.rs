@@ -1,9 +1,20 @@
+pub mod checks;
+#[cfg(test)]
+mod checks_tests;
 pub mod contract;
+pub mod flight_store;
+#[cfg(test)]
+mod flight_store_tests;
+pub mod items;
+#[cfg(test)]
+mod items_tests;
 pub mod routes;
 pub mod rules;
 pub mod seams;
 pub mod step_types;
 pub mod store;
+#[cfg(test)]
+pub(crate) mod test_helpers;
 
 pub use contract::*;
 pub use seams::*;

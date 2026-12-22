@@ -122,7 +122,10 @@ pub fn next_text(plan: &Plan) -> String {
     match step.state {
         PlanStepState::Planned => format!("start {name}"),
         PlanStepState::Open => format!("end {name}"),
-        _ => format!("wait for the verdict on {name}"),
+        PlanStepState::Held => format!("answer the blocking items and end {name}"),
+        PlanStepState::Checking | PlanStepState::Completed | PlanStepState::Dropped => {
+            format!("wait for the verdict on {name}")
+        }
     }
 }
 

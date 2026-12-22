@@ -98,7 +98,13 @@ export function nextText(plan: Plan): string {
 	if (refused !== undefined) return refused;
 	const step = current(plan)!;
 	const name = stepName(step.kind, step.id);
-	return step.state === "planned" ? `start ${name}` : step.state === "open" ? `end ${name}` : `wait for the verdict on ${name}`;
+	return step.state === "planned"
+		? `start ${name}`
+		: step.state === "open"
+			? `end ${name}`
+			: step.state === "held"
+				? `answer the blocking items and end ${name}`
+				: `wait for the verdict on ${name}`;
 }
 
 const TRIES = 2;

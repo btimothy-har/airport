@@ -1,14 +1,21 @@
 mod amend;
 mod filing;
-mod holds;
+pub(crate) mod holds;
+#[cfg(test)]
+mod holds_tests;
 mod steps;
+#[cfg(test)]
+mod tests;
 mod verdict;
 
-pub use filing::{headline, new_plan};
+pub use amend::{add_flight_step, drop_flight_step, move_flight_step};
+pub use filing::{headline, new_flight_plan, new_plan};
+pub use holds::answer_flight_hold;
+pub use steps::{end_flight_step, start_flight_step};
 
 use crate::plans::contract::{
-    NewPlanStep, Plan, PlanAct, PlanActor, PlanLogEntry, PlanLogWhat, PlanState, PlanStep,
-    PlanStepKind, PlanStepState, PlanText,
+    NewFlightPlanStep, NewPlanStep, Plan, PlanAct, PlanActor, PlanLogEntry, PlanLogWhat, PlanState,
+    PlanStep, PlanStepKind, PlanStepState, PlanText,
 };
 use crate::store::StoreError;
 
@@ -39,7 +46,7 @@ fn is_checked(kind: PlanStepKind) -> bool {
     )
 }
 
-fn is_done(step: &PlanStep) -> bool {
+pub(crate) fn is_done(step: &PlanStep) -> bool {
     matches!(
         step.state,
         PlanStepState::Completed | PlanStepState::Dropped
@@ -66,7 +73,7 @@ pub fn is_valid_step_id(id: &str) -> bool {
     bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-fn opt_non_blank(val: Option<String>) -> Option<String> {
+pub(crate) fn opt_non_blank(val: Option<String>) -> Option<String> {
     val.and_then(|s| {
         let trimmed = s.trim();
         (!trimmed.is_empty()).then(|| trimmed.to_string())
@@ -112,6 +119,30 @@ fn planned_step(step: NewPlanStep) -> PlanStep {
     }
 }
 
+fn planned_flight_step(step: NewFlightPlanStep) -> PlanStep {
+    PlanStep {
+        id: step.id,
+        kind: step.kind,
+        state: PlanStepState::Planned,
+        goal: step.goal,
+        criteria: filled_texts(step.criteria),
+        spec: None,
+        base_commit_at_start: None,
+        result: None,
+        dropped: None,
+        fails: 0,
+        holds_at: TRIES,
+        started: None,
+        finished: None,
+        checks: Vec::new(),
+        items: Vec::new(),
+        check_state: None,
+        patch: None,
+        estimate_lines: step.estimate_lines,
+        looks: None,
+    }
+}
+
 fn target_index(plan: &Plan, id: &str) -> Result<usize, StoreError> {
     let Some(idx) = plan.steps.iter().position(|s| s.id == id) else {
         return Err(StoreError::BadRequest(format!(
@@ -129,7 +160,7 @@ fn target_index(plan: &Plan, id: &str) -> Result<usize, StoreError> {
     }
 }
 
-fn push_log(
+pub(crate) fn push_log(
     plan: &mut Plan,
     at: i64,
     who: PlanActor,
@@ -145,6 +176,32 @@ fn push_log(
         step,
         text,
     });
+}
+
+pub(crate) fn complete_plan_if_done(plan: &mut Plan, by: PlanActor, at: i64) -> bool {
+    if plan.state == PlanState::Active && plan.steps.iter().all(is_done) {
+        plan.state = PlanState::Complete;
+        plan.closed = Some(at);
+        push_log(plan, at, by, PlanLogWhat::Completed, None, String::new());
+        return true;
+    }
+    false
+}
+
+pub(crate) fn complete_step(
+    plan: &mut Plan,
+    idx: usize,
+    by: PlanActor,
+    what: PlanLogWhat,
+    text: String,
+    at: i64,
+) {
+    let step_id = plan.steps[idx].id.clone();
+    plan.steps[idx].state = PlanStepState::Completed;
+    plan.steps[idx].finished = Some(at);
+    plan.steps[idx].check_state = None;
+    push_log(plan, at, by, what, Some(step_id), text);
+    complete_plan_if_done(plan, by, at);
 }
 
 pub fn apply_act(
@@ -223,18 +280,7 @@ pub fn apply_act(
         PlanAct::Stop { reason } => holds::stop_plan(&mut next, by, at, reason)?,
     }
 
-    if next.state == PlanState::Active && next.steps.iter().all(is_done) {
-        next.state = PlanState::Complete;
-        next.closed = Some(at);
-        push_log(
-            &mut next,
-            at,
-            by,
-            PlanLogWhat::Completed,
-            None,
-            String::new(),
-        );
-    }
+    complete_plan_if_done(&mut next, by, at);
 
     Ok(ApplyOutcome {
         plan: next,

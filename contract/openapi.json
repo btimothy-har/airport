@@ -5952,6 +5952,16 @@
           "summary"
         ],
         "properties": {
+          "estimates": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
           "items": {
             "type": "array",
             "items": {
@@ -9183,6 +9193,12 @@
             "type": "integer",
             "format": "int64"
           },
+          "failure_notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "look": {
             "type": "integer",
             "format": "int64"
@@ -9204,6 +9220,12 @@
             "format": "int64"
           },
           "terminal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tree": {
             "type": [
               "string",
               "null"
@@ -9246,6 +9268,12 @@
           },
           "patch_id": {
             "type": "string"
+          },
+          "tree": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

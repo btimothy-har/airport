@@ -1172,6 +1172,9 @@ export interface components {
             title: string;
         };
         CheckerFirstLookReport: {
+            estimates?: {
+                [key: string]: number;
+            };
             items?: components["schemas"]["CheckerFirstLookItem"][];
             summary: string;
         };
@@ -1909,6 +1912,7 @@ export interface components {
         PlanStepCheckState: {
             /** Format: int64 */
             attempt: number;
+            failure_notes?: string[];
             /** Format: int64 */
             look: number;
             patch_id?: string | null;
@@ -1916,6 +1920,7 @@ export interface components {
             /** Format: int64 */
             started_at: number;
             terminal?: string | null;
+            tree?: string | null;
             whole_change: boolean;
         };
         /** @enum {string} */
@@ -1927,6 +1932,7 @@ export interface components {
             deleted: number;
             file: string;
             patch_id: string;
+            tree?: string | null;
         };
         /** @enum {string} */
         PlanStepState: "planned" | "open" | "held" | "checking" | "completed" | "dropped";
