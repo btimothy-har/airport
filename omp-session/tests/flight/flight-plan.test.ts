@@ -8,6 +8,8 @@ import * as path from "node:path";
 import { createClient } from "../../../client/index.ts";
 import { flightRole } from "../../../core/format/text.ts";
 import { SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
+import { AGENT_TEXT_MARK } from "../../../core/store/tickets/types.ts";
+import { startHerdrStandIn, type StandInTerminal } from "../../../testing/herdr-standin.ts";
 import { type ProviderRequest, partsOf, type Reply, resultText, standInProvider } from "../../../testing/provider.ts";
 import { cleanHostEnv, cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../../testing/server.ts";
 import { builtTemplates } from "../../../testing/templates.ts";
@@ -50,10 +52,37 @@ case "$1" in
 esac
 `;
 
+/** Never executes terminal.run. The test supplies the result after the real server polls a live checker. */
+async function checkerGate(home: string, cwd: string) {
+	const polling = Promise.withResolvers<(report: object) => void>();
+	let terminal: (StandInTerminal & { reason?: string; exit_code?: number }) | undefined;
+	const herdr = await startHerdrStandIn(home, [], (req, reply, fail) => {
+		if (req.method === "terminal.run") {
+			const argv = req.params?.argv as string[];
+			terminal = { address: "checker", state: "live", argv, cwd, labels: req.params?.labels as Record<string, string> };
+			reply(terminal);
+		} else if (req.method === "terminal.get" && terminal && req.params?.terminal === terminal.address) {
+			reply(terminal);
+			if (terminal.state === "live") {
+				const live = terminal;
+				polling.resolve(report => {
+					fs.writeFileSync(live.argv![6]!, JSON.stringify(report));
+					Object.assign(live, { state: "finished", reason: "exited", exit_code: 0 });
+				});
+			}
+		} else if (req.method === "terminal.rm") {
+			reply({ removed: req.params?.terminal });
+			terminal = undefined;
+		} else {
+			fail("not_found", `${req.method}: ${req.params?.terminal ?? "no terminal"}`);
+		}
+	});
+	stops.push(() => herdr.close());
+	return { herdr, polling: polling.promise };
+}
+
 /** A tower of one flight, `a`, in the repository `alpha` and its linked worktree, backed by a scratch server. */
-async function rig() {
-	const server = await startServer(mkHome());
-	const admin = createClient({ baseUrl: server.url, tokenFile: server.humanTokenFile });
+async function rig(withChecker = false) {
 	const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "airport-plan-")));
 	tempDirs.push(root);
 	const [state, hc, repo, worktree, home, agentDir, cfgDir] = ["state", "hc", "alpha", "alpha-wt", "home", "omp", "cfg"].map(name => path.join(root, name));
@@ -64,6 +93,13 @@ async function rig() {
 	git(repo, "init", "-q", "-b", "main");
 	git(repo, "commit", "-q", "--allow-empty", "-m", "init");
 	git(repo, "worktree", "add", "-q", "-b", "side", worktree);
+	const serverHome = mkHome();
+	const gate = withChecker ? await checkerGate(serverHome, worktree) : undefined;
+	const env: Record<string, string> = gate ? { AIRPORT_HERDR_SOCKET: gate.herdr.sockPath, AIRPORT_CHECK_POLL_MS: "25" } : {};
+	const server = await startServer(serverHome, env);
+	stops.push(() => server.stop());
+	await gate?.herdr.waitConnected();
+	const admin = createClient({ baseUrl: server.url, tokenFile: server.humanTokenFile });
 
 	const place = { key: repo, label: "alpha", main: repo };
 	const towerId = (await admin.agents.createTower({ place_key: place.key, place_path: repo, repo_label: "alpha" })).id;
@@ -140,6 +176,12 @@ async function rig() {
 		worktree,
 		admin,
 		fly,
+		gate,
+		restartServer: async () => {
+			await server.stop();
+			const restarted = await startServer(serverHome, env);
+			stops.push(() => restarted.stop());
+		},
 	};
 }
 
@@ -172,5 +214,53 @@ describe("a flight plan, end to end", () => {
 		expect(results[1]!.text).toContain("review");
 		expect(results[1]!.text).toContain("research, design, spec, build");
 		expect(flight.provider.requests.some(request => (request.tools ?? []).some(tool => tool.name.replace(/^_/, "") === "yield"))).toBe(false);
+	}, 180_000);
+
+	test("end waits for a live checker, reports marked findings, and refuses a missing answer after restart", async () => {
+		const { worktree, admin, fly, gate, restartServer } = await rig(true);
+		fs.writeFileSync(path.join(worktree, "export.txt"), "nightly report\n");
+		const end = { op: "end", id: "build", result: "Wrote the nightly export." };
+		const flight = fly([
+			{ tool: "flightplan", input: { op: "file", base: "main", objectives: ["Ship the export"], steps: [{ step: "build", goal: "Write the export", criteria: ["Write the nightly report"] }] } },
+			{ tool: "flightplan", input: { op: "start", id: "build" } },
+			{ tool: "flightplan", input: end },
+			"text",
+		]);
+		const finish = await Promise.race([
+			gate!.polling,
+			flight.land().then(() => {
+				throw new Error(`omp finished before the checker was polled: ${JSON.stringify(toolResultsOf(flight.provider.requests))}`);
+			}),
+		]);
+		const checking = await admin.plans.getByFlight("a");
+		expect(checking?.steps[0]?.state).toBe("checking");
+		expect(toolResultsOf(flight.provider.requests)).toHaveLength(2);
+
+		finish({
+			summary: "Export needs a guard",
+			items: [
+				{ kind: "blocking", title: "Handle empty input", evidence: "The empty input raises an error." },
+				{ kind: "suggestion", title: "Extract writer", evidence: "The writer could be shared." },
+			],
+		});
+		await flight.land();
+		const [, , report] = toolResultsOf(flight.provider.requests);
+		expect(report?.isError).toBe(false);
+		expect(report?.text).toContain("build has blocking items to address");
+		expect(report?.text).toContain(`${AGENT_TEXT_MARK}\nsummary:\n| Export needs a guard\n- B1 "Handle empty input"\n  | The empty input raises an error.\nSuggestions:\n- S1 "Extract writer"`);
+		expect(report?.text).not.toContain("The writer could be shared.");
+
+		await restartServer();
+		const resumed = fly([
+			{ tool: "flightplan", input: { op: "status" } },
+			{ tool: "flightplan", input: { ...end, answers: [{ id: "B1", disposition: "fixed" }] } },
+			"text",
+		]);
+		await resumed.land();
+		const [status, refusal] = toolResultsOf(resumed.provider.requests);
+		expect(status?.isError).toBe(false);
+		expect(status?.text).toContain(`Flight plan ${checking!.id} (active)`);
+		expect(status!.text).toContain('S1 [suggestion, open] "Extract writer"');
+		expect(refusal).toEqual({ isError: true, text: "cannot end step build with unanswered item(s): S1" });
 	}, 180_000);
 });
