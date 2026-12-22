@@ -267,6 +267,34 @@ describe("flightplan end wait and cancellation", () => {
 		expect(w.seen.filter(call => call.path.endsWith("/end"))).toHaveLength(0);
 	});
 
+	test("aborting after the plan lookup returns and before POST does not send end or claim still running", async () => {
+		const plan = makePlan([makeStep("build", "build", "open")]);
+		const ac = new AbortController();
+		let urlCalls = 0;
+		let endFetchCalls = 0;
+		const raceClient = createClient({
+			baseUrl: () => {
+				urlCalls++;
+				// Lookup has returned; caller aborts right before the POST fetch begins.
+				if (urlCalls === 2) ac.abort();
+				return "http://127.0.0.1:1";
+			},
+			token: "tok",
+			fetch: async (input, init) => {
+				const url = new URL(String(input));
+				if (url.pathname.endsWith(`/by-flight/${FLIGHT_ID}`)) return json(plan);
+				endFetchCalls++;
+				if (init?.signal?.aborted) throw new DOMException("The operation was aborted.", "AbortError");
+				return json({ error: "unexpected", message: "should not reach end" }, 500);
+			},
+		});
+		const raceTool = buildTool(raceClient);
+		const out = await raceTool.run({ op: "end", id: "build", result: "Done." }, ac.signal);
+		expectNotStillRunning(out);
+		expect(urlCalls).toBe(2);
+		expect(endFetchCalls).toBe(0);
+	});
+
 	test("lookup 500 or network failure never claims a check is running", async () => {
 		const w = setupServerTool({
 			onLookup: () => json({ error: "internal", message: "db error" }, 500),
@@ -280,7 +308,6 @@ describe("flightplan end wait and cancellation", () => {
 		// 1. ECONNREFUSED enters retry sleep; aborting during retry sleep must not claim sent or still running.
 		const acBackoff = new AbortController();
 		const firstRefused = Promise.withResolvers<void>();
-		let sentEvents = 0;
 		const backoffClient = createClient({
 			baseUrl: "http://127.0.0.1:1",
 			token: "tok",
@@ -298,7 +325,7 @@ describe("flightplan end wait and cancellation", () => {
 		acBackoff.abort();
 		expectNotStillRunning(await backoffPending);
 
-		// Non-retryable pre-connect ENOTFOUND never fires onSent and never claims still running.
+		// Non-retryable pre-connect ENOTFOUND never claims still running.
 		const dnsClient = createClient({
 			baseUrl: "http://127.0.0.1:1",
 			token: "tok",
@@ -309,14 +336,7 @@ describe("flightplan end wait and cancellation", () => {
 			},
 		});
 		const dnsTool = buildTool(dnsClient);
-		await expect(
-			dnsTool.store.planEndStep("sp", FLIGHT_ID, "build", "Done.", undefined, {
-				onSent: () => {
-					sentEvents++;
-				},
-			}),
-		).rejects.toThrow("the airport server could not be reached");
-		expect(sentEvents).toBe(0);
+		await expect(dnsTool.store.planEndStep("sp", FLIGHT_ID, "build", "Done.")).rejects.toThrow("the airport server could not be reached");
 		expectNotStillRunning(await dnsTool.run({ op: "end", id: "build", result: "Done." }));
 
 		// 2. Missing server.url (ENOENT) aborted during retry sleep never marks sent.
@@ -352,7 +372,6 @@ describe("flightplan end wait and cancellation", () => {
 
 		// 3. Attempt 1 fails with ECONNREFUSED (unsent); attempt 2 connects and then loses connection -> still running.
 		let endAttempts = 0;
-		const sentInfos: Array<{ checked: boolean }> = [];
 		const recoverClient = createClient({
 			baseUrl: "http://127.0.0.1:1",
 			token: "tok",
@@ -367,14 +386,11 @@ describe("flightplan end wait and cancellation", () => {
 		const recoverTool = buildTool(recoverClient);
 		let caught: unknown;
 		try {
-			await recoverTool.store.planEndStep("sp", FLIGHT_ID, "build", "Done.", undefined, {
-				onSent: info => sentInfos.push(info),
-			});
+			await recoverTool.store.planEndStep("sp", FLIGHT_ID, "build", "Done.");
 		} catch (error) {
 			caught = error;
 		}
 		expect(endAttempts).toBe(2);
-		expect(sentInfos).toEqual([{ checked: true }]);
 		expect(caught).toBeInstanceOf(PlanEndInterruptedError);
 		expect((caught as PlanEndInterruptedError).kind).toBe("lost_connection");
 

@@ -3,7 +3,7 @@ import { type AirportClient, ClientError, type Plan as ServerPlan } from "../../
 import { scrub } from "../../../core/format/text.ts";
 import { PlanError } from "../../../core/store/plans.ts";
 import { actOnFlightPlan, fromItemAnswer, toEndStepResult, toPlan, toPlanItem } from "../../../core/store/plan-map.ts";
-import { PlanEndInterruptedError, type PlanEndOptions, type SessionStore } from "../store.ts";
+import { PlanEndInterruptedError, type SessionStore } from "../store.ts";
 import { fixedServerErrorMessage } from "./index.ts";
 
 type PlansDomain = Pick<
@@ -18,10 +18,6 @@ function throwPlanError(error: unknown): never {
 function isAbort(error: unknown, signal?: AbortSignal): boolean {
 	if (signal?.aborted) return true;
 	return typeof error === "object" && error !== null && "name" in error && error.name === "AbortError";
-}
-
-function isSignal(opts: AbortSignal | PlanEndOptions | undefined): opts is AbortSignal {
-	return opts !== undefined && (opts instanceof AbortSignal || "aborted" in opts);
 }
 
 async function mapPlanRefusal<T>(run: () => Promise<T>, opts?: { allowNotFound?: boolean; signal?: AbortSignal }): Promise<T | { why: string }> {
@@ -41,9 +37,7 @@ async function mapPlanRefusal<T>(run: () => Promise<T>, opts?: { allowNotFound?:
 export function serverPlans(client: AirportClient): PlansDomain {
 	const withFlightPlan = <T>(flightId: string, run: (plan: ServerPlan) => Promise<T>, opts?: { allowNotFound?: boolean; signal?: AbortSignal }) =>
 		mapPlanRefusal(async () => {
-			if (opts?.signal?.aborted) throw opts.signal.reason;
 			const existing = await client.plans.getByFlight(flightId, opts?.signal ? { signal: opts.signal } : undefined);
-			if (opts?.signal?.aborted) throw opts.signal.reason;
 			if (!existing) return { why: "no open flight plan; file one" } as const;
 			return run(existing);
 		}, opts);
@@ -89,9 +83,7 @@ export function serverPlans(client: AirportClient): PlansDomain {
 				return { plan: toPlan(started.plan), prompt: started.prompt };
 			});
 		},
-		planEndStep(_space, flightId, stepId, result, answers, opts) {
-			const signal = isSignal(opts) ? opts : opts?.signal;
-			const onSent = isSignal(opts) ? undefined : opts?.onSent;
+		planEndStep(_space, flightId, stepId, result, answers, signal) {
 			return withFlightPlan(
 				flightId,
 				async plan => {
@@ -110,7 +102,6 @@ export function serverPlans(client: AirportClient): PlansDomain {
 								signal,
 								onSent: () => {
 									sent = true;
-									onSent?.({ checked });
 								},
 							},
 						);

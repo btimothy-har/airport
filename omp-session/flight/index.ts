@@ -25,8 +25,9 @@ import {
 import { actOnFlightPlan, toPlan } from "../../core/store/plan-map.ts";
 import { fixedServerErrorMessage } from "../shared/server/index.ts";
 import { openSessionStore, type SessionStore } from "../shared/store.ts";
+import { renderStatus } from "./plan-report.ts";
 import { showPlan } from "./plan-view.ts";
-import { flightplanTool, renderStatus } from "./tool.ts";
+import { flightplanTool } from "./tool.ts";
 
 /** The async flight-keyed plan store interface shared by the flight plan engine and tool. */
 export interface AsyncPlans {

@@ -230,7 +230,6 @@ export class HttpClient {
 	}
 
 	private async sendAttempt(opts: RequestOptions): Promise<{ res: Response; timeout?: AbortSignal }> {
-		if (opts.signal?.aborted) throw opts.signal.reason;
 		const url = `${this.resolveBaseUrl()}${opts.path}${buildQuery(opts.query)}`;
 		const headers: Record<string, string> = { ...opts.headers };
 		if (opts.auth !== false) {

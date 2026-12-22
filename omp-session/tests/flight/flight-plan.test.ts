@@ -1,6 +1,5 @@
 /**
  * Live flight-plan driver in a real omp against a stand-in provider and a real scratch airport server.
- * Joined server tests for awaited checks and broken waits plug straight into `rig().fly(...)`.
  */
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
@@ -32,7 +31,6 @@ afterAll(() => {
 
 /** One turn of the pilot: a reply or a reply made when the turn comes. */
 type Turn = Reply | ((request: ProviderRequest) => Reply | Promise<Reply>);
-type Gate = { reached: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> };
 
 function toolResultsOf(requests: ProviderRequest[]): { isError: boolean; text: string }[] {
 	const last = requests.findLast(request => Boolean(request.tools?.length));
@@ -80,7 +78,6 @@ async function rig() {
 		copy: { kind: "full", path: worktree, branch: "side", base: "main" },
 	});
 	const pilotTokenFile = (await mintTokenFile(server, { role: "pilot", tower_id: towerId, flight_id: "a", terminal_key: "t1" })).tokenFile;
-	const ctrlTokenFile = (await mintTokenFile(server, { role: "controller", tower_id: towerId, flight_id: null, terminal_key: `controller:${towerId}` })).tokenFile;
 
 	const baseEnv: Record<string, string> = cleanHostEnv({
 		GIT_CONFIG_NOSYSTEM: "1",
@@ -129,14 +126,6 @@ async function rig() {
 		});
 		return {
 			provider,
-			/** Waits until the pilot's script is at `point`; an omp that ends first fails the test with its error. */
-			reach: (point: Gate): Promise<void> =>
-				Promise.race([
-					point.reached.promise,
-					exited.then(([stderr, code]) => {
-						throw new Error(`the flight's omp ended (${code}) before the point: ${stderr}`);
-					}),
-				]),
 			/** Waits for the flight's omp to end cleanly. */
 			land: async (): Promise<void> => {
 				const [stderr, code] = await exited;
@@ -145,27 +134,12 @@ async function rig() {
 		};
 	};
 
-	const currentPlan = () => admin.plans.getByFlight("a");
-	// Print-mode (`omp -p`) skips the TUI mailbox SSE stream, so open the pilot's event stream while status checks live presence.
-	const connectLive = async () => {
-		const sessions = await admin.agents.listSessions(towerId);
-		const row = sessions.find(s => s.key === session);
-		const pilot = createClient({ baseUrl: server.url, tokenFile: pilotTokenFile });
-		const stream = pilot.events({ towerId, sessionKey: session, runId: row?.run_id ?? undefined, onEvent: () => {}, onError: () => {} });
-		stops.push(() => stream.close());
-		await stream.ready;
-		return stream;
-	};
-
 	return {
 		towerId,
 		session,
 		worktree,
 		admin,
-		currentPlan,
-		connectLive,
 		fly,
-		ctrl: createClient({ baseUrl: server.url, tokenFile: ctrlTokenFile }),
 	};
 }
 

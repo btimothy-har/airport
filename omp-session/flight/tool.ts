@@ -6,7 +6,6 @@ import type { AsyncPlans } from "./index.ts";
 import { formatEndResult, formatHeldRequest, formatItemDetail, renderStatus } from "./plan-report.ts";
 import { fail, planBase, textOut, type ToolOut } from "./util.ts";
 
-export { renderStatus };
 export interface ToolDeps {
 	flightId: string;
 	plans: () => AsyncPlans;
@@ -141,7 +140,6 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 					}
 
 					case "end": {
-						if (signal?.aborted) return fail(`ending ${id} was cancelled before the request was sent`);
 						const answers: ItemAnswer[] | undefined = params.answers?.map(answer => ({
 							id: answer.id,
 							disposition: answer.disposition,

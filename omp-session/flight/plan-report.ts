@@ -16,8 +16,6 @@ import {
 import { linesOf } from "../../core/store/tickets/entries.ts";
 import { AGENT_TEXT_MARK } from "../../core/store/tickets/types.ts";
 
-export { AGENT_TEXT_MARK };
-
 /** Maximum code points kept for an item or finding title, matching the former checker bound. */
 export const TITLE_MAX = 80;
 
