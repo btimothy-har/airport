@@ -24,7 +24,7 @@ pub(super) fn sample_schema() -> Value {
     })
 }
 
-fn sample_request(worktree: PathBuf, run_dir: PathBuf) -> CheckRequest {
+pub(super) fn sample_request(worktree: PathBuf, run_dir: PathBuf) -> CheckRequest {
     CheckRequest {
         worktree,
         run_dir,
@@ -61,24 +61,6 @@ pub(super) fn finished_terminal(
         v["signal"] = json!(sig);
     }
     v
-}
-
-#[tokio::test]
-async fn a_check_folder_that_cannot_be_made_is_reported_without_its_path() {
-    let dir = unique_temp_dir("checker-no-folder");
-    let wt = dir.join("wt");
-    fs::create_dir_all(&wt).unwrap();
-    fs::write(dir.join("plain.txt"), "x").unwrap();
-    let (client, _) = spawn_herdr(&dir, |_, _| json!({"result": {}})).await;
-
-    let err = start_check(&client, &sample_request(wt, dir.join("plain.txt/run")))
-        .await
-        .expect_err("a file is in the way")
-        .to_string();
-
-    assert!(err.contains("cannot create the check's folder"), "{err}");
-    assert!(!err.contains("plain.txt"), "{err}");
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]

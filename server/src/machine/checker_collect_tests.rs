@@ -8,9 +8,10 @@ use airport_machine::run::{CommandOutput, CommandRunner, RunOptions, SystemRunne
 use airport_machine::{HerdrClient, HerdrEndpoint, HerdrError};
 use serde_json::json;
 
-use super::tests::{checker_terminal, finished_terminal};
+use super::tests::{checker_terminal, finished_terminal, sample_request};
 use super::{
     CheckHandle, CheckOutcome, CheckerError, changed_files, collect_check, snapshot_worktree,
+    start_check,
 };
 use crate::machine::test_support::{spawn_herdr, unique_temp_dir};
 
@@ -436,5 +437,23 @@ fn changed_files_names_edits_reverts_and_untracked_files_against_a_dirty_baselin
     fs::rename(repo.join("app.txt"), repo.join("moved.txt")).unwrap();
     assert_eq!(changed(), ["app.txt", "moved.txt"]);
 
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_check_folder_that_cannot_be_made_is_reported_without_its_path() {
+    let dir = unique_temp_dir("checker-no-folder");
+    let wt = dir.join("wt");
+    fs::create_dir_all(&wt).unwrap();
+    fs::write(dir.join("plain.txt"), "x").unwrap();
+    let (client, _) = spawn_herdr(&dir, |_, _| json!({"result": {}})).await;
+
+    let err = start_check(&client, &sample_request(wt, dir.join("plain.txt/run")))
+        .await
+        .expect_err("a file is in the way")
+        .to_string();
+
+    assert!(err.contains("cannot create the check's folder"), "{err}");
+    assert!(!err.contains("plain.txt"), "{err}");
     let _ = fs::remove_dir_all(&dir);
 }

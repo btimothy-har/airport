@@ -5788,11 +5788,16 @@
       "CheckerFirstLookReport": {
         "type": "object",
         "required": [
-          "summary"
+          "summary",
+          "items"
         ],
         "properties": {
           "estimates": {
-            "type": "object",
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Required on a design step, absent on every other.",
             "additionalProperties": {
               "type": "integer",
               "format": "int64"
@@ -5822,7 +5827,9 @@
       "CheckerLaterLookReport": {
         "type": "object",
         "required": [
-          "summary"
+          "summary",
+          "statuses",
+          "new_blocking"
         ],
         "properties": {
           "new_blocking": {

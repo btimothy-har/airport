@@ -97,6 +97,30 @@ describe("results of program-run checks", () => {
 		expect(ctx.herdr.runs.length).toBe(1);
 	});
 
+	test("a checker that could not be ended at the time limit before the server stopped is taken up by the next start", async () => {
+		let refusing = true;
+		let finishChecker!: () => void;
+		const { promise: refused, resolve: onRefusedEnd } = Promise.withResolvers<void>();
+		const ctx = await setupFlight(run => { finishChecker = () => void reportOf(PASS)(run); }, {
+			timeoutMs: 1000,
+			herdrOpts: { refuseEnd: () => refusing, onRefusedEnd },
+		});
+		const planId = await startBuild(ctx);
+		const cut = endBuild(ctx, planId).catch(() => null); // the wait breaks when the server stops
+		await refused;
+		await ctx.srv.stop();
+		await cut;
+
+		expect(fs.existsSync(ctx.herdr.runs[0]!.resultFile.replace("result.json", "prompt.txt"))).toBe(true);
+		refusing = false;
+		finishChecker();
+		const srv = await startServer(ctx.home, ctx.env);
+
+		const late = await waitPendingDelivery(srv, ctx.pilot, "t1", "plan_check");
+		expect(late.payload).toMatchObject({ outcome: "completed", summary: "All clear" });
+		expect(ctx.herdr.runs.length).toBe(1);
+	});
+
 	test("Herdr calls that fail for a moment at the time limit leave the check its second try", async () => {
 		let ran = 0;
 		const ctx = await setupFlight(run => {

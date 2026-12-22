@@ -82,7 +82,7 @@ describe("flight-keyed plan filing, routes, and step kinds", () => {
 
 	test("research step is not checked while design and spec steps are checked", async () => {
 		const ctx = await setupFlight(({ resultFile, finish }) => {
-			fs.writeFileSync(resultFile, JSON.stringify({ summary: "ok", items: [] }));
+			fs.writeFileSync(resultFile, JSON.stringify({ summary: "ok", items: [], estimates: {} }));
 			finish(0);
 		});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {

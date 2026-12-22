@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { createClient } from "../../../client/index.ts";
+import { type AirportClient, createClient } from "../../../client/index.ts";
 import type { Plan as ServerPlan, PlanItem as ServerPlanItem } from "../../../client/plans.ts";
 import { serverPlans } from "../../shared/server/plans.ts";
 import { sessionPlans } from "../../flight/index.ts";
@@ -59,6 +59,33 @@ interface StandInHandlers {
 
 export function json(body: unknown, status = 200): Response {
 	return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+/** The pilot's tool over `client`, as omp calls it. */
+export function bindTool(client: AirportClient, cwd: string, flightId = FLIGHT_ID) {
+	const plans = sessionPlans({ ...serverPlans(client) } as unknown as Parameters<typeof sessionPlans>[0], "sp");
+	const sent: string[] = [];
+	const tools: RegisteredTool[] = [];
+	const pi = {
+		zod: OPAQUE_ZOD,
+		registerTool: (tool: RegisteredTool) => tools.push(tool),
+		// Explicitly omit flight-validator to prove file no longer requires it.
+		getAllTools: () => [{ name: "task", description: "Agents:\n- `scout`: read-only scout" }],
+	} as unknown as ExtensionAPI;
+
+	flightplanTool(pi, { flightId, plans: () => plans, now: () => 5_000, send: text => sent.push(text) });
+	const tool = tools.find(t => t.name === "flightplan")!;
+
+	const run = async (params: Record<string, unknown>, opts: { sessionId?: string; signal?: AbortSignal; kind?: "main" | "sub" } = {}) => {
+		const ctx = {
+			cwd,
+			agent: { kind: opts.kind ?? "main" },
+			sessionManager: { getSessionId: () => opts.sessionId ?? "sess-1" },
+		} as unknown as ExtensionContext;
+		const out = await tool.execute("call", params, opts.signal, undefined, ctx);
+		return { text: out.content.map(part => part.text).join("\n"), isError: out.isError === true };
+	};
+	return { run, sent };
 }
 
 export function createToolFixture() {
@@ -164,30 +191,7 @@ export function createToolFixture() {
 		servers.push(srv);
 
 		const client = createClient({ baseUrl: srv.url.toString(), token: "tok", timeoutMs: handlers.timeoutMs ?? 5_000 });
-		const plans = sessionPlans({ ...serverPlans(client) } as unknown as Parameters<typeof sessionPlans>[0], "sp");
-		const sent: string[] = [];
-		const tools: RegisteredTool[] = [];
-		const pi = {
-			zod: OPAQUE_ZOD,
-			registerTool: (tool: RegisteredTool) => tools.push(tool),
-			// Explicitly omit flight-validator to prove file no longer requires it.
-			getAllTools: () => [{ name: "task", description: "Agents:\n- `scout`: read-only scout" }],
-		} as unknown as ExtensionAPI;
-
-		flightplanTool(pi, { flightId: FLIGHT_ID, plans: () => plans, now: () => 5_000, send: text => sent.push(text) });
-		const tool = tools.find(t => t.name === "flightplan")!;
-
-		const run = async (params: Record<string, unknown>, opts: { sessionId?: string; signal?: AbortSignal; kind?: "main" | "sub" } = {}) => {
-			const ctx = {
-				cwd: repo,
-				agent: { kind: opts.kind ?? "main" },
-				sessionManager: { getSessionId: () => opts.sessionId ?? "sess-1" },
-			} as unknown as ExtensionContext;
-			const out = await tool.execute("call", params, opts.signal, undefined, ctx);
-			return { text: out.content.map(part => part.text).join("\n"), isError: out.isError === true };
-		};
-
-		return { run, sent, seen, setPlan: (p: ServerPlan) => (currentPlan = p) };
+		return { ...bindTool(client, repo), seen, setPlan: (p: ServerPlan) => (currentPlan = p) };
 	}
 
 	return { isolateGitConfig, cleanup, setupTool };

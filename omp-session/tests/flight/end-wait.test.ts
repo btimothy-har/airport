@@ -113,13 +113,14 @@ function setupServerTool(handlers: {
 	return { ...buildTool(client), seen };
 }
 
-const UNCERTAIN_GUIDANCE =
-	"Run flightplan status. If the step is being checked, do not call end again: its result arrives as a message. If the step is still open, the end did not reach the server: call end again.";
+const BROKEN_WAIT_GUIDANCE =
+	"Run flightplan status. If the step is being checked, do not call end again: its result arrives as a message. If status shows a check result for this step that you have not read, that is the result and no message follows.";
+const UNCERTAIN_GUIDANCE = `${BROKEN_WAIT_GUIDANCE} Otherwise the end did not reach the server: call end again.`;
 
 function expectStillRunning(out: { isError: boolean; text: string }): void {
 	expect(out.isError).toBe(false);
-	expect(out.text).toMatch(/still (?:be )?running on the server/);
-	expect(out.text).toContain("Do not call end again. Wait for the result to arrive as a message. Flightplan status shows the current state.");
+	expect(out.text).toMatch(/the check may still be running on the server\. Run flightplan status/);
+	expect(out.text).toEndWith(BROKEN_WAIT_GUIDANCE);
 }
 
 function expectUncertain(out: { isError: boolean; text: string }, lead: string): void {
@@ -130,8 +131,7 @@ function expectUncertain(out: { isError: boolean; text: string }, lead: string):
 function expectNotStillRunning(out: { isError: boolean; text: string }): void {
 	expect(out.isError).toBe(true);
 	expect(out.text).not.toMatch(/still (?:be )?running/);
-	expect(out.text).not.toContain("Wait for the result");
-	expect(out.text).not.toContain(UNCERTAIN_GUIDANCE);
+	expect(out.text).not.toContain(BROKEN_WAIT_GUIDANCE);
 }
 
 function waitUntilAborted(req: Request, onReached: () => void): Promise<Response> {
@@ -182,7 +182,7 @@ describe("flightplan end wait and cancellation", () => {
 
 		expect(await pending).toEqual({
 			isError: false,
-			text: "The check for build is still running on the server. Do not call end again. Wait for the result to arrive as a message. Flightplan status shows the current state.",
+			text: `Stopped waiting for build; the check may still be running on the server. ${BROKEN_WAIT_GUIDANCE}`,
 		});
 		expect(endCalls).toBe(1);
 	});

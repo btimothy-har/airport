@@ -1124,17 +1124,18 @@ export interface components {
             title: string;
         };
         CheckerFirstLookReport: {
+            /** @description Required on a design step, absent on every other. */
             estimates?: {
                 [key: string]: number;
-            };
-            items?: components["schemas"]["CheckerFirstLookItem"][];
+            } | null;
+            items: components["schemas"]["CheckerFirstLookItem"][];
             summary: string;
         };
         /** @enum {string} */
         CheckerItemStatus: "resolved" | "still_standing";
         CheckerLaterLookReport: {
-            new_blocking?: components["schemas"]["CheckerNewBlocking"][];
-            statuses?: components["schemas"]["CheckerLaterStatus"][];
+            new_blocking: components["schemas"]["CheckerNewBlocking"][];
+            statuses: components["schemas"]["CheckerLaterStatus"][];
             summary: string;
         };
         CheckerLaterStatus: {

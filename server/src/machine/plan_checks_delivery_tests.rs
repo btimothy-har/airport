@@ -3,7 +3,9 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, mpsc};
+use std::task::{Context, Wake, Waker};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use airport_protocol::{DeliveryKind, DeliveryState, EndStepOutcome, PlanState, PlanText};
@@ -14,7 +16,7 @@ use crate::agents::towers::contract::CreateTowerRequest;
 use crate::contract::{EventType, ServerEvent};
 use crate::deliveries::store::list_deliveries;
 use crate::machine::plan_checks::{CheckKey, PlanCheckCoordinator};
-use crate::machine::plan_notices::{build_end_response, plan_check_delivery};
+use crate::machine::plan_notices::{build_end_response, plan_check_delivery, post_size_notice};
 use crate::machine::test_support::{recorded_tree, unique_temp_dir};
 use crate::machine::{HerdrFeed, MachineRuntime};
 use crate::plans::checks::record_check_tree;
@@ -23,7 +25,7 @@ use crate::plans::flight_store::{
     create_flight_plan, update_flight_plan, update_flight_plan_with_delivery,
 };
 use crate::plans::rules::{end_flight_step, start_flight_step};
-use crate::plans::seams::EndStepDecision;
+use crate::plans::seams::{EndStepDecision, SizeNotice};
 use crate::plans::store::{PlanOwner, get_plan};
 use crate::plans::test_helpers::build_step;
 use crate::store::{Store, StoreConfig};
@@ -157,7 +159,7 @@ async fn a_result_whose_message_cannot_be_stored_leaves_the_plan_as_it_was() {
             &checking.key,
             &checking.wt,
             json!({ "summary": "would pass", "items": [] }),
-            &run_dir,
+            Some(&run_dir),
             false,
         )
         .await;
@@ -225,16 +227,59 @@ async fn a_clean_up_that_waits_for_herdr_does_not_outlast_the_server() {
 
     let swept = tokio::time::timeout(
         Duration::from_secs(2),
-        Arc::clone(&checking.coord).sweep_closed_plans(),
+        Arc::clone(&checking.coord).sweep_leftovers(),
     );
 
     assert!(swept.await.is_ok());
 }
 
+/// Another writer that writes the moment an event is sent, with time to finish if nothing holds it.
+struct CutIn {
+    store: Arc<Store>,
+    events_tx: broadcast::Sender<ServerEvent>,
+    owner: PlanOwner,
+    writer: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Wake for CutIn {
+    fn wake(self: Arc<Self>) {
+        let (done_tx, done_rx) = mpsc::channel();
+        let cut_in = Arc::clone(&self);
+        let writer = std::thread::spawn(move || {
+            let notice = SizeNotice {
+                step_id: "build".into(),
+                estimate_lines: 1,
+                actual_lines: 2,
+            };
+            post_size_notice(&cut_in.store, &cut_in.events_tx, &cut_in.owner, &notice);
+            let _ = done_tx.send(());
+        });
+        *self.writer.lock().unwrap() = Some(writer);
+        let _ = done_rx.recv_timeout(Duration::from_millis(300));
+    }
+}
+
 #[test]
-fn the_events_of_a_result_and_its_message_are_sent_in_order_when_the_result_is_stored() {
+fn another_writers_events_never_come_between_those_of_a_result_and_its_message() {
     let checking = Checking::start("chk-order");
+    let cut_in = Arc::new(CutIn {
+        store: Arc::clone(&checking.store),
+        events_tx: checking.events_tx.clone(),
+        owner: get_plan(&checking.store, checking.plan.id)
+            .unwrap()
+            .unwrap()
+            .owner,
+        writer: Mutex::new(None),
+    });
     let mut events = checking.events_tx.subscribe();
+    let mut stream = checking.events_tx.subscribe();
+    let mut next = Box::pin(stream.recv());
+    let waker = Waker::from(Arc::clone(&cut_in));
+    assert!(
+        next.as_mut()
+            .poll(&mut Context::from_waker(&waker))
+            .is_pending()
+    );
     let resp = build_end_response(
         checking.plan.clone(),
         "build",
@@ -255,11 +300,33 @@ fn the_events_of_a_result_and_its_message_are_sent_in_order_when_the_result_is_s
     )
     .unwrap();
 
-    let plan = events.try_recv().unwrap();
-    let message = events.try_recv().unwrap();
+    let writer = cut_in.writer.lock().unwrap().take();
+    writer.expect("woken by the plan's event").join().unwrap();
+    let seen: Vec<ServerEvent> = std::iter::from_fn(|| events.try_recv().ok()).collect();
     assert_eq!(
-        (plan.event_type, message.event_type),
-        (EventType::PlanUpdated, EventType::DeliveryCreated)
+        [seen[0].event_type, seen[1].event_type],
+        [EventType::PlanUpdated, EventType::DeliveryCreated]
     );
-    assert_eq!(message.id, plan.id + 1);
+    assert!(seen.len() > 2, "the other writer wrote nothing");
+    assert!(seen.windows(2).all(|pair| pair[0].id < pair[1].id));
+}
+
+#[tokio::test]
+async fn a_checker_that_may_still_run_keeps_its_folder_when_the_plan_is_held_without_herdr() {
+    let checking = Checking::start("chk-no-herdr");
+    let run_dir = checking.key.run_dir(&checking.home);
+    let check = run_dir.join("check-abc");
+    fs::create_dir_all(&check).unwrap();
+
+    checking
+        .coord
+        .settle_without_herdr(&checking.key, &run_dir, false, false)
+        .await;
+
+    let plan = get_plan(&checking.store, checking.plan.id)
+        .unwrap()
+        .unwrap()
+        .plan;
+    assert_eq!(plan.state, PlanState::Held);
+    assert!(check.exists());
 }

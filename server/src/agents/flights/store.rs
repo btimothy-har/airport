@@ -3,7 +3,7 @@ use crate::agents::flights::contract::{
 };
 use crate::agents::towers::store::{require_active_tower, require_tower};
 use crate::contract::{EventType, ServerEvent, ServerEventData};
-use crate::deliveries::store::move_plan_check_deliveries_tx;
+use crate::deliveries::moves::move_plan_check_deliveries_tx;
 use crate::identifiers::validate_tower_identifier;
 use crate::plans::store::end_plan_of_closed_flight_tx;
 use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};

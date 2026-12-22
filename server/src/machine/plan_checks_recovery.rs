@@ -72,26 +72,15 @@ impl PlanCheckCoordinator {
                 self.take_up_check(key, false);
             }
         }
-        self.sweep_closed_plans().await;
+        self.sweep_leftovers().await;
     }
 
-    /// Ends the checkers and removes the files that closed plans left, once Herdr is connected. A
-    /// checker is known by its run folder under this server's home, which goes only with the checker.
-    pub(super) async fn sweep_closed_plans(self: Arc<Self>) {
-        let mut shutdown_rx = self.shutdown_tx.subscribe();
-        let client = loop {
-            if *shutdown_rx.borrow() {
-                return;
-            }
-            if self.herdr.read_table(|t| t.is_connected())
-                && let Ok(client) = self.machine.herdr_client()
-            {
-                break client;
-            }
-            tokio::select! {
-                _ = tokio::time::sleep(self.poll_interval) => {}
-                _ = shutdown_rx.changed() => return,
-            }
+    /// Ends the checkers and removes the files that no check needs any more, once Herdr is connected:
+    /// a closed plan's files, and every run folder but that of a try still being checked. A checker is
+    /// known by its run folder under this server's home, which goes only with the checker.
+    pub(super) async fn sweep_leftovers(self: Arc<Self>) {
+        let Some(client) = self.herdr_until_stop().await else {
+            return;
         };
         for path in entries(&self.machine.server_home.join("plan-checks")) {
             let plan_id = path
@@ -99,44 +88,84 @@ impl PlanCheckCoordinator {
                 .and_then(|n| n.to_str())
                 .and_then(|n| n.strip_prefix('p')?.split('-').next()?.parse::<i64>().ok());
             let Some(plan_id) = plan_id else { continue };
-            let closed = get_plan(&self.store, plan_id).is_ok_and(|rec| {
-                rec.is_none_or(|r| matches!(r.plan.state, PlanState::Complete | PlanState::Ended))
-            });
-            if !closed {
+            let Ok(rec) = get_plan(&self.store, plan_id) else {
                 continue;
-            }
+            };
+            let open = rec
+                .map(|r| r.plan)
+                .filter(|p| !matches!(p.state, PlanState::Complete | PlanState::Ended));
             if path.is_file() {
-                let _ = fs::remove_file(path);
+                if open.is_none() {
+                    let _ = fs::remove_file(path);
+                }
                 continue;
             }
-            let mut checkers_gone = true;
-            for run in entries(&path) {
-                let Some(check_id) = run
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .and_then(|n| n.strip_prefix("check-"))
-                else {
-                    continue;
-                };
-                let (connected, terminal) = self.herdr.read_table(|table| {
-                    let terminal = table
-                        .terminals()
-                        .find(|t| {
-                            t.labels.get(CHECKER_ID_KEY).map(String::as_str) == Some(check_id)
-                        })
-                        .map(|t| t.address.clone());
-                    (table.is_connected(), terminal)
-                });
-                checkers_gone &= match terminal {
-                    Some(terminal) => {
-                        end_if_present(&client, &terminal, &self.shutdown_tx, self.poll_interval)
-                            .await
-                    }
-                    None => connected,
-                };
+            let being_checked = open.iter().flat_map(|p| &p.steps).any(|s| {
+                s.check_state.as_ref().is_some_and(|cs| {
+                    CheckKey::new(plan_id, &s.id, cs.look, cs.attempt)
+                        .run_dir(&self.machine.server_home)
+                        == path
+                })
+            });
+            if !being_checked {
+                self.end_checkers(&client, entries(&path)).await;
+                let _ = fs::remove_dir(path);
             }
-            if checkers_gone {
-                let _ = fs::remove_dir_all(path);
+        }
+    }
+
+    /// Waits for Herdr's connection; `None` when the server stops first.
+    pub(super) async fn herdr_until_stop(&self) -> Option<airport_machine::HerdrClient> {
+        let mut shutdown_rx = self.shutdown_tx.subscribe();
+        loop {
+            if *shutdown_rx.borrow() {
+                return None;
+            }
+            if self.herdr.read_table(|t| t.is_connected())
+                && let Ok(client) = self.machine.herdr_client()
+            {
+                return Some(client);
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(self.poll_interval) => {}
+                _ = shutdown_rx.changed() => return None,
+            }
+        }
+    }
+
+    /// Ends the checkers of `checks` (the `check-<id>` folders of one run) and removes each folder
+    /// whose checker is known to be gone, and the run's own when it is empty then.
+    pub(super) async fn end_checkers(
+        &self,
+        client: &airport_machine::HerdrClient,
+        checks: Vec<PathBuf>,
+    ) {
+        for check in checks {
+            let check_id = check
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_prefix("check-"));
+            let (connected, terminal) = self.herdr.read_table(|table| {
+                let terminal = table
+                    .terminals()
+                    .find(|t| {
+                        check_id.is_some()
+                            && t.labels.get(CHECKER_ID_KEY).map(String::as_str) == check_id
+                    })
+                    .map(|t| t.address.clone());
+                (table.is_connected(), terminal)
+            });
+            let gone = match terminal {
+                Some(terminal) => {
+                    end_if_present(client, &terminal, &self.shutdown_tx, self.poll_interval).await
+                }
+                None => connected,
+            };
+            if gone {
+                let _ = fs::remove_dir_all(&check);
+                if let Some(run_dir) = check.parent() {
+                    let _ = fs::remove_dir(run_dir);
+                }
             }
         }
     }
@@ -149,14 +178,14 @@ impl PlanCheckCoordinator {
         run_dir: &Path,
     ) {
         if let Some(val) = checker::parse_result_file(result_file) {
-            self.apply_collected_report(key, worktree, val, run_dir, false)
+            self.apply_collected_report(key, worktree, val, Some(run_dir), false)
                 .await;
         } else {
             self.record_failure(
                 key,
                 CheckFailureKind::Crashed,
                 "checker terminal disappeared before writing a valid result".into(),
-                run_dir,
+                Some(run_dir),
                 false,
             )
             .await;
@@ -426,7 +455,7 @@ pub(crate) async fn end_if_present(
     }
 }
 
-fn entries(dir: &Path) -> Vec<PathBuf> {
+pub(super) fn entries(dir: &Path) -> Vec<PathBuf> {
     fs::read_dir(dir)
         .into_iter()
         .flatten()

@@ -102,7 +102,15 @@ describe("a flight plan when its flight is closed or started again", () => {
 		expect(fs.readdirSync(checksDir)).toEqual([]);
 	});
 
-	test("a plan that closed as the server stopped has its checker and files removed at the next start", async () => {
+	test.each([
+		["closed", (doc: Record<string, unknown>) => { doc.state = "ended"; }, []],
+		["was held without Herdr", (doc: Record<string, unknown>) => {
+			doc.state = "held";
+			const step = (doc.steps as Array<Record<string, unknown>>)[0]!;
+			step.state = "held";
+			delete step.check_state;
+		}, ["-a-l1-whole.patch", "-a-l1.patch"]],
+	])("a plan that %s before the server stopped has its checker removed at the next start", async (_case, change, kept) => {
 		const ctx = await setupFlight(() => {});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan)).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
@@ -111,12 +119,13 @@ describe("a flight plan when its flight is closed or started again", () => {
 		while (ctx.herdr.runs.length === 0) await Bun.sleep(15); // polling the live server until its checker runs
 		await ctx.srv.stop();
 		await cut;
-		mutatePlanDoc(ctx.home, planId, doc => { doc.state = "ended"; });
+		mutatePlanDoc(ctx.home, planId, change);
 
 		await startServer(ctx.home, ctx.env);
 
 		const checksDir = path.join(ctx.home, "plan-checks");
-		while (fs.readdirSync(checksDir).length > 0) await Bun.sleep(15); // polling the live server's clean-up
+		while (fs.readdirSync(checksDir).length > kept.length) await Bun.sleep(15); // polling the live server's clean-up
+		expect(fs.readdirSync(checksDir).sort()).toEqual(kept.map(name => `p${planId}${name}`));
 		expect(ctx.herdr.removed).toContain(ctx.herdr.runs[0]!.address);
 	});
 

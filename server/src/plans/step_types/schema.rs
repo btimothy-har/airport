@@ -30,6 +30,18 @@ pub(crate) fn build_output_schema(
     }
 }
 
+fn at_most(max: usize, kind: &str) -> Value {
+    json!({
+        "contains": {
+            "type": "object",
+            "required": ["kind"],
+            "properties": { "kind": { "const": kind } }
+        },
+        "minContains": 0,
+        "maxContains": max
+    })
+}
+
 fn first_look_schema(step_type: EffectiveStepType, plan: &Plan, step: &PlanStep) -> Value {
     let mut properties = Map::new();
     properties.insert("summary".to_string(), text_schema());
@@ -37,7 +49,6 @@ fn first_look_schema(step_type: EffectiveStepType, plan: &Plan, step: &PlanStep)
         "items".to_string(),
         json!({
             "type": "array",
-            "maxItems": MAX_BLOCKING_ITEMS + MAX_FIRST_LOOK_SUGGESTIONS,
             "items": {
                 "type": "object",
                 "required": ["kind", "title", "evidence"],
@@ -51,15 +62,10 @@ fn first_look_schema(step_type: EffectiveStepType, plan: &Plan, step: &PlanStep)
                     "evidence": text_schema()
                 }
             },
-            "contains": {
-                "type": "object",
-                "required": ["kind"],
-                "properties": {
-                    "kind": { "const": "suggestion" }
-                }
-            },
-            "minContains": 0,
-            "maxContains": MAX_FIRST_LOOK_SUGGESTIONS
+            "allOf": [
+                at_most(MAX_BLOCKING_ITEMS, "blocking"),
+                at_most(MAX_FIRST_LOOK_SUGGESTIONS, "suggestion")
+            ]
         }),
     );
 

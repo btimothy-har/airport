@@ -9,7 +9,7 @@ pub use super::checks_failures::{
 use crate::plans::contract::{
     CheckerFirstLookReport, CheckerItemStatus, CheckerLaterLookReport, CheckerReport, Plan,
     PlanActor, PlanHoldReason, PlanItem, PlanItemEvent, PlanItemHistoryEntry, PlanItemKind,
-    PlanItemState, PlanLogWhat, PlanState, PlanStepState,
+    PlanItemState, PlanLogWhat, PlanState, PlanStepKind, PlanStepState,
 };
 use crate::plans::items::{
     check_report_text, is_item_open, next_item_id, resolve_design_estimates,
@@ -66,6 +66,16 @@ pub fn hide_check_paths(plan: &mut Plan) {
             cs.result_file = None;
         }
     }
+}
+
+/// Reads a checker's report as the look's form has it: one that lacks a field does not fit.
+pub fn read_check_report(look: i64, value: serde_json::Value) -> Result<CheckerReport, StoreError> {
+    let report = if look == 1 {
+        serde_json::from_value(value).map(CheckerReport::FirstLook)
+    } else {
+        serde_json::from_value(value).map(CheckerReport::LaterLook)
+    };
+    report.map_err(|e| StoreError::BadRequest(e.to_string()))
 }
 
 pub fn apply_check_report(
@@ -125,7 +135,11 @@ fn apply_first_look(
         check_report_text(&raw.title, "item title", true)?;
         check_report_text(&raw.evidence, "item evidence", false)?;
     }
-    let resolved_estimates = resolve_design_estimates(next, idx, &first.estimates)?;
+    if first.estimates.is_none() && next.steps[idx].kind == PlanStepKind::Design {
+        return Err(StoreError::BadRequest("missing field `estimates`".into()));
+    }
+    let resolved_estimates =
+        resolve_design_estimates(next, idx, &first.estimates.unwrap_or_default())?;
 
     let mut blocking_count = 0usize;
     for raw in first.items {

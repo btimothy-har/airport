@@ -10,11 +10,10 @@ use airport_machine::text::prompt_line;
 use crate::machine::checker::{self, WorktreeSnapshot};
 use crate::machine::plan_checks::{CheckKey, PlanCheckCoordinator};
 use crate::machine::plan_notices::{build_end_response, plan_check_delivery};
-use crate::plans::checks::{apply_check_failure, apply_check_report, hold_check_immediately};
-use crate::plans::contract::{
-    CheckerFirstLookReport, CheckerLaterLookReport, CheckerReport, EndStepOutcome, Plan, PlanState,
-    PlanStepState,
+use crate::plans::checks::{
+    apply_check_failure, apply_check_report, hold_check_immediately, read_check_report,
 };
+use crate::plans::contract::{CheckerReport, EndStepOutcome, Plan, PlanState, PlanStepState};
 use crate::plans::flight_store::update_flight_plan_with_delivery;
 use crate::plans::seams::{CheckFailureKind, CheckNextAction};
 use crate::plans::store::get_plan;
@@ -65,22 +64,30 @@ fn name_files(files: &[String]) -> String {
     }
 }
 
+fn remove_run(run_dir: Option<&Path>) {
+    if let Some(dir) = run_dir {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
 impl PlanCheckCoordinator {
+    /// Applies a try's report. `run_dir` is the try's folder, removed here; `None` while its checker
+    /// may still run, which that folder is the way to find.
     pub(super) async fn apply_collected_report(
         self: &Arc<Self>,
         key: &CheckKey,
         worktree: &Path,
         value: serde_json::Value,
-        run_dir: &Path,
+        run_dir: Option<&Path>,
         base_fallback: bool,
     ) {
         let Some(rec) = get_plan(&self.store, key.plan_id).ok().flatten() else {
-            let _ = fs::remove_dir_all(run_dir);
+            remove_run(run_dir);
             self.fail_waiter(key, StoreError::NotFound("plan not found".into()));
             return;
         };
         if self.answer_waiter_if_not_current(key, &rec.plan) {
-            let _ = fs::remove_dir_all(run_dir);
+            remove_run(run_dir);
             return;
         }
         let cs = rec
@@ -109,18 +116,13 @@ impl PlanCheckCoordinator {
             return;
         }
 
-        let report = if key.look == 1 {
-            serde_json::from_value::<CheckerFirstLookReport>(value).map(CheckerReport::FirstLook)
-        } else {
-            serde_json::from_value::<CheckerLaterLookReport>(value).map(CheckerReport::LaterLook)
-        };
-        let report = match report {
+        let report = match read_check_report(key.look, value) {
             Ok(r) => r,
             Err(e) => {
                 self.record_failure(
                     key,
                     CheckFailureKind::BadReport,
-                    e.to_string(),
+                    e.message().to_string(),
                     run_dir,
                     false,
                 )
@@ -170,7 +172,7 @@ impl PlanCheckCoordinator {
         );
         match applied {
             Ok((next_plan, (resp, messaged))) => {
-                let _ = fs::remove_dir_all(run_dir);
+                remove_run(run_dir);
                 let closed = matches!(next_plan.state, PlanState::Complete | PlanState::Ended);
                 self.hand_over(key, resp, messaged);
                 drop(_guard);
@@ -184,18 +186,19 @@ impl PlanCheckCoordinator {
                     .await;
             }
             Err(err) => {
-                let _ = fs::remove_dir_all(run_dir);
+                remove_run(run_dir);
                 self.fail_waiter(key, err);
             }
         }
     }
 
+    /// Records a try's failure; `run_dir` as for `apply_collected_report`.
     pub(super) async fn record_failure(
         self: &Arc<Self>,
         key: &CheckKey,
         kind: CheckFailureKind,
         detail: String,
-        run_dir: &Path,
+        run_dir: Option<&Path>,
         immediate_hold: bool,
     ) {
         let lock = self.plan_lock(key.plan_id);
@@ -233,19 +236,19 @@ impl PlanCheckCoordinator {
         );
         match res {
             Ok((_, (CheckNextAction::RetryCheck { attempt }, _))) => {
-                let _ = fs::remove_dir_all(run_dir);
+                remove_run(run_dir);
                 drop(_guard);
                 self.take_up_check(key.with_attempt(attempt), true);
             }
             Ok((_, (_, Some((resp, messaged))))) => {
-                let _ = fs::remove_dir_all(run_dir);
+                remove_run(run_dir);
                 self.hand_over(key, resp, messaged);
             }
             Ok(_) => {
-                let _ = fs::remove_dir_all(run_dir);
+                remove_run(run_dir);
             }
             Err(err) => {
-                let _ = fs::remove_dir_all(run_dir);
+                remove_run(run_dir);
                 self.cleanup_if_closed(key.plan_id);
                 self.fail_waiter(key, err);
             }

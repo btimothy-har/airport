@@ -39,6 +39,15 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 			expectTry2: "try 2: checker produced an unusable report",
 		},
 		{
+			name: "a report without its items on both tries",
+			action: ({ resultFile, finish }) => {
+				fs.writeFileSync(resultFile, JSON.stringify({ summary: "All clear" }));
+				finish(0);
+			},
+			expectTry1: "try 1: checker produced an unusable report: missing field `items`",
+			expectTry2: "try 2: checker produced an unusable report: missing field `items`",
+		},
+		{
 			name: "a report too large, then no report",
 			action: ({ runIndex, resultFile, finish }) => {
 				if (runIndex === 1) fs.writeFileSync(resultFile, JSON.stringify({ summary: "x".repeat(256 * 1024), items: [] }));

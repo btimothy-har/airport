@@ -387,10 +387,10 @@ pub struct CheckerFirstLookItem {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct CheckerFirstLookReport {
     pub summary: String,
-    #[serde(default)]
     pub items: Vec<CheckerFirstLookItem>,
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub estimates: std::collections::BTreeMap<String, i64>,
+    /// Required on a design step, absent on every other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimates: Option<std::collections::BTreeMap<String, i64>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -421,9 +421,7 @@ pub struct CheckerNewBlocking {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct CheckerLaterLookReport {
     pub summary: String,
-    #[serde(default)]
     pub statuses: Vec<CheckerLaterStatus>,
-    #[serde(default)]
     pub new_blocking: Vec<CheckerNewBlocking>,
 }
 

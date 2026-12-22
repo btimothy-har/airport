@@ -251,7 +251,7 @@ async fn stale_try_one_report_is_rejected_once_try_two_is_active() {
             &stale_key,
             &wt,
             json!({ "summary": "stale pass", "items": [] }),
-            &stale_dir,
+            Some(&stale_dir),
             false,
         )
         .await;

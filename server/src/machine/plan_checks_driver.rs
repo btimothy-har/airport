@@ -11,7 +11,7 @@ use crate::machine::checker::{
 use crate::machine::plan_checks::{CheckKey, PlanCheckCoordinator};
 use crate::machine::plan_checks_apply::{check_current_key, clean_detail};
 use crate::machine::plan_checks_recovery::{
-    StartError, end_if_present, find_disk_result, start_uncertain_grace_ms,
+    StartError, end_if_present, entries, find_disk_result, start_uncertain_grace_ms,
 };
 use crate::plans::checks::{record_check_started, restart_check_clock};
 use crate::plans::contract::{Plan, PlanState};
@@ -125,7 +125,7 @@ impl PlanCheckCoordinator {
                     key,
                     CheckFailureKind::StartFailed,
                     e.message().to_string(),
-                    &run_dir,
+                    Some(&run_dir),
                     false,
                 )
                 .await;
@@ -237,7 +237,7 @@ impl PlanCheckCoordinator {
                         key,
                         CheckFailureKind::StartFailed,
                         detail,
-                        &run_dir,
+                        Some(&run_dir),
                         false,
                     )
                     .await;
@@ -299,20 +299,24 @@ impl PlanCheckCoordinator {
                     }
                 }
                 Ok(RunnerOutcome::Running) if now_ms() >= deadline_ms => {
-                    end_if_present(
+                    // Not ended as the server stops: the next start takes this checker up again.
+                    if !end_if_present(
                         &client,
                         &handle.terminal,
                         &self.shutdown_tx,
                         self.poll_interval,
                     )
-                    .await;
+                    .await
+                    {
+                        return;
+                    }
                     // It may have written its report just before it was ended.
                     if let Some(report) = parse_result_file(&handle.result_file) {
                         self.apply_collected_report(
                             key,
                             &worktree,
                             report,
-                            &run_dir,
+                            Some(&run_dir),
                             base_fallback,
                         )
                         .await;
@@ -322,7 +326,7 @@ impl PlanCheckCoordinator {
                         key,
                         CheckFailureKind::TimedOut,
                         String::new(),
-                        &run_dir,
+                        Some(&run_dir),
                         false,
                     )
                     .await;
@@ -335,8 +339,14 @@ impl PlanCheckCoordinator {
                     }
                 }
                 Ok(RunnerOutcome::Report(value)) => {
-                    self.apply_collected_report(key, &worktree, value, &run_dir, base_fallback)
-                        .await;
+                    self.apply_collected_report(
+                        key,
+                        &worktree,
+                        value,
+                        Some(&run_dir),
+                        base_fallback,
+                    )
+                    .await;
                     return;
                 }
                 Ok(RunnerOutcome::Failed { exit_code, reason }) => {
@@ -345,7 +355,7 @@ impl PlanCheckCoordinator {
                     } else {
                         CheckFailureKind::Crashed
                     };
-                    self.record_failure(key, kind, clean_detail(&reason), &run_dir, false)
+                    self.record_failure(key, kind, clean_detail(&reason), Some(&run_dir), false)
                         .await;
                     return;
                 }
@@ -354,7 +364,7 @@ impl PlanCheckCoordinator {
                         key,
                         CheckFailureKind::Crashed,
                         clean_detail(&e.to_string()),
-                        &run_dir,
+                        Some(&run_dir),
                         false,
                     )
                     .await;
@@ -364,10 +374,29 @@ impl PlanCheckCoordinator {
         }
     }
 
-    /// Settles a try whose limit passed with Herdr unreachable: a report the checker already wrote
-    /// is applied, and only without one is the plan held. The checker's terminal is ended once Herdr
-    /// answers again. A `fresh` try started nothing: what lies in its folder is an earlier one's.
-    async fn settle_without_herdr(
+    /// Settles a try whose limit passed with Herdr unreachable, and ends its checker once Herdr
+    /// answers again: until then its folder stays, so that a later start finds it.
+    pub(super) async fn settle_without_herdr(
+        self: &Arc<Self>,
+        key: &CheckKey,
+        run_dir: &Path,
+        fresh: bool,
+        base_fallback: bool,
+    ) {
+        let checks = entries(run_dir);
+        self.settle_from_disk(key, run_dir, fresh, base_fallback)
+            .await;
+        let coord = Arc::clone(self);
+        tokio::spawn(async move {
+            if let Some(client) = coord.herdr_until_stop().await {
+                coord.end_checkers(&client, checks).await;
+            }
+        });
+    }
+
+    /// Applies a report the checker already wrote; only without one is the plan held. A `fresh` try
+    /// started nothing: what lies in its folder is an earlier one's.
+    async fn settle_from_disk(
         self: &Arc<Self>,
         key: &CheckKey,
         run_dir: &Path,
@@ -394,7 +423,7 @@ impl PlanCheckCoordinator {
             .and_then(|file| parse_result_file(&file));
         match (report, self.flight_worktree(&rec.owner)) {
             (Some(report), Ok(worktree)) => {
-                self.apply_collected_report(key, &worktree, report, run_dir, base_fallback)
+                self.apply_collected_report(key, &worktree, report, None, base_fallback)
                     .await;
             }
             _ => {
@@ -403,15 +432,9 @@ impl PlanCheckCoordinator {
                 } else {
                     CheckFailureKind::StartFailed
                 };
-                self.record_failure(key, kind, "Herdr unreachable".into(), run_dir, true)
+                self.record_failure(key, kind, "Herdr unreachable".into(), None, true)
                     .await;
             }
-        }
-        if let (Some(terminal), Ok(client)) = (cs.terminal, self.machine.herdr_client()) {
-            let coord = Arc::clone(self);
-            tokio::spawn(async move {
-                end_if_present(&client, &terminal, &coord.shutdown_tx, coord.poll_interval).await;
-            });
         }
     }
 
