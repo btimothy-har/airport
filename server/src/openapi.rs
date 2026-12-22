@@ -470,9 +470,9 @@ mod tests {
             crate::machine::HerdrFeed::new(),
         ));
         let router = crate::routes::build_router(crate::routes::AppState {
-            store,
-            events_tx,
-            shutdown_tx,
+            store: std::sync::Arc::clone(&store),
+            events_tx: events_tx.clone(),
+            shutdown_tx: shutdown_tx.clone(),
             on_delivery_acked: None,
             request_log: crate::log::RequestLog::noop(),
             in_flight: crate::restart::InFlightTracker::new(),
@@ -481,6 +481,13 @@ mod tests {
             clock: crate::agents::towers::store::ClockConfig::default(),
             herdr: crate::machine::HerdrFeed::new(),
             machine: std::sync::Arc::new(crate::machine::MachineRuntime::for_tests()),
+            plan_checks: crate::machine::plan_checks::PlanCheckCoordinator::new(
+                std::sync::Arc::clone(&store),
+                events_tx.clone(),
+                shutdown_tx.clone(),
+                crate::machine::HerdrFeed::new(),
+                std::sync::Arc::new(crate::machine::MachineRuntime::for_tests()),
+            ),
         });
         let implemented: &[(&str, &str)] = &[
             ("get", "/api/v1/health"),
@@ -547,6 +554,14 @@ mod tests {
             ("get", "/api/v1/plans/{plan_id}"),
             ("get", "/api/v1/plans/by-session/{omp_session_id}"),
             ("post", "/api/v1/plans/{plan_id}/act"),
+            ("post", "/api/v1/plans/flight"),
+            ("get", "/api/v1/plans/by-flight/{flight_id}"),
+            (
+                "get",
+                "/api/v1/plans/{plan_id}/steps/{step_id}/items/{item_id}",
+            ),
+            ("post", "/api/v1/plans/{plan_id}/steps/{step_id}/start"),
+            ("post", "/api/v1/plans/{plan_id}/steps/{step_id}/end"),
             ("get", "/api/v1/tickets"),
             ("post", "/api/v1/tickets"),
             ("post", "/api/v1/tickets/release-all"),
@@ -650,7 +665,7 @@ mod tests {
                 tested += 1;
             }
         }
-        assert_eq!(tested, 8);
+        assert_eq!(tested, 3);
         let _ = std::fs::remove_dir_all(&home);
     }
 

@@ -1,0 +1,372 @@
+//! HTTP route handlers for flight-keyed flight plans, step start/end, item evidence, and amendments.
+
+use axum::Json;
+use axum::extract::{Path, Query, State, rejection::JsonRejection};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde::Deserialize;
+
+use airport_machine::patch::capture_tree;
+use airport_machine::run::SystemRunner;
+
+use crate::agents::flights::store as flights_store;
+use crate::auth::{AuthIdentity, AuthUser, TokenRole};
+use crate::contract::api_error;
+use crate::machine::plans::answer_flight_plan_hold;
+use crate::plans::checks::record_step_start_tree;
+use crate::plans::contract::{
+    CreateFlightPlanRequest, EndPlanStepRequest, NewFlightPlanStep, PlanAct, PlanActRequest,
+    PlanActor, PlanState, StartPlanStepRequest, StartPlanStepResponse,
+};
+use crate::plans::flight_store::{
+    create_flight_plan as store_create_flight_plan, get_plan_by_flight as store_get_plan_by_flight,
+    get_plan_item as store_get_plan_item, update_flight_plan,
+};
+use crate::plans::routes::{in_plan_scope, owner_from_identity};
+use crate::plans::rules::{
+    add_flight_step, apply_act, drop_flight_step, move_flight_step, start_flight_step,
+};
+use crate::plans::seams::StepTypeProvider;
+use crate::plans::step_types::BuiltinStepTypes;
+use crate::plans::store::{PlanOwner, get_plan};
+use crate::routes::{AppState, map_err};
+use crate::store::StoreError;
+
+#[derive(Deserialize)]
+pub struct ByFlightQuery {
+    pub tower_id: Option<String>,
+}
+
+fn scope_guard(identity: &AuthIdentity) -> impl Fn(&PlanOwner) -> Result<(), StoreError> + '_ {
+    move |owner| {
+        if !in_plan_scope(owner, identity) {
+            return Err(StoreError::Forbidden(
+                "cannot act on a plan outside your scope".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub async fn create_flight_plan(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    payload: Result<Json<CreateFlightPlanRequest>, JsonRejection>,
+) -> Response {
+    if auth.identity.role != TokenRole::Pilot {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "only pilots can file a flight-keyed plan",
+        );
+    }
+    let Json(req) = match payload {
+        Ok(v) => v,
+        Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
+    };
+    let owner = owner_from_identity(&auth.identity);
+    let Some(tower_id) = owner.tower_id.as_deref() else {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "pilot token is missing tower scope",
+        );
+    };
+    let flights = match flights_store::list_flights(&state.store, tower_id) {
+        Ok(f) => f,
+        Err(e) => return map_err(e),
+    };
+    let Some(flight) = flights.into_iter().find(|f| f.id == req.flight_id) else {
+        return api_error(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            format!("flight {} not found in tower {tower_id}", req.flight_id),
+        );
+    };
+    if flight.repo.folder == Some(true) {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            "a folder that is not a git repository flies no flight plan",
+        );
+    }
+    let identity = auth.identity;
+    match store_create_flight_plan(
+        &state.store,
+        &state.events_tx,
+        req,
+        owner,
+        true,
+        |open_owner| in_plan_scope(open_owner, &identity),
+    ) {
+        Ok(plan) => (StatusCode::CREATED, Json(plan)).into_response(),
+        Err(e) => map_err(e),
+    }
+}
+
+pub async fn get_plan_by_flight(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(flight_id): Path<String>,
+    Query(query): Query<ByFlightQuery>,
+) -> Response {
+    let tower_id = match auth.identity.role {
+        TokenRole::Human => query.tower_id.as_deref(),
+        TokenRole::Controller | TokenRole::Pilot => auth.identity.tower_id.as_deref(),
+    };
+    match store_get_plan_by_flight(&state.store, tower_id, &flight_id) {
+        Ok(Some(rec)) => {
+            if !in_plan_scope(&rec.owner, &auth.identity) {
+                return api_error(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "cannot read a plan outside your scope",
+                );
+            }
+            (StatusCode::OK, Json(rec.plan)).into_response()
+        }
+        Ok(None) => api_error(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            format!("no plan found for flight '{flight_id}'"),
+        ),
+        Err(e) => map_err(e),
+    }
+}
+
+pub async fn get_plan_item(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((plan_id, step_id, item_id)): Path<(i64, String, String)>,
+) -> Response {
+    match store_get_plan_item(&state.store, plan_id, &step_id, &item_id) {
+        Ok(Some((owner, item))) => {
+            if !in_plan_scope(&owner, &auth.identity) {
+                return api_error(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "cannot read a plan item outside your scope",
+                );
+            }
+            (StatusCode::OK, Json(item)).into_response()
+        }
+        Ok(None) => api_error(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            format!("item {item_id} of step {step_id} in plan {plan_id} not found"),
+        ),
+        Err(e) => map_err(e),
+    }
+}
+
+pub async fn start_plan_step(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((plan_id, step_id)): Path<(i64, String)>,
+    payload: Result<Json<StartPlanStepRequest>, JsonRejection>,
+) -> Response {
+    if auth.identity.role == TokenRole::Controller {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "controllers cannot start flight plan steps",
+        );
+    }
+    let Json(req) = match payload {
+        Ok(v) => v,
+        Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
+    };
+    let identity = auth.identity;
+    let step_id_tx = step_id.clone();
+    let updated = update_flight_plan(
+        &state.store,
+        &state.events_tx,
+        plan_id,
+        scope_guard(&identity),
+        |plan, at| {
+            let out = start_flight_step(plan, &step_id_tx, req.spec.clone(), at)?;
+            let needs_tree = out
+                .plan
+                .steps
+                .iter()
+                .find(|s| s.id == step_id_tx)
+                .is_some_and(|s| s.start_tree.is_none());
+            Ok((out.mutated.then_some(out.plan), needs_tree))
+        },
+    );
+    let (mut plan, needs_tree) = match updated {
+        Ok(pair) => pair,
+        Err(e) => return map_err(e),
+    };
+    if needs_tree
+        && let Ok(Some(rec)) = get_plan(&state.store, plan_id)
+        && let Ok(wt) = state.plan_checks.flight_worktree(&rec.owner)
+        && let Ok(Ok(tree)) =
+            tokio::task::spawn_blocking(move || capture_tree(&wt, &SystemRunner)).await
+        && let Ok((with_tree, ())) = update_flight_plan(
+            &state.store,
+            &state.events_tx,
+            plan_id,
+            |_| Ok(()),
+            |p, _| Ok((Some(record_step_start_tree(p, &step_id, tree.clone())?), ())),
+        )
+    {
+        plan = with_tree;
+    }
+    let Some(step) = plan.steps.iter().find(|s| s.id == step_id) else {
+        return api_error(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            format!("step {step_id} not found"),
+        );
+    };
+    let prompt = match BuiltinStepTypes.start_prompt(&plan, step) {
+        Ok(p) => p,
+        Err(e) => return map_err(e),
+    };
+    (StatusCode::OK, Json(StartPlanStepResponse { plan, prompt })).into_response()
+}
+
+pub async fn end_plan_step(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((plan_id, step_id)): Path<(i64, String)>,
+    payload: Result<Json<EndPlanStepRequest>, JsonRejection>,
+) -> Response {
+    if auth.identity.role == TokenRole::Controller {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "controllers cannot end flight plan steps",
+        );
+    }
+    let Json(req) = match payload {
+        Ok(v) => v,
+        Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
+    };
+    let identity = auth.identity;
+    match state
+        .plan_checks
+        .end_step(
+            plan_id,
+            step_id,
+            req.result,
+            req.item_answers,
+            scope_guard(&identity),
+        )
+        .await
+    {
+        Ok(resp) => (StatusCode::OK, Json(resp)).into_response(),
+        Err(StoreError::Internal(msg)) if msg.contains("shutting down") => {
+            api_error(StatusCode::SERVICE_UNAVAILABLE, "service_unavailable", msg)
+        }
+        Err(e) => map_err(e),
+    }
+}
+
+pub fn act_on_flight_plan(
+    state: &AppState,
+    auth: &AuthUser,
+    plan_id: i64,
+    req: PlanActRequest,
+) -> Response {
+    if matches!(
+        req.act,
+        PlanAct::Verdict { .. } | PlanAct::Start { .. } | PlanAct::End { .. }
+    ) {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            "use /steps/{step_id}/{start|end} for flight-keyed plans",
+        );
+    }
+    if let PlanAct::Answer {
+        action,
+        words,
+        holds,
+    } = req.act
+    {
+        if auth.identity.role != TokenRole::Human || req.by != PlanActor::Person {
+            return api_error(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "only a person token may answer a flight-keyed plan hold through /act",
+            );
+        }
+        return match answer_flight_plan_hold(
+            state,
+            plan_id,
+            PlanActor::Person,
+            action,
+            words,
+            holds,
+        ) {
+            Ok(plan) => (StatusCode::OK, Json(plan)).into_response(),
+            Err(e) => map_err(e),
+        };
+    }
+    let allowed = match auth.identity.role {
+        TokenRole::Pilot => {
+            req.by == PlanActor::Pilot
+                && matches!(
+                    req.act,
+                    PlanAct::Add { .. }
+                        | PlanAct::Move { .. }
+                        | PlanAct::Drop { .. }
+                        | PlanAct::Criteria { .. }
+                        | PlanAct::Objective { .. }
+                )
+        }
+        TokenRole::Human => req.by == PlanActor::Person && matches!(req.act, PlanAct::Stop { .. }),
+        TokenRole::Controller => false,
+    };
+    if !allowed {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "role is not permitted to perform this plan action",
+        );
+    }
+    let res = update_flight_plan(
+        &state.store,
+        &state.events_tx,
+        plan_id,
+        scope_guard(&auth.identity),
+        |plan, at| {
+            let next = match req.act.clone() {
+                PlanAct::Add {
+                    step,
+                    after,
+                    reason,
+                } => add_flight_step(
+                    plan,
+                    NewFlightPlanStep {
+                        id: step.id,
+                        kind: step.kind,
+                        goal: step.goal,
+                        criteria: step.criteria,
+                        estimate_lines: None,
+                    },
+                    after,
+                    reason,
+                    at,
+                )?,
+                PlanAct::Move { id, after, reason } => {
+                    move_flight_step(plan, &id, after, reason, at)?
+                }
+                PlanAct::Drop { id, reason } => drop_flight_step(plan, &id, reason, at)?,
+                _ => apply_act(plan, req.act.clone(), req.by, at)?.plan,
+            };
+            Ok((Some(next), ()))
+        },
+    );
+    match res {
+        Ok((plan, ())) => {
+            if matches!(plan.state, PlanState::Complete | PlanState::Ended) {
+                state.plan_checks.cleanup_closed_plan(plan.id);
+            }
+            (StatusCode::OK, Json(plan)).into_response()
+        }
+        Err(e) => map_err(e),
+    }
+}

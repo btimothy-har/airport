@@ -1363,7 +1363,7 @@ export interface components {
             terminal_key: string;
         };
         /** @enum {string} */
-        DeliveryKind: "assignment" | "direct" | "board" | "workspace_send_now" | "plan_hold";
+        DeliveryKind: "assignment" | "direct" | "board" | "workspace_send_now" | "plan_hold" | "plan_check";
         DeliveryListResponse: {
             deliveries: components["schemas"]["Delivery"][];
         };
@@ -1538,7 +1538,7 @@ export interface components {
             message_ids: number[];
         };
         /** @enum {string} */
-        MessageBoardAuthorKind: "controller" | "pilot";
+        MessageBoardAuthorKind: "controller" | "pilot" | "program";
         MessageBoardPost: {
             /** Format: int64 */
             at: number;
@@ -1905,6 +1905,7 @@ export interface components {
             patch?: null | components["schemas"]["PlanStepPatch"];
             result?: string | null;
             spec?: string | null;
+            start_tree?: string | null;
             /** Format: int64 */
             started?: number | null;
             state: components["schemas"]["PlanStepState"];

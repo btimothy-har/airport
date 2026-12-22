@@ -282,6 +282,14 @@ async fn serve() -> Result<(), String> {
         request_log.clone(),
         Some((reconcile_deps, Arc::clone(&inbox_notifier))),
     );
+    let plan_checks = airport_server::machine::plan_checks::PlanCheckCoordinator::new(
+        Arc::clone(&store),
+        events_tx.clone(),
+        shutdown_tx.clone(),
+        Arc::clone(&herdr),
+        Arc::clone(&machine),
+    );
+    let recovery_task = tokio::spawn(Arc::clone(&plan_checks).recover_on_startup());
     let app = build_router(AppState {
         store,
         events_tx,
@@ -294,6 +302,7 @@ async fn serve() -> Result<(), String> {
         clock,
         herdr,
         machine,
+        plan_checks,
     });
     let serve_result = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal(
@@ -311,6 +320,7 @@ async fn serve() -> Result<(), String> {
         let _ = handle.await;
     }
     let _ = inbox_watcher.await;
+    let _ = recovery_task.await;
     let _ = clock_task.await;
     request_log.log_stop(serve_result.as_ref().err().map(String::as_str));
     request_log.flush();

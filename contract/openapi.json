@@ -6771,7 +6771,8 @@
           "direct",
           "board",
           "workspace_send_now",
-          "plan_hold"
+          "plan_hold",
+          "plan_check"
         ]
       },
       "DeliveryListResponse": {
@@ -7549,7 +7550,8 @@
         "type": "string",
         "enum": [
           "controller",
-          "pilot"
+          "pilot",
+          "program"
         ]
       },
       "MessageBoardPost": {
@@ -9167,6 +9169,12 @@
               "null"
             ],
             "maxLength": 4000
+          },
+          "start_tree": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "started": {
             "type": [

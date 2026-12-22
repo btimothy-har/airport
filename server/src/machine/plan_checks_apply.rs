@@ -1,0 +1,263 @@
+//! Report application, files-unchanged verification, failure/retry transitions, and atomic delivery.
+
+use std::fs;
+use std::path::Path;
+use std::sync::Arc;
+
+use airport_machine::run::SystemRunner;
+
+use crate::machine::checker::{self, WorktreeSnapshot};
+use crate::machine::plan_checks::{CheckKey, PlanCheckCoordinator};
+use crate::machine::plan_notices::{
+    PLAN_CHECK_DELIVERY_TTL_MS, build_end_response, plan_check_payload,
+};
+use crate::plans::checks::{apply_check_failure, apply_check_report, hold_check_immediately};
+use crate::plans::contract::{
+    CheckerFirstLookReport, CheckerLaterLookReport, CheckerReport, EndStepOutcome, Plan, PlanState,
+    PlanStepState,
+};
+use crate::plans::flight_store::{PendingPlanDelivery, update_flight_plan_with_delivery};
+use crate::plans::seams::{CheckFailureKind, CheckNextAction};
+use crate::plans::store::get_plan;
+use crate::store::StoreError;
+
+pub(super) const BASE_FALLBACK_NOTE: &str =
+    "Note: step start tree was no longer available; measured change from plan base.";
+
+/// Ensures the plan is still `Active` and the step is `Checking` at `key`'s exact `(look, attempt)`.
+pub(super) fn check_current_key(plan: &Plan, key: &CheckKey) -> Result<(), StoreError> {
+    if plan.state != PlanState::Active {
+        return Err(StoreError::Conflict("plan is not active".into()));
+    }
+    let step = plan
+        .steps
+        .iter()
+        .find(|s| s.id == key.step_id)
+        .ok_or_else(|| StoreError::NotFound(format!("step {} not found", key.step_id)))?;
+    let Some(cs) = step.check_state.as_ref() else {
+        return Err(StoreError::Conflict("step is not checking".into()));
+    };
+    if step.state != PlanStepState::Checking || cs.look != key.look || cs.attempt != key.attempt {
+        return Err(StoreError::Conflict("stale check try".into()));
+    }
+    Ok(())
+}
+
+pub(super) fn clean_detail(raw: &str) -> String {
+    raw.trim()
+        .trim_start_matches("checker exited with ")
+        .trim()
+        .to_string()
+}
+
+impl PlanCheckCoordinator {
+    pub(super) async fn apply_collected_report(
+        self: &Arc<Self>,
+        key: &CheckKey,
+        worktree: &Path,
+        value: serde_json::Value,
+        run_dir: &Path,
+        base_fallback: bool,
+    ) {
+        let Some(rec) = get_plan(&self.store, key.plan_id).ok().flatten() else {
+            let _ = fs::remove_dir_all(run_dir);
+            self.fail_waiter(key, StoreError::NotFound("plan not found".into()));
+            return;
+        };
+        let expected_tree = rec
+            .plan
+            .steps
+            .iter()
+            .find(|s| s.id == key.step_id)
+            .and_then(|s| s.check_state.as_ref())
+            .and_then(|c| c.tree.clone());
+
+        if let Some(tree) = expected_tree {
+            let wt = worktree.to_path_buf();
+            let unchanged = tokio::task::spawn_blocking(move || {
+                checker::files_unchanged(&wt, &WorktreeSnapshot { tree }, &SystemRunner)
+            })
+            .await;
+            match unchanged {
+                Ok(Ok(true)) => {}
+                Ok(Ok(false)) => {
+                    self.record_failure(
+                        key,
+                        CheckFailureKind::PatchChanged,
+                        String::new(),
+                        run_dir,
+                        false,
+                    )
+                    .await;
+                    return;
+                }
+                Ok(Err(e)) => {
+                    self.record_failure(
+                        key,
+                        CheckFailureKind::CompareFailed,
+                        clean_detail(&e.to_string()),
+                        run_dir,
+                        false,
+                    )
+                    .await;
+                    return;
+                }
+                Err(e) => {
+                    self.record_failure(
+                        key,
+                        CheckFailureKind::CompareFailed,
+                        clean_detail(&e.to_string()),
+                        run_dir,
+                        false,
+                    )
+                    .await;
+                    return;
+                }
+            }
+        }
+
+        let report = if key.look == 1 {
+            serde_json::from_value::<CheckerFirstLookReport>(value).map(CheckerReport::FirstLook)
+        } else {
+            serde_json::from_value::<CheckerLaterLookReport>(value).map(CheckerReport::LaterLook)
+        };
+        let report = match report {
+            Ok(r) => r,
+            Err(e) => {
+                self.record_failure(
+                    key,
+                    CheckFailureKind::BadReport,
+                    e.to_string(),
+                    run_dir,
+                    false,
+                )
+                .await;
+                return;
+            }
+        };
+        let raw_summary = match &report {
+            CheckerReport::FirstLook(f) => f.summary.clone(),
+            CheckerReport::LaterLook(l) => l.summary.clone(),
+        };
+        let summary = Some(if base_fallback {
+            format!("{raw_summary}\n{BASE_FALLBACK_NOTE}")
+        } else {
+            raw_summary
+        });
+
+        let lock = self.plan_lock(key.plan_id);
+        let _guard = lock.lock().await;
+        let applied = update_flight_plan_with_delivery(
+            &self.store,
+            &self.events_tx,
+            key.plan_id,
+            |_| Ok(()),
+            |p, at| {
+                check_current_key(p, key)?;
+                let out = apply_check_report(p, &key.step_id, key.attempt, report.clone(), at)?;
+                let outcome = match out.next_action {
+                    CheckNextAction::Completed => EndStepOutcome::Completed,
+                    CheckNextAction::AwaitPilotAnswers => EndStepOutcome::AwaitPilotAnswers,
+                    CheckNextAction::HoldForPilot => EndStepOutcome::HeldForPilot,
+                    CheckNextAction::HoldForController { .. } => EndStepOutcome::HeldForController,
+                    CheckNextAction::RetryCheck { .. } => EndStepOutcome::HeldForPilot,
+                };
+                let resp = build_end_response(
+                    out.plan.clone(),
+                    &key.step_id,
+                    outcome,
+                    summary.clone(),
+                    None,
+                );
+                let deliv = PendingPlanDelivery {
+                    payload: plan_check_payload(&key.step_id, &resp),
+                    ttl_ms: PLAN_CHECK_DELIVERY_TTL_MS,
+                };
+                Ok((Some(out.plan), resp, Some(deliv)))
+            },
+        );
+        match applied {
+            Ok((next_plan, resp, deliv_info)) => {
+                let _ = fs::remove_dir_all(run_dir);
+                let closed = matches!(next_plan.state, PlanState::Complete | PlanState::Ended);
+                self.settle_or_broadcast_delivery(key, resp, deliv_info);
+                drop(_guard);
+                if closed {
+                    self.cleanup_closed_plan(key.plan_id);
+                }
+            }
+            Err(StoreError::BadRequest(msg)) => {
+                drop(_guard);
+                self.record_failure(key, CheckFailureKind::BadReport, msg, run_dir, false)
+                    .await;
+            }
+            Err(err) => {
+                let _ = fs::remove_dir_all(run_dir);
+                self.fail_waiter(key, err);
+            }
+        }
+    }
+
+    pub(super) async fn record_failure(
+        self: &Arc<Self>,
+        key: &CheckKey,
+        kind: CheckFailureKind,
+        detail: String,
+        run_dir: &Path,
+        immediate_hold: bool,
+    ) {
+        let lock = self.plan_lock(key.plan_id);
+        let _guard = lock.lock().await;
+        let res = update_flight_plan_with_delivery(
+            &self.store,
+            &self.events_tx,
+            key.plan_id,
+            |_| Ok(()),
+            |p, at| {
+                check_current_key(p, key)?;
+                let out = if immediate_hold {
+                    hold_check_immediately(p, &key.step_id, key.attempt, kind, detail.clone(), at)?
+                } else {
+                    apply_check_failure(p, &key.step_id, key.attempt, kind, detail.clone(), at)?
+                };
+                let (resp_opt, deliv_opt) = match &out.next_action {
+                    CheckNextAction::HoldForController { .. } => {
+                        let summary = out.plan.hold.as_ref().map(|h| h.text.clone());
+                        let resp = build_end_response(
+                            out.plan.clone(),
+                            &key.step_id,
+                            EndStepOutcome::HeldForController,
+                            summary,
+                            None,
+                        );
+                        let deliv = PendingPlanDelivery {
+                            payload: plan_check_payload(&key.step_id, &resp),
+                            ttl_ms: PLAN_CHECK_DELIVERY_TTL_MS,
+                        };
+                        (Some(resp), Some(deliv))
+                    }
+                    _ => (None, None),
+                };
+                Ok((Some(out.plan), (out.next_action, resp_opt), deliv_opt))
+            },
+        );
+        match res {
+            Ok((_, (CheckNextAction::RetryCheck { attempt }, _), _)) => {
+                let _ = fs::remove_dir_all(run_dir);
+                drop(_guard);
+                self.take_up_check(key.with_attempt(attempt), true);
+            }
+            Ok((_, (CheckNextAction::HoldForController { .. }, Some(resp)), deliv_info)) => {
+                let _ = fs::remove_dir_all(run_dir);
+                self.settle_or_broadcast_delivery(key, resp, deliv_info);
+            }
+            Ok(_) => {
+                let _ = fs::remove_dir_all(run_dir);
+            }
+            Err(err) => {
+                let _ = fs::remove_dir_all(run_dir);
+                self.fail_waiter(key, err);
+            }
+        }
+    }
+}

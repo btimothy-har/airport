@@ -15,9 +15,9 @@ use airport_machine::{HerdrClient, HerdrError, RpcErrorKind, RunTerminal, Termin
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-const CHECKER_ROLE_KEY: &str = "airport.role";
-const CHECKER_ROLE_VAL: &str = "checker";
-const CHECKER_ID_KEY: &str = "airport.check";
+pub(crate) const CHECKER_ROLE_KEY: &str = "airport.role";
+pub(crate) const CHECKER_ROLE_VAL: &str = "checker";
+pub(crate) const CHECKER_ID_KEY: &str = "airport.check";
 const MAX_REASON_TAIL_CHARS: usize = 300;
 
 // A checker has no airport identity and never talks to Herdr or airport-server, so unset every
@@ -360,7 +360,7 @@ fn end_reason(terminal: &airport_machine::Terminal, exit_code: Option<i32>) -> S
     }
 }
 
-fn parse_result_file(path: &Path) -> Option<Value> {
+pub(crate) fn parse_result_file(path: &Path) -> Option<Value> {
     let raw = fs::read_to_string(path).ok()?;
     (!raw.trim().is_empty())
         .then(|| serde_json::from_str::<Value>(&raw).ok())

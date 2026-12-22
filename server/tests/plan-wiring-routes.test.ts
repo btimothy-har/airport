@@ -1,0 +1,233 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { mintTokenFile } from "../../testing/server.ts";
+import {
+	api,
+	cleanupWiringTests,
+	type Deliveries,
+	type EndRes,
+	type ErrBody,
+	mutatePlanDoc,
+	type Plan,
+	type PlanItem,
+	setFlightFolderFlag,
+	setupFlight,
+	type StartRes,
+	type TowerStatus,
+} from "./plan-wiring-fixture.ts";
+
+afterEach(cleanupWiringTests);
+
+describe("flight-keyed plan filing, routes, and step kinds", () => {
+	test("folder marker refuses filing; git flight completes happy path, redacts suggestion evidence, and passes read-only tools", async () => {
+		const folderCtx = await setupFlight(() => {});
+		setFlightFolderFlag(folderCtx.home, "owl-1");
+		const badFile = await api(folderCtx.srv, folderCtx.pilot, "POST", "/api/v1/plans/flight", {
+			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
+		});
+		expect(badFile.status).toBe(400);
+
+		const ctx = await setupFlight(({ resultFile, finish }) => {
+			fs.writeFileSync(resultFile, JSON.stringify({
+				summary: "One blocking, one suggestion",
+				items: [
+					{ kind: "blocking", title: "Fix edge case", evidence: "full blocking evidence" },
+					{ kind: "suggestion", title: "Extract helper", evidence: "secret suggestion evidence" },
+				],
+			}));
+			finish(0);
+		});
+
+		fs.writeFileSync(path.join(ctx.wt, "app.txt"), "hello\n");
+		const filed = await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
+			flight_id: "owl-1", base: "main", objectives: ["Ship feature"], tickets: [],
+			steps: [{ id: "build", kind: "build", goal: "Build it", criteria: ["tests pass"] }],
+		});
+		expect(filed.status).toBe(201);
+		const planId = filed.body.id;
+
+		const statusRes = await api<TowerStatus>(ctx.srv, ctx.ctrl, "GET", `/api/v1/towers/${ctx.towerId}/status`);
+		expect(statusRes.body.flights.find(f => f.id === "owl-1")?.plan).toMatchObject({
+			id: planId, state: "active", active_step: "build",
+		});
+		expect((await api<Plan>(ctx.srv, ctx.ctrl, "GET", "/api/v1/plans/by-flight/owl-1")).body.id).toBe(planId);
+
+		const started = await api<StartRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
+		expect(started.status).toBe(200);
+		expect(started.body.prompt.length).toBeGreaterThan(20);
+
+		const ended = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, {
+			result: "built it", item_answers: [],
+		});
+		expect(ended.status).toBe(200);
+		expect(ctx.herdr.runs.length).toBe(1);
+		const tools = ctx.herdr.runs[0]!.tools.split(",");
+		expect(tools).toEqual(["read", "grep", "glob", "find", "bash"]);
+		expect(tools).not.toContain("edit");
+		expect(tools).not.toContain("write");
+		expect(ended.body.outcome).toBe("held_for_pilot");
+		expect(ended.body.blocking).toEqual([{ id: "B1", title: "Fix edge case", evidence: "full blocking evidence" }]);
+		expect(ended.body.suggestions).toEqual([{ id: "S1", title: "Extract helper" }]);
+		expect(JSON.stringify(ended.body)).not.toContain("secret suggestion evidence");
+
+		const item = await api<PlanItem>(ctx.srv, ctx.pilot, "GET", `/api/v1/plans/${planId}/steps/build/items/S1`);
+		expect(item.status).toBe(200);
+		expect(item.body.evidence).toBe("secret suggestion evidence");
+
+		const pending = (await api<Deliveries>(ctx.srv, ctx.pilot, "GET", "/api/v1/deliveries?terminal_key=t1&state=pending")).body.deliveries ?? [];
+		expect(pending.some(d => d.kind === "plan_check")).toBe(false);
+	});
+
+	test("research step is not checked while design and spec steps are checked", async () => {
+		const ctx = await setupFlight(({ resultFile, finish }) => {
+			fs.writeFileSync(resultFile, JSON.stringify({ summary: "ok", items: [] }));
+			finish(0);
+		});
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
+			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			steps: [
+				{ id: "r", kind: "research", goal: "Explore", criteria: [] },
+				{ id: "d", kind: "design", goal: "Design", criteria: ["clear"] },
+				{ id: "s", kind: "spec", goal: "Spec", criteria: ["complete"] },
+			],
+		})).body.id;
+
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/r/start`, {});
+		const rEnd = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/r/end`, { result: "notes", item_answers: [] });
+		expect(rEnd.body.outcome).toBe("completed");
+		expect(ctx.herdr.runs.length).toBe(0);
+
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/d/start`, {});
+		const dEnd = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/d/end`, { result: "doc", item_answers: [] });
+		expect(dEnd.body.outcome).toBe("completed");
+		expect(ctx.herdr.runs.length).toBe(1);
+
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/s/start`, {});
+		const sEnd = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/s/end`, { result: "spec", item_answers: [] });
+		expect(sEnd.body.outcome).toBe("completed");
+		expect(ctx.herdr.runs.length).toBe(2);
+	});
+
+	test("second build measures only its own 1-line diff after a 251-line first build", async () => {
+		const ctx = await setupFlight(({ resultFile, finish }) => {
+			fs.writeFileSync(resultFile, JSON.stringify({ summary: "ok", items: [] }));
+			finish(0);
+		});
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
+			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			steps: [
+				{ id: "b1", kind: "build", goal: "Big first", criteria: ["ok"], estimate_lines: 300 },
+				{ id: "b2", kind: "build", goal: "Tiny second", criteria: ["ok"], estimate_lines: 50 },
+			],
+		})).body.id;
+
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/b1/start`, {});
+		fs.writeFileSync(path.join(ctx.wt, "first.txt"), Array.from({ length: 251 }, (_, i) => `l${i}`).join("\n") + "\n");
+		const e1 = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/b1/end`, { result: "first", item_answers: [] });
+		expect(e1.body.outcome).toBe("completed");
+		expect(e1.body.plan.steps[0]!.patch?.added).toBe(251);
+
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/b2/start`, {});
+		fs.writeFileSync(path.join(ctx.wt, "second.txt"), "one line\n");
+		const e2 = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/b2/end`, { result: "second", item_answers: [] });
+		expect(e2.body.outcome).toBe("completed");
+		expect(e2.body.plan.steps[1]!.patch?.added).toBe(1);
+		expect(e2.body.size_notice).toBeUndefined();
+	});
+
+	test("act amendments, role/scope refusals, pilot verdict refusal, 409 on end while checking, and plain Stop answer", async () => {
+		const ctx = await setupFlight(() => {});
+		const otherPilot = (await mintTokenFile(ctx.srv, {
+			role: "pilot", tower_id: ctx.towerId, flight_id: "jay-2", terminal_key: "t2",
+		})).token;
+		expect((await api(ctx.srv, ctx.ctrl, "POST", "/api/v1/plans/flight", {
+			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			steps: [{ id: "a", kind: "build", goal: "A", criteria: ["ok"] }],
+		})).status).toBe(403);
+
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
+			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			steps: [
+				{ id: "a", kind: "build", goal: "A", criteria: ["ok"] },
+				{ id: "b", kind: "build", goal: "B", criteria: ["ok"] },
+			],
+		})).body.id;
+		expect((await api(ctx.srv, otherPilot, "GET", "/api/v1/plans/by-flight/owl-1")).status).toBe(403);
+		expect((await api(ctx.srv, ctx.ctrl, "POST", `/api/v1/plans/${planId}/steps/a/start`, {})).status).toBe(403);
+		expect((await api(ctx.srv, ctx.ctrl, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "x", item_answers: [] })).status).toBe(403);
+
+		const added = await api<Plan>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/act`, {
+			by: "pilot", act: { op: "add", step: { id: "c", kind: "build", goal: "C", criteria: ["ok"] }, after: "b", reason: "extra" },
+		});
+		expect(added.body.steps.map(s => s.id)).toEqual(["a", "b", "c"]);
+		const moved = await api<Plan>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/act`, {
+			by: "pilot", act: { op: "move", id: "c", after: "a", reason: "earlier" },
+		});
+		expect(moved.body.steps.map(s => s.id)).toEqual(["a", "c", "b"]);
+		const dropped = await api<Plan>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/act`, {
+			by: "pilot", act: { op: "drop", id: "c", reason: "not needed" },
+		});
+		expect(dropped.body.steps.find(s => s.id === "c")?.state).toBe("dropped");
+		expect((await api(ctx.srv, ctx.ctrl, "POST", `/api/v1/plans/${planId}/act`, {
+			by: "controller", act: { op: "drop", id: "b", reason: "nope" },
+		})).status).toBe(403);
+		expect((await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/act`, {
+			by: "pilot", act: { op: "verdict", id: "a", n: 1, verdict: "pass", explanation: "hi", findings: [], checker: "me" },
+		})).status).toBe(400);
+
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
+		const waitingEnd = api<ErrBody>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "x", item_answers: [] });
+		while (ctx.herdr.runs.length === 0) await Bun.sleep(15); // waiting for live server to start checker
+
+		const dupEnd = await api<ErrBody>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "more", item_answers: [] });
+		expect(dupEnd.status).toBe(409);
+		expect(dupEnd.body.message).toContain("already running");
+		expect(ctx.herdr.runs.length).toBe(1);
+
+		const stopped = await api<Plan>(ctx.srv, ctx.srv.humanToken, "POST", `/api/v1/plans/${planId}/act`, {
+			by: "person", act: { op: "stop", reason: "cancelled" },
+		});
+		expect(stopped.status).toBe(200);
+		expect(stopped.body.state).toBe("ended");
+		const endRes = await waitingEnd;
+		expect(endRes.status).toBe(409);
+		expect(endRes.body.message).toContain("stopped");
+		expect(ctx.herdr.killed.length).toBe(1);
+	});
+
+	test("suggestions-only report returns await_pilot_answers and pruned start_tree falls back to base with a note", async () => {
+		let checkerPrompt = "";
+		const ctx = await setupFlight(({ resultFile, finish }) => {
+			const promptFile = path.join(path.dirname(resultFile), "prompt.txt");
+			if (fs.existsSync(promptFile)) checkerPrompt = fs.readFileSync(promptFile, "utf8");
+			fs.writeFileSync(resultFile, JSON.stringify({
+				summary: "Looks clean with one idea",
+				items: [
+					{ kind: "suggestion", title: "Consider helper", evidence: "private suggestion detail" },
+				],
+			}));
+			finish(0);
+		});
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
+			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
+		})).body.id;
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
+		fs.writeFileSync(path.join(ctx.wt, "fallback.txt"), "hello\n");
+		mutatePlanDoc(ctx.home, planId, doc => {
+			const steps = doc.steps as Array<Record<string, unknown>>;
+			steps[0]!.start_tree = "0000000000000000000000000000000000000000";
+		});
+		const ended = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, {
+			result: "built", item_answers: [],
+		});
+		expect(ended.status).toBe(200);
+		expect(ended.body.outcome).toBe("await_pilot_answers");
+		expect(ended.body.blocking ?? []).toEqual([]);
+		expect(ended.body.suggestions).toEqual([{ id: "S1", title: "Consider helper" }]);
+		expect(ended.body.summary).toContain("step start tree was no longer available; measured change from plan base");
+		expect(checkerPrompt).toContain("step start tree was no longer available; measured change from plan base");
+	});
+});

@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     tower_id TEXT NOT NULL,
     terminal_key TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('assignment', 'direct', 'board', 'workspace_send_now', 'plan_hold')),
+    kind TEXT NOT NULL CHECK (kind IN ('assignment', 'direct', 'board', 'workspace_send_now', 'plan_hold', 'plan_check')),
     sender TEXT NOT NULL,
     sender_token_id TEXT,
     nonce TEXT NOT NULL,
@@ -57,6 +57,7 @@ fn kind_to_str(k: DeliveryKind) -> &'static str {
         DeliveryKind::Board => "board",
         DeliveryKind::WorkspaceSendNow => "workspace_send_now",
         DeliveryKind::PlanHold => "plan_hold",
+        DeliveryKind::PlanCheck => "plan_check",
     }
 }
 
@@ -67,6 +68,7 @@ fn str_to_kind(s: &str) -> rusqlite::Result<DeliveryKind> {
         "board" => Ok(DeliveryKind::Board),
         "workspace_send_now" => Ok(DeliveryKind::WorkspaceSendNow),
         "plan_hold" => Ok(DeliveryKind::PlanHold),
+        "plan_check" => Ok(DeliveryKind::PlanCheck),
         _ => Err(rusqlite::Error::InvalidColumnType(
             0,
             "kind".into(),
@@ -219,6 +221,20 @@ pub fn create_delivery_tx(
         },
         event,
     ))
+}
+
+/// Marks a pending delivery row as delivered when an in-process waiter already received the result.
+pub fn settle_pending_delivery(store: &Store, delivery_id: i64) -> Result<bool, StoreError> {
+    let now = now_ms();
+    store.with_conn(|conn| {
+        let rows = conn
+            .execute(
+                "UPDATE deliveries SET state = 'delivered', settled_at = ?1 WHERE id = ?2 AND state = 'pending'",
+                params![now, delivery_id],
+            )
+            .map_err(internal)?;
+        Ok(rows > 0)
+    })
 }
 
 pub fn create_delivery(

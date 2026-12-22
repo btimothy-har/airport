@@ -29,7 +29,7 @@ CREATE INDEX IF NOT EXISTS idx_message_board_topics_tower_ticket
 CREATE TABLE IF NOT EXISTS message_board_posts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     topic_id INTEGER NOT NULL REFERENCES message_board_topics(id) ON DELETE CASCADE,
-    author_kind TEXT NOT NULL CHECK (author_kind IN ('controller', 'pilot')),
+    author_kind TEXT NOT NULL CHECK (author_kind IN ('controller', 'pilot', 'program')),
     author TEXT NOT NULL,
     text TEXT NOT NULL,
     mentions_json TEXT NOT NULL,
@@ -60,6 +60,7 @@ fn author_kind_to_str(k: MessageBoardAuthorKind) -> &'static str {
     match k {
         MessageBoardAuthorKind::Controller => "controller",
         MessageBoardAuthorKind::Pilot => "pilot",
+        MessageBoardAuthorKind::Program => "program",
     }
 }
 
@@ -67,6 +68,7 @@ fn str_to_author_kind(s: &str) -> rusqlite::Result<MessageBoardAuthorKind> {
     match s {
         "controller" => Ok(MessageBoardAuthorKind::Controller),
         "pilot" => Ok(MessageBoardAuthorKind::Pilot),
+        "program" => Ok(MessageBoardAuthorKind::Program),
         _ => Err(rusqlite::Error::InvalidColumnType(
             0,
             "author_kind".into(),
@@ -86,7 +88,7 @@ pub(crate) fn unread_pilot_posts(
              FROM message_board_posts p
              JOIN message_board_topics t ON t.id = p.topic_id
              WHERE t.tower_id = ?1
-               AND p.author_kind = 'pilot'
+              AND p.author_kind IN ('pilot', 'program')
                AND p.id > ?2
              ORDER BY p.id ASC",
         )
