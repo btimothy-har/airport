@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -16,7 +16,7 @@ use crate::machine::plan_checks::{
     CHECKER_TOOLS, LABEL_PLAN_ATTEMPT, LABEL_PLAN_ID, LABEL_PLAN_LOOK, LABEL_PLAN_STEP,
     PlanCheckCoordinator,
 };
-use crate::machine::plan_checks_recovery::end_if_present;
+use crate::machine::plan_checks_recovery::{end_if_present, read_result_json};
 use crate::machine::plan_notices::build_end_response;
 use crate::plans::checks::{
     apply_check_failure, apply_check_report, record_check_started, record_check_tree,
@@ -95,7 +95,20 @@ impl PlanCheckCoordinator {
                     )
                     .await
                 {
-                    Ok(h) => h,
+                    Ok(StartResult::Handle(h)) => h,
+                    Ok(StartResult::DiskResult(result_file)) => {
+                        self.recover_disk_result(
+                            plan_id,
+                            &owner,
+                            step_id,
+                            look,
+                            attempt,
+                            &result_file,
+                            &run_dir,
+                        )
+                        .await;
+                        return;
+                    }
                     Err(reason) => {
                         self.record_failure(
                             plan_id,
@@ -112,6 +125,11 @@ impl PlanCheckCoordinator {
                 }
             }
         };
+
+        enum DoneOutcome {
+            Failed(String),
+            Report(serde_json::Value),
+        }
 
         let deadline = Instant::now() + self.timeout;
         let mut shutdown_rx = self.shutdown_tx.subscribe();
@@ -140,7 +158,8 @@ impl PlanCheckCoordinator {
                         _ = shutdown_rx.changed() => return,
                     }
                 }
-                Ok(done) => break done,
+                Ok(RunnerOutcome::Failed { reason, .. }) => break DoneOutcome::Failed(reason),
+                Ok(RunnerOutcome::Report(val)) => break DoneOutcome::Report(val),
                 Err(e) => {
                     end_if_present(&client, &handle.terminal).await;
                     self.record_failure(
@@ -159,8 +178,7 @@ impl PlanCheckCoordinator {
         };
 
         match outcome {
-            RunnerOutcome::Running => {}
-            RunnerOutcome::Failed { reason, .. } => {
+            DoneOutcome::Failed(reason) => {
                 self.record_failure(
                     plan_id,
                     step_id,
@@ -172,7 +190,7 @@ impl PlanCheckCoordinator {
                 )
                 .await;
             }
-            RunnerOutcome::Report(val) => {
+            DoneOutcome::Report(val) => {
                 self.apply_collected_report(
                     plan_id, &owner, &worktree, step_id, look, attempt, val, &run_dir,
                 )
@@ -191,7 +209,7 @@ impl PlanCheckCoordinator {
         look: i64,
         attempt: i64,
         run_dir: &Path,
-    ) -> Result<CheckHandle, String> {
+    ) -> Result<StartResult, String> {
         let step = plan
             .steps
             .iter()
@@ -257,12 +275,23 @@ impl PlanCheckCoordinator {
             Err(CheckerError::StartUncertain {
                 check_id,
                 per_run_dir,
-                ..
-            }) => CheckHandle {
-                terminal: String::new(),
-                result_file: per_run_dir.join("result.json"),
-                check_id,
-            },
+                source,
+            }) => {
+                let result_file = per_run_dir.join("result.json");
+                if let Some((term_addr, _)) =
+                    self.find_herdr_checker(plan.id, step_id, look, attempt)
+                {
+                    CheckHandle {
+                        terminal: term_addr,
+                        result_file,
+                        check_id,
+                    }
+                } else if read_result_json(&result_file).is_some() {
+                    return Ok(StartResult::DiskResult(result_file));
+                } else {
+                    return Err(format!("start uncertain: {source}"));
+                }
+            }
             Err(e) => return Err(e.to_string()),
         };
 
@@ -289,11 +318,11 @@ impl PlanCheckCoordinator {
                 ))
             },
         );
-        Ok(handle)
+        Ok(StartResult::Handle(handle))
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn apply_collected_report(
+    pub(super) async fn apply_collected_report(
         self: &Arc<Self>,
         plan_id: i64,
         owner: &PlanOwner,
@@ -367,6 +396,9 @@ impl PlanCheckCoordinator {
             CheckerReport::LaterLook(l) => Some(l.summary.clone()),
         };
 
+        // Serialize commit + waiter drain against concurrent `end_step` calls on this plan.
+        let lock = self.plan_lock(plan_id);
+        let _guard = lock.lock().await;
         let applied = update_flight_plan(
             &self.store,
             &self.events_tx,
@@ -392,6 +424,7 @@ impl PlanCheckCoordinator {
                 self.deliver_or_enqueue(owner, plan_id, step_id, look, resp);
             }
             Err(StoreError::BadRequest(msg)) => {
+                drop(_guard);
                 self.record_failure(
                     plan_id,
                     step_id,
@@ -421,6 +454,8 @@ impl PlanCheckCoordinator {
         detail: String,
         run_dir: &Path,
     ) {
+        let lock = self.plan_lock(plan_id);
+        let _guard = lock.lock().await;
         let Some(rec) = get_plan(&self.store, plan_id).ok().flatten() else {
             let _ = fs::remove_dir_all(run_dir);
             return;
@@ -444,6 +479,7 @@ impl PlanCheckCoordinator {
                 },
             )) => {
                 let _ = fs::remove_dir_all(run_dir);
+                drop(_guard);
                 self.spawn_driver(plan_id, step_id.to_string(), look, next_attempt, None, true);
             }
             Ok((next_plan, CheckNextAction::HoldForController { .. })) => {
@@ -464,4 +500,9 @@ impl PlanCheckCoordinator {
             Err(_) => {}
         }
     }
+}
+
+enum StartResult {
+    Handle(CheckHandle),
+    DiskResult(PathBuf),
 }

@@ -36,8 +36,6 @@ pub(super) const LABEL_PLAN_ID: &str = "airport.plan_id";
 pub(super) const LABEL_PLAN_STEP: &str = "airport.plan_step";
 pub(super) const LABEL_PLAN_LOOK: &str = "airport.plan_look";
 pub(super) const LABEL_PLAN_ATTEMPT: &str = "airport.plan_attempt";
-pub(super) const LABEL_CHECKER_ROLE: &str = "airport.role";
-pub(super) const LABEL_CHECKER_ID: &str = "airport.check";
 
 type WaiterKey = (i64, String, i64);
 type DriverKey = (i64, String, i64, i64);
@@ -87,7 +85,7 @@ impl PlanCheckCoordinator {
         })
     }
 
-    fn plan_lock(&self, plan_id: i64) -> Arc<tokio::sync::Mutex<()>> {
+    pub(super) fn plan_lock(&self, plan_id: i64) -> Arc<tokio::sync::Mutex<()>> {
         let mut map = self.plan_locks.lock().unwrap_or_else(|e| e.into_inner());
         Arc::clone(
             map.entry(plan_id)
@@ -350,16 +348,6 @@ impl PlanCheckCoordinator {
                 self.await_waiter(rx).await
             }
         }
-    }
-
-    pub async fn launch_background_check(
-        self: &Arc<Self>,
-        plan_id: i64,
-        step_id: String,
-        look: i64,
-        attempt: i64,
-    ) {
-        self.spawn_driver(plan_id, step_id, look, attempt, None, true);
     }
 
     pub(super) fn spawn_driver(

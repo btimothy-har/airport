@@ -15,9 +15,9 @@ use airport_machine::{HerdrClient, HerdrError, RpcErrorKind, RunTerminal, Termin
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-const CHECKER_ROLE_KEY: &str = "airport.role";
-const CHECKER_ROLE_VAL: &str = "checker";
-const CHECKER_ID_KEY: &str = "airport.check";
+pub(crate) const CHECKER_ROLE_KEY: &str = "airport.role";
+pub(crate) const CHECKER_ROLE_VAL: &str = "checker";
+pub(crate) const CHECKER_ID_KEY: &str = "airport.check";
 const MAX_REASON_TAIL_CHARS: usize = 300;
 
 // A checker has no airport identity and never talks to Herdr or airport-server, so unset every

@@ -16,6 +16,8 @@ pub mod park;
 pub mod plan_checks;
 mod plan_checks_driver;
 mod plan_checks_recovery;
+#[cfg(test)]
+mod plan_checks_tests;
 pub mod plan_notices;
 pub mod plans;
 pub mod reconcile;
