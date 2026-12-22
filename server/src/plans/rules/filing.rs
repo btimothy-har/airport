@@ -132,6 +132,7 @@ pub fn new_plan(req: CreatePlanRequest, at: i64) -> Result<Plan, StoreError> {
     Ok(Plan {
         id: req.id.unwrap_or(0),
         omp_session_id: session,
+        flight_id: None,
         state: PlanState::Active,
         base: req.base,
         filed: at,

@@ -236,6 +236,21 @@ mod paths {
     #[utoipa::path(post, path = "/api/v1/plans/{plan_id}/act", params(("plan_id" = i64, Path)), request_body = PlanActRequest, responses((status = 200, body = Plan), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn act_on_plan() {}
 
+    #[utoipa::path(post, path = "/api/v1/plans/flight", request_body = CreateFlightPlanRequest, responses((status = 201, body = Plan), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn create_flight_plan() {}
+
+    #[utoipa::path(get, path = "/api/v1/plans/by-flight/{flight_id}", params(("flight_id" = String, Path), ("tower_id" = Option<String>, Query)), responses((status = 200, body = Plan), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn get_plan_by_flight() {}
+
+    #[utoipa::path(get, path = "/api/v1/plans/{plan_id}/steps/{step_id}/items/{item_id}", params(("plan_id" = i64, Path), ("step_id" = String, Path), ("item_id" = String, Path)), responses((status = 200, body = PlanItem), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn get_plan_item() {}
+
+    #[utoipa::path(post, path = "/api/v1/plans/{plan_id}/steps/{step_id}/start", params(("plan_id" = i64, Path), ("step_id" = String, Path)), request_body = StartPlanStepRequest, responses((status = 200, body = StartPlanStepResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn start_plan_step() {}
+
+    #[utoipa::path(post, path = "/api/v1/plans/{plan_id}/steps/{step_id}/end", params(("plan_id" = i64, Path), ("step_id" = String, Path)), request_body = EndPlanStepRequest, responses((status = 200, body = EndPlanStepResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn end_plan_step() {}
+
     // --- Place Settings ---
 
     #[utoipa::path(get, path = "/api/v1/places", responses((status = 200, body = PlaceSettingsListResponse), (status = 403, body = ErrorResponse)))]
@@ -324,6 +339,8 @@ impl Modify for SecurityAddon {
         paths::get_controller_inbox, paths::mark_inbox_read, paths::get_tower_status, paths::get_scrub_context,
         paths::create_plan, paths::get_plan, paths::get_plan_by_session, paths::act_on_plan,
         paths::list_folder_claims, paths::claim_folder, paths::release_folder_claim,
+        paths::create_flight_plan, paths::get_plan_by_flight, paths::get_plan_item,
+        paths::start_plan_step, paths::end_plan_step,
         paths::list_places, paths::resolve_place, paths::put_place, paths::patch_place, paths::delete_place,
         paths::machine_open_tower, paths::machine_new_flight,
         paths::machine_start_flight, paths::machine_close_flight, paths::machine_park_flight,
@@ -373,6 +390,13 @@ impl Modify for SecurityAddon {
         PlanStep, PlanLogEntry, PlanHold, PlanEnded, Plan, NewPlanStep, CreatePlanRequest, PlanAct,
         PlanActRequest,
         FolderClaim, FolderClaimHolder, FolderClaimListResponse, FolderClaimConflictResponse,
+        PlanItemKind, PlanItemState, PlanItemEvent, PlanItemHistoryEntry, PlanItem,
+        PlanItemDisposition, PlanItemAnswer, PlanStepCheckState, PlanStepPatch,
+        CheckerFirstLookItem, CheckerFirstLookReport, CheckerItemStatus, CheckerLaterStatus,
+        CheckerNewBlocking, CheckerLaterLookReport, CheckerReport,
+        StartPlanStepRequest, StartPlanStepResponse, EndPlanStepRequest, EndStepOutcome,
+        PlanBlockingItemView, PlanSuggestionItemView, EndPlanStepResponse,
+        NewFlightPlanStep, CreateFlightPlanRequest,
         PlaceSettings, PutPlaceSettingsRequest, PatchPlaceSettingsRequest, PlaceSettingsListResponse, ResolvePlaceSettingsResponse,
         ConnectionRecord, ConnectionListResponse,
         OpenTowerRequest, OpenTowerResponse,
@@ -417,7 +441,7 @@ mod tests {
             .values()
             .map(|item| item.as_object().expect("path item").len())
             .sum();
-        assert_eq!(op_count, 83);
+        assert_eq!(op_count, 88);
     }
 
     #[tokio::test]
@@ -582,6 +606,8 @@ mod tests {
                 .replace("{flight_id}", "falcon-10")
                 .replace("{session_key}", "s1")
                 .replace("{plan_id}", "1")
+                .replace("{step_id}", "build")
+                .replace("{item_id}", "B1")
                 .replace("{omp_session_id}", "omp-1");
             for method_name in item.as_object().expect("path item").keys() {
                 if implemented.contains(&(method_name.as_str(), template.as_str())) {
@@ -624,7 +650,7 @@ mod tests {
                 tested += 1;
             }
         }
-        assert_eq!(tested, 3);
+        assert_eq!(tested, 8);
         let _ = std::fs::remove_dir_all(&home);
     }
 

@@ -369,6 +369,7 @@ mod tests {
                 ServerEventData::PlanUpdated(PlanEventData {
                     plan_id: 5,
                     omp_session_id: "omp-1".into(),
+                    flight_id: None,
                     state: PlanState::Active,
                     holds: 0,
                 }),

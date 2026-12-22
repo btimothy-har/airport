@@ -76,6 +76,7 @@ fn plan_event_data(plan: &Plan) -> PlanEventData {
     PlanEventData {
         plan_id: plan.id,
         omp_session_id: plan.omp_session_id.clone(),
+        flight_id: plan.flight_id.clone(),
         state: plan.state,
         holds: plan.holds,
     }

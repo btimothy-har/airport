@@ -104,6 +104,11 @@ fn planned_step(step: NewPlanStep) -> PlanStep {
         started: None,
         finished: None,
         checks: Vec::new(),
+        items: Vec::new(),
+        check_state: None,
+        patch: None,
+        estimate_lines: None,
+        looks: None,
     }
 }
 

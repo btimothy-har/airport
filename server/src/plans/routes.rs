@@ -12,15 +12,36 @@ use axum::{
     routing::{get, post},
 };
 
+async fn plans_not_implemented(_auth: AuthUser) -> Response {
+    crate::contract::not_implemented().await
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/plans", post(create_plan))
+        .route("/api/v1/plans/flight", post(plans_not_implemented))
         .route("/api/v1/plans/{plan_id}", get(get_plan))
         .route(
             "/api/v1/plans/by-session/{omp_session_id}",
             get(get_plan_by_session),
         )
+        .route(
+            "/api/v1/plans/by-flight/{flight_id}",
+            get(plans_not_implemented),
+        )
         .route("/api/v1/plans/{plan_id}/act", post(act_on_plan))
+        .route(
+            "/api/v1/plans/{plan_id}/steps/{step_id}/items/{item_id}",
+            get(plans_not_implemented),
+        )
+        .route(
+            "/api/v1/plans/{plan_id}/steps/{step_id}/start",
+            post(plans_not_implemented),
+        )
+        .route(
+            "/api/v1/plans/{plan_id}/steps/{step_id}/end",
+            post(plans_not_implemented),
+        )
 }
 
 fn owner_from_identity(id: &AuthIdentity) -> PlanOwner {

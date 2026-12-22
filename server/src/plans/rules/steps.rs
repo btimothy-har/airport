@@ -13,6 +13,7 @@ fn step_state_to_str(s: PlanStepState) -> &'static str {
         PlanStepState::Planned => "planned",
         PlanStepState::Open => "open",
         PlanStepState::Checking => "checking",
+        PlanStepState::Held => "held",
         PlanStepState::Completed => "completed",
         PlanStepState::Dropped => "dropped",
     }

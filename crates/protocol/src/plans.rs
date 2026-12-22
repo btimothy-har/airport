@@ -17,6 +17,7 @@ pub enum PlanStepKind {
 pub enum PlanStepState {
     Planned,
     Open,
+    Held,
     Checking,
     Completed,
     Dropped,
@@ -36,6 +37,9 @@ pub enum PlanState {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PlanHoldReason {
+    Declined,
+    BlockingStanding,
+    CheckerFailed,
     Failed,
     Drop,
     Criteria,
@@ -168,6 +172,16 @@ pub struct PlanStep {
     pub fails: i64,
     pub holds_at: i64,
     pub started: Option<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<PlanItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_state: Option<PlanStepCheckState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<PlanStepPatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimate_lines: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub looks: Option<i64>,
     pub finished: Option<i64>,
     pub checks: Vec<PlanCheck>,
 }
@@ -229,6 +243,8 @@ pub struct PlanEnded {
 pub struct Plan {
     pub id: i64,
     pub omp_session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flight_id: Option<String>,
     pub state: PlanState,
     pub base: String,
     pub filed: i64,
@@ -339,4 +355,240 @@ pub enum PlanAct {
 pub struct PlanActRequest {
     pub by: PlanActor,
     pub act: PlanAct,
+}
+
+// --- Additive program-run flight plan check wire types ---
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum PlanItemKind {
+    Blocking,
+    Suggestion,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum PlanItemState {
+    Open,
+    Fixed,
+    Declined,
+    Accepted,
+    Resolved,
+    StillStanding,
+    Actioned,
+    Ignored,
+    Duplicate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum PlanItemEvent {
+    Raised,
+    Fixed,
+    Declined,
+    Accepted,
+    Reopened,
+    Resolved,
+    StillStanding,
+    Actioned,
+    Ignored,
+    Duplicate,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PlanItemHistoryEntry {
+    pub at: i64,
+    pub by: PlanActor,
+    pub event: PlanItemEvent,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PlanItem {
+    pub id: String,
+    pub kind: PlanItemKind,
+    pub title: String,
+    pub evidence: String,
+    pub state: PlanItemState,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<PlanItemHistoryEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duplicate_of: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum PlanItemDisposition {
+    Fixed,
+    Declined,
+    Actioned,
+    Ignored,
+    Duplicate,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PlanItemAnswer {
+    pub id: String,
+    pub disposition: PlanItemDisposition,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(max_length = 4000))]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duplicate_of: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PlanStepCheckState {
+    pub look: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_file: Option<String>,
+    pub attempt: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch_id: Option<String>,
+    pub whole_change: bool,
+    pub started_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PlanStepPatch {
+    pub patch_id: String,
+    pub added: i64,
+    pub deleted: i64,
+    pub file: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CheckerFirstLookItem {
+    pub kind: PlanItemKind,
+    pub title: String,
+    pub evidence: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CheckerFirstLookReport {
+    pub summary: String,
+    #[serde(default)]
+    pub items: Vec<CheckerFirstLookItem>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CheckerItemStatus {
+    Resolved,
+    StillStanding,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CheckerLaterStatus {
+    pub id: String,
+    pub status: CheckerItemStatus,
+    pub evidence: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CheckerNewBlocking {
+    pub title: String,
+    pub evidence: String,
+    pub declared_new: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CheckerLaterLookReport {
+    pub summary: String,
+    #[serde(default)]
+    pub statuses: Vec<CheckerLaterStatus>,
+    #[serde(default)]
+    pub new_blocking: Vec<CheckerNewBlocking>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(tag = "look_kind", rename_all = "snake_case")]
+pub enum CheckerReport {
+    FirstLook(CheckerFirstLookReport),
+    LaterLook(CheckerLaterLookReport),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct StartPlanStepRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(max_length = 4000))]
+    pub spec: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct StartPlanStepResponse {
+    pub plan: Plan,
+    pub prompt: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct EndPlanStepRequest {
+    #[cfg_attr(feature = "openapi", schema(max_length = 4000))]
+    pub result: String,
+    #[serde(default)]
+    pub item_answers: Vec<PlanItemAnswer>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum EndStepOutcome {
+    Completed,
+    AwaitPilotAnswers,
+    HeldForPilot,
+    HeldForController,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PlanBlockingItemView {
+    pub id: String,
+    pub title: String,
+    pub evidence: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PlanSuggestionItemView {
+    pub id: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct EndPlanStepResponse {
+    pub plan: Plan,
+    pub outcome: EndStepOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocking: Vec<PlanBlockingItemView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suggestions: Vec<PlanSuggestionItemView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_notice: Option<String>,
 }
