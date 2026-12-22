@@ -409,6 +409,10 @@ fn merge_base_excludes_base_branch_advances_in_main_and_linked_worktree() {
 
     let mb = merge_base(&wt, "main", &SandboxRunner).unwrap();
     assert_eq!(mb, repo.base);
+    assert_eq!(
+        merge_base(&repo.main, "feat", &SandboxRunner).unwrap(),
+        repo.base
+    );
     let cap = capture_patch(&wt, &mb, &SandboxRunner).unwrap();
     let text = String::from_utf8_lossy(&cap.patch);
     assert!(text.contains("feature.txt"));
@@ -416,8 +420,23 @@ fn merge_base_excludes_base_branch_advances_in_main_and_linked_worktree() {
 }
 
 #[test]
-fn direct_patch_id_handles_empty_and_non_empty_patches() {
-    assert_eq!(patch_id(b"", &SandboxRunner).unwrap(), None);
+fn direct_patch_id_handles_empty_without_running_git_and_hashes_non_empty_patches() {
+    struct PanicRunner;
+    impl CommandRunner for PanicRunner {
+        fn run(&self, program: &str, args: &[&str], _: RunOptions<'_>) -> CommandOutput {
+            panic!("unexpected command on empty patch: {program} {args:?}");
+        }
+        fn run_with_stdin(
+            &self,
+            program: &str,
+            args: &[&str],
+            _: RunOptions<'_>,
+            _: &[u8],
+        ) -> CommandOutput {
+            panic!("unexpected command on empty patch: {program} {args:?}");
+        }
+    }
+    assert_eq!(patch_id(b"", &PanicRunner).unwrap(), None);
 
     let repo = ScratchRepo::new();
     fs::write(repo.main.join("new.txt"), "hello\n").unwrap();
@@ -444,6 +463,14 @@ fn returns_typed_errors_for_invalid_worktree_base_corrupt_patch_and_git_failure(
     ));
 
     let repo = ScratchRepo::new();
+    let index_path = repo
+        .main
+        .join(git_ok(&repo.main, &["rev-parse", "--git-path", "index"]));
+    let head_before = git_ok(&repo.main, &["rev-parse", "HEAD"]);
+    let index_before = fs::read(&index_path).unwrap();
+    let status_before = git_ok(&repo.main, &["status", "--porcelain"]);
+    let stash_before = git_ok(&repo.main, &["stash", "list"]);
+    let files_before = snapshot_tree(&repo.main, &[]);
 
     // BaseNotFound: empty, whitespace, flag-like, unknown ref, and orphan branch.
     for bad_base in ["", "   ", "-flag", "refs/heads/does-not-exist"] {
@@ -488,19 +515,48 @@ fn returns_typed_errors_for_invalid_worktree_base_corrupt_patch_and_git_failure(
         Err(PatchError::ApplyFailed { .. })
     ));
 
-    // GitFailed: intercepting runner fails on `diff` subcommand and `patch-id`.
-    struct FailOn(&'static str, Mutex<Vec<Vec<String>>>);
-    impl CommandRunner for FailOn {
-        fn run(&self, program: &str, args: &[&str], options: RunOptions<'_>) -> CommandOutput {
-            self.1
+    // Recording runner checks temp dir cleanup on Ok and Err, LC_ALL=C and canonical diff flags,
+    // and scrubbed single-line error detail truncated to <= 200 chars.
+    type RecordedCall = (Vec<String>, Vec<(String, String)>);
+    struct RecordingRunner {
+        fail_subcommand: Option<&'static str>,
+        calls: Mutex<Vec<RecordedCall>>,
+    }
+    impl RecordingRunner {
+        fn new(fail_subcommand: Option<&'static str>) -> Self {
+            Self {
+                fail_subcommand,
+                calls: Mutex::new(Vec::new()),
+            }
+        }
+        fn temp_dirs(&self) -> Vec<PathBuf> {
+            self.calls
                 .lock()
                 .unwrap()
-                .push(args.iter().map(|s| (*s).into()).collect());
-            if program == "git" && args.contains(&self.0) {
+                .iter()
+                .flat_map(|(_, env)| env.iter())
+                .filter(|(k, _)| k == "GIT_INDEX_FILE")
+                .filter_map(|(_, v)| Path::new(v).parent().map(Path::to_path_buf))
+                .collect()
+        }
+    }
+    impl CommandRunner for RecordingRunner {
+        fn run(&self, program: &str, args: &[&str], options: RunOptions<'_>) -> CommandOutput {
+            let a: Vec<String> = args.iter().map(|s| (*s).into()).collect();
+            let e: Vec<(String, String)> = options
+                .env
+                .iter()
+                .map(|(k, v)| ((*k).into(), v.clone()))
+                .collect();
+            self.calls.lock().unwrap().push((a, e));
+            if program == "git" && self.fail_subcommand.is_some_and(|s| args.contains(&s)) {
                 return CommandOutput {
                     code: 128,
                     stdout: String::new(),
-                    stderr: "fatal: simulated failure\nsecond line".into(),
+                    stderr: format!(
+                        "fatal: \x1b[31msimulated failure {}\nsecond line",
+                        "x".repeat(250)
+                    ),
                 };
             }
             SandboxRunner.run(program, args, options)
@@ -512,7 +568,14 @@ fn returns_typed_errors_for_invalid_worktree_base_corrupt_patch_and_git_failure(
             options: RunOptions<'_>,
             stdin: &[u8],
         ) -> CommandOutput {
-            if program == "git" && args.contains(&self.0) {
+            let a: Vec<String> = args.iter().map(|s| (*s).into()).collect();
+            let e: Vec<(String, String)> = options
+                .env
+                .iter()
+                .map(|(k, v)| ((*k).into(), v.clone()))
+                .collect();
+            self.calls.lock().unwrap().push((a, e));
+            if program == "git" && self.fail_subcommand.is_some_and(|s| args.contains(&s)) {
                 return CommandOutput {
                     code: 128,
                     stdout: String::new(),
@@ -523,35 +586,68 @@ fn returns_typed_errors_for_invalid_worktree_base_corrupt_patch_and_git_failure(
         }
     }
 
-    let fail_diff = FailOn("diff", Mutex::new(Vec::new()));
+    // Ok path: temp dir is created under temp_dir and removed before return; every git call sets LC_ALL=C.
+    let ok_rec = RecordingRunner::new(None);
+    capture_patch(&repo.main, &repo.base, &ok_rec).unwrap();
+    let ok_dirs = ok_rec.temp_dirs();
+    assert!(!ok_dirs.is_empty());
+    for dir in &ok_dirs {
+        assert!(!dir.exists(), "temp dir leaked after Ok: {}", dir.display());
+    }
+    for (_, env) in ok_rec.calls.lock().unwrap().iter() {
+        assert!(
+            env.iter().any(|(k, v)| k == "LC_ALL" && v == "C"),
+            "missing LC_ALL=C in {env:?}"
+        );
+    }
+
+    // Err path: GitFailed on `diff`, scrubbed & truncated to 200 chars, canonical flags passed, temp dir removed.
+    let fail_diff = RecordingRunner::new(Some("diff"));
     let err = capture_patch(&repo.main, &repo.base, &fail_diff).unwrap_err();
     assert!(matches!(
         err,
         PatchError::GitFailed { command: "diff", code: 128, ref detail }
-            if detail.contains("simulated failure") && !detail.contains('\n')
+            if detail.contains("simulated failure")
+                && !detail.contains('\n')
+                && !detail.contains('\x1b')
+                && detail.chars().count() == 200
     ));
-    let calls = fail_diff.1.lock().unwrap();
+    let err_dirs = fail_diff.temp_dirs();
+    assert!(!err_dirs.is_empty());
+    for dir in &err_dirs {
+        assert!(
+            !dir.exists(),
+            "temp dir leaked after Err: {}",
+            dir.display()
+        );
+    }
+    let calls = fail_diff.calls.lock().unwrap();
     let diff_call = calls
         .iter()
-        .find(|a| a.iter().any(|s| s == "diff"))
+        .find(|(a, _)| a.iter().any(|s| s == "diff"))
         .unwrap();
     for flag in [
         "diff.noprefix=false",
         "diff.mnemonicPrefix=false",
+        "core.quotepath=true",
         "--binary",
         "--no-ext-diff",
         "--no-color",
+        "-M",
     ] {
-        assert!(diff_call.iter().any(|s| s == flag), "missing {flag}");
+        assert!(diff_call.0.iter().any(|s| s == flag), "missing {flag}");
     }
 
-    let fail_pid = FailOn("patch-id", Mutex::new(Vec::new()));
+    let fail_pid = RecordingRunner::new(Some("patch-id"));
     let err_pid = patch_id(b"diff --git a/x b/x\n", &fail_pid).unwrap_err();
     assert!(matches!(
         err_pid,
         PatchError::GitFailed { command: "patch-id", code: 128, ref detail }
             if detail.contains("simulated patch-id failure")
     ));
+    for (_, env) in fail_pid.calls.lock().unwrap().iter() {
+        assert!(env.iter().any(|(k, v)| k == "LC_ALL" && v == "C"));
+    }
 
     struct SkipDiffOutput;
     impl CommandRunner for SkipDiffOutput {
@@ -573,6 +669,16 @@ fn returns_typed_errors_for_invalid_worktree_base_corrupt_patch_and_git_failure(
             ..
         })
     ));
+
+    // Working copy HEAD, index, status, stash, and files remain unchanged after all Err calls.
+    assert_eq!(git_ok(&repo.main, &["rev-parse", "HEAD"]), head_before);
+    assert_eq!(fs::read(&index_path).unwrap(), index_before);
+    assert_eq!(
+        git_ok(&repo.main, &["status", "--porcelain"]),
+        status_before
+    );
+    assert_eq!(git_ok(&repo.main, &["stash", "list"]), stash_before);
+    assert_eq!(snapshot_tree(&repo.main, &[]), files_before);
 }
 
 #[cfg(unix)]
