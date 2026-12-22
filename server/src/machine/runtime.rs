@@ -3,8 +3,10 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use airport_machine::host::{Env, user_home_from_env};
+use airport_machine::launch::{LAUNCH_GAP_MS, LAUNCH_TURN_WAIT_MS, LaunchTurn};
 use airport_machine::{HerdrClient, HerdrEndpoint};
 
 use crate::store::StoreError;
@@ -18,6 +20,7 @@ pub struct MachineRuntime {
     pub herdr_socket: Option<PathBuf>,
     pub herdr_app_home: Option<PathBuf>,
     pub path_env: Option<String>,
+    launch_turn: LaunchTurn,
     open_tower_lock: Arc<tokio::sync::Mutex<()>>,
     tower_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     settling_terminals: Arc<Mutex<HashMap<String, usize>>>,
@@ -91,6 +94,11 @@ impl MachineRuntime {
         let install_dir = resolve_install_dir(env, exe_path, &server_home);
         let herdr_app_home = trimmed_var(env, "HERDR_APP_HOME").map(PathBuf::from);
         let path_env = trimmed_var(env, "PATH");
+        let launch_gap = trimmed_var(env, "AIRPORT_LAUNCH_GAP_MS")
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|&ms| ms <= LAUNCH_TURN_WAIT_MS as u64)
+            .map(Duration::from_millis)
+            .unwrap_or_else(|| Duration::from_millis(LAUNCH_GAP_MS as u64));
         Self {
             server_home,
             server_url: server_url.trim_end().to_string(),
@@ -100,6 +108,7 @@ impl MachineRuntime {
             herdr_socket,
             herdr_app_home,
             path_env,
+            launch_turn: LaunchTurn::new(launch_gap),
             open_tower_lock: Arc::new(tokio::sync::Mutex::new(())),
             tower_locks: Mutex::new(HashMap::new()),
             settling_terminals: Arc::new(Mutex::new(HashMap::new())),
@@ -118,6 +127,7 @@ impl MachineRuntime {
             herdr_socket: None,
             herdr_app_home: None,
             path_env: None,
+            launch_turn: LaunchTurn::default(),
             open_tower_lock: Arc::new(tokio::sync::Mutex::new(())),
             tower_locks: Mutex::new(HashMap::new()),
             settling_terminals: Arc::new(Mutex::new(HashMap::new())),
@@ -145,6 +155,16 @@ impl MachineRuntime {
 
     pub fn open_tower_lock(&self) -> Arc<tokio::sync::Mutex<()>> {
         Arc::clone(&self.open_tower_lock)
+    }
+
+    pub fn launch_turn(&self) -> &LaunchTurn {
+        &self.launch_turn
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_launch_gap(mut self, gap: Duration) -> Self {
+        self.launch_turn = LaunchTurn::new(gap);
+        self
     }
 
     pub fn subprocess_env(&self) -> Vec<(String, String)> {
@@ -188,6 +208,7 @@ mod tests {
             ("AIRPORT_INSTALL_DIR", "/opt/airport"),
             ("HERDR_APP_HOME", "/state/herdr"),
             ("PATH", "/opt/bin:/usr/bin"),
+            ("AIRPORT_LAUNCH_GAP_MS", "250"),
         ]);
         let rt = MachineRuntime::from_env(
             &explicit,
@@ -203,6 +224,7 @@ mod tests {
         assert_eq!(rt.herdr_socket, Some(PathBuf::from("/tmp/hc.sock")));
         assert_eq!(rt.herdr_app_home, Some(PathBuf::from("/state/herdr")));
         assert_eq!(rt.path_env.as_deref(), Some("/opt/bin:/usr/bin"));
+        assert_eq!(rt.launch_turn().gap(), Duration::from_millis(250));
         assert_eq!(
             rt.subprocess_env(),
             vec![("PATH".to_string(), "/opt/bin:/usr/bin".to_string())]
@@ -227,6 +249,25 @@ mod tests {
         assert_eq!(fb.install_dir, PathBuf::from("/u/me/.local/airport"));
         assert_eq!(fb.herdr_app_home, None);
         assert_eq!(fb.path_env, None);
+        assert_eq!(
+            fb.launch_turn().gap(),
+            Duration::from_millis(LAUNCH_GAP_MS as u64)
+        );
+        for bad in ["-1", "999999", "not-a-number"] {
+            let bad_env = env_of(&[("AIRPORT_LAUNCH_GAP_MS", bad)]);
+            let bad_rt = MachineRuntime::from_env(
+                &bad_env,
+                PathBuf::from("/srv"),
+                "http://127.0.0.1:9999".into(),
+                None,
+                None,
+            );
+            assert_eq!(
+                bad_rt.launch_turn().gap(),
+                Duration::from_millis(LAUNCH_GAP_MS as u64),
+                "bad AIRPORT_LAUNCH_GAP_MS={bad} should fall back to default"
+            );
+        }
         assert!(fb.subprocess_env().is_empty());
         let err = fb.herdr_client().unwrap_err();
         assert!(

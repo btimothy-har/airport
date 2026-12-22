@@ -114,24 +114,22 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights copies, remotes, setup 
 			HOME: fakeUserHome,
 			AIRPORT_INSTALL_DIR: installDir,
 			AIRPORT_HERDR_SOCKET: sockPath,
+			AIRPORT_LAUNCH_GAP_MS: "0",
 		});
 		const human = createClient({ baseUrl: srv.url, token: srv.humanToken });
 		const tower = await human.agents.createTower({ place_key: repoReal, place_path: repoReal, repo_label: "myrepo" });
 		await human.agents.updateTower(tower.id, { repo: { key: repoReal, label: "myrepo", main: repoReal } });
 
-		const clearSettled = () => fs.rmSync(path.join(fakeUserHome, ".local/state/airport-launch-settled"), { force: true });
 		const listWts = () => {
 			const wtRoot = path.join(fakeUserHome, ".airport/wt");
 			return fs.existsSync(wtRoot) ? fs.readdirSync(wtRoot, { recursive: true }) : [];
 		};
-		const postNew = (body: Record<string, unknown>) => {
-			clearSettled();
-			return fetch(`${srv.url}/api/v1/machine/towers/${tower.id}/flights`, {
+		const postNew = (body: Record<string, unknown>) =>
+			fetch(`${srv.url}/api/v1/machine/towers/${tower.id}/flights`, {
 				method: "POST",
 				headers: { authorization: `Bearer ${srv.humanToken}`, "content-type": "application/json" },
 				body: JSON.stringify(body),
 			});
-		};
 
 		// Place setup_command writes a marker in the worktree + relative repo "." fetches origin/main.
 		await human.places.set({ folder: repoReal, setup_command: "echo ran > .setup-marker" });

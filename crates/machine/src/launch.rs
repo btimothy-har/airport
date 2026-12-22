@@ -1,14 +1,12 @@
-//! Pure flight naming, title normalization, role template, and charter rendering helpers.
+//! Flight naming, title normalization, role template and charter rendering helpers, and the in-memory launch turn.
 
-use crate::copies::mkdir_0700;
-use crate::host::{Clock, SystemClock, write_file_0600};
 use crate::text::{escape_braces, is_js_ws};
 use airport_protocol::{FlightEffort, FlightRecord, Tower};
 use std::collections::HashSet;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 pub const PRODUCT_WORDS: [&str; 5] = ["tower", "airport", "flight", "controller", "ticket"];
 pub const BIRDS: [&str; 47] = [
     "kestrel", "heron", "osprey", "falcon", "plover", "wren", "finch", "sparrow", "curlew",
@@ -197,85 +195,69 @@ pub fn try_lock_at(dir: &Path, stale: Duration, now: SystemTime) -> io::Result<O
 }
 
 pub const LAUNCH_GAP_MS: i64 = 5_000;
-pub const LAUNCH_LOCK_STALE: Duration = Duration::from_secs(30);
-pub const LAUNCH_LOCK_WAIT_MS: i64 = 60_000;
-const LAUNCH_LOCK_POLL_MS: u64 = 50;
+pub const LAUNCH_TURN_WAIT_MS: i64 = 60_000;
 
-fn write_settled_file(settled_file: &Path, now_ms: i64) {
-    let temp = settled_file.with_extension(format!("{}.new", std::process::id()));
-    if write_file_0600(&temp, &format!("{now_ms}\n")).is_ok() {
-        let _ = fs::rename(&temp, settled_file);
-    }
-}
-
-fn settled_wait_ms(settled_file: &Path, gap: Duration, now_ms: i64) -> u64 {
-    let gap_ms = i64::try_from(gap.as_millis()).unwrap_or(i64::MAX);
-    if gap_ms <= 0 {
-        return 0;
-    }
-    let settled = fs::read_to_string(settled_file)
-        .ok()
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .map(|v| i64::try_from(v).unwrap_or(i64::MAX))
-        .unwrap_or(0);
-    let wait_ms = settled
-        .saturating_add(gap_ms)
-        .saturating_sub(now_ms)
-        .min(gap_ms);
-    u64::try_from(wait_ms).unwrap_or(0)
-}
-
-/// Holds `<user_home>/.local/state/airport-launch.lock` and records the settlement timestamp in
-/// `<user_home>/.local/state/airport-launch-settled` when dropped.
-pub struct LaunchLockGuard {
-    settled_file: PathBuf,
-    _lock: LockGuard,
-}
-
-impl Drop for LaunchLockGuard {
-    fn drop(&mut self) {
-        write_settled_file(&self.settled_file, SystemClock.epoch_ms());
-    }
-}
-
-/// Acquires `<user_home>/.local/state/airport-launch.lock`, waits until at least `gap` has
-/// elapsed since `<user_home>/.local/state/airport-launch-settled` (capped at `gap`), and returns
-/// a guard that writes the settlement timestamp and removes the lock on drop.
-pub async fn acquire_launch_lock(
-    user_home: &Path,
-    flight_id: &str,
+/// In-memory launch turn shared by all towers of a server: serializes flight terminal starts and
+/// spaces each start at least `gap` after the previous one settled.
+#[derive(Debug)]
+pub struct LaunchTurn {
     gap: Duration,
-    wait_limit: Duration,
-    stale: Duration,
-) -> Result<LaunchLockGuard, String> {
-    let dir = user_home.join(".local/state");
-    mkdir_0700(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let lock = dir.join("airport-launch.lock");
-    let settled_file = dir.join("airport-launch-settled");
-    let deadline = Instant::now() + wait_limit;
-    let guard = loop {
-        if let Some(g) = try_lock_at(&lock, stale, SystemTime::now())
-            .map_err(|e| format!("cannot lock {}: {e}", lock.display()))?
-        {
-            break g;
-        }
-        if Instant::now() >= deadline {
-            return Err(format!(
-                "flight {flight_id} did not start: other launches held {} for a minute: try again shortly",
-                lock.display()
-            ));
-        }
-        tokio::time::sleep(Duration::from_millis(LAUNCH_LOCK_POLL_MS)).await;
-    };
-    let settled_guard = LaunchLockGuard {
-        settled_file: settled_file.clone(),
-        _lock: guard,
-    };
-    let wait_ms = settled_wait_ms(&settled_file, gap, SystemClock.epoch_ms());
-    if wait_ms > 0 {
-        tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+    last_settled: tokio::sync::Mutex<Option<tokio::time::Instant>>,
+}
+
+impl Default for LaunchTurn {
+    fn default() -> Self {
+        Self::new(Duration::from_millis(LAUNCH_GAP_MS as u64))
     }
-    Ok(settled_guard)
+}
+
+/// Releases the launch turn and records the monotonic settlement time when dropped.
+pub struct LaunchTurnGuard<'a> {
+    guard: tokio::sync::MutexGuard<'a, Option<tokio::time::Instant>>,
+}
+
+impl Drop for LaunchTurnGuard<'_> {
+    fn drop(&mut self) {
+        *self.guard = Some(tokio::time::Instant::now());
+    }
+}
+
+impl LaunchTurn {
+    pub fn new(gap: Duration) -> Self {
+        Self {
+            gap,
+            last_settled: tokio::sync::Mutex::new(None),
+        }
+    }
+
+    pub fn gap(&self) -> Duration {
+        self.gap
+    }
+
+    /// Acquires the launch turn within `wait_limit`, waits until at least `self.gap` has elapsed
+    /// since the previous launch settled, and returns a guard that records the new settlement time
+    /// on drop.
+    pub async fn acquire(
+        &self,
+        flight_id: &str,
+        wait_limit: Duration,
+    ) -> Result<LaunchTurnGuard<'_>, String> {
+        let guard = tokio::time::timeout(wait_limit, self.last_settled.lock())
+            .await
+            .map_err(|_| {
+                format!(
+                    "flight {flight_id} did not start: other launches held the launch turn for a minute: try again shortly"
+                )
+            })?;
+        if let Some(settled) = *guard {
+            let elapsed = tokio::time::Instant::now().saturating_duration_since(settled);
+            let remaining = self.gap.saturating_sub(elapsed);
+            if !remaining.is_zero() {
+                tokio::time::sleep(remaining).await;
+            }
+        }
+        Ok(LaunchTurnGuard { guard })
+    }
 }
 
 pub fn flight_token_path(home: &Path, space: &str, id: &str) -> PathBuf {
@@ -407,33 +389,48 @@ pub fn flight_shell_argv(
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn acquire_launch_lock_caps_future_settled_timestamp_at_gap() {
-        let n = SystemClock.epoch_ms();
-        let dir = std::env::temp_dir().join(format!("ap-mlock-{}-{n}", std::process::id()));
-        let state = dir.join(".local/state");
-        mkdir_0700(&state).unwrap();
-        let settled = state.join("airport-launch-settled");
-        write_settled_file(&settled, n + 3_600_000);
-        let t0 = Instant::now();
-        let guard = acquire_launch_lock(
-            &dir,
-            "owl-1",
-            Duration::from_millis(30),
-            Duration::from_secs(1),
-            LAUNCH_LOCK_STALE,
-        )
-        .await
-        .unwrap();
-        assert!(t0.elapsed() < Duration::from_millis(250));
-        drop(guard);
-        let written: i64 = fs::read_to_string(&settled)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
-        assert!(written >= n);
-        let _ = fs::remove_dir_all(&dir);
+    #[tokio::test(start_paused = true)]
+    async fn launch_turn_serializes_concurrent_launches_with_gap() {
+        let gap = Duration::from_millis(LAUNCH_GAP_MS as u64);
+        let wait_limit = Duration::from_millis(LAUNCH_TURN_WAIT_MS as u64);
+        let turn = std::sync::Arc::new(LaunchTurn::new(gap));
+        let start = tokio::time::Instant::now();
+
+        let first = turn.acquire("owl-1", wait_limit).await.unwrap();
+        assert_eq!(start.elapsed(), Duration::ZERO);
+
+        let turn2 = std::sync::Arc::clone(&turn);
+        let second = tokio::spawn(async move {
+            let guard = turn2.acquire("owl-2", wait_limit).await.unwrap();
+            let entered_at = start.elapsed();
+            drop(guard);
+            entered_at
+        });
+
+        // First launch holds the turn for 200 ms before its terminal start settles.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        drop(first);
+
+        let second_entered = second.await.unwrap();
+        assert_eq!(second_entered, Duration::from_millis(200) + gap);
+
+        // After the full gap has already elapsed, a later launch starts immediately.
+        tokio::time::sleep(gap).await;
+        let before_third = start.elapsed();
+        let _third = turn.acquire("owl-3", wait_limit).await.unwrap();
+        assert_eq!(start.elapsed(), before_third);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn launch_turn_refuses_after_wait_limit() {
+        let turn = LaunchTurn::default();
+        let wait_limit = Duration::from_millis(LAUNCH_TURN_WAIT_MS as u64);
+        let start = tokio::time::Instant::now();
+
+        let held = turn.acquire("owl-1", wait_limit).await.unwrap();
+        assert!(turn.acquire("owl-2", wait_limit).await.is_err());
+        assert_eq!(start.elapsed(), wait_limit);
+        drop(held);
     }
 
     #[test]
