@@ -1,33 +1,34 @@
-//! Server-owned coordinator for flight-keyed plan checks, waiters, and `end_step` orchestration.
+//! Server-side coordinator for program-run flight plan checks: check identity, patch capture,
+//! per-plan serialization, single-waiter settlement, and closed-plan cleanup.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use tokio::sync::{Mutex as AsyncMutex, broadcast, oneshot, watch};
+
 use airport_machine::copies::mkdir_0700;
 use airport_machine::host::write_file_0600;
-use airport_machine::patch::capture_patch;
+use airport_machine::patch::{capture_patch, capture_tree, diff_trees};
 use airport_machine::run::SystemRunner;
-use tokio::sync::{broadcast, oneshot, watch};
 
 use crate::agents::flights::store as flights_store;
 use crate::contract::ServerEvent;
-use crate::machine::checker::CheckHandle;
-use crate::machine::plan_notices::{
-    build_end_response, enqueue_plan_check_delivery, post_size_notice,
-};
+use crate::deliveries::store::settle_pending_delivery;
+use crate::machine::plan_notices::{build_end_response, post_size_notice};
 use crate::machine::{HerdrFeed, MachineRuntime};
 use crate::plans::checks::record_check_tree;
 use crate::plans::contract::{
-    EndPlanStepResponse, EndStepOutcome, PlanItemAnswer, PlanStepPatch, PlanStepState,
+    EndPlanStepResponse, EndStepOutcome, PlanItemAnswer, PlanState, PlanStepPatch, PlanStepState,
 };
 use crate::plans::flight_store::update_flight_plan;
 use crate::plans::items::record_step_patch;
 use crate::plans::rules::end_flight_step;
 use crate::plans::seams::EndStepDecision;
 use crate::plans::store::{PlanOwner, get_plan};
-use crate::store::{Store, StoreError};
+use crate::store::{Store, StoreError, now_ms};
 
 pub const DEFAULT_CHECK_TIMEOUT_MS: u64 = 60 * 60 * 1000;
 const DEFAULT_POLL_INTERVAL_MS: u64 = 200;
@@ -37,8 +38,60 @@ pub(super) const LABEL_PLAN_STEP: &str = "airport.plan_step";
 pub(super) const LABEL_PLAN_LOOK: &str = "airport.plan_look";
 pub(super) const LABEL_PLAN_ATTEMPT: &str = "airport.plan_attempt";
 
+/// Identity of one checker try `(plan_id, step_id, look, attempt)`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CheckKey {
+    pub plan_id: i64,
+    pub step_id: String,
+    pub look: i64,
+    pub attempt: i64,
+}
+
+impl CheckKey {
+    pub fn new(plan_id: i64, step_id: impl Into<String>, look: i64, attempt: i64) -> Self {
+        Self {
+            plan_id,
+            step_id: step_id.into(),
+            look,
+            attempt,
+        }
+    }
+
+    pub fn with_attempt(&self, attempt: i64) -> Self {
+        Self {
+            attempt,
+            ..self.clone()
+        }
+    }
+
+    pub fn waiter_key(&self) -> (i64, String, i64) {
+        (self.plan_id, self.step_id.clone(), self.look)
+    }
+
+    pub fn run_dir(&self, server_home: &Path) -> PathBuf {
+        server_home.join("plan-checks").join(format!(
+            "p{}-{}-l{}-a{}",
+            self.plan_id, self.step_id, self.look, self.attempt
+        ))
+    }
+
+    pub fn patch_file(&self, server_home: &Path) -> PathBuf {
+        server_home.join("plan-checks").join(format!(
+            "p{}-{}-l{}.patch",
+            self.plan_id, self.step_id, self.look
+        ))
+    }
+
+    pub fn whole_patch_file(&self, server_home: &Path) -> PathBuf {
+        server_home.join("plan-checks").join(format!(
+            "p{}-{}-l{}-whole.patch",
+            self.plan_id, self.step_id, self.look
+        ))
+    }
+}
+
 type WaiterKey = (i64, String, i64);
-type DriverKey = (i64, String, i64, i64);
+type WaiterTx = oneshot::Sender<Result<EndPlanStepResponse, StoreError>>;
 
 pub struct PlanCheckCoordinator {
     pub(super) store: Arc<Store>,
@@ -48,9 +101,9 @@ pub struct PlanCheckCoordinator {
     pub(super) machine: Arc<MachineRuntime>,
     pub(super) timeout: Duration,
     pub(super) poll_interval: Duration,
-    plan_locks: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
-    waiters: Mutex<HashMap<WaiterKey, Vec<oneshot::Sender<EndPlanStepResponse>>>>,
-    active_drivers: Mutex<HashSet<DriverKey>>,
+    plan_locks: Mutex<HashMap<i64, Arc<AsyncMutex<()>>>>,
+    waiters: Mutex<HashMap<WaiterKey, WaiterTx>>,
+    pub(super) active_drivers: Mutex<HashSet<CheckKey>>,
 }
 
 impl PlanCheckCoordinator {
@@ -63,13 +116,14 @@ impl PlanCheckCoordinator {
     ) -> Arc<Self> {
         let timeout_ms = std::env::var("AIRPORT_CHECK_TIMEOUT_MS")
             .ok()
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .filter(|&ms| ms > 0)
+            .and_then(|s| s.parse::<u64>().ok())
+            .filter(|&v| v > 0)
             .unwrap_or(DEFAULT_CHECK_TIMEOUT_MS);
+        // Injectable poll interval exists for fast deterministic tests; production uses 200ms.
         let poll_ms = std::env::var("AIRPORT_CHECK_POLL_MS")
             .ok()
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .filter(|&ms| ms > 0)
+            .and_then(|s| s.parse::<u64>().ok())
+            .filter(|&v| v > 0)
             .unwrap_or(DEFAULT_POLL_INTERVAL_MS);
         Arc::new(Self {
             store,
@@ -85,51 +139,50 @@ impl PlanCheckCoordinator {
         })
     }
 
-    pub(super) fn plan_lock(&self, plan_id: i64) -> Arc<tokio::sync::Mutex<()>> {
+    pub(super) fn plan_lock(&self, plan_id: i64) -> Arc<AsyncMutex<()>> {
         let mut map = self.plan_locks.lock().unwrap_or_else(|e| e.into_inner());
         Arc::clone(
             map.entry(plan_id)
-                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+                .or_insert_with(|| Arc::new(AsyncMutex::new(()))),
         )
     }
 
-    pub(super) fn run_dir_for(
-        &self,
-        plan_id: i64,
-        step_id: &str,
-        look: i64,
-        attempt: i64,
-    ) -> PathBuf {
-        self.machine
-            .server_home
-            .join("plan-checks")
-            .join(format!("p{plan_id}-{step_id}-l{look}-a{attempt}"))
-    }
-
-    pub(super) fn patch_file_for(&self, plan_id: i64, step_id: &str, look: i64) -> PathBuf {
-        self.machine
-            .server_home
-            .join("plan-checks")
-            .join(format!("p{plan_id}-{step_id}-l{look}.patch"))
+    /// Removes patch files and the in-memory lock entry once a plan reaches `Complete` or `Ended`.
+    pub fn cleanup_closed_plan(&self, plan_id: i64) {
+        self.plan_locks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&plan_id);
+        let dir = self.machine.server_home.join("plan-checks");
+        let prefix = format!("p{plan_id}-");
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if let Some(name) = p.file_name().and_then(|n| n.to_str())
+                    && name.starts_with(&prefix)
+                    && name.ends_with(".patch")
+                {
+                    let _ = fs::remove_file(p);
+                }
+            }
+        }
     }
 
     fn register_waiter(
         &self,
-        plan_id: i64,
-        step_id: &str,
-        look: i64,
-    ) -> oneshot::Receiver<EndPlanStepResponse> {
+        key: &CheckKey,
+    ) -> oneshot::Receiver<Result<EndPlanStepResponse, StoreError>> {
         let (tx, rx) = oneshot::channel();
-        let mut map = self.waiters.lock().unwrap_or_else(|e| e.into_inner());
-        map.entry((plan_id, step_id.to_string(), look))
-            .or_default()
-            .push(tx);
+        self.waiters
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key.waiter_key(), tx);
         rx
     }
 
     async fn await_waiter(
         &self,
-        rx: oneshot::Receiver<EndPlanStepResponse>,
+        rx: oneshot::Receiver<Result<EndPlanStepResponse, StoreError>>,
     ) -> Result<EndPlanStepResponse, StoreError> {
         let mut shutdown_rx = self.shutdown_tx.subscribe();
         if *shutdown_rx.borrow() {
@@ -138,107 +191,143 @@ impl PlanCheckCoordinator {
             ));
         }
         tokio::select! {
-            res = rx => res.map_err(|_| StoreError::Internal("check driver ended without a result".into())),
+            res = rx => match res {
+                Ok(inner) => inner,
+                Err(_) => Err(StoreError::Internal("check ended without a result".into())),
+            },
             _ = shutdown_rx.changed() => Err(StoreError::Internal(
                 "server shutting down; check continues in background".into(),
             )),
         }
     }
 
-    pub(super) fn drop_waiters(&self, plan_id: i64, step_id: &str, look: i64) {
-        let mut map = self.waiters.lock().unwrap_or_else(|e| e.into_inner());
-        map.remove(&(plan_id, step_id.to_string(), look));
+    pub(super) fn fail_waiter(&self, key: &CheckKey, err: StoreError) {
+        if let Some(tx) = self
+            .waiters
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&key.waiter_key())
+        {
+            let _ = tx.send(Err(err));
+        }
     }
 
-    pub(super) fn deliver_or_enqueue(
+    /// Delivers `resp` to the waiting `end` caller if still connected (settling the atomically
+    /// written `DeliveryKind::PlanCheck` row first so no duplicate message is sent); otherwise
+    /// broadcasts the already-committed `DeliveryCreated` event so the pilot mailbox delivers it.
+    pub(super) fn settle_or_broadcast_delivery(
         &self,
-        owner: &PlanOwner,
-        plan_id: i64,
-        step_id: &str,
-        look: i64,
+        key: &CheckKey,
         resp: EndPlanStepResponse,
+        deliv_info: Option<(i64, ServerEvent)>,
     ) {
-        let senders = {
-            let mut map = self.waiters.lock().unwrap_or_else(|e| e.into_inner());
-            map.remove(&(plan_id, step_id.to_string(), look))
-                .unwrap_or_default()
-        };
-        let mut delivered = false;
-        for tx in senders {
-            if tx.send(resp.clone()).is_ok() {
-                delivered = true;
+        let waiter = self
+            .waiters
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&key.waiter_key());
+        if let Some(tx) = waiter
+            && !tx.is_closed()
+        {
+            let settled = deliv_info
+                .as_ref()
+                .and_then(|(id, _)| settle_pending_delivery(&self.store, *id).ok())
+                .unwrap_or(true);
+            if settled && tx.send(Ok(resp)).is_ok() {
+                return;
             }
         }
-        if !delivered
-            && let (Some(tid), Some(term)) =
-                (owner.tower_id.as_deref(), owner.terminal_key.as_deref())
-        {
-            let _ = enqueue_plan_check_delivery(
-                &self.store,
-                &self.events_tx,
-                tid,
-                term,
-                step_id,
-                &resp,
-            );
+        if let Some((_, dev)) = deliv_info {
+            let _ = self.events_tx.send(dev);
         }
     }
 
-    pub(super) fn flight_worktree(&self, owner: &PlanOwner) -> Result<PathBuf, StoreError> {
-        let tid = owner
-            .tower_id
-            .as_deref()
-            .ok_or_else(|| StoreError::Conflict("plan has no tower_id".into()))?;
-        let fid = owner
-            .flight_id
-            .as_deref()
-            .ok_or_else(|| StoreError::Conflict("plan has no flight_id".into()))?;
-        let flights = flights_store::list_flights(&self.store, tid)?;
+    pub(crate) fn flight_worktree(&self, owner: &PlanOwner) -> Result<PathBuf, StoreError> {
+        let (Some(tower_id), Some(flight_id)) =
+            (owner.tower_id.as_deref(), owner.flight_id.as_deref())
+        else {
+            return Err(StoreError::Internal(
+                "plan missing tower or flight scope".into(),
+            ));
+        };
+        let flights = flights_store::list_flights(&self.store, tower_id)?;
         let flight = flights
             .into_iter()
-            .find(|f| f.id == fid)
-            .ok_or_else(|| StoreError::NotFound(format!("flight {fid} not found")))?;
+            .find(|f| f.id == flight_id)
+            .ok_or_else(|| {
+                StoreError::NotFound(format!("flight {flight_id} not found in tower {tower_id}"))
+            })?;
         Ok(PathBuf::from(flight.copy.path))
     }
 
+    /// Captures the step's own diff (from `start_tree` to current tree, or from `base_ref` if no
+    /// start tree was recorded) and, when `whole_change` is true, writes the whole-change patch
+    /// against `base_ref` to `whole_patch_path`.
     pub(super) async fn capture_step_patch(
         &self,
         worktree: PathBuf,
-        base: String,
+        start_tree: Option<String>,
+        base_ref: String,
+        whole_change: bool,
         patch_path: PathBuf,
-    ) -> Result<(PlanStepPatch, String), StoreError> {
-        tokio::task::spawn_blocking(move || {
-            let runner = SystemRunner;
-            let captured = capture_patch(&worktree, &base, &runner)
-                .map_err(|e| StoreError::Internal(format!("capture patch: {e}")))?;
-            if let Some(parent) = patch_path.parent() {
-                mkdir_0700(parent)
-                    .map_err(|e| StoreError::Internal(format!("create patch dir: {e}")))?;
-            }
-            let patch_str = String::from_utf8_lossy(&captured.patch);
-            write_file_0600(&patch_path, &patch_str)
-                .map_err(|e| StoreError::Internal(format!("write patch file: {e}")))?;
-            let patch = PlanStepPatch {
-                patch_id: captured.patch_id.unwrap_or_default(),
-                tree: Some(captured.tree.clone()),
-                added: captured.added as i64,
-                deleted: captured.deleted as i64,
-                file: patch_path.to_string_lossy().into_owned(),
+        whole_patch_path: PathBuf,
+    ) -> Result<(PlanStepPatch, String, Option<String>), StoreError> {
+        let patch_file_str = patch_path.to_string_lossy().into_owned();
+        let (captured, whole_file) = tokio::task::spawn_blocking(move || {
+            let step_cap = match start_tree.as_deref() {
+                Some(from_tree) => {
+                    let end_tree = capture_tree(&worktree, &SystemRunner)?;
+                    diff_trees(&worktree, from_tree, &end_tree, &SystemRunner)?
+                }
+                None => capture_patch(&worktree, &base_ref, &SystemRunner)?,
             };
-            Ok((patch, captured.tree))
+            if let Some(parent) = patch_path.parent() {
+                mkdir_0700(parent).map_err(|e| airport_machine::patch::PatchError {
+                    message: format!("patch dir: {e}"),
+                })?;
+            }
+            let step_str = String::from_utf8_lossy(&step_cap.patch);
+            write_file_0600(&patch_path, &step_str).map_err(|e| {
+                airport_machine::patch::PatchError {
+                    message: format!("write patch: {e}"),
+                }
+            })?;
+            let whole_file = if whole_change {
+                let whole_cap = capture_patch(&worktree, &base_ref, &SystemRunner)?;
+                let whole_str = String::from_utf8_lossy(&whole_cap.patch);
+                write_file_0600(&whole_patch_path, &whole_str).map_err(|e| {
+                    airport_machine::patch::PatchError {
+                        message: format!("write whole patch: {e}"),
+                    }
+                })?;
+                Some(whole_patch_path.to_string_lossy().into_owned())
+            } else {
+                None
+            };
+            Ok::<_, airport_machine::patch::PatchError>((step_cap, whole_file))
         })
         .await
-        .map_err(|e| StoreError::Internal(format!("capture task join: {e}")))?
+        .map_err(|e| StoreError::Internal(format!("patch capture join: {e}")))?
+        .map_err(|e| StoreError::Internal(format!("patch capture: {e}")))?;
+
+        let step_patch = PlanStepPatch {
+            file: patch_file_str,
+            patch_id: captured.patch_id.unwrap_or_default(),
+            tree: Some(captured.tree.clone()),
+            added: captured.added as i64,
+            deleted: captured.deleted as i64,
+        };
+        Ok((step_patch, captured.tree, whole_file))
     }
 
-    /// Handles `POST /api/v1/plans/{plan_id}/steps/{step_id}/end` for a flight-keyed plan.
+    /// Handles `POST /api/v1/plans/{plan_id}/steps/{step_id}/end`.
     pub async fn end_step(
         self: &Arc<Self>,
         plan_id: i64,
         step_id: String,
         result_text: String,
         item_answers: Vec<PlanItemAnswer>,
-        authorize: impl FnOnce(&PlanOwner) -> Result<(), StoreError>,
+        authorize: impl Fn(&PlanOwner) -> Result<(), StoreError>,
     ) -> Result<EndPlanStepResponse, StoreError> {
         let lock = self.plan_lock(plan_id);
         let guard = lock.lock().await;
@@ -254,47 +343,42 @@ impl PlanCheckCoordinator {
             .iter()
             .find(|s| s.id == step_id)
             .ok_or_else(|| StoreError::NotFound(format!("step {step_id} not found")))?;
-        if step_meta.state == PlanStepState::Checking
-            && let Some(cs) = step_meta.check_state.as_ref()
-        {
-            if record.plan.state != airport_protocol::PlanState::Active {
-                return Err(StoreError::Conflict("plan is not active".into()));
-            }
-            let rx = self.register_waiter(plan_id, &step_id, cs.look);
-            let look = cs.look;
-            let attempt = cs.attempt;
-            let existing = match (cs.terminal.as_deref(), cs.result_file.as_deref()) {
-                (Some(term), Some(rf)) if !term.is_empty() && !rf.is_empty() => {
-                    let rf_path = PathBuf::from(rf);
-                    let check_id = rf_path
-                        .parent()
-                        .and_then(|p| p.file_name())
-                        .and_then(|n| n.to_str())
-                        .and_then(|n| n.strip_prefix("check-"))
-                        .unwrap_or("")
-                        .to_string();
-                    Some(CheckHandle {
-                        check_id,
-                        terminal: term.to_string(),
-                        result_file: rf_path,
-                    })
-                }
-                _ => None,
-            };
-            drop(guard);
-            self.spawn_driver(plan_id, step_id, look, attempt, existing, false);
-            return self.await_waiter(rx).await;
+        if step_meta.state == PlanStepState::Checking {
+            return Err(StoreError::Conflict(
+                "step check is already running; its result will arrive as a message".into(),
+            ));
         }
+
+        // Validate before touching git or writing any patch file.
+        let preview = end_flight_step(
+            &record.plan,
+            &step_id,
+            result_text.clone(),
+            item_answers.clone(),
+            now_ms(),
+        )?;
+        let whole_change = matches!(
+            &preview,
+            EndStepDecision::StartCheck { info, .. } if info.whole_change
+        );
 
         let worktree = self.flight_worktree(&owner)?;
         let next_look = step_meta.looks.unwrap_or(0) + 1;
         let had_patch = step_meta.patch.is_some();
-        let patch_path = self.patch_file_for(plan_id, &step_id, next_look);
-        let (captured_patch, captured_tree) = self
-            .capture_step_patch(worktree, record.plan.base.clone(), patch_path)
+        let tmp_key = CheckKey::new(plan_id, &step_id, next_look, 1);
+        let (captured_patch, captured_tree, _) = self
+            .capture_step_patch(
+                worktree,
+                step_meta.start_tree.clone(),
+                record.plan.base.clone(),
+                whole_change,
+                tmp_key.patch_file(&self.machine.server_home),
+                tmp_key.whole_patch_file(&self.machine.server_home),
+            )
             .await?;
+
         let step_id_tx = step_id.clone();
-        let (next_plan, (decision_tag, size_notice)) = update_flight_plan(
+        let (next_plan, (start_check, done_outcome, size_notice)) = update_flight_plan(
             &self.store,
             &self.events_tx,
             plan_id,
@@ -314,14 +398,18 @@ impl PlanCheckCoordinator {
                         Ok((
                             Some(p),
                             (
-                                EndDecisionKind::Completed,
+                                None,
+                                Some(EndStepOutcome::Completed),
                                 (!had_patch).then_some(notice).flatten(),
                             ),
                         ))
                     }
                     EndStepDecision::HeldForController { plan: p, .. } => {
                         let (p, _) = record_step_patch(&p, &step_id_tx, captured_patch.clone())?;
-                        Ok((Some(p), (EndDecisionKind::HeldForController, None)))
+                        Ok((
+                            Some(p),
+                            (None, Some(EndStepOutcome::HeldForController), None),
+                        ))
                     }
                     EndStepDecision::StartCheck { plan: p, info } => {
                         let (p, notice) =
@@ -335,7 +423,8 @@ impl PlanCheckCoordinator {
                         Ok((
                             Some(p),
                             (
-                                EndDecisionKind::StartCheck(info.look, info.attempt),
+                                Some(CheckKey::new(plan_id, &step_id_tx, info.look, info.attempt)),
+                                None,
                                 (!had_patch).then_some(notice).flatten(),
                             ),
                         ))
@@ -344,84 +433,28 @@ impl PlanCheckCoordinator {
             },
         )?;
 
-        if let Some(notice) = &size_notice
-            && let (Some(tid), Some(fid)) = (owner.tower_id.as_deref(), owner.flight_id.as_deref())
-        {
-            let _ = post_size_notice(&self.store, &self.events_tx, tid, fid, notice);
+        if let Some(notice) = size_notice.as_ref() {
+            post_size_notice(&self.store, &self.events_tx, &owner, notice);
         }
 
-        match decision_tag {
-            EndDecisionKind::Completed => {
-                drop(guard);
-                Ok(build_end_response(
-                    next_plan,
-                    &step_id,
-                    EndStepOutcome::Completed,
-                    None,
-                    size_notice.as_ref(),
-                ))
-            }
-            EndDecisionKind::HeldForController => {
-                drop(guard);
-                Ok(build_end_response(
-                    next_plan,
-                    &step_id,
-                    EndStepOutcome::HeldForController,
-                    None,
-                    size_notice.as_ref(),
-                ))
-            }
-            EndDecisionKind::StartCheck(look, attempt) => {
-                let rx = self.register_waiter(plan_id, &step_id, look);
-                drop(guard);
-                self.spawn_driver(plan_id, step_id, look, attempt, None, true);
-                self.await_waiter(rx).await
-            }
+        if let Some(key) = start_check {
+            let rx = self.register_waiter(&key);
+            drop(guard);
+            self.take_up_check(key, true);
+            return self.await_waiter(rx).await;
         }
+
+        let plan_closed = matches!(next_plan.state, PlanState::Complete | PlanState::Ended);
+        drop(guard);
+        if plan_closed {
+            self.cleanup_closed_plan(plan_id);
+        }
+        Ok(build_end_response(
+            next_plan,
+            &step_id,
+            done_outcome.expect("non-check decision always yields outcome"),
+            None,
+            size_notice.as_ref(),
+        ))
     }
-
-    pub(super) fn spawn_driver(
-        self: &Arc<Self>,
-        plan_id: i64,
-        step_id: String,
-        look: i64,
-        attempt: i64,
-        initial_handle: Option<CheckHandle>,
-        clean_dir_first: bool,
-    ) {
-        let key = (plan_id, step_id.clone(), look, attempt);
-        {
-            let mut active = self
-                .active_drivers
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            if !active.insert(key.clone()) {
-                return;
-            }
-        }
-        let coord = Arc::clone(self);
-        tokio::spawn(async move {
-            coord
-                .run_driver(
-                    plan_id,
-                    &step_id,
-                    look,
-                    attempt,
-                    initial_handle,
-                    clean_dir_first,
-                )
-                .await;
-            let mut active = coord
-                .active_drivers
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            active.remove(&key);
-        });
-    }
-}
-
-enum EndDecisionKind {
-    Completed,
-    HeldForController,
-    StartCheck(i64, i64),
 }

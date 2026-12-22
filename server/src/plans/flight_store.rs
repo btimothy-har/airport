@@ -168,6 +168,37 @@ pub fn update_flight_plan<R>(
     authorize: impl FnOnce(&PlanOwner) -> Result<(), StoreError>,
     mutate: impl FnOnce(&Plan, i64) -> Result<(Option<Plan>, R), StoreError>,
 ) -> Result<(Plan, R), StoreError> {
+    let (plan, extra, _) =
+        update_flight_plan_with_delivery(store, events_tx, plan_id, authorize, |plan, at| {
+            let (next, extra) = mutate(plan, at)?;
+            Ok((next, extra, None))
+        })?;
+    Ok((plan, extra))
+}
+
+/// Optional `DeliveryKind::PlanCheck` payload written in the same SQLite transaction as the plan update.
+pub struct PendingPlanDelivery {
+    pub payload: serde_json::Value,
+    pub ttl_ms: i64,
+}
+
+/// Delivery id and unbroadcast event returned from an atomic plan+delivery commit.
+pub type CommittedDelivery = (i64, ServerEvent);
+
+/// Persists a flight-keyed plan mutation and an optional `PlanCheck` delivery in one SQLite transaction.
+/// Looks up the flight's current live terminal inside the transaction so late results follow restarts.
+/// Returns the created delivery id and its unbroadcast `ServerEvent` so callers with a live waiter can
+/// settle the row before broadcasting.
+pub fn update_flight_plan_with_delivery<R>(
+    store: &Store,
+    events_tx: &broadcast::Sender<ServerEvent>,
+    plan_id: i64,
+    authorize: impl FnOnce(&PlanOwner) -> Result<(), StoreError>,
+    mutate: impl FnOnce(
+        &Plan,
+        i64,
+    ) -> Result<(Option<Plan>, R, Option<PendingPlanDelivery>), StoreError>,
+) -> Result<(Plan, R, Option<CommittedDelivery>), StoreError> {
     let at = now_ms();
     let cfg = store.cfg();
     store.with_conn(|conn| {
@@ -188,10 +219,10 @@ pub fn update_flight_plan<R>(
             return Err(StoreError::NotFound(format!("plan {plan_id} not found")));
         };
         authorize(&record.owner)?;
-        let (maybe_next, extra) = mutate(&record.plan, at)?;
+        let (maybe_next, extra, pending_deliv) = mutate(&record.plan, at)?;
         let Some(next_plan) = maybe_next else {
             tx.commit().map_err(internal)?;
-            return Ok((record.plan, extra));
+            return Ok((record.plan, extra, None));
         };
         let next_doc = serde_json::to_string(&next_plan).map_err(internal)?;
         tx.execute(
@@ -204,12 +235,27 @@ pub fn update_flight_plan<R>(
             ],
         )
         .map_err(internal)?;
+        let live_terminal = match (
+            record.owner.tower_id.as_deref(),
+            record.owner.flight_id.as_deref(),
+        ) {
+            (Some(tid), Some(fid)) => tx
+                .query_row(
+                    "SELECT terminal FROM flights WHERE tower_id = ?1 AND id = ?2",
+                    params![tid, fid],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(internal)?
+                .or_else(|| record.owner.terminal_key.clone()),
+            _ => record.owner.terminal_key.clone(),
+        };
         if record.plan.state == PlanState::Held
             && next_plan.state != PlanState::Held
             && let (Some(tid), Some(fid), Some(term)) = (
                 record.owner.tower_id.as_deref(),
                 record.owner.flight_id.as_deref(),
-                record.owner.terminal_key.as_deref(),
+                live_terminal.as_deref(),
             )
         {
             let ft = format!("{fid}@{term}");
@@ -219,6 +265,30 @@ pub fn update_flight_plan<R>(
             )
             .map_err(internal)?;
         }
+        let deliv_info = if let (Some(pd), Some(tid), Some(term)) = (
+            pending_deliv,
+            record.owner.tower_id.as_deref(),
+            live_terminal.as_deref(),
+        ) {
+            let (deliv, dev) = crate::deliveries::store::create_delivery_tx(
+                &tx,
+                cfg,
+                crate::deliveries::store::CreateDeliveryInput {
+                    tower_id: tid.to_string(),
+                    terminal_key: term.to_string(),
+                    kind: airport_protocol::DeliveryKind::PlanCheck,
+                    sender: "airport".into(),
+                    sender_token_id: None,
+                    payload: pd.payload,
+                    expect_report: false,
+                    now: at,
+                    expires_at: at + pd.ttl_ms,
+                },
+            )?;
+            Some((deliv.id, dev))
+        } else {
+            None
+        };
         let event = insert_event_tx(
             &tx,
             cfg,
@@ -229,7 +299,7 @@ pub fn update_flight_plan<R>(
         )?;
         tx.commit().map_err(internal)?;
         let _ = events_tx.send(event);
-        Ok((next_plan, extra))
+        Ok((next_plan, extra, deliv_info))
     })
 }
 

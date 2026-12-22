@@ -14,6 +14,7 @@ mod open_tower_claims;
 mod open_tower_tab;
 pub mod park;
 pub mod plan_checks;
+mod plan_checks_apply;
 mod plan_checks_driver;
 mod plan_checks_recovery;
 #[cfg(test)]

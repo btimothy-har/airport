@@ -338,13 +338,20 @@ fn apply_later_look(
 fn failure_note(attempt: i64, kind: CheckFailureKind, detail: &str) -> String {
     let label = match kind {
         CheckFailureKind::Crashed => "checker crashed",
+        CheckFailureKind::TimedOut => "checker did not report within the time limit",
+        CheckFailureKind::StartFailed => "checker could not be started",
         CheckFailureKind::BadReport => "checker produced an unusable report",
         CheckFailureKind::PatchChanged => "working copy changed during check",
+        CheckFailureKind::CompareFailed => "working copy comparison failed",
     };
-    if detail.trim().is_empty() {
-        format!("attempt {attempt}: {label}")
+    let cleaned = detail.trim();
+    if cleaned.is_empty()
+        || cleaned.eq_ignore_ascii_case(label)
+        || cleaned.to_ascii_lowercase().starts_with(label)
+    {
+        format!("try {attempt}: {label}")
     } else {
-        format!("attempt {attempt}: {label}: {}", detail.trim())
+        format!("try {attempt}: {label}: {cleaned}")
     }
 }
 
@@ -470,6 +477,22 @@ pub fn record_check_tree(
     let cs = next.steps[idx].check_state.as_mut().expect("checked");
     cs.patch_id = Some(patch_id);
     cs.tree = Some(tree);
+    Ok(next)
+}
+
+/// Records the working-copy tree captured when `step_id` opened so its diff covers only this step.
+pub fn record_step_start_tree(
+    plan: &Plan,
+    step_id: &str,
+    tree: String,
+) -> Result<Plan, StoreError> {
+    let idx = plan
+        .steps
+        .iter()
+        .position(|s| s.id == step_id)
+        .ok_or_else(|| StoreError::NotFound(format!("step {step_id} not found")))?;
+    let mut next = plan.clone();
+    next.steps[idx].start_tree = Some(tree);
     Ok(next)
 }
 

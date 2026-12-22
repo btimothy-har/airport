@@ -1,42 +1,33 @@
-//! Startup recovery and filesystem/Herdr lookup helpers for `PlanCheckCoordinator`.
+//! Startup recovery, Herdr label lookup, disk-result recovery, and resilient terminal cleanup.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::machine::checker::{CHECKER_ID_KEY, CHECKER_ROLE_KEY, CHECKER_ROLE_VAL, CheckHandle};
+use tokio::sync::watch;
+
+use airport_machine::herdr::{HerdrError, RpcErrorKind};
+
+use crate::machine::checker::{self, CHECKER_ID_KEY, CHECKER_ROLE_KEY, CHECKER_ROLE_VAL};
 use crate::machine::plan_checks::{
-    LABEL_PLAN_ATTEMPT, LABEL_PLAN_ID, LABEL_PLAN_LOOK, LABEL_PLAN_STEP, PlanCheckCoordinator,
+    CheckKey, LABEL_PLAN_ATTEMPT, LABEL_PLAN_ID, LABEL_PLAN_LOOK, LABEL_PLAN_STEP,
+    PlanCheckCoordinator,
 };
 use crate::plans::contract::PlanStepState;
 use crate::plans::flight_store::list_checking_flight_plans;
 use crate::plans::seams::CheckFailureKind;
-use crate::plans::store::PlanOwner;
 
 impl PlanCheckCoordinator {
-    /// Waits for `HerdrFeed`'s initial `Connected` snapshot, then resumes or collects every
-    /// flight-keyed plan step left in `Checking` across a server restart without double-starting.
+    /// Takes up every active flight-keyed plan with a `Checking` step on server startup.
+    /// Each key is registered in `active_drivers` immediately (before waiting for Herdr) so
+    /// no concurrent caller can start a duplicate checker.
     pub async fn recover_on_startup(self: Arc<Self>) {
-        let mut shutdown_rx = self.shutdown_tx.subscribe();
-        loop {
-            if *shutdown_rx.borrow() {
-                return;
-            }
-            if self.herdr.read_table(|t| t.is_connected()) {
-                break;
-            }
-            tokio::select! {
-                _ = tokio::time::sleep(Duration::from_millis(50)) => {}
-                _ = shutdown_rx.changed() => return,
-            }
-        }
-
-        let records = match list_checking_flight_plans(&self.store) {
-            Ok(r) => r,
+        let plans = match list_checking_flight_plans(&self.store) {
+            Ok(p) => p,
             Err(_) => return,
         };
-        for rec in records {
+        for rec in plans {
             for step in &rec.plan.steps {
                 if step.state != PlanStepState::Checking {
                     continue;
@@ -44,168 +35,100 @@ impl PlanCheckCoordinator {
                 let Some(cs) = step.check_state.as_ref() else {
                     continue;
                 };
-                let run_dir = self.run_dir_for(rec.plan.id, &step.id, cs.look, cs.attempt);
-                if let (Some(term), Some(file)) = (cs.terminal.as_ref(), cs.result_file.as_ref())
-                    && !term.is_empty()
-                {
-                    let check_id = extract_check_id(Path::new(file));
-                    let handle = CheckHandle {
-                        terminal: term.clone(),
-                        result_file: PathBuf::from(file),
-                        check_id,
-                    };
-                    self.spawn_driver(
-                        rec.plan.id,
-                        step.id.clone(),
-                        cs.look,
-                        cs.attempt,
-                        Some(handle),
-                        false,
-                    );
-                    continue;
-                }
-                if let Some((term_addr, check_id)) =
-                    self.find_herdr_checker(rec.plan.id, &step.id, cs.look, cs.attempt)
-                {
-                    let result_file = run_dir
-                        .join(format!("check-{check_id}"))
-                        .join("result.json");
-                    let handle = CheckHandle {
-                        terminal: term_addr,
-                        result_file,
-                        check_id,
-                    };
-                    self.spawn_driver(
-                        rec.plan.id,
-                        step.id.clone(),
-                        cs.look,
-                        cs.attempt,
-                        Some(handle),
-                        false,
-                    );
-                    continue;
-                }
-                if let Some(result_file) = find_disk_check_dir(&run_dir) {
-                    self.recover_disk_result(
-                        rec.plan.id,
-                        &rec.owner,
-                        &step.id,
-                        cs.look,
-                        cs.attempt,
-                        &result_file,
-                        &run_dir,
-                    )
-                    .await;
-                    continue;
-                }
-                self.spawn_driver(
-                    rec.plan.id,
-                    step.id.clone(),
-                    cs.look,
-                    cs.attempt,
-                    None,
-                    false,
-                );
+                let key = CheckKey::new(rec.plan.id, &step.id, cs.look, cs.attempt);
+                self.take_up_check(key, false);
             }
         }
     }
 
-    /// Applies a result file left on disk when no Herdr terminal remains (never passing an empty
-    /// terminal string to `collect_check`).
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn recover_disk_result(
         self: &Arc<Self>,
-        plan_id: i64,
-        owner: &PlanOwner,
-        step_id: &str,
-        look: i64,
-        attempt: i64,
+        key: &CheckKey,
+        worktree: &Path,
         result_file: &Path,
         run_dir: &Path,
     ) {
-        if let Some(val) = crate::machine::checker::parse_result_file(result_file) {
-            if let Ok(worktree) = self.flight_worktree(owner) {
-                self.apply_collected_report(
-                    plan_id, owner, &worktree, step_id, look, attempt, val, run_dir,
-                )
+        if let Some(val) = checker::parse_result_file(result_file) {
+            self.apply_collected_report(key, worktree, val, run_dir)
                 .await;
-            } else {
-                self.record_failure(
-                    plan_id,
-                    step_id,
-                    look,
-                    attempt,
-                    CheckFailureKind::Crashed,
-                    "flight worktree not found".into(),
-                    run_dir,
-                )
-                .await;
-            }
         } else {
             self.record_failure(
-                plan_id,
-                step_id,
-                look,
-                attempt,
+                key,
                 CheckFailureKind::Crashed,
-                "checker ended before producing a result".into(),
+                "checker terminal disappeared before writing a valid result".into(),
                 run_dir,
             )
             .await;
         }
     }
 
-    /// Matches any Herdr terminal (live or finished) carrying this check's labels so finished
-    /// unrecorded checkers are collected and removed rather than leaked.
-    pub(super) fn find_herdr_checker(
-        &self,
-        plan_id: i64,
-        step_id: &str,
-        look: i64,
-        attempt: i64,
-    ) -> Option<(String, String)> {
-        let pid_s = plan_id.to_string();
-        let look_s = look.to_string();
-        let att_s = attempt.to_string();
-        self.herdr.read_table(|t| {
-            t.terminals()
-                .find(|term| {
-                    term.labels.get(CHECKER_ROLE_KEY).map(String::as_str) == Some(CHECKER_ROLE_VAL)
-                        && term.labels.get(LABEL_PLAN_ID).map(String::as_str)
-                            == Some(pid_s.as_str())
-                        && term.labels.get(LABEL_PLAN_STEP).map(String::as_str) == Some(step_id)
-                        && term.labels.get(LABEL_PLAN_LOOK).map(String::as_str)
-                            == Some(look_s.as_str())
-                        && term.labels.get(LABEL_PLAN_ATTEMPT).map(String::as_str)
-                            == Some(att_s.as_str())
-                })
-                .and_then(|term| {
-                    let cid = term.labels.get(CHECKER_ID_KEY)?.clone();
-                    Some((term.address.clone(), cid))
-                })
+    pub(crate) fn find_herdr_checker(&self, key: &CheckKey) -> Option<(String, String)> {
+        let pid = key.plan_id.to_string();
+        let look_s = key.look.to_string();
+        let att_s = key.attempt.to_string();
+        self.herdr.read_table(|table| {
+            for term in table.terminals() {
+                if term.labels.get(CHECKER_ROLE_KEY).map(String::as_str) != Some(CHECKER_ROLE_VAL) {
+                    continue;
+                }
+                if term.labels.get(LABEL_PLAN_ID).map(String::as_str) == Some(pid.as_str())
+                    && term.labels.get(LABEL_PLAN_STEP).map(String::as_str)
+                        == Some(key.step_id.as_str())
+                    && term.labels.get(LABEL_PLAN_LOOK).map(String::as_str) == Some(look_s.as_str())
+                    && term.labels.get(LABEL_PLAN_ATTEMPT).map(String::as_str)
+                        == Some(att_s.as_str())
+                {
+                    let check_id = term.labels.get(CHECKER_ID_KEY).cloned().unwrap_or_default();
+                    return Some((term.address.clone(), check_id));
+                }
+            }
+            None
         })
     }
 }
 
-pub(crate) async fn end_if_present(client: &airport_machine::HerdrClient, terminal: &str) {
+/// Ends and removes a checker terminal, retrying on transient Herdr errors until confirmed or
+/// the server shuts down so discarded checkers never leak.
+pub(crate) async fn end_if_present(
+    client: &airport_machine::HerdrClient,
+    terminal: &str,
+    shutdown_tx: &watch::Sender<bool>,
+    retry_interval: Duration,
+) {
     if terminal.is_empty() {
         return;
     }
-    let _ = client.end_terminal(terminal, Duration::from_secs(5)).await;
-    let _ = client.remove_terminal(terminal).await;
+    let mut shutdown_rx = shutdown_tx.subscribe();
+    loop {
+        if *shutdown_rx.borrow() {
+            return;
+        }
+        let end_ok = match client.end_terminal(terminal, Duration::from_secs(5)).await {
+            Ok(())
+            | Err(HerdrError::Rpc {
+                kind: RpcErrorKind::NotFound,
+                ..
+            }) => true,
+            Err(_) => false,
+        };
+        if end_ok {
+            match client.remove_terminal(terminal).await {
+                Ok(_)
+                | Err(HerdrError::Rpc {
+                    kind: RpcErrorKind::NotFound,
+                    ..
+                }) => return,
+                Err(_) => {}
+            }
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(retry_interval) => {}
+            _ = shutdown_rx.changed() => return,
+        }
+    }
 }
 
-fn extract_check_id(result_file: &Path) -> String {
-    result_file
-        .parent()
-        .and_then(|p| p.file_name())
-        .and_then(|n| n.to_str())
-        .and_then(|n| n.strip_prefix("check-"))
-        .unwrap_or("")
-        .to_string()
-}
-
-fn find_disk_check_dir(run_dir: &Path) -> Option<PathBuf> {
+pub(super) fn find_disk_result(run_dir: &Path) -> Option<PathBuf> {
     let entries = fs::read_dir(run_dir).ok()?;
     for entry in entries.flatten() {
         let name = entry.file_name();

@@ -6,12 +6,17 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
+use airport_machine::patch::capture_tree;
+use airport_machine::run::SystemRunner;
+
 use crate::agents::flights::store as flights_store;
-use crate::auth::{AuthUser, TokenRole};
+use crate::auth::{AuthIdentity, AuthUser, TokenRole};
 use crate::contract::api_error;
+use crate::machine::plans::answer_flight_plan_hold;
+use crate::plans::checks::record_step_start_tree;
 use crate::plans::contract::{
     CreateFlightPlanRequest, EndPlanStepRequest, NewFlightPlanStep, PlanAct, PlanActRequest,
-    PlanActor, StartPlanStepRequest, StartPlanStepResponse,
+    PlanActor, PlanState, StartPlanStepRequest, StartPlanStepResponse,
 };
 use crate::plans::flight_store::{
     create_flight_plan as store_create_flight_plan, get_plan_by_flight as store_get_plan_by_flight,
@@ -23,12 +28,24 @@ use crate::plans::rules::{
 };
 use crate::plans::seams::StepTypeProvider;
 use crate::plans::step_types::BuiltinStepTypes;
+use crate::plans::store::{PlanOwner, get_plan};
 use crate::routes::{AppState, map_err};
 use crate::store::StoreError;
 
 #[derive(Deserialize)]
 pub struct ByFlightQuery {
     pub tower_id: Option<String>,
+}
+
+fn scope_guard(identity: &AuthIdentity) -> impl Fn(&PlanOwner) -> Result<(), StoreError> + '_ {
+    move |owner| {
+        if !in_plan_scope(owner, identity) {
+            return Err(StoreError::Forbidden(
+                "cannot act on a plan outside your scope".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 pub async fn create_flight_plan(
@@ -66,11 +83,7 @@ pub async fn create_flight_plan(
             format!("flight {} not found in tower {tower_id}", req.flight_id),
         );
     };
-    if flight.repo.folder == Some(true)
-        || !std::path::Path::new(&flight.copy.path)
-            .join(".git")
-            .exists()
-    {
+    if flight.repo.folder == Some(true) {
         return api_error(
             StatusCode::BAD_REQUEST,
             "bad_request",
@@ -169,23 +182,37 @@ pub async fn start_plan_step(
         &state.store,
         &state.events_tx,
         plan_id,
-        |owner| {
-            if !in_plan_scope(owner, &identity) {
-                return Err(StoreError::Forbidden(
-                    "cannot act on a plan outside your scope".into(),
-                ));
-            }
-            Ok(())
-        },
+        scope_guard(&identity),
         |plan, at| {
             let out = start_flight_step(plan, &step_id_tx, req.spec.clone(), at)?;
-            Ok((out.mutated.then_some(out.plan), ()))
+            let needs_tree = out
+                .plan
+                .steps
+                .iter()
+                .find(|s| s.id == step_id_tx)
+                .is_some_and(|s| s.start_tree.is_none());
+            Ok((out.mutated.then_some(out.plan), needs_tree))
         },
     );
-    let plan = match updated {
-        Ok((plan, ())) => plan,
+    let (mut plan, needs_tree) = match updated {
+        Ok(pair) => pair,
         Err(e) => return map_err(e),
     };
+    if needs_tree
+        && let Ok(Some(rec)) = get_plan(&state.store, plan_id)
+        && let Ok(wt) = state.plan_checks.flight_worktree(&rec.owner)
+        && let Ok(Ok(tree)) =
+            tokio::task::spawn_blocking(move || capture_tree(&wt, &SystemRunner)).await
+        && let Ok((with_tree, ())) = update_flight_plan(
+            &state.store,
+            &state.events_tx,
+            plan_id,
+            |_| Ok(()),
+            |p, _| Ok((Some(record_step_start_tree(p, &step_id, tree.clone())?), ())),
+        )
+    {
+        plan = with_tree;
+    }
     let Some(step) = plan.steps.iter().find(|s| s.id == step_id) else {
         return api_error(
             StatusCode::NOT_FOUND,
@@ -220,14 +247,13 @@ pub async fn end_plan_step(
     let identity = auth.identity;
     match state
         .plan_checks
-        .end_step(plan_id, step_id, req.result, req.item_answers, |owner| {
-            if !in_plan_scope(owner, &identity) {
-                return Err(StoreError::Forbidden(
-                    "cannot act on a plan outside your scope".into(),
-                ));
-            }
-            Ok(())
-        })
+        .end_step(
+            plan_id,
+            step_id,
+            req.result,
+            req.item_answers,
+            scope_guard(&identity),
+        )
         .await
     {
         Ok(resp) => (StatusCode::OK, Json(resp)).into_response(),
@@ -246,16 +272,38 @@ pub fn act_on_flight_plan(
 ) -> Response {
     if matches!(
         req.act,
-        PlanAct::Answer { .. }
-            | PlanAct::Verdict { .. }
-            | PlanAct::Start { .. }
-            | PlanAct::End { .. }
+        PlanAct::Verdict { .. } | PlanAct::Start { .. } | PlanAct::End { .. }
     ) {
         return api_error(
             StatusCode::BAD_REQUEST,
             "bad_request",
-            "use /plan-answer or /steps/{step_id}/{start|end} for flight-keyed plans",
+            "use /steps/{step_id}/{start|end} for flight-keyed plans",
         );
+    }
+    if let PlanAct::Answer {
+        action,
+        words,
+        holds,
+    } = req.act
+    {
+        if auth.identity.role != TokenRole::Human || req.by != PlanActor::Person {
+            return api_error(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "only a person token may answer a flight-keyed plan hold through /act",
+            );
+        }
+        return match answer_flight_plan_hold(
+            state,
+            plan_id,
+            PlanActor::Person,
+            action,
+            words,
+            holds,
+        ) {
+            Ok(plan) => (StatusCode::OK, Json(plan)).into_response(),
+            Err(e) => map_err(e),
+        };
     }
     let allowed = match auth.identity.role {
         TokenRole::Pilot => {
@@ -279,19 +327,11 @@ pub fn act_on_flight_plan(
             "role is not permitted to perform this plan action",
         );
     }
-    let identity = &auth.identity;
     let res = update_flight_plan(
         &state.store,
         &state.events_tx,
         plan_id,
-        |owner| {
-            if !in_plan_scope(owner, identity) {
-                return Err(StoreError::Forbidden(
-                    "cannot act on a plan outside your scope".into(),
-                ));
-            }
-            Ok(())
-        },
+        scope_guard(&auth.identity),
         |plan, at| {
             let next = match req.act.clone() {
                 PlanAct::Add {
@@ -321,7 +361,12 @@ pub fn act_on_flight_plan(
         },
     );
     match res {
-        Ok((plan, ())) => (StatusCode::OK, Json(plan)).into_response(),
+        Ok((plan, ())) => {
+            if matches!(plan.state, PlanState::Complete | PlanState::Ended) {
+                state.plan_checks.cleanup_closed_plan(plan.id);
+            }
+            (StatusCode::OK, Json(plan)).into_response()
+        }
         Err(e) => map_err(e),
     }
 }

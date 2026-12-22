@@ -36,8 +36,11 @@ pub trait StepTypeProvider: Send + Sync {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckFailureKind {
     Crashed,
+    TimedOut,
+    StartFailed,
     BadReport,
     PatchChanged,
+    CompareFailed,
 }
 
 /// Next action the server must take after applying a collected checker report or check failure.

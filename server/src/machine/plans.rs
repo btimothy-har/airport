@@ -5,6 +5,7 @@ use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
 use crate::deliveries::routes::create_delivery_op;
 use crate::machine::live::{conflict, flight_of, load_active_tower};
+use crate::machine::plan_checks::CheckKey;
 use crate::plans::flight_store::{get_plan_by_flight, update_flight_plan};
 use crate::plans::routes::authorize_act;
 use crate::plans::rules::answer_flight_hold;
@@ -44,6 +45,47 @@ fn format_answer_output(
     } else {
         told
     }
+}
+
+/// Single hold-answer entry point for flight-keyed plans, shared by the controller machine route
+/// and the person-only `/api/v1/plans/{id}/act` answer path.
+pub fn answer_flight_plan_hold(
+    state: &AppState,
+    plan_id: i64,
+    by: PlanActor,
+    action: PlanAnswerAction,
+    words: String,
+    holds: i64,
+) -> Result<airport_protocol::Plan, StoreError> {
+    let (answered, pending_check) = update_flight_plan(
+        &state.store,
+        &state.events_tx,
+        plan_id,
+        |_| Ok(()),
+        |plan, at| {
+            let decision = answer_flight_hold(plan, by, action, words.clone(), holds, at)?;
+            match decision {
+                HoldAnswerDecision::StartCheck { plan, info } => Ok((
+                    Some(plan),
+                    Some(CheckKey::new(
+                        plan_id,
+                        info.step_id,
+                        info.look,
+                        info.attempt,
+                    )),
+                )),
+                HoldAnswerDecision::Active { plan }
+                | HoldAnswerDecision::ReturnToPilot { plan }
+                | HoldAnswerDecision::Completed { plan } => Ok((Some(plan), None)),
+            }
+        },
+    )?;
+    if let Some(key) = pending_check {
+        state.plan_checks.take_up_check(key, true);
+    } else if matches!(answered.state, PlanState::Complete | PlanState::Ended) {
+        state.plan_checks.cleanup_closed_plan(plan_id);
+    }
+    Ok(answered)
 }
 
 pub async fn answer_plan(
@@ -147,27 +189,16 @@ pub async fn answer_plan(
         TokenRole::Human => PlanActor::Person,
         _ => PlanActor::Controller,
     };
-    let (answered, pending_check) = if is_flight_keyed {
-        let res = update_flight_plan(
-            &state.store,
-            &state.events_tx,
+    let answered = if is_flight_keyed {
+        match answer_flight_plan_hold(
+            &state,
             record.plan.id,
-            |_| Ok(()),
-            |plan, at| {
-                let decision =
-                    answer_flight_hold(plan, by, req.action, words.clone(), req.holds, at)?;
-                match decision {
-                    HoldAnswerDecision::StartCheck { plan, info } => {
-                        Ok((Some(plan), Some((info.step_id, info.look, info.attempt))))
-                    }
-                    HoldAnswerDecision::Active { plan }
-                    | HoldAnswerDecision::ReturnToPilot { plan }
-                    | HoldAnswerDecision::Completed { plan } => Ok((Some(plan), None)),
-                }
-            },
-        );
-        match res {
-            Ok(pair) => pair,
+            by,
+            req.action,
+            words.clone(),
+            req.holds,
+        ) {
+            Ok(p) => p,
             Err(StoreError::BadRequest(m)) => {
                 return api_error(StatusCode::BAD_REQUEST, "bad_request", scrub(&m));
             }
@@ -190,7 +221,7 @@ pub async fn answer_plan(
             act_req,
             |owner, r| authorize_act(owner, &auth.identity, r),
         ) {
-            Ok(p) => (p, None),
+            Ok(p) => p,
             Err(StoreError::BadRequest(m)) => {
                 return api_error(StatusCode::BAD_REQUEST, "bad_request", scrub(&m));
             }
@@ -198,11 +229,6 @@ pub async fn answer_plan(
             Err(e) => return map_err(e),
         }
     };
-    if let Some((step_id, look, attempt)) = pending_check {
-        state
-            .plan_checks
-            .spawn_driver(answered.id, step_id, look, attempt, None, true);
-    }
     let suffix = if words.is_empty() {
         String::new()
     } else {

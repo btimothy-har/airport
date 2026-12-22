@@ -179,6 +179,8 @@ pub struct PlanStep {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub patch: Option<PlanStepPatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_tree: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimate_lines: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub looks: Option<i64>,

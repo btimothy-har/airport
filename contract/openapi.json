@@ -7550,7 +7550,8 @@
         "type": "string",
         "enum": [
           "controller",
-          "pilot"
+          "pilot",
+          "program"
         ]
       },
       "MessageBoardPost": {
@@ -9168,6 +9169,12 @@
               "null"
             ],
             "maxLength": 4000
+          },
+          "start_tree": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "started": {
             "type": [

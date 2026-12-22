@@ -22,7 +22,8 @@ use crate::auth::{MintTokenRequest, TokenRole, store as auth_store};
 use crate::deliveries::store::list_deliveries;
 use crate::machine::checker::{CHECKER_ID_KEY, CHECKER_ROLE_KEY, CHECKER_ROLE_VAL};
 use crate::machine::plan_checks::{
-    LABEL_PLAN_ATTEMPT, LABEL_PLAN_ID, LABEL_PLAN_LOOK, LABEL_PLAN_STEP, PlanCheckCoordinator,
+    CheckKey, LABEL_PLAN_ATTEMPT, LABEL_PLAN_ID, LABEL_PLAN_LOOK, LABEL_PLAN_STEP,
+    PlanCheckCoordinator,
 };
 use crate::machine::test_support::build_test_app_state;
 use crate::machine::{HerdrFeed, MachineRuntime};
@@ -134,7 +135,8 @@ async fn recover_disk_result_applies_valid_report_and_enqueues_plan_check_withou
     )
     .unwrap();
 
-    let run_dir = coord.run_dir_for(created.id, "build", 1, 1);
+    let key = CheckKey::new(created.id, "build", 1, 1);
+    let run_dir = key.run_dir(&home);
     let check_dir = run_dir.join("check-abc");
     fs::create_dir_all(&check_dir).unwrap();
     let result_file = check_dir.join("result.json");
@@ -145,7 +147,7 @@ async fn recover_disk_result_applies_valid_report_and_enqueues_plan_check_withou
     .unwrap();
 
     coord
-        .recover_disk_result(created.id, &owner, "build", 1, 1, &result_file, &run_dir)
+        .recover_disk_result(&key, &wt, &result_file, &run_dir)
         .await;
 
     let after = get_plan(&store, created.id).unwrap().unwrap().plan;
@@ -156,6 +158,103 @@ async fn recover_disk_result_applies_valid_report_and_enqueues_plan_check_withou
     assert_eq!(delivs[0].kind, DeliveryKind::PlanCheck);
     assert_eq!(delivs[0].payload["outcome"], "completed");
 
+    let _ = fs::remove_dir_all(&home);
+}
+#[tokio::test]
+async fn stale_try_one_report_is_rejected_once_try_two_is_active() {
+    let home = std::env::temp_dir().join(format!(
+        "airport-plan-stale-try-{}-{}",
+        std::process::id(),
+        now_ms()
+    ));
+    let wt = home.join("wt");
+    fs::create_dir_all(&wt).unwrap();
+    let store = Arc::new(
+        Store::open_for_test(&home.join("airport.db"), &home, StoreConfig::default()).unwrap(),
+    );
+    let (events_tx, _) = broadcast::channel(16);
+    let (shutdown_tx, _) = watch::channel(false);
+    let mut machine = MachineRuntime::for_tests();
+    machine.server_home = home.clone();
+    let coord = PlanCheckCoordinator::new(
+        Arc::clone(&store),
+        events_tx.clone(),
+        shutdown_tx,
+        HerdrFeed::new(),
+        Arc::new(machine),
+    );
+    let wt_str = wt.to_string_lossy().into_owned();
+    let tower = store
+        .create_tower(
+            CreateTowerRequest {
+                place_key: wt_str.clone(),
+                place_path: wt_str.clone(),
+                repo_label: None,
+                controller_terminal_key: Some("controller:tw".into()),
+                workspace_id: None,
+            },
+            &events_tx,
+        )
+        .unwrap();
+    let owner = PlanOwner {
+        tower_id: Some(tower.id),
+        flight_id: Some("bird-1".into()),
+        terminal_key: Some("term-1".into()),
+    };
+    let created = create_flight_plan(
+        &store,
+        &events_tx,
+        CreateFlightPlanRequest {
+            flight_id: "bird-1".into(),
+            base: "main".into(),
+            objectives: vec![PlanText("Ship".into())],
+            tickets: vec![],
+            steps: vec![build_step("build", None)],
+        },
+        owner,
+        true,
+        |_| true,
+    )
+    .unwrap();
+    update_flight_plan(
+        &store,
+        &events_tx,
+        created.id,
+        |_| Ok(()),
+        |p, at| {
+            let p = start_flight_step(p, "build", None, at)?.plan;
+            let EndStepDecision::StartCheck { plan: p, .. } =
+                end_flight_step(&p, "build", "done".into(), vec![], at + 1)?
+            else {
+                panic!("expected StartCheck");
+            };
+            let out = crate::plans::checks::apply_check_failure(
+                &p,
+                "build",
+                1,
+                crate::plans::seams::CheckFailureKind::Crashed,
+                "try 1 crashed".into(),
+                at + 2,
+            )?;
+            Ok((Some(out.plan), ()))
+        },
+    )
+    .unwrap();
+
+    let stale_key = CheckKey::new(created.id, "build", 1, 1);
+    let stale_dir = stale_key.run_dir(&home);
+    fs::create_dir_all(&stale_dir).unwrap();
+    coord
+        .apply_collected_report(
+            &stale_key,
+            &wt,
+            json!({ "summary": "stale pass", "items": [] }),
+            &stale_dir,
+        )
+        .await;
+    let after = get_plan(&store, created.id).unwrap().unwrap().plan;
+    assert_eq!(after.state, PlanState::Active);
+    assert_eq!(after.steps[0].check_state.as_ref().unwrap().attempt, 2);
     let _ = fs::remove_dir_all(&home);
 }
 
@@ -211,11 +310,17 @@ fn find_herdr_checker_matches_finished_terminal_so_unrecorded_checkers_are_colle
         Arc::new(MachineRuntime::for_tests()),
     );
     assert_eq!(
-        coord.find_herdr_checker(7, "build", 1, 1),
+        coord.find_herdr_checker(&CheckKey::new(7, "build", 1, 1)),
         Some(("t-finished".into(), "chk-42".into()))
     );
-    assert_eq!(coord.find_herdr_checker(7, "build", 2, 1), None);
-    assert_eq!(coord.find_herdr_checker(7, "build", 1, 2), None);
+    assert_eq!(
+        coord.find_herdr_checker(&CheckKey::new(7, "build", 2, 1)),
+        None
+    );
+    assert_eq!(
+        coord.find_herdr_checker(&CheckKey::new(7, "build", 1, 2)),
+        None
+    );
     let _ = fs::remove_dir_all(&home);
 }
 
