@@ -34,7 +34,7 @@ export function formatControllerStatus(
 	const label = statusLabel(status);
 	const server = shortCommit(status.server_commit.trim()) || undefined;
 	const flights: FlightView[] = status.flights.map(f => {
-		const full = f.plan && f.omp_session_id ? opts.plans.get(f.omp_session_id) : undefined;
+		const full = f.plan ? opts.plans.get(f.id) : undefined;
 		const plan = f.plan ? (full ? planLine(full, opts.now) : fallbackPlanLine(f.plan)) : undefined;
 		return {
 			flight: {

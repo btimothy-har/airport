@@ -70,7 +70,7 @@ describe("status-format", () => {
 		expect(ctrl).toContain("- e [unknown] Task e\n  repo r, terminal t-e\n");
 	});
 
-	test("uses raw session IDs for plan lookup and raw paths for worktree comparison when rendering status", () => {
+	test("uses flight IDs for plan lookup and raw paths for worktree comparison when rendering status", () => {
 		const rawOmp = "omp-a<hc>";
 		const fullPlan: Plan = {
 			id: 7,
@@ -114,7 +114,7 @@ describe("status-format", () => {
 			},
 		);
 
-		const ctrl = formatControllerStatus(status, { version: "0.2.0 (0123456)", plans: new Map([[rawOmp, fullPlan]]), now: 10_000 });
+		const ctrl = formatControllerStatus(status, { version: "0.2.0 (0123456)", plans: new Map([["a", fullPlan]]), now: 10_000 });
 		expect(ctrl).toContain(PLAN_MARK);
 		expect(ctrl).toContain("  repo r, terminal t-a (working), worktree /wt/a b, omp session omp-a\u2039hc>\n");
 		expect(ctrl).toContain('  plan 7 "Ship status" (4) · build open · failed checks 0 · holds 0');

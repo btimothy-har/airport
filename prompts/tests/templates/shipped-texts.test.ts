@@ -140,11 +140,11 @@ describe("controller text and launch line", () => {
 		}
 	});
 
-	test("the texts of the controller and the pilot name no reviewer, validator or review skill but the airport's own: `flight-reviewer`, `flight-validator` and `flight-review`", () => {
+	test("the texts of the controller and the pilot name no reviewer, validator or review skill but the airport's own: `flight-reviewer` and `flight-review`", () => {
 		const omp = path.join(SOURCE_DIR, "..", "..");
 		const shippedTexts = [builtTemplates().flight, fs.readFileSync(path.join(omp, "prompts", "skills", "piloting", "SKILL.md"), "utf8")];
 		for (const [at, shipped] of shippedTexts.entries()) {
-			for (const gone of ["`reviewer`", "`validator`", "skill://code-review"]) expect({ at, has: shipped.includes(gone) && gone }).toEqual({ at, has: false });
+			for (const gone of ["`reviewer`", "`validator`", "flight-validator", "skill://code-review"]) expect({ at, has: shipped.includes(gone) && gone }).toEqual({ at, has: false });
 		}
 	});
 
