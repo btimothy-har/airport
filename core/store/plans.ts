@@ -12,8 +12,13 @@ export type Priority = (typeof PRIORITIES)[number];
 export type FindingDisposition = "fixed" | "declined";
 export interface FindingAnswer { disposition: FindingDisposition; reason?: string }
 export interface Finding { priority: Priority; title: string; evidence: string; answer?: FindingAnswer }
+export type ItemKind = "blocking" | "suggestion";
+export type ItemState = "open" | "fixed" | "declined" | "accepted" | "resolved" | "still_standing" | "actioned" | "ignored" | "duplicate";
+export type ItemEvent = "raised" | "fixed" | "declined" | "accepted" | "reopened" | "resolved" | "still_standing" | "actioned" | "ignored" | "duplicate";
+export interface ItemHistoryEntry { at: number; by: Who; event: ItemEvent; text?: string; look?: number }
+export interface Item { id: string; kind: ItemKind; title: string; evidence: string; state: ItemState; history: ItemHistoryEntry[]; duplicateOf?: string }
 export interface Check { n: number; started: number; commits: string[]; verdict?: "pass" | "fail"; at?: number; explanation?: string; findings: Finding[]; corrections: string[]; checker?: string }
-export interface Step { id: string; kind: StepKind; state: StepState; goal: string; criteria: string[]; spec?: string; result?: string; dropped?: string; fails: number; holdsAt: number; started?: number; finished?: number; checks: Check[] }
+export interface Step { id: string; kind: StepKind; state: StepState; goal: string; criteria: string[]; spec?: string; result?: string; dropped?: string; fails: number; holdsAt: number; started?: number; finished?: number; checks: Check[]; items?: Item[]; looks?: number }
 export type LogWhat = "filed" | "started" | "checking" | "passed" | "failed" | "held" | "continued" | "asked" | "approved" | "refused" | "added" | "moved" | "dropped" | "changed" | "completed" | "stopped";
 export interface Entry { seq: number; at: number; who: Who; what: LogWhat; step?: string; text: string }
 /** `hold.value` is the new list of a criteria or objective ask. */
@@ -76,10 +81,10 @@ const stateWhy = (plan: Plan): string | undefined =>
 export function holdText(plan: Plan): string {
 	const hold = plan.hold!;
 	const words: Record<HoldReason, string> = {
+		declined: `step ${hold.step} has a declined blocking item: ${quote(hold.text)}`,
+		blocking_standing: `step ${hold.step} still has blocking items after look ${stepOf(plan, hold.step)?.looks ?? 3}: ${quote(hold.text)}`,
+		checker_failed: `step ${hold.step}'s checker failed: ${quote(hold.text)}`,
 		failed: `step ${hold.step} failed ${stepOf(plan, hold.step)?.fails} checks`,
-		declined: `the pilot declined a blocking item on step ${hold.step}: ${quote(hold.text)}`,
-		blocking_standing: `step ${hold.step} still has blocking items after 3 or more looks`,
-		checker_failed: `the checker for step ${hold.step} failed twice: ${quote(hold.text)}`,
 		drop: `the pilot asked to drop step ${hold.step}: ${quote(hold.text)}`,
 		criteria: `the pilot asked to change the criteria of step ${hold.step}: ${quote(hold.text)}`,
 		objective: `the pilot asked to change the objective: ${quote(hold.text)}`,
