@@ -135,4 +135,85 @@ describe("flight-keyed plan broken waits, live terminal delivery, and restart re
 		expect(delivs.filter(d => d.kind === "plan_check").length).toBe(1);
 		expect((await api<Plan>(srv2, ctx.pilot, "GET", "/api/v1/plans/by-flight/owl-1")).body.state).toBe("complete");
 	});
+
+	test("SSE client following from cursor receives delivery_created after plan_updated on broken wait", async () => {
+		const { promise: gate, resolve: releaseChecker } = Promise.withResolvers<void>();
+		const ctx = await setupFlight(async ({ resultFile, finish }) => {
+			await gate;
+			fs.writeFileSync(resultFile, JSON.stringify({ summary: "Late pass", items: [] }));
+			finish(0);
+		});
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
+			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			steps: [{ id: "a", kind: "build", goal: "Build", criteria: ["ok"] }],
+		})).body.id;
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
+
+		const abort = new AbortController();
+		const abortedEnd = api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, {
+			result: "step a", item_answers: [],
+		}, abort.signal).catch(() => null); // expected AbortError when client disconnects mid-check
+		while (ctx.herdr.runs.length === 0) await Bun.sleep(15); // waiting for live server to start checker
+		abort.abort();
+		await abortedEnd;
+
+		// Open a live SSE stream as the pilot (cursor at current head) before releasing the checker.
+		const sseCtrl = new AbortController();
+		const sseRes = await fetch(`${ctx.srv.url}/api/v1/events`, {
+			headers: { authorization: `Bearer ${ctx.pilot}` },
+			signal: sseCtrl.signal,
+		});
+		expect(sseRes.status).toBe(200);
+		const reader = sseRes.body!.getReader();
+		const dec = new TextDecoder();
+		let buf = "";
+		const seen: Array<{ id: number; event: string }> = [];
+		const readNext = async (timeoutMs: number): Promise<{ id: number; event: string } | null> => {
+			const deadline = Date.now() + timeoutMs;
+			while (Date.now() < deadline) {
+				const idx = buf.indexOf("\n\n");
+				if (idx !== -1) {
+					const frame = buf.slice(0, idx);
+					buf = buf.slice(idx + 2);
+					let ev = "";
+					let id = 0;
+					for (const line of frame.split("\n")) {
+						if (line.startsWith("event:")) ev = line.slice(6).trim();
+						else if (line.startsWith("id:")) id = Number(line.slice(3).trim());
+					}
+					if (ev) return { id, event: ev };
+					continue;
+				}
+				const rem = Math.max(10, deadline - Date.now());
+				const chunk = await Promise.race([
+					reader.read(),
+					new Promise<null>(r => setTimeout(() => r(null), rem)),
+				]);
+				if (!chunk || chunk.done) return null;
+				buf += dec.decode(chunk.value, { stream: true });
+			}
+			return null;
+		};
+
+		try {
+			releaseChecker();
+			const deadline = Date.now() + 4000;
+			while (Date.now() < deadline && !seen.some(e => e.event === "delivery_created")) {
+				const next = await readNext(Math.max(50, deadline - Date.now()));
+				if (!next) break;
+				seen.push(next);
+			}
+		} finally {
+			sseCtrl.abort();
+			reader.cancel().catch(() => {});
+		}
+
+		const planIdx = seen.findIndex(e => e.event === "plan_updated");
+		const delivIdx = seen.findIndex(e => e.event === "delivery_created");
+		expect(delivIdx).toBeGreaterThan(-1);
+		if (planIdx !== -1) {
+			expect(delivIdx).toBeGreaterThan(planIdx);
+			expect(seen[delivIdx]!.id).toBeGreaterThan(seen[planIdx]!.id);
+		}
+	});
 });
