@@ -33,7 +33,8 @@ impl TerminalTable {
     }
     /// Applies one feed event: snapshots replace the table and mark it connected; `Disconnected`
     /// clears it; started/restarted terminals insert only while connected; ended/lost mark
-    /// `Finished` with `end`; deltas for unknown addresses are ignored.
+    /// `Finished` with `end`; removed ones leave it, so their labels match no later terminal;
+    /// deltas for unknown addresses are ignored.
     pub fn apply(&mut self, event: StreamEvent) {
         match event {
             StreamEvent::Connected(snap)
@@ -61,6 +62,9 @@ impl TerminalTable {
                     entry.state = TerminalState::Finished;
                     entry.end = Some(end);
                 }
+            }
+            StreamEvent::TerminalRemoved { terminal } => {
+                self.terminals.remove(&terminal);
             }
             StreamEvent::ForegroundChanged {
                 terminal,
@@ -310,6 +314,11 @@ mod tests {
             (table.get("t1"), table.get("t3")),
             (Some(&t1_fresh), Some(&t3_fresh))
         );
+
+        table.apply(StreamEvent::TerminalRemoved {
+            terminal: "t3".into(),
+        });
+        assert_eq!(table.get("t3"), None);
 
         let count_before = table.len();
         for ev in [
