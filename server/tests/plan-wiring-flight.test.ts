@@ -72,6 +72,27 @@ describe("a flight plan when its flight is closed or started again", () => {
 		expect((await api(ctx.srv, nextPilot, "POST", "/api/v1/plans/flight", onePlan)).status).toBe(201);
 	});
 
+	test.each([
+		["closing it", "POST", "/api/v1/machine/towers/TOWER/flights/owl-1/close"],
+		["deleting its record", "DELETE", "/api/v1/towers/TOWER/flights/owl-1"],
+	])("%s ends the flight's plan and removes its files between checks", async (_case, method, route) => {
+		const ctx = await setupFlight(({ resultFile, finish }) => {
+			fs.writeFileSync(resultFile, JSON.stringify({ summary: "One fault", items: [{ kind: "blocking", title: "Fault", evidence: "seen" }] }));
+			finish(0);
+		});
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan)).body.id;
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a", item_answers: [] });
+		const checksDir = path.join(ctx.home, "plan-checks");
+		expect(fs.readdirSync(checksDir)).not.toEqual([]);
+
+		expect((await api(ctx.srv, ctx.ctrl, method, route.replace("TOWER", ctx.towerId))).status).toBeLessThan(300);
+
+		const plan = (await api<Plan>(ctx.srv, ctx.ctrl, "GET", "/api/v1/plans/by-flight/owl-1")).body;
+		expect(plan.ended).toEqual({ by: "program", reason: "the flight was closed" });
+		expect(fs.readdirSync(checksDir)).toEqual([]);
+	});
+
 	test("a plan that closed as the server stopped has its checker and files removed at the next start", async () => {
 		const ctx = await setupFlight(() => {});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan)).body.id;
@@ -90,15 +111,21 @@ describe("a flight plan when its flight is closed or started again", () => {
 		expect(ctx.herdr.removed).toContain(ctx.herdr.runs[0]!.address);
 	});
 
-	test("a plan stopped while its step's change is being read keeps no patch file", async () => {
-		const ctx = await setupFlight(() => {});
+	test.each([1, 2])("a plan stopped while the change is being read for try %i keeps no patch file", async attempt => {
+		const ctx = await setupFlight(({ finish }) => {
+			slowRead();
+			finish(1);
+		});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan)).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
 		// git runs this filter as it reads slow.txt: it says it began and waits to be let go.
 		const [began, go] = [path.join(ctx.home, "began"), path.join(ctx.home, "go")];
-		Bun.spawnSync(["git", "config", "filter.slow.clean", `touch '${began}'; while [ ! -e '${go}' ]; do sleep 0.02; done; cat`], { cwd: ctx.wt });
-		fs.writeFileSync(path.join(ctx.wt, ".gitattributes"), "slow.txt filter=slow\n");
-		fs.writeFileSync(path.join(ctx.wt, "slow.txt"), "x\n");
+		const slowRead = () => {
+			Bun.spawnSync(["git", "config", "filter.slow.clean", `touch '${began}'; while [ ! -e '${go}' ]; do sleep 0.02; done; cat`], { cwd: ctx.wt });
+			fs.writeFileSync(path.join(ctx.wt, ".gitattributes"), "slow.txt filter=slow\n");
+			fs.writeFileSync(path.join(ctx.wt, "slow.txt"), "x\n");
+		};
+		if (attempt === 1) slowRead();
 		const end = api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a", item_answers: [] });
 		while (!fs.existsSync(began)) await Bun.sleep(15);
 		expect((await api(ctx.srv, ctx.srv.humanToken, "POST", `/api/v1/plans/${planId}/act`, { by: "person", act: { op: "stop", reason: "enough" } })).status).toBe(200);

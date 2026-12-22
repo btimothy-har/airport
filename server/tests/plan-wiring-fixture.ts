@@ -42,7 +42,8 @@ export async function api<T>(
 		},
 		body: body !== undefined ? JSON.stringify(body) : undefined,
 	});
-	return { status: res.status, body: (await res.json()) as T };
+	const text = await res.text(); // a 204 has none
+	return { status: res.status, body: (text === "" ? undefined : JSON.parse(text)) as T };
 }
 
 export type CheckerAction = (ctx: {

@@ -122,7 +122,6 @@ impl PlanCheckCoordinator {
             if let Some((term, _)) = self.find_herdr_checker(key) {
                 end_if_present(&client, &term, &self.shutdown_tx, self.poll_interval).await;
             }
-            let _ = fs::remove_dir_all(&run_dir);
             self.answer_waiter_if_not_current(key, &rec.plan);
             return;
         }
@@ -393,7 +392,7 @@ impl PlanCheckCoordinator {
     }
 
     async fn wait_herdr_client(
-        self: &Arc<Self>,
+        &self,
         key: &CheckKey,
         deadline_ms: i64,
     ) -> Option<airport_machine::HerdrClient> {
@@ -407,7 +406,6 @@ impl PlanCheckCoordinator {
             if let Some(r) = get_plan(&self.store, key.plan_id).ok().flatten()
                 && self.answer_waiter_if_not_current(key, &r.plan)
             {
-                tokio::spawn(Arc::clone(self).sweep_closed_plans());
                 return None;
             }
             if self.herdr.read_table(|t| t.is_connected())

@@ -197,11 +197,6 @@ pub fn record_check_tree(
     patch_id: String,
     tree: String,
 ) -> Result<Plan, StoreError> {
-    if tree.is_empty() {
-        return Err(StoreError::Internal(
-            "the working copy's files could not be recorded".into(),
-        ));
-    }
     let idx = checking_step_index(plan, step_id)?;
     let mut next = plan.clone();
     let cs = next.steps[idx].check_state.as_mut().expect("checked");

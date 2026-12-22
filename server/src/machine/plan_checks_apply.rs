@@ -92,15 +92,13 @@ impl PlanCheckCoordinator {
         };
 
         let wt = worktree.to_path_buf();
-        let compared = match cs.tree {
-            Some(tree) => tokio::task::spawn_blocking(move || {
-                checker::changed_files(&wt, &WorktreeSnapshot { tree }, &SystemRunner)
-                    .map_err(|e| e.to_string())
-            })
-            .await
-            .unwrap_or_else(|e| Err(e.to_string())),
-            None => Err("the files were not recorded before the check".into()),
-        };
+        let tree = cs.tree.expect("recorded before the checker starts");
+        let compared = tokio::task::spawn_blocking(move || {
+            checker::changed_files(&wt, &WorktreeSnapshot { tree }, &SystemRunner)
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
         let discarded = match compared {
             Ok(changed) if changed.is_empty() => None,
             Ok(changed) => Some((CheckFailureKind::PatchChanged, name_files(&changed))),

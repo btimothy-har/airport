@@ -345,7 +345,6 @@ impl PlanCheckCoordinator {
                                     self.poll_interval,
                                 )
                                 .await;
-                                let _ = fs::remove_dir_all(run_dir);
                             }
                             self.answer_waiter_if_not_current(key, &r.plan);
                             return Ok(None);

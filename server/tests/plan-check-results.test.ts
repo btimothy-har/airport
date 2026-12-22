@@ -18,7 +18,7 @@ import {
 
 afterEach(cleanupWiringTests);
 
-type FlightCtx = { srv: RunningServer; pilot: string };
+type FlightCtx = { srv: RunningServer; pilot: string; ctrl: string; towerId: string };
 type CheckState = Record<string, unknown>;
 
 const PASS = { summary: "All clear", items: [] };
@@ -38,6 +38,9 @@ async function startBuild(ctx: FlightCtx, step: object = {}): Promise<number> {
 
 const endBuild = (ctx: FlightCtx, planId: number, item_answers: object[] = []) =>
 	api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "built", item_answers });
+
+const topics = async (ctx: FlightCtx) =>
+	((await api<TopicList>(ctx.srv, ctx.ctrl, "GET", `/api/v1/towers/${ctx.towerId}/message-board/topics`)).body.topics ?? []).map(t => t.title);
 
 const checkState = (doc: Record<string, unknown>): CheckState => (doc.steps as Array<{ check_state: CheckState }>)[0]!.check_state;
 
@@ -117,18 +120,43 @@ describe("results of program-run checks", () => {
 				: { summary: "Still", statuses: [{ id: "B1", status: "still_standing", evidence: "seen" }], new_blocking: [] })(run));
 		const planId = await startBuild(ctx, { estimate_lines: 100 });
 		const lines = (n: number) => fs.writeFileSync(path.join(ctx.wt, "app.txt"), "line\n".repeat(n));
-		const topics = async () => ((await api<TopicList>(ctx.srv, ctx.ctrl, "GET", `/api/v1/towers/${ctx.towerId}/message-board/topics`)).body.topics ?? []).map(t => t.title);
 		const fixed = [{ id: "B1", disposition: "fixed" }];
 
 		lines(10);
 		await endBuild(ctx, planId);
-		expect(await topics()).toEqual([]);
+		expect(await topics(ctx)).toEqual([]);
 		lines(300);
 		await endBuild(ctx, planId, fixed);
 		lines(400);
 		await endBuild(ctx, planId, fixed);
 
-		expect(await topics()).toEqual(["Size notice for owl-1 (build)"]);
+		expect(await topics(ctx)).toEqual(["Size notice for owl-1 (build)"]);
+	});
+
+	test.each([
+		["a declined item", "blocking", "declined", "held_for_controller" as const],
+		["the last suggestion answered", "suggestion", "actioned", "completed" as const],
+	])("the size notice is posted on an end that starts no check: %s", async (_case, kind, disposition, outcome) => {
+		const ctx = await setupFlight(reportOf({ summary: "One item", items: [{ kind, title: "Item", evidence: "seen" }] }));
+		const planId = await startBuild(ctx, { estimate_lines: 100 });
+		await endBuild(ctx, planId);
+		fs.writeFileSync(path.join(ctx.wt, "app.txt"), "line\n".repeat(300));
+
+		const ended = await endBuild(ctx, planId, [{ id: kind === "blocking" ? "B1" : "S1", disposition, reason: "as meant" }]);
+
+		expect(ended.body.outcome).toBe(outcome);
+		expect(await topics(ctx)).toEqual(["Size notice for owl-1 (build)"]);
+	});
+
+	test("the size notice is posted when the change crosses the line during the earlier try", async () => {
+		const ctx = await setupFlight(run => {
+			if (run.runIndex === 1) fs.writeFileSync(path.join(run.wt, "app.txt"), "line\n".repeat(300));
+			return reportOf(PASS)(run);
+		});
+
+		await endBuild(ctx, await startBuild(ctx, { estimate_lines: 100 }));
+
+		expect(await topics(ctx)).toEqual(["Size notice for owl-1 (build)"]);
 	});
 
 	test("a check whose files could not be recorded is not started", async () => {
