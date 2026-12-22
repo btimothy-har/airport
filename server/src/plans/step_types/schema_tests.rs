@@ -344,17 +344,19 @@ fn later_look_schema_allows_fixed_blocking_ids_only_and_refuses_suggestions_and_
         );
     }
 
-    // Suggestions, unknown properties, and declared_new != true are refused.
+    // Suggestions, unknown properties, declared_new != true and a fixed item with no status are refused.
+    let b1 = json!([{ "id": "B1", "status": "resolved", "evidence": "ok" }]);
     for invalid in [
         json!({
             "summary": "Checked.",
-            "statuses": [],
+            "statuses": b1,
             "new_blocking": [],
             "items": [{ "kind": "suggestion", "title": "Tidy", "evidence": "a.rs:1" }]
         }),
-        json!({ "summary": "ok", "statuses": [], "new_blocking": [], "extra": true }),
-        json!({ "summary": "ok", "statuses": [], "new_blocking": [{ "title": "Bug", "evidence": "a:1", "declared_new": false }] }),
-        json!({ "summary": "ok", "statuses": [], "new_blocking": [{ "title": "Bug", "evidence": "a:1", "declared_new": true, "kind": "suggestion" }] }),
+        json!({ "summary": "ok", "statuses": [], "new_blocking": [] }),
+        json!({ "summary": "ok", "statuses": b1, "new_blocking": [], "extra": true }),
+        json!({ "summary": "ok", "statuses": b1, "new_blocking": [{ "title": "Bug", "evidence": "a:1", "declared_new": false }] }),
+        json!({ "summary": "ok", "statuses": b1, "new_blocking": [{ "title": "Bug", "evidence": "a:1", "declared_new": true, "kind": "suggestion" }] }),
     ] {
         assert!(validate_schema(&schema, &invalid).is_err());
     }

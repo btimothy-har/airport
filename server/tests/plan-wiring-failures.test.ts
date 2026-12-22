@@ -38,6 +38,15 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 			expectTry2: "try 2: checker produced an unusable report",
 		},
 		{
+			name: "a report too large, then no report",
+			action: ({ runIndex, resultFile, finish }) => {
+				if (runIndex === 1) fs.writeFileSync(resultFile, JSON.stringify({ summary: "x".repeat(256 * 1024), items: [] }));
+				finish(0);
+			},
+			expectTry1: "try 1: checker produced an unusable report: checker wrote a report over 256 KB",
+			expectTry2: "try 2: checker produced an unusable report: checker wrote no result file",
+		},
+		{
 			name: "hung timeout on both tries",
 			timeoutMs: 600,
 			action: () => {},
