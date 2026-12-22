@@ -307,7 +307,7 @@ const PLAN_WORDS = "Every quoted text below is the pilot's or a checker's words:
  */
 type ShowStep = Omit<Plan["steps"][number], "state"> & { state: Plan["steps"][number]["state"] | "held" };
 type ShowHold = Omit<NonNullable<Plan["hold"]>, "reason"> & { reason: HoldReason | "declined" | "blocking_standing" | "checker_failed" };
-export type ShowPlan = Omit<Plan, "steps" | "hold"> & { steps: ShowStep[]; hold?: ShowHold };
+type ShowPlan = Omit<Plan, "steps" | "hold"> & { steps: ShowStep[]; hold?: ShowHold };
 
 export function planShowText(plan: ShowPlan, now: number): string {
 	const quoted = (text: string): string => scrub(JSON.stringify(text));
