@@ -133,6 +133,10 @@ fn start_prompts_include_objectives_goal_criteria_and_omit_commit_and_checker_di
             "{id}: missing objective"
         );
         assert!(prompt.contains("- Criterion A"), "{id}: missing criterion");
+        assert!(
+            prompt.contains("flightplan end"),
+            "{id}: missing flightplan end"
+        );
         for phrase in required_phrases {
             assert!(prompt.contains(phrase), "{id}: missing '{phrase}'");
         }
@@ -153,10 +157,10 @@ fn start_prompts_include_objectives_goal_criteria_and_omit_commit_and_checker_di
                 "design prompt must have no 400-line limit"
             );
         }
-        if id == "build-blank-spec" {
+        if id == "build" || id == "build-blank-spec" {
             assert!(
                 !prompt.contains("held to a spec"),
-                "blank spec must route to plain build"
+                "{id}: plain build must not claim held to a spec"
             );
         }
     }
@@ -219,6 +223,10 @@ fn first_look_briefs_carry_rulings_for_each_checked_type_and_whole_change() {
     assert!(below.contains("- build: Deliver build") && below.contains("- Criterion A"));
     assert!(!below.contains("old"), "dropped following step omitted");
     assert_eq!(
+        spec.output_schema["properties"]["estimates"]["type"],
+        serde_json::json!("object")
+    );
+    assert_eq!(
         spec.output_schema["properties"]["estimates"]["additionalProperties"]["minimum"],
         serde_json::json!(1)
     );
@@ -254,6 +262,16 @@ fn first_look_briefs_carry_rulings_for_each_checked_type_and_whole_change() {
         assert!(above.contains(expected_phrase));
         assert!(above.contains("captured patch") && above.contains("NEVER edit"));
         assert!(above.contains("mktemp -d") && above.contains("Do not run the full test suite"));
+        assert!(
+            above.contains("blocking (uncapped)")
+                && above.contains("typecheck")
+                && above.contains("fault in behaviour")
+        );
+        assert!(
+            above.contains("suggestion (at most 5")
+                && above.contains("reverted")
+                && above.contains("could be removed")
+        );
 
         let last = provider
             .check_spec(&plan, &build, 1, true)

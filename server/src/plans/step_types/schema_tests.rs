@@ -205,6 +205,12 @@ fn later_look_schema_accepts_fitting_reports_and_refuses_suggestions_and_unknown
         .expect("later schema")
         .output_schema;
 
+    assert_eq!(
+        schema["$schema"],
+        json!("https://json-schema.org/draft/2020-12/schema")
+    );
+    assert_eq!(schema["type"], json!("object"));
+    assert_eq!(schema["additionalProperties"], json!(false));
     assert!(schema["properties"].get("items").is_none());
     assert_eq!(
         schema["properties"]["new_blocking"]["items"]["properties"]["declared_new"]["const"],
@@ -218,6 +224,17 @@ fn later_look_schema_accepts_fitting_reports_and_refuses_suggestions_and_unknown
                 "summary": "Checked B1.",
                 "statuses": [{ "id": "B1", "status": "resolved", "evidence": "cargo test passed" }],
                 "new_blocking": [{ "title": "Panic on empty input", "evidence": "src/a.rs:12", "declared_new": true }]
+            })
+        )
+        .is_ok()
+    );
+    assert!(
+        validate_schema(
+            &schema,
+            &json!({
+                "summary": "B1 still fails.",
+                "statuses": [{ "id": "B1", "status": "still_standing", "evidence": "still fails" }],
+                "new_blocking": []
             })
         )
         .is_ok()
@@ -267,6 +284,9 @@ fn later_look_schema_accepts_fitting_reports_and_refuses_suggestions_and_unknown
             "statuses": [],
             "new_blocking": [{ "title": "Bug", "evidence": "a:1" }]
         }),
+        json!({ "statuses": [], "new_blocking": [] }),
+        json!({ "summary": "Checked.", "new_blocking": [] }),
+        json!({ "summary": "Checked.", "statuses": [] }),
     ] {
         assert!(
             validate_schema(&schema, &invalid).is_err(),
