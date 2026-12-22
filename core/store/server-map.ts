@@ -16,7 +16,7 @@ import {
 	type Tower as ServerTower,
 } from "../../client/index.ts";
 import { SERVER_OLDER_MESSAGE, scrub } from "../format/text.ts";
-import type { Act as PlanAct, HoldReason, Plan, StepState } from "./plans.ts";
+import type { Act as PlanAct, Plan } from "./plans.ts";
 import type { Entry as ScratchpadEntry } from "./scratchpad.ts";
 import { AirportError, type Flight, type Tower } from "./store.ts";
 import type { ListedTicket, LogEntry, LogKind, Note, SessionRow, Ticket, TicketDetail } from "./tickets/types.ts";
@@ -207,7 +207,7 @@ export function toPlan(p: ServerPlan): Plan {
 				kind: s.kind,
 				goal: s.goal,
 				criteria: s.criteria,
-				state: s.state as StepState,
+				state: s.state,
 				fails: s.fails,
 				holdsAt: s.holds_at,
 				checks: s.checks.map(c => ({
@@ -253,7 +253,7 @@ export function toPlan(p: ServerPlan): Plan {
 				...(s.looks !== undefined && s.looks !== null ? { looks: s.looks } : {}),
 			}),
 		),
-		...(p.hold ? { hold: { reason: p.hold.reason as HoldReason, text: p.hold.text, since: p.hold.since, ...(p.hold.step ? { step: p.hold.step } : {}), ...(p.hold.value !== undefined && p.hold.value !== null ? { value: p.hold.value } : {}) } } : {}),
+		...(p.hold ? { hold: { reason: p.hold.reason, text: p.hold.text, since: p.hold.since, ...(p.hold.step ? { step: p.hold.step } : {}), ...(p.hold.value !== undefined && p.hold.value !== null ? { value: p.hold.value } : {}) } } : {}),
 		...(p.ended ? { ended: p.ended } : {}),
 		...(p.closed !== undefined && p.closed !== null ? { closed: p.closed } : {}),
 		log: p.log.map(entry => ({

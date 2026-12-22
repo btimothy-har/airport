@@ -3,9 +3,9 @@
 export const STEP_KINDS = ["research", "design", "spec", "build", "review"] as const;
 export type StepKind = (typeof STEP_KINDS)[number];
 export const CHECKED: Record<StepKind, boolean> = { research: false, design: true, spec: true, build: true, review: false };
-export type StepState = "planned" | "open" | "checking" | "completed" | "dropped";
+export type StepState = "planned" | "open" | "checking" | "held" | "completed" | "dropped";
 export type PlanState = "active" | "held" | "complete" | "ended";
-export type HoldReason = "failed" | "drop" | "criteria" | "objective"; // the last three are asks
+export type HoldReason = "failed" | "declined" | "blocking_standing" | "checker_failed" | "drop" | "criteria" | "objective";
 export type Who = "pilot" | "checker" | "controller" | "person";
 export const PRIORITIES = ["P0", "P1", "P2", "P3"] as const;
 export type Priority = (typeof PRIORITIES)[number];
@@ -80,7 +80,7 @@ const stateWhy = (plan: Plan): string | undefined =>
 /** One line on why the plan is held, for the pilot's terminal and the controller; the quoted words are the pilot's. */
 export function holdText(plan: Plan): string {
 	const hold = plan.hold!;
-	const words: Record<string, string> = {
+	const words: Record<HoldReason, string> = {
 		declined: `step ${hold.step} has a declined blocking item: ${quote(hold.text)}`,
 		blocking_standing: `step ${hold.step} still has blocking items after look ${stepOf(plan, hold.step)?.looks ?? 3}: ${quote(hold.text)}`,
 		checker_failed: `step ${hold.step}'s checker failed: ${quote(hold.text)}`,
@@ -89,7 +89,7 @@ export function holdText(plan: Plan): string {
 		criteria: `the pilot asked to change the criteria of step ${hold.step}: ${quote(hold.text)}`,
 		objective: `the pilot asked to change the objective: ${quote(hold.text)}`,
 	};
-	return (words[hold.reason] ?? `step ${hold.step}: ${quote(hold.text)}`) + STOP_ALL_WORK;
+	return words[hold.reason] + STOP_ALL_WORK;
 }
 
 /** What the pilot does next; a plan that is not active says why it does nothing. */
