@@ -157,10 +157,9 @@ describe("roles", () => {
 			if (env === CONTROLLER_ENV) {
 				expect(await spawn("task")).toEqual({ block: true, reason: "A controller sends only agents that change nothing (scout, devils-advocate). Work that changes anything goes to a flight." });
 				unchanged(await spawn("scout"));
-				rig.taskDescription = "- `scout` (read-only, no edits): x\n- `flight-reviewer`: y\n- `flight-validator`: z\n- `task`: w";
+				rig.taskDescription = "- `scout` (read-only, no edits): x\n- `flight-reviewer`: y\n- `task`: w";
 				unchanged(await spawn("flight-reviewer"));
-				unchanged(await spawn("flight-validator"));
-				expect(await spawn("task")).toEqual({ block: true, reason: "A controller sends only agents that change nothing (scout, flight-reviewer, flight-validator). Work that changes anything goes to a flight." });
+				expect(await spawn("task")).toEqual({ block: true, reason: "A controller sends only agents that change nothing (scout, flight-reviewer). Work that changes anything goes to a flight." });
 			} else unchanged(await spawn("task"));
 			expect(rig.timers).toEqual([]);
 			expect(rig.activations).toEqual([]);

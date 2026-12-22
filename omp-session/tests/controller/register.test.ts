@@ -21,7 +21,7 @@ describe("the controller's session", () => {
 		expect(await controller.fire("before_agent_start", { systemPrompt: ["plain"] })).toEqual({ systemPrompt: ["plain", NO_RULES] });
 	});
 
-	test("a controller sends only the agents the description of its task tool marks read-only, and `flight-reviewer` and `flight-validator` when it lists them, and no other, reading the description anew at each spawn, and says which ones", async () => {
+	test("a controller sends only the agents the description of its task tool marks read-only, and `flight-reviewer` when it lists it, and no other, reading the description anew at each spawn, and says which ones", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const spawn = (agent: string) => controller.fire("before_subagent_spawn", { agent });
 		unchanged(await spawn("scout"));
@@ -36,13 +36,12 @@ describe("the controller's session", () => {
 		expect(await spawn("devils-advocate")).toEqual({ block: true, reason: "A controller sends only agents that change nothing (scout, x-9_y). Work that changes anything goes to a flight." });
 		controller.taskDescription = undefined;
 		expect(await spawn("scout")).toEqual({ block: true, reason: "A controller sends only agents that change nothing (none are installed). Work that changes anything goes to a flight." });
-		// `flight-reviewer` and `flight-validator` go by name when the description lists them, not when it only mentions them; no agent of another plugin goes by name, omp's own `reviewer` and a `validator` included.
+		// `flight-reviewer` goes by name when the description lists it, not when it only mentions it; no agent of another plugin goes by name, omp's own `reviewer` and a `validator` included.
 		controller.taskDescription = "- `scout` (read-only, no edits): x\n- `reviewer`: y\n- `validator`: z\n- `flight-reviewer`: y\n- `flight-validator`: z\n- `task`: w";
 		unchanged(await spawn("flight-reviewer"));
-		unchanged(await spawn("flight-validator"));
-		for (const agent of ["task", "reviewer", "validator", "Flight-reviewer", "flight-reviewers"]) expect(await spawn(agent)).toEqual({ block: true, reason: "A controller sends only agents that change nothing (scout, flight-reviewer, flight-validator). Work that changes anything goes to a flight." });
-		controller.taskDescription = "- `scout` (read-only, no edits): x\n- `task`: sends `flight-reviewer` or `flight-validator` - `flight-reviewer` y";
-		for (const agent of ["flight-reviewer", "flight-validator"]) expect(await spawn(agent)).toEqual({ block: true, reason: "A controller sends only agents that change nothing (scout). Work that changes anything goes to a flight." });
+		for (const agent of ["task", "reviewer", "validator", "flight-validator", "Flight-reviewer", "flight-reviewers"]) expect(await spawn(agent)).toEqual({ block: true, reason: "A controller sends only agents that change nothing (scout, flight-reviewer). Work that changes anything goes to a flight." });
+		controller.taskDescription = "- `scout` (read-only, no edits): x\n- `task`: sends `flight-reviewer` - `flight-reviewer` y";
+		expect(await spawn("flight-reviewer")).toEqual({ block: true, reason: "A controller sends only agents that change nothing (scout). Work that changes anything goes to a flight." });
 		// Only the mark `(read-only, no edits)` counts (with or without omp's `(configured models: ...)` clause), not other text in parentheses.
 		controller.taskDescription = "- `scout` (configured models: `@smol` = `model`; your model if none is usable) (read-only, no edits): x\n- `fixer` (configured models: `@smol` = `model`; your model if none is usable) (can edit files): y\n- `other` (no edits allowed here): z\n- `flight` (read-only access to the net, but writes files): w";
 		unchanged(await spawn("scout"));
