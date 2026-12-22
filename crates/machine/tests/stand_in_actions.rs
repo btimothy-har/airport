@@ -113,6 +113,84 @@ async fn runs_terminal_with_full_and_minimal_params_and_decodes_terminal() {
 }
 
 #[tokio::test]
+async fn runs_terminal_with_env_and_omits_empty_env() {
+    let (_tmp, l, c) = bind();
+    let with_env = RunTerminal {
+        argv: vec!["echo".into(), "hi".into()],
+        cwd: Some("/tmp/w".into()),
+        env: BTreeMap::from([("FOO".into(), "bar".into())]),
+        ..Default::default()
+    };
+    let without_env = RunTerminal {
+        argv: vec!["echo".into(), "hi".into()],
+        cwd: Some("/tmp/w".into()),
+        ..Default::default()
+    };
+    let srv = tokio::spawn(async move {
+        let j1 =
+            r#"{"address":"t11","state":"live","labels":{},"argv":["echo","hi"],"cwd":"/tmp/w"}"#;
+        let j2 =
+            r#"{"address":"t12","state":"live","labels":{},"argv":["echo","hi"],"cwd":"/tmp/w"}"#;
+        (ok(&l, 0, j1).await, ok(&l, 0, j2).await)
+    });
+
+    assert_eq!(c.run_terminal(&with_env).await.unwrap().address, "t11");
+    assert_eq!(c.run_terminal(&without_env).await.unwrap().address, "t12");
+
+    let (r1, r2) = srv.await.unwrap();
+    assert_eq!(
+        r1["params"],
+        json!({"argv": ["echo", "hi"], "cwd": "/tmp/w", "env": {"FOO": "bar"}})
+    );
+    assert_eq!(
+        r2["params"],
+        json!({"argv": ["echo", "hi"], "cwd": "/tmp/w"})
+    );
+}
+
+#[tokio::test]
+async fn reads_terminal_output_and_maps_not_found() {
+    let (_tmp, l, c) = bind();
+    let srv = tokio::spawn(async move {
+        let r1 = ok(
+            &l,
+            0,
+            r#"{"text":"Error: schema_violation","complete":true,"how":"history","why":null}"#,
+        )
+        .await;
+        reply(
+            &l,
+            0,
+            r#""error":{"code":-32000,"message":"not_found","data":{"kind":"not_found"}}"#,
+        )
+        .await;
+        r1
+    });
+
+    let out = c.read_terminal("t4", 40).await.unwrap();
+    assert_eq!(
+        out,
+        airport_machine::ReadOutcome {
+            text: "Error: schema_violation".into(),
+            complete: true,
+            how: "history".into(),
+            why: None,
+        }
+    );
+    assert!(matches!(
+        c.read_terminal("t99", 10).await,
+        Err(HerdrError::Rpc {
+            kind: RpcErrorKind::NotFound,
+            ..
+        })
+    ));
+
+    let r1 = srv.await.unwrap();
+    assert_eq!(r1["method"], "terminal.read");
+    assert_eq!(r1["params"], json!({"terminal": "t4", "lines": 40}));
+}
+
+#[tokio::test]
 async fn rejects_invalid_inputs_before_connecting() {
     let ep = HerdrEndpoint::from_socket(PathBuf::from("/tmp/ama-none.sock"));
     let c = HerdrClient::new(ep);
