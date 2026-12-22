@@ -7,7 +7,9 @@ SERVER ?=
 SERVER_ON := $(filter-out 0,$(SERVER))
 # These omp-session tests do not need a server; the rest run in server-check.
 OMP_OFFLINE_TESTS := omp-session/tests/controller/scratchpad-show.test.ts \
-	omp-session/tests/flight/tool.test.ts omp-session/tests/flight/index.test.ts \
+	omp-session/tests/flight/tool.test.ts omp-session/tests/flight/tool-end.test.ts \
+	omp-session/tests/flight/tool-plan-changes.test.ts omp-session/tests/flight/tool-status.test.ts \
+	omp-session/tests/flight/index.test.ts \
 	omp-session/tests/flight/end-wait.test.ts \
 	omp-session/tests/flight/plan-view-model.test.ts omp-session/tests/flight/plan-view.test.ts \
 	omp-session/tests/reporter/publish.test.ts omp-session/tests/shared/omp-commands.test.ts \
