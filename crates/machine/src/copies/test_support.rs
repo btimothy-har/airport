@@ -38,7 +38,7 @@ impl UuidGen for SeqUuid {
     }
 }
 
-pub(super) struct SandboxRunner;
+pub(crate) struct SandboxRunner;
 impl CommandRunner for SandboxRunner {
     fn run(&self, program: &str, args: &[&str], options: RunOptions<'_>) -> CommandOutput {
         let mut env = options.env.to_vec();
@@ -48,6 +48,7 @@ impl CommandRunner for SandboxRunner {
             cwd: options.cwd,
             env: &env,
             timeout: options.timeout,
+            stdin_file: options.stdin_file,
         };
         SystemRunner.run(program, args, opts)
     }
@@ -116,7 +117,7 @@ pub(super) fn fixed_time() -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(1_796_740_943)
 }
 
-pub(super) fn run_git(cwd: &Path, args: &[&str]) -> String {
+pub(crate) fn run_git(cwd: &Path, args: &[&str]) -> String {
     let mut full = vec![
         "-c",
         "user.name=t",
@@ -148,7 +149,7 @@ pub(super) fn git_exit(cwd: &Path, args: &[&str]) -> i32 {
         .code
 }
 
-pub(super) fn commit_file(dir: &Path, rel: &str, text: &str) -> String {
+pub(crate) fn commit_file(dir: &Path, rel: &str, text: &str) -> String {
     let full = dir.join(rel);
     if let Some(p) = full.parent() {
         fs::create_dir_all(p).unwrap();

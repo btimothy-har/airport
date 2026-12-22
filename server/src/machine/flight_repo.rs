@@ -25,9 +25,8 @@ fn git_in(
         "git",
         &full,
         RunOptions {
-            cwd: None,
             env: &env_pairs,
-            timeout: None,
+            ..RunOptions::default()
         },
     )
 }

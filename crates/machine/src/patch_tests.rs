@@ -1,71 +1,25 @@
 use super::*;
-use crate::run::SystemRunner;
+use crate::copies::test_support::{SandboxRunner, commit_file, run_git as git_ok};
+use crate::run::{CommandOutput, RunOptions};
 use std::collections::BTreeMap;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
-pub(super) struct SandboxRunner;
-
-impl SandboxRunner {
-    fn isolated_env<'a>(extra: &'a [(&'a str, String)]) -> Vec<(&'a str, String)> {
-        let mut env = extra.to_vec();
-        env.push(("GIT_CONFIG_NOSYSTEM", "1".into()));
-        env.push(("GIT_CONFIG_GLOBAL", "/dev/null".into()));
-        env
-    }
+struct Repo {
+    root: TempDir,
+    main: PathBuf,
+    base: String,
 }
 
-impl CommandRunner for SandboxRunner {
-    fn run(&self, program: &str, args: &[&str], options: RunOptions<'_>) -> CommandOutput {
-        let env = Self::isolated_env(options.env);
-        SystemRunner.run(
-            program,
-            args,
-            RunOptions {
-                cwd: options.cwd,
-                env: &env,
-                timeout: options.timeout,
-            },
-        )
-    }
-
-    fn run_with_stdin(
-        &self,
-        program: &str,
-        args: &[&str],
-        options: RunOptions<'_>,
-        stdin: &[u8],
-    ) -> CommandOutput {
-        let env = Self::isolated_env(options.env);
-        SystemRunner.run_with_stdin(
-            program,
-            args,
-            RunOptions {
-                cwd: options.cwd,
-                env: &env,
-                timeout: options.timeout,
-            },
-            stdin,
-        )
-    }
-}
-
-pub(super) struct ScratchRepo {
-    pub(super) root: TempDir,
-    pub(super) main: PathBuf,
-    pub(super) base: String,
-}
-
-impl ScratchRepo {
-    pub(super) fn new() -> Self {
-        let root = TempDir::new().expect("temp dir");
-        let main = root.path.join("main");
+impl Repo {
+    fn new() -> Self {
+        let root = TempDir::new().unwrap();
+        let main = root.0.join("main");
         fs::create_dir(&main).unwrap();
         git_ok(&main, &["init", "-b", "main"]);
-        git_ok(&main, &["config", "user.name", "tester"]);
-        git_ok(&main, &["config", "user.email", "tester@example.com"]);
         fs::write(main.join(".gitignore"), "*.log\nbuild/\n").unwrap();
-        fs::write(main.join("app.txt"), "line1\nline2\nline3\nline4\n").unwrap();
+        let app: String = (1..=10).map(|i| format!("line{i}\n")).collect();
+        fs::write(main.join("app.txt"), app).unwrap();
         fs::write(main.join("delete-me.txt"), "gone\n").unwrap();
         fs::write(
             main.join("rename-me.txt"),
@@ -75,13 +29,13 @@ impl ScratchRepo {
         fs::write(main.join("run.sh"), "#!/bin/sh\necho hi\n").unwrap();
         fs::write(main.join("latin1.txt"), b"hello\n").unwrap();
         git_ok(&main, &["add", "-A"]);
-        git_ok(&main, &["commit", "-m", "base"]);
+        git_ok(&main, &["commit", "-q", "-m", "base"]);
         let base = git_ok(&main, &["rev-parse", "HEAD"]);
         Self { root, main, base }
     }
 
-    pub(super) fn add_linked_worktree(&self, branch: &str) -> PathBuf {
-        let wt = self.root.path.join(format!("wt-{branch}"));
+    fn linked_worktree(&self, branch: &str) -> PathBuf {
+        let wt = self.root.0.join(format!("wt-{branch}"));
         git_ok(
             &self.main,
             &[
@@ -97,40 +51,7 @@ impl ScratchRepo {
     }
 }
 
-pub(super) fn git_ok(dir: &Path, args: &[&str]) -> String {
-    let dir_s = dir.to_string_lossy();
-    let mut full = vec!["-C", dir_s.as_ref()];
-    full.extend_from_slice(args);
-    let out = SandboxRunner.run("git", &full, RunOptions::default());
-    assert_eq!(
-        out.code, 0,
-        "git {args:?} failed: stdout={} stderr={}",
-        out.stdout, out.stderr
-    );
-    out.stdout.trim().to_string()
-}
-
-pub(super) fn apply_all_change_kinds(worktree: &Path) {
-    fs::write(worktree.join("app.txt"), "line1\nchanged\nline3\nline4\n").unwrap();
-    fs::remove_file(worktree.join("delete-me.txt")).unwrap();
-    fs::rename(worktree.join("rename-me.txt"), worktree.join("renamed.txt")).unwrap();
-    fs::write(
-        worktree.join("renamed.txt"),
-        "alpha\nbeta\ngamma\ndelta\nepsilon\nzeta-edited\n",
-    )
-    .unwrap();
-    #[cfg(unix)]
-    fs::set_permissions(worktree.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
-    fs::write(worktree.join("new.txt"), "new-a\nnew-b\n").unwrap();
-    fs::write(worktree.join("empty.txt"), b"").unwrap();
-    fs::write(worktree.join("logo.bin"), b"\x00\x01\x02\xffbinary\x00").unwrap();
-    fs::write(worktree.join("latin1.txt"), b"caf\xe9\n").unwrap();
-    fs::write(worktree.join("debug.log"), "ignored log\n").unwrap();
-    fs::create_dir_all(worktree.join("build")).unwrap();
-    fs::write(worktree.join("build/out.o"), b"\x7fELF").unwrap();
-}
-
-pub(super) fn snapshot_tree(dir: &Path, exclude: &[&str]) -> BTreeMap<String, (Vec<u8>, bool)> {
+fn snapshot_tree(dir: &Path, exclude: &[&str]) -> BTreeMap<String, (Vec<u8>, bool)> {
     let mut map = BTreeMap::new();
     fn walk(
         base: &Path,
@@ -139,8 +60,7 @@ pub(super) fn snapshot_tree(dir: &Path, exclude: &[&str]) -> BTreeMap<String, (V
         out: &mut BTreeMap<String, (Vec<u8>, bool)>,
     ) {
         for entry in fs::read_dir(cur).unwrap() {
-            let entry = entry.unwrap();
-            let path = entry.path();
+            let path = entry.unwrap().path();
             let rel = path
                 .strip_prefix(base)
                 .unwrap()
@@ -169,333 +89,336 @@ pub(super) fn snapshot_tree(dir: &Path, exclude: &[&str]) -> BTreeMap<String, (V
     map
 }
 
-pub(super) fn assert_hex_40(s: &str) {
-    assert_eq!(s.len(), 40, "expected 40-char hex, got {s:?}");
-    assert!(
-        s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
-        "expected lowercase hex, got {s:?}"
-    );
-}
-
 #[derive(PartialEq, Eq, Debug)]
-pub(super) struct WorktreeSnapshot {
+struct WorktreeSnapshot {
     head: String,
     branch: String,
-    refs: String,
     status: String,
     stash: String,
     index: Vec<u8>,
+    git_dir_entries: Vec<String>,
     files: BTreeMap<String, (Vec<u8>, bool)>,
 }
 
-pub(super) fn snapshot_worktree(worktree: &Path) -> WorktreeSnapshot {
-    let index_path = worktree.join(git_ok(worktree, &["rev-parse", "--git-path", "index"]));
-    let head = git_ok(worktree, &["rev-parse", "HEAD"]);
-    let branch = git_ok(worktree, &["symbolic-ref", "-q", "HEAD"]);
-    let refs = git_ok(
-        worktree,
-        &["for-each-ref", "--format=%(refname) %(objectname)"],
-    );
-    let status = git_ok(worktree, &["--no-optional-locks", "status", "--porcelain"]);
-    let stash = git_ok(worktree, &["stash", "list"]);
-    let index = fs::read(&index_path).unwrap();
-    let files = snapshot_tree(worktree, &[]);
+fn snapshot_worktree(wt: &Path) -> WorktreeSnapshot {
+    let git_dir = wt.join(git_ok(wt, &["rev-parse", "--git-dir"]));
+    let idx = wt.join(git_ok(wt, &["rev-parse", "--git-path", "index"]));
+    let mut entries: Vec<String> = fs::read_dir(&git_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    entries.sort();
     WorktreeSnapshot {
-        head,
-        branch,
-        refs,
-        status,
-        stash,
-        index,
-        files,
+        head: git_ok(wt, &["rev-parse", "HEAD"]),
+        branch: git_ok(wt, &["symbolic-ref", "-q", "HEAD"]),
+        status: git_ok(wt, &["--no-optional-locks", "status", "--porcelain"]),
+        stash: git_ok(wt, &["stash", "list"]),
+        index: fs::read(&idx).unwrap(),
+        git_dir_entries: entries,
+        files: snapshot_tree(wt, &[]),
     }
 }
 
-fn assert_capture_roundtrip_and_immutability(repo: &ScratchRepo, worktree: &Path) {
-    fs::write(worktree.join("app.txt"), "line1\nstashed\nline3\nline4\n").unwrap();
-    git_ok(worktree, &["stash", "push", "-m", "saved-stash"]);
-    apply_all_change_kinds(worktree);
-    git_ok(worktree, &["add", "app.txt"]);
+fn apply_all_change_kinds(wt: &Path) {
+    let app = "changed1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nchanged10\n";
+    fs::write(wt.join("app.txt"), app).unwrap();
+    fs::remove_file(wt.join("delete-me.txt")).unwrap();
+    fs::rename(wt.join("rename-me.txt"), wt.join("renamed.txt")).unwrap();
+    fs::write(
+        wt.join("renamed.txt"),
+        "alpha\nbeta\ngamma\ndelta\nepsilon\nzeta-edited\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    fs::set_permissions(wt.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(wt.join("new.txt"), "new-a\nnew-b\n").unwrap();
+    fs::write(wt.join("empty.txt"), b"").unwrap();
+    fs::write(wt.join("logo.bin"), b"\x00\x01\x02\xffbinary\x00").unwrap();
+    fs::write(wt.join("latin1.txt"), b"caf\xe9\n").unwrap();
+    fs::write(wt.join("debug.log"), "ignored\n").unwrap();
+    fs::create_dir_all(wt.join("build")).unwrap();
+    fs::write(wt.join("build/out.o"), b"\x7fELF").unwrap();
+}
 
-    let before = snapshot_worktree(worktree);
-    let cap = capture_patch(worktree, "main", &SandboxRunner).expect("capture_patch");
-    assert_eq!(snapshot_worktree(worktree), before);
+struct EnvRunner(&'static str, &'static str);
+impl CommandRunner for EnvRunner {
+    fn run(&self, program: &str, args: &[&str], options: RunOptions<'_>) -> CommandOutput {
+        let mut env = vec![(self.0, self.1.to_string())];
+        env.extend_from_slice(options.env);
+        SandboxRunner.run(
+            program,
+            args,
+            RunOptions {
+                env: &env,
+                ..options
+            },
+        )
+    }
+}
 
-    // app.txt (+1/-1), delete-me.txt (-1), renamed.txt (+1/-1), new.txt (+2), latin1.txt (+1/-1).
-    assert_eq!(cap.base, repo.base);
-    assert_eq!(
-        cap.size,
-        PatchSize {
-            added: 5,
-            deleted: 4
+#[test]
+fn round_trip_and_immutability_across_checkout_kinds_and_hostile_settings() {
+    let mut baseline_patch = None;
+    let mut baseline_id = None;
+
+    for (linked, hostile) in [(false, false), (true, false), (false, true), (true, true)] {
+        let repo = Repo::new();
+        if hostile {
+            fs::write(repo.main.join(".gitattributes"), "*.bin diff=fake\n").unwrap();
+            git_ok(&repo.main, &["add", ".gitattributes"]);
+            git_ok(&repo.main, &["commit", "-q", "-m", "attrs"]);
         }
-    );
-    let id = cap.patch_id.as_deref().expect("non-empty patch has id");
-    assert!(String::from_utf8_lossy(&cap.patch).contains("rename from rename-me.txt"));
-    assert_hex_40(id);
+        let base = git_ok(&repo.main, &["rev-parse", "HEAD"]);
+        let wt = if linked {
+            repo.linked_worktree("feat")
+        } else {
+            repo.main.clone()
+        };
 
-    let replay = TempDir::new().unwrap();
-    git_ok(
-        &repo.main,
-        &[
-            "worktree",
-            "add",
-            "--detach",
-            replay.path.to_str().unwrap(),
-            &repo.base,
-        ],
-    );
-    let patch_file = TempDir::new().unwrap();
-    let p = patch_file.path.join("cap.patch");
-    fs::write(&p, &cap.patch).unwrap();
-    git_ok(&replay.path, &["apply", p.to_str().unwrap()]);
+        fs::write(wt.join("app.txt"), "line1\nstashed\nline3\nline4\n").unwrap();
+        git_ok(&wt, &["stash", "push", "-q", "-m", "saved"]);
 
-    assert_eq!(
-        snapshot_tree(&replay.path, &[]),
-        snapshot_tree(worktree, &["debug.log", "build"])
-    );
-    assert!(!replay.path.join("debug.log").exists());
-    assert!(!replay.path.join("build").exists());
-    git_ok(
-        &repo.main,
-        &[
-            "worktree",
-            "remove",
-            "--force",
-            replay.path.to_str().unwrap(),
-        ],
-    );
-}
-
-#[test]
-fn captures_all_file_kinds_reapplies_identically_and_leaves_main_worktree_untouched() {
-    let repo = ScratchRepo::new();
-    assert_capture_roundtrip_and_immutability(&repo, &repo.main);
-}
-
-#[test]
-fn captures_all_file_kinds_reapplies_identically_and_leaves_linked_worktree_untouched() {
-    let repo = ScratchRepo::new();
-    let wt = repo.add_linked_worktree("feature");
-    assert_capture_roundtrip_and_immutability(&repo, &wt);
-}
-
-#[test]
-fn clean_working_tree_and_ignored_files_produce_empty_capture() {
-    let repo = ScratchRepo::new();
-    fs::write(repo.main.join("debug.log"), "ignored\n").unwrap();
-    let cap = capture_patch(&repo.main, &repo.base, &SandboxRunner).expect("empty capture");
-    assert_eq!(
-        cap,
-        CapturedPatch {
-            base: repo.base.clone(),
-            patch: Vec::new(),
-            patch_id: None,
-            size: PatchSize::default(),
+        if hostile {
+            for (k, v) in [
+                ("diff.noprefix", "true"),
+                ("diff.mnemonicPrefix", "true"),
+                ("diff.context", "1"),
+                ("diff.algorithm", "histogram"),
+                ("diff.interHunkContext", "5"),
+                ("color.ui", "always"),
+                ("diff.renames", "false"),
+                ("diff.fake.textconv", "echo FAKE-TEXTCONV"),
+                ("core.splitIndex", "true"),
+            ] {
+                git_ok(&wt, &["config", k, v]);
+            }
+            git_ok(&wt, &["update-index", "--split-index"]);
         }
-    );
+
+        apply_all_change_kinds(&wt);
+        git_ok(&wt, &["add", "app.txt"]);
+
+        #[cfg(unix)]
+        if hostile {
+            let common = wt.join(git_ok(&wt, &["rev-parse", "--git-common-dir"]));
+            let hooks = common.join("hooks");
+            fs::create_dir_all(&hooks).unwrap();
+            let hook = hooks.join("post-index-change");
+            fs::write(
+                &hook,
+                format!("#!/bin/sh\necho ran > {}/HOOK_RAN\n", wt.display()),
+            )
+            .unwrap();
+            fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let before = snapshot_worktree(&wt);
+        let runner: &dyn CommandRunner = if hostile {
+            &EnvRunner("GIT_DIFF_OPTS", "-U1")
+        } else {
+            &SandboxRunner
+        };
+        let cap = capture_patch(&wt, "refs/heads/main", runner).expect("capture_patch");
+
+        assert_eq!(
+            snapshot_worktree(&wt),
+            before,
+            "linked={linked} hostile={hostile}"
+        );
+        assert!(!wt.join("HOOK_RAN").exists());
+        assert_eq!(cap.base, base);
+        assert_eq!((cap.added, cap.deleted), (6, 5));
+        assert!(cap.patch_id.as_deref().is_some_and(|id| id.len() == 40));
+        assert!(!String::from_utf8_lossy(&cap.patch).contains("FAKE-TEXTCONV"));
+        assert!(String::from_utf8_lossy(&cap.patch).contains("rename from rename-me.txt"));
+
+        // Hostile diff.context=1, diff.algorithm=histogram, GIT_DIFF_OPTS=-U1 must produce
+        // identical patch bytes and patch_id as the default run.
+        if !linked {
+            match (&baseline_patch, &baseline_id) {
+                (None, None) => {
+                    baseline_patch = Some(cap.patch.clone());
+                    baseline_id = cap.patch_id.clone();
+                }
+                (Some(bp), Some(bi)) => {
+                    assert_eq!(&cap.patch, bp, "hostile settings altered patch bytes");
+                    assert_eq!(
+                        cap.patch_id.as_ref(),
+                        Some(bi),
+                        "hostile settings altered patch_id"
+                    );
+                }
+                _ => unreachable!(),
+            }
+        }
+
+        let replay = TempDir::new().unwrap();
+        git_ok(
+            &repo.main,
+            &[
+                "-c",
+                "core.hooksPath=/dev/null",
+                "worktree",
+                "add",
+                "--detach",
+                replay.0.to_str().unwrap(),
+                &base,
+            ],
+        );
+        let pf = TempDir::new().unwrap();
+        let p = pf.0.join("cap.patch");
+        fs::write(&p, &cap.patch).unwrap();
+        git_ok(&replay.0, &["apply", p.to_str().unwrap()]);
+        assert_eq!(
+            snapshot_tree(&replay.0, &[]),
+            snapshot_tree(&wt, &["debug.log", "build"])
+        );
+        git_ok(
+            &repo.main,
+            &["worktree", "remove", "--force", replay.0.to_str().unwrap()],
+        );
+    }
 }
 
 #[test]
-fn patch_id_is_stable_across_base_moves_and_file_order_and_changes_on_same_line_edit() {
-    let repo = ScratchRepo::new();
+fn patch_id_stability_and_sensitivity_table() {
+    let repo = Repo::new();
     let dir = &repo.main;
-    let base_lines: String = (1..=30).map(|i| format!("line-{i}\n")).collect();
-    fs::write(dir.join("app.txt"), &base_lines).unwrap();
-    fs::write(dir.join("other.txt"), "other-1\n").unwrap();
-    git_ok(dir, &["add", "-A"]);
-    git_ok(dir, &["commit", "-m", "b1"]);
+    let base_lines: String = (1..=20).map(|i| format!("line-{i}\n")).collect();
+    commit_file(dir, "f.py", &base_lines);
+    commit_file(dir, "other.txt", "other-1\n");
     let b1 = git_ok(dir, &["rev-parse", "HEAD"]);
 
-    let edited_on_b1 = base_lines.replace("line-2\n", "line-2-pilot\n");
-    fs::write(dir.join("app.txt"), &edited_on_b1).unwrap();
-    let cap_b1 = capture_patch(dir, &b1, &SandboxRunner).unwrap();
+    let pilot_edit = base_lines.replace("line-10\n", "        return 1\n");
+    fs::write(dir.join("f.py"), &pilot_edit).unwrap();
+    let ref_cap = capture_patch(dir, &b1, &SandboxRunner).unwrap();
 
-    // Base moves in untouched file -> same patch_id.
-    git_ok(dir, &["checkout", "--", "app.txt"]);
-    fs::write(dir.join("other.txt"), "other-2\n").unwrap();
-    git_ok(dir, &["add", "other.txt"]);
-    git_ok(dir, &["commit", "-m", "b2-untouched"]);
-    let b2 = git_ok(dir, &["rev-parse", "HEAD"]);
-    fs::write(dir.join("app.txt"), &edited_on_b1).unwrap();
-    let cap_b2 = capture_patch(dir, &b2, &SandboxRunner).unwrap();
-    assert_eq!(cap_b1.patch_id, cap_b2.patch_id);
-    assert!(cap_b1.patch_id.is_some());
+    // (case, base_change_file, base_change_content, working_f_py, expect_same_id)
+    let cases = [
+        (
+            "untouched file moves",
+            Some(("other.txt", "other-2\n".into())),
+            pilot_edit.clone(),
+            true,
+        ),
+        (
+            "far line in touched file moves",
+            Some(("f.py", base_lines.replace("line-19\n", "line-19-base\n"))),
+            base_lines
+                .replace("line-19\n", "line-19-base\n")
+                .replace("line-10\n", "        return 1\n"),
+            true,
+        ),
+        (
+            "adjacent line 2 away in touched file moves",
+            Some(("f.py", base_lines.replace("line-12\n", "line-12-base\n"))),
+            base_lines
+                .replace("line-12\n", "line-12-base\n")
+                .replace("line-10\n", "        return 1\n"),
+            true,
+        ),
+        (
+            "adjacent line 1 away in touched file moves",
+            Some(("f.py", base_lines.replace("line-11\n", "line-11-base\n"))),
+            base_lines
+                .replace("line-11\n", "line-11-base\n")
+                .replace("line-10\n", "        return 1\n"),
+            true,
+        ),
+        (
+            "same line moves in base",
+            Some(("f.py", base_lines.replace("line-10\n", "line-10-base\n"))),
+            base_lines.replace("line-10\n", "        return 1\n"),
+            false,
+        ),
+        (
+            "indentation-only change (8 spaces -> 4 spaces)",
+            None,
+            base_lines.replace("line-10\n", "    return 1\n"),
+            false,
+        ),
+    ];
 
-    // Base moves far from change in touched file -> same patch_id.
-    git_ok(dir, &["checkout", "--", "app.txt"]);
-    let b3_base = base_lines.replace("line-28\n", "line-28-base\n");
-    fs::write(dir.join("app.txt"), &b3_base).unwrap();
-    git_ok(dir, &["add", "app.txt"]);
-    git_ok(dir, &["commit", "-m", "b3-far"]);
-    let b3 = git_ok(dir, &["rev-parse", "HEAD"]);
-    fs::write(
-        dir.join("app.txt"),
-        b3_base.replace("line-2\n", "line-2-pilot\n"),
-    )
-    .unwrap();
-    let cap_b3 = capture_patch(dir, &b3, &SandboxRunner).unwrap();
-    assert_eq!(cap_b1.patch_id, cap_b3.patch_id);
-
-    // Base changes the same line -> different patch_id.
-    git_ok(dir, &["checkout", "--", "app.txt"]);
-    let b4_base = b3_base.replace("line-2\n", "line-2-from-base\n");
-    fs::write(dir.join("app.txt"), &b4_base).unwrap();
-    git_ok(dir, &["add", "app.txt"]);
-    git_ok(dir, &["commit", "-m", "b4-same-line"]);
-    let b4 = git_ok(dir, &["rev-parse", "HEAD"]);
-    fs::write(
-        dir.join("app.txt"),
-        b4_base.replace("line-2-from-base\n", "line-2-pilot\n"),
-    )
-    .unwrap();
-    let cap_b4 = capture_patch(dir, &b4, &SandboxRunner).unwrap();
-    assert!(cap_b4.patch_id.is_some());
-    assert_ne!(cap_b1.patch_id, cap_b4.patch_id);
-
-    // Two-file diff with reversed diff.orderFile still yields the same --stable patch_id.
-    fs::write(dir.join("other.txt"), "other-pilot\n").unwrap();
-    let cap_ord1 = capture_patch(dir, &b4, &SandboxRunner).unwrap();
-    let order_file = repo.root.path.join("order");
-    fs::write(&order_file, "other.txt\napp.txt\n").unwrap();
-    git_ok(
-        dir,
-        &["config", "diff.orderFile", order_file.to_str().unwrap()],
-    );
-    let cap_ord2 = capture_patch(dir, &b4, &SandboxRunner).unwrap();
-    assert_eq!(cap_ord1.patch_id, cap_ord2.patch_id);
+    for (name, base_move, working, expect_same) in &cases {
+        git_ok(dir, &["reset", "--hard", &b1]);
+        let base_oid = match base_move {
+            Some((file, content)) => commit_file(dir, file, content),
+            None => b1.clone(),
+        };
+        fs::write(dir.join("f.py"), working).unwrap();
+        let cap = capture_patch(dir, &base_oid, &SandboxRunner).unwrap();
+        assert_eq!(
+            cap.patch_id == ref_cap.patch_id,
+            *expect_same,
+            "case: {name}"
+        );
+    }
 }
 
 #[test]
-fn diff_captures_isolates_step_two_changes_including_trailing_whitespace_and_moved_bases() {
-    let repo = ScratchRepo::new();
-    let wt = repo.add_linked_worktree("steps");
-    git_ok(&wt, &["config", "apply.whitespace", "error"]);
+fn clean_capture_step_diff_and_merge_base_exclusion() {
+    let repo = Repo::new();
+    let wt = repo.linked_worktree("steps");
 
-    apply_all_change_kinds(&wt);
-    fs::write(wt.join("step1.txt"), "from step 1   \n").unwrap();
-    let cap1 = capture_patch(&wt, &repo.base, &SandboxRunner).unwrap();
+    // Clean working copy (with ignored file) -> empty patch, None id, 0/0.
+    fs::write(wt.join("debug.log"), "ignored\n").unwrap();
+    let clean = capture_patch(&wt, "refs/heads/main", &SandboxRunner).unwrap();
+    assert!(clean.patch.is_empty());
+    assert_eq!(clean.patch_id, None);
+    assert_eq!((clean.added, clean.deleted), (0, 0));
 
-    let same = diff_captures(&wt, &cap1, &cap1, &SandboxRunner).unwrap();
+    // Advance main after branching -> merge-base excludes main's commit from capture.
+    commit_file(&repo.main, "main_only.txt", "from main\n");
+
+    // Step 1 and Step 2 captures, then tree equality and diff_trees.
+    fs::write(wt.join("step1.txt"), "s1\n").unwrap();
+    let cap1 = capture_patch(&wt, "refs/heads/main", &SandboxRunner).unwrap();
+    assert_eq!(cap1.base, repo.base);
+    assert!(!String::from_utf8_lossy(&cap1.patch).contains("main_only.txt"));
     assert_eq!(
-        same,
-        PatchDiff {
-            patch: Vec::new(),
-            patch_id: None,
-            size: PatchSize::default(),
-        }
+        capture_patch(&wt, "refs/heads/main", &SandboxRunner)
+            .unwrap()
+            .tree,
+        cap1.tree
     );
 
-    fs::write(wt.join("app.txt"), "line1\nchanged\nline3\nstep2   \n").unwrap();
-    fs::write(wt.join("step2.txt"), "from step 2\n").unwrap();
-    let cap2 = capture_patch(&wt, &repo.base, &SandboxRunner).unwrap();
+    fs::write(wt.join("step2.txt"), "s2\n").unwrap();
+    let cap2 = capture_patch(&wt, "refs/heads/main", &SandboxRunner).unwrap();
+    assert_ne!(cap1.tree, cap2.tree);
 
-    let step2_diff = diff_captures(&wt, &cap1, &cap2, &SandboxRunner).unwrap();
-    assert_eq!(
-        step2_diff.size,
-        PatchSize {
-            added: 2,
-            deleted: 1
-        }
-    );
-    assert_hex_40(step2_diff.patch_id.as_deref().unwrap());
-    let text = String::from_utf8_lossy(&step2_diff.patch);
-    assert!(text.contains("a/app.txt"));
-    assert!(text.contains("b/step2.txt"));
-    assert!(!text.contains("step1.txt"));
-
-    // Cross-base diff reflects full tree delta including base advance.
-    fs::write(repo.main.join("base_only.txt"), "from main\n").unwrap();
-    git_ok(&repo.main, &["add", "base_only.txt"]);
-    git_ok(&repo.main, &["commit", "-m", "main-advances"]);
-    let b2 = git_ok(&repo.main, &["rev-parse", "HEAD"]);
-    fs::write(repo.main.join("step2_after_move.txt"), "after move\n").unwrap();
-    let cap_after_move = capture_patch(&repo.main, &b2, &SandboxRunner).unwrap();
-    let cross = diff_captures(&wt, &cap1, &cap_after_move, &SandboxRunner).unwrap();
-    let cross_text = String::from_utf8_lossy(&cross.patch);
-    assert!(cross_text.contains("base_only.txt"));
-    assert!(cross_text.contains("step2_after_move.txt"));
+    let step = diff_trees(&wt, &cap1.tree, &cap2.tree, &SandboxRunner).unwrap();
+    assert_eq!((step.added, step.deleted), (1, 0));
+    let text = String::from_utf8_lossy(&step.patch);
+    assert!(text.contains("step2.txt") && !text.contains("step1.txt"));
 }
 
 #[test]
-fn merge_base_prefers_origin_ref_over_stale_local_branch_and_rejects_tags_and_expressions() {
-    let repo = ScratchRepo::new();
-    // Simulate a stale local `main` at base while `refs/remotes/origin/main` is one commit ahead.
-    fs::write(repo.main.join("from_origin.txt"), "origin commit\n").unwrap();
-    git_ok(&repo.main, &["add", "from_origin.txt"]);
-    git_ok(&repo.main, &["commit", "-m", "origin-advance"]);
-    let origin_tip = git_ok(&repo.main, &["rev-parse", "HEAD"]);
-    git_ok(
-        &repo.main,
-        &["update-ref", "refs/remotes/origin/main", &origin_tip],
-    );
-    let wt = repo.add_linked_worktree("feat");
-    // Reset local `main` back to the older commit so local `main` is stale.
-    git_ok(&repo.main, &["reset", "--hard", &repo.base]);
-
-    fs::write(wt.join("feature.txt"), "my feature\n").unwrap();
-    let mb = merge_base(&wt, "main", &SandboxRunner).unwrap();
-    assert_eq!(mb, origin_tip);
-    let cap = capture_patch(&wt, &mb, &SandboxRunner).unwrap();
-    let text = String::from_utf8_lossy(&cap.patch);
-    assert!(text.contains("feature.txt"));
-    assert!(!text.contains("from_origin.txt"));
-
-    // Expressions and tags that are not branches are rejected with BaseNotFound.
-    git_ok(&repo.main, &["tag", "v1", &repo.base]);
-    assert!(matches!(
-        merge_base(&wt, "main~1", &SandboxRunner),
-        Err(PatchError::BaseNotFound { .. })
-    ));
-    assert!(matches!(
-        merge_base(&wt, "v1", &SandboxRunner),
-        Err(PatchError::BaseNotFound { .. })
-    ));
-}
-
-#[test]
-fn sparse_cone_and_tracked_ignored_files_preserve_index_entries_and_stage_outside_cone() {
-    let repo = ScratchRepo::new();
-    fs::create_dir_all(repo.main.join("areas/a")).unwrap();
-    fs::create_dir_all(repo.main.join("areas/b")).unwrap();
-    fs::write(repo.main.join("areas/a/in.txt"), "in\n").unwrap();
-    fs::write(repo.main.join("areas/b/out.txt"), "out\n").unwrap();
-    fs::write(repo.main.join("keep.log"), "tracked-ignored\n").unwrap();
-    git_ok(
-        &repo.main,
-        &["add", "-f", "keep.log", "areas/a/in.txt", "areas/b/out.txt"],
-    );
-    git_ok(&repo.main, &["commit", "-m", "sparse-base"]);
-    let base = git_ok(&repo.main, &["rev-parse", "HEAD"]);
-
-    let wt = repo.add_linked_worktree("sparse");
+fn sparse_cone_and_git_add_failure_leave_working_copy_unchanged() {
+    let repo = Repo::new();
+    commit_file(&repo.main, "areas/a/in.txt", "in\n");
+    commit_file(&repo.main, "areas/b/out.txt", "out\n");
+    let wt = repo.linked_worktree("sparse");
     git_ok(&wt, &["sparse-checkout", "set", "--cone", "areas/a"]);
-    fs::write(wt.join("keep.log"), "tracked-ignored-edited\n").unwrap();
     fs::create_dir_all(wt.join("areas/b")).unwrap();
-    fs::write(wt.join("areas/b/extra.txt"), "outside-cone\n").unwrap();
-
-    let cap = capture_patch(&wt, &base, &SandboxRunner).unwrap();
+    fs::write(wt.join("areas/b/extra.txt"), "outside\n").unwrap();
+    let cap = capture_patch(&wt, "refs/heads/main", &SandboxRunner).unwrap();
     let text = String::from_utf8_lossy(&cap.patch);
-    assert!(text.contains("keep.log"));
-    assert!(text.contains("areas/b/extra.txt"));
-    assert!(!text.contains("areas/b/out.txt"));
-    assert_eq!(
-        cap.size,
-        PatchSize {
-            added: 2,
-            deleted: 1
-        }
-    );
-}
+    assert!(text.contains("areas/b/extra.txt") && !text.contains("areas/b/out.txt"));
 
-#[test]
-fn parse_numstat_z_skips_numeric_rename_paths_and_counts_trailing_and_binary_entries() {
-    let raw = "1\t2\t\x002025\x002026\x003\t4\tapp.txt\0-\t-\tlogo.bin\0";
-    assert_eq!(
-        parse_numstat_z(raw),
-        PatchSize {
-            added: 4,
-            deleted: 6
+    struct FailAdd;
+    impl CommandRunner for FailAdd {
+        fn run(&self, program: &str, args: &[&str], options: RunOptions<'_>) -> CommandOutput {
+            if program == "git" && args.contains(&"add") {
+                return CommandOutput {
+                    code: 128,
+                    stdout: String::new(),
+                    stderr: "fatal: add boom".into(),
+                };
+            }
+            SandboxRunner.run(program, args, options)
         }
-    );
+    }
+    let before = snapshot_worktree(&wt);
+    let err = capture_patch(&wt, "refs/heads/main", &FailAdd).unwrap_err();
+    assert!(err.message.contains("add boom"));
+    assert_eq!(snapshot_worktree(&wt), before);
 }

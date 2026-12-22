@@ -89,6 +89,7 @@ pub(crate) fn run_git_isolated(
         cwd: opts.cwd,
         env: &env,
         timeout: opts.timeout,
+        stdin_file: opts.stdin_file,
     };
     airport_machine::run::CommandRunner::run(
         &airport_machine::run::SystemRunner,
