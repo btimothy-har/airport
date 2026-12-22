@@ -30,7 +30,7 @@ const CONDITION_NEWS: Record<InboxCondition, (terminal: string) => string> = {
 	unregistered: () => "close it and make it again; the second time, bring it to the user with what you would do.",
 	blocked: terminal => `read its screen with \`hc read ${terminal} --lines 0\`, and bring it to the user with what it waits on.`,
 	error: terminal => `read its screen with \`hc read ${terminal} --lines 0\`; bring it to the user with what it shows and what you would do.`,
-	held: () => "read its plan with `flightplan show`: it says what failed or what the pilot asks. Answer it with `flightplan`: continue a failed step once, with words that change what the pilot does (note on the ticket first to redirect), approve or refuse a request; a step held again after a continue goes to the user, never to another continue.",
+	held: () => "read its plan with `flightplan show`: a plan is held when the pilot declined a blocking item, a third or later look left blocking items, a checker failed twice, or the pilot asked for a plan change. Answer it with `flightplan`: `approve` or `refuse` a declined blocking item or a request, `continue` once with a direction (or `approve` with words) on a third or later look, and bring it to the user when it comes back again.",
 	idle: () => "read its ticket's log; leave it when it waits on something it named, else ask its pilot once where it stands; idle again without moving on, bring it to the user with what you would do.",
 };
 const conditionKey = (entry: InboxConditionEntry): string =>
