@@ -14,6 +14,7 @@ fn actor_to_str(a: PlanActor) -> &'static str {
         PlanActor::Checker => "checker",
         PlanActor::Controller => "controller",
         PlanActor::Person => "person",
+        PlanActor::Program => "program",
     }
 }
 

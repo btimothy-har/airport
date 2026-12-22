@@ -1687,7 +1687,7 @@ export interface components {
             by: components["schemas"]["PlanActor"];
         };
         /** @enum {string} */
-        PlanActor: "pilot" | "checker" | "controller" | "person";
+        PlanActor: "pilot" | "checker" | "controller" | "person" | "program";
         /** @enum {string} */
         PlanAnswerAction: "continue" | "approve" | "refuse";
         PlanBlockingItemView: {
@@ -1779,6 +1779,8 @@ export interface components {
             looks?: number | null;
             patch?: null | components["schemas"]["PlanStepPatch"];
             result?: string | null;
+            /** @description Set once the step's size notice was raised: it is posted once per step. */
+            size_noticed?: boolean;
             spec?: string | null;
             start_tree?: string | null;
             /** Format: int64 */

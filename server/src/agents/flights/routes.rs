@@ -92,7 +92,12 @@ pub async fn delete_flight(
         &flight_id,
         query.expected_terminal.as_deref(),
     ) {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(ended_plan) => {
+            if let Some(plan_id) = ended_plan {
+                state.plan_checks.cleanup_closed_plan(plan_id);
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(e) => map_err(e),
     }
 }

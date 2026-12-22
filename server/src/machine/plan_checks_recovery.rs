@@ -20,18 +20,20 @@ use crate::machine::plan_checks::{
     PlanCheckCoordinator,
 };
 use crate::machine::plan_checks_apply::{BASE_FALLBACK_NOTE, check_current_key, clean_detail};
+use crate::machine::plan_notices::post_size_notice;
 use crate::plans::checks::{record_check_started, record_check_tree};
-use crate::plans::contract::{Plan, PlanStepState};
+use crate::plans::contract::{PlanState, PlanStepState};
 use crate::plans::flight_store::{list_checking_flight_plans, update_flight_plan};
 use crate::plans::items::record_step_patch;
 use crate::plans::seams::{CheckFailureKind, StepTypeProvider};
 use crate::plans::step_types::BuiltinStepTypes;
-use crate::plans::store::get_plan;
+use crate::plans::store::{PlanRecord, get_plan};
 use crate::store::now_ms;
 
 const DEFAULT_START_UNCERTAIN_GRACE_MS: i64 = 30_000;
 
-fn start_uncertain_grace_ms() -> i64 {
+/// How long Herdr is given to show itself, or a terminal whose start it did not confirm.
+pub(super) fn start_uncertain_grace_ms() -> i64 {
     // Injectable grace window exists for fast deterministic tests; production uses 30s.
     std::env::var("AIRPORT_START_UNCERTAIN_GRACE_MS")
         .ok()
@@ -60,6 +62,62 @@ impl PlanCheckCoordinator {
                 let key = CheckKey::new(rec.plan.id, &step.id, cs.look, cs.attempt);
                 self.take_up_check(key, false);
             }
+        }
+        self.sweep_closed_plans().await;
+    }
+
+    /// Ends the checkers and removes the files that closed plans left, once Herdr is connected. A
+    /// checker is known by its run folder under this server's home, which goes only with the checker.
+    pub(super) async fn sweep_closed_plans(self: Arc<Self>) {
+        let mut shutdown_rx = self.shutdown_tx.subscribe();
+        let client = loop {
+            if self.herdr.read_table(|t| t.is_connected())
+                && let Ok(client) = self.machine.herdr_client()
+            {
+                break client;
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(self.poll_interval) => {}
+                _ = shutdown_rx.changed() => return,
+            }
+        };
+        for path in entries(&self.machine.server_home.join("plan-checks")) {
+            let plan_id = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_prefix('p')?.split('-').next()?.parse::<i64>().ok());
+            let Some(plan_id) = plan_id else { continue };
+            let closed = get_plan(&self.store, plan_id).is_ok_and(|rec| {
+                rec.is_none_or(|r| matches!(r.plan.state, PlanState::Complete | PlanState::Ended))
+            });
+            if !closed {
+                continue;
+            }
+            if path.is_file() {
+                let _ = fs::remove_file(path);
+                continue;
+            }
+            for run in entries(&path) {
+                let Some(check_id) = run
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .and_then(|n| n.strip_prefix("check-"))
+                else {
+                    continue;
+                };
+                let terminal = self.herdr.read_table(|table| {
+                    table
+                        .terminals()
+                        .find(|t| {
+                            t.labels.get(CHECKER_ID_KEY).map(String::as_str) == Some(check_id)
+                        })
+                        .map(|t| t.address.clone())
+                });
+                if let Some(terminal) = terminal {
+                    end_if_present(&client, &terminal, &self.shutdown_tx, self.poll_interval).await;
+                }
+            }
+            let _ = fs::remove_dir_all(path);
         }
     }
 
@@ -113,13 +171,14 @@ impl PlanCheckCoordinator {
     pub(super) async fn start_checker(
         &self,
         client: &airport_machine::HerdrClient,
-        plan: &Plan,
+        rec: &PlanRecord,
         key: &CheckKey,
         worktree: &Path,
         run_dir: &Path,
         deadline_ms: i64,
         mut fell_back: bool,
     ) -> Result<Option<(CheckHandle, bool)>, (CheckFailureKind, String, bool)> {
+        let plan = &rec.plan;
         let step = plan
             .steps
             .iter()
@@ -139,9 +198,9 @@ impl PlanCheckCoordinator {
             )
         })?;
 
-        let (tree, patch_id, prompt_patch_file) = match cs.tree.clone() {
-            Some(t) => {
-                let pf = if cs.whole_change {
+        let prompt_patch_file = match cs.tree {
+            Some(_) => {
+                if cs.whole_change {
                     let wp = key.whole_patch_file(&self.machine.server_home);
                     if wp.exists() {
                         Some(wp.to_string_lossy().into_owned())
@@ -150,8 +209,7 @@ impl PlanCheckCoordinator {
                     }
                 } else {
                     step.patch.as_ref().map(|p| p.file.clone())
-                };
-                (t, cs.patch_id.clone().unwrap_or_default(), pf)
+                }
             }
             None => {
                 let (captured_patch, captured_tree, whole_file, fb) = self
@@ -174,24 +232,35 @@ impl PlanCheckCoordinator {
                 fell_back = fell_back || fb;
                 let pid = captured_patch.patch_id.clone();
                 let pf = whole_file.unwrap_or_else(|| captured_patch.file.clone());
-                let _ = update_flight_plan(
+                let (_, notice) = update_flight_plan(
                     &self.store,
                     &self.events_tx,
                     plan.id,
                     |_| Ok(()),
                     |p, _| {
                         check_current_key(p, key)?;
-                        let (p, _) = record_step_patch(p, &key.step_id, captured_patch.clone())?;
+                        let (p, notice) =
+                            record_step_patch(p, &key.step_id, captured_patch.clone())?;
                         let p = record_check_tree(
                             &p,
                             &key.step_id,
                             pid.clone(),
                             captured_tree.clone(),
                         )?;
-                        Ok((Some(p), ()))
+                        Ok((Some(p), notice))
                     },
-                );
-                (captured_tree, pid, Some(pf))
+                )
+                .map_err(|e| {
+                    (
+                        CheckFailureKind::StartFailed,
+                        e.message().to_string(),
+                        false,
+                    )
+                })?;
+                if let Some(notice) = notice.as_ref() {
+                    post_size_notice(&self.store, &self.events_tx, &rec.owner, notice);
+                }
+                Some(pf)
             }
         };
 
@@ -276,6 +345,7 @@ impl PlanCheckCoordinator {
                                     self.poll_interval,
                                 )
                                 .await;
+                                let _ = fs::remove_dir_all(run_dir);
                             }
                             self.answer_waiter_if_not_current(key, &r.plan);
                             return Ok(None);
@@ -331,7 +401,7 @@ impl PlanCheckCoordinator {
             &self.events_tx,
             plan.id,
             |_| Ok(()),
-            |p, at| {
+            |p, _| {
                 check_current_key(p, key)?;
                 Ok((
                     Some(record_check_started(
@@ -339,9 +409,6 @@ impl PlanCheckCoordinator {
                         &key.step_id,
                         h_term.clone(),
                         h_file.clone(),
-                        patch_id.clone(),
-                        tree.clone(),
-                        at,
                     )?),
                     (),
                 ))
@@ -390,6 +457,15 @@ pub(crate) async fn end_if_present(
             _ = shutdown_rx.changed() => return,
         }
     }
+}
+
+fn entries(dir: &Path) -> Vec<PathBuf> {
+    fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect()
 }
 
 pub(super) fn find_disk_result(run_dir: &Path) -> Option<PathBuf> {

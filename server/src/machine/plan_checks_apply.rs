@@ -5,18 +5,17 @@ use std::path::Path;
 use std::sync::Arc;
 
 use airport_machine::run::SystemRunner;
+use airport_machine::text::prompt_line;
 
 use crate::machine::checker::{self, WorktreeSnapshot};
 use crate::machine::plan_checks::{CheckKey, PlanCheckCoordinator};
-use crate::machine::plan_notices::{
-    PLAN_CHECK_DELIVERY_TTL_MS, build_end_response, plan_check_payload,
-};
+use crate::machine::plan_notices::{build_end_response, plan_check_delivery};
 use crate::plans::checks::{apply_check_failure, apply_check_report, hold_check_immediately};
 use crate::plans::contract::{
     CheckerFirstLookReport, CheckerLaterLookReport, CheckerReport, EndStepOutcome, Plan, PlanState,
     PlanStepState,
 };
-use crate::plans::flight_store::{PendingPlanDelivery, update_flight_plan_with_delivery};
+use crate::plans::flight_store::update_flight_plan_with_delivery;
 use crate::plans::seams::{CheckFailureKind, CheckNextAction};
 use crate::plans::store::get_plan;
 use crate::store::StoreError;
@@ -50,6 +49,22 @@ pub(super) fn clean_detail(raw: &str) -> String {
         .to_string()
 }
 
+const MAX_NAMED_FILES: usize = 20;
+
+fn name_files(files: &[String]) -> String {
+    let named: Vec<String> = files
+        .iter()
+        .take(MAX_NAMED_FILES)
+        .map(|f| prompt_line(f))
+        .collect();
+    let more = files.len() - named.len();
+    if more == 0 {
+        named.join(", ")
+    } else {
+        format!("{} and {more} more", named.join(", "))
+    }
+}
+
 impl PlanCheckCoordinator {
     pub(super) async fn apply_collected_report(
         self: &Arc<Self>,
@@ -64,56 +79,36 @@ impl PlanCheckCoordinator {
             self.fail_waiter(key, StoreError::NotFound("plan not found".into()));
             return;
         };
-        let expected_tree = rec
+        let Some(cs) = rec
             .plan
             .steps
-            .iter()
+            .into_iter()
             .find(|s| s.id == key.step_id)
-            .and_then(|s| s.check_state.as_ref())
-            .and_then(|c| c.tree.clone());
+            .and_then(|s| s.check_state)
+        else {
+            let _ = fs::remove_dir_all(run_dir);
+            self.fail_waiter(key, StoreError::Conflict("check was superseded".into()));
+            return;
+        };
 
-        if let Some(tree) = expected_tree {
-            let wt = worktree.to_path_buf();
-            let unchanged = tokio::task::spawn_blocking(move || {
-                checker::files_unchanged(&wt, &WorktreeSnapshot { tree }, &SystemRunner)
+        let wt = worktree.to_path_buf();
+        let compared = match cs.tree {
+            Some(tree) => tokio::task::spawn_blocking(move || {
+                checker::changed_files(&wt, &WorktreeSnapshot { tree }, &SystemRunner)
+                    .map_err(|e| e.to_string())
             })
-            .await;
-            match unchanged {
-                Ok(Ok(true)) => {}
-                Ok(Ok(false)) => {
-                    self.record_failure(
-                        key,
-                        CheckFailureKind::PatchChanged,
-                        String::new(),
-                        run_dir,
-                        false,
-                    )
-                    .await;
-                    return;
-                }
-                Ok(Err(e)) => {
-                    self.record_failure(
-                        key,
-                        CheckFailureKind::CompareFailed,
-                        clean_detail(&e.to_string()),
-                        run_dir,
-                        false,
-                    )
-                    .await;
-                    return;
-                }
-                Err(e) => {
-                    self.record_failure(
-                        key,
-                        CheckFailureKind::CompareFailed,
-                        clean_detail(&e.to_string()),
-                        run_dir,
-                        false,
-                    )
-                    .await;
-                    return;
-                }
-            }
+            .await
+            .unwrap_or_else(|e| Err(e.to_string())),
+            None => Err("the files were not recorded before the check".into()),
+        };
+        let discarded = match compared {
+            Ok(changed) if changed.is_empty() => None,
+            Ok(changed) => Some((CheckFailureKind::PatchChanged, name_files(&changed))),
+            Err(e) => Some((CheckFailureKind::CompareFailed, clean_detail(&e))),
+        };
+        if let Some((kind, detail)) = discarded {
+            self.record_failure(key, kind, detail, run_dir, false).await;
+            return;
         }
 
         let report = if key.look == 1 {
@@ -135,15 +130,16 @@ impl PlanCheckCoordinator {
                 return;
             }
         };
-        let raw_summary = match &report {
+        let mut summary = match &report {
             CheckerReport::FirstLook(f) => f.summary.clone(),
             CheckerReport::LaterLook(l) => l.summary.clone(),
         };
-        let summary = Some(if base_fallback {
-            format!("{raw_summary}\n{BASE_FALLBACK_NOTE}")
-        } else {
-            raw_summary
-        });
+        for note in &cs.failure_notes {
+            summary.push_str(&format!("\nNote: {note}"));
+        }
+        if base_fallback {
+            summary.push_str(&format!("\n{BASE_FALLBACK_NOTE}"));
+        }
 
         let lock = self.plan_lock(key.plan_id);
         let _guard = lock.lock().await;
@@ -166,21 +162,19 @@ impl PlanCheckCoordinator {
                     out.plan.clone(),
                     &key.step_id,
                     outcome,
-                    summary.clone(),
+                    Some(summary.clone()),
                     None,
                 );
-                let deliv = PendingPlanDelivery {
-                    payload: plan_check_payload(&key.step_id, &resp),
-                    ttl_ms: PLAN_CHECK_DELIVERY_TTL_MS,
-                };
-                Ok((Some(out.plan), resp, Some(deliv)))
+                let message =
+                    (!self.has_waiter(key)).then(|| plan_check_delivery(&key.step_id, &resp));
+                Ok((Some(out.plan), (resp, message.is_some()), message))
             },
         );
         match applied {
-            Ok((next_plan, resp, deliv_info)) => {
+            Ok((next_plan, (resp, messaged))) => {
                 let _ = fs::remove_dir_all(run_dir);
                 let closed = matches!(next_plan.state, PlanState::Complete | PlanState::Ended);
-                self.settle_or_broadcast_delivery(key, resp, deliv_info);
+                self.hand_over(key, resp, messaged);
                 drop(_guard);
                 if closed {
                     self.cleanup_closed_plan(key.plan_id);
@@ -220,7 +214,7 @@ impl PlanCheckCoordinator {
                 } else {
                     apply_check_failure(p, &key.step_id, key.attempt, kind, detail.clone(), at)?
                 };
-                let (resp_opt, deliv_opt) = match &out.next_action {
+                let (held, message) = match &out.next_action {
                     CheckNextAction::HoldForController { .. } => {
                         let summary = out.plan.hold.as_ref().map(|h| h.text.clone());
                         let resp = build_end_response(
@@ -230,32 +224,31 @@ impl PlanCheckCoordinator {
                             summary,
                             None,
                         );
-                        let deliv = PendingPlanDelivery {
-                            payload: plan_check_payload(&key.step_id, &resp),
-                            ttl_ms: PLAN_CHECK_DELIVERY_TTL_MS,
-                        };
-                        (Some(resp), Some(deliv))
+                        let message = (!self.has_waiter(key))
+                            .then(|| plan_check_delivery(&key.step_id, &resp));
+                        (Some((resp, message.is_some())), message)
                     }
                     _ => (None, None),
                 };
-                Ok((Some(out.plan), (out.next_action, resp_opt), deliv_opt))
+                Ok((Some(out.plan), (out.next_action, held), message))
             },
         );
         match res {
-            Ok((_, (CheckNextAction::RetryCheck { attempt }, _), _)) => {
+            Ok((_, (CheckNextAction::RetryCheck { attempt }, _))) => {
                 let _ = fs::remove_dir_all(run_dir);
                 drop(_guard);
                 self.take_up_check(key.with_attempt(attempt), true);
             }
-            Ok((_, (CheckNextAction::HoldForController { .. }, Some(resp)), deliv_info)) => {
+            Ok((_, (_, Some((resp, messaged))))) => {
                 let _ = fs::remove_dir_all(run_dir);
-                self.settle_or_broadcast_delivery(key, resp, deliv_info);
+                self.hand_over(key, resp, messaged);
             }
             Ok(_) => {
                 let _ = fs::remove_dir_all(run_dir);
             }
             Err(err) => {
                 let _ = fs::remove_dir_all(run_dir);
+                self.cleanup_if_closed(key.plan_id);
                 self.fail_waiter(key, err);
             }
         }

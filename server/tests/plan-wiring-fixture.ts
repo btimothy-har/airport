@@ -5,7 +5,7 @@ import * as path from "node:path";
 import type { components } from "../../client/schema.d.ts";
 import { startHerdrStandIn, type HerdrStandIn, type StandInTerminal } from "../../testing/herdr-standin.ts";
 import { cleanupTestServers, mintTokenFile, mkHome, startServer, type RunningServer } from "../../testing/server.ts";
-import { makeGitWorktree } from "./machine-start-flight-fixture.ts";
+import { isolatedEnv, makeGitWorktree } from "./machine-start-flight-fixture.ts";
 
 export type Plan = components["schemas"]["Plan"];
 export type StartRes = components["schemas"]["StartPlanStepResponse"];
@@ -91,13 +91,13 @@ export async function startCheckerHerdr(
 			const tools = argv[8] ?? "";
 			const labels = (req.params?.labels ?? {}) as Record<string, string>;
 			const address = `chk${++seq}`;
-			const runIndex = seq;
 			const term: StandInTerminal = { address, state: "live", labels, argv, cwd: wt };
 			terms.set(address, term);
-			runs.push({ address, resultFile, tools, labels });
 			standIn.setNextSnapshot(Array.from(terms.values()));
 			standIn.sendStarted(address, null, null, labels);
 			reply(term);
+			if (labels["airport.role"] !== "checker") return;
+			const runIndex = runs.push({ address, resultFile, tools, labels });
 			const finish = (exitCode: number) => {
 				const cur = terms.get(address);
 				if (cur) {
@@ -130,7 +130,8 @@ export async function startCheckerHerdr(
 			standIn.setNextSnapshot(Array.from(terms.values()));
 			reply(cur ?? { address: addr, state: "finished", labels: {}, argv: [], cwd: wt });
 		} else if (req.method === "terminal.wait") {
-			reply({ terminal: addr, ended: true, reason: "exit", exit_code: 0, signal: null, status: null, turn: 0 });
+			const ended = terms.get(addr)?.state !== "live";
+			reply({ terminal: addr, ended, reason: ended ? "exit" : "timeout", exit_code: ended ? 0 : null, signal: null, status: null, turn: 0 });
 		} else if (req.method === "terminal.rm") {
 			removed.push(addr);
 			terms.delete(addr);
@@ -151,6 +152,7 @@ export async function setupFlight(
 	const { repo, wt } = makeGitWorktree(home, "wt-owl");
 	const herdr = await startCheckerHerdr(home, wt, onCheckerRun, opts.herdrOpts);
 	const env: Record<string, string> = {
+		...isolatedEnv(home),
 		AIRPORT_HERDR_SOCKET: herdr.standIn.sockPath,
 		AIRPORT_CHECK_POLL_MS: "25",
 		...(opts.timeoutMs ? { AIRPORT_CHECK_TIMEOUT_MS: String(opts.timeoutMs) } : {}),
@@ -223,7 +225,7 @@ export function mutatePlanDoc(home: string, planId: number, fn: (doc: Record<str
 		const row = db.query("SELECT doc FROM flight_plans WHERE id = ?").get(planId) as { doc: string };
 		const doc = JSON.parse(row.doc) as Record<string, unknown>;
 		fn(doc);
-		db.query("UPDATE flight_plans SET doc = ? WHERE id = ?").run(JSON.stringify(doc), planId);
+		db.query("UPDATE flight_plans SET doc = ?, state = ? WHERE id = ?").run(JSON.stringify(doc), doc.state as string, planId);
 	} finally {
 		db.close();
 	}

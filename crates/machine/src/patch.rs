@@ -306,6 +306,38 @@ pub fn diff_trees(
     diff_into(worktree, from_tree, to_tree, &tmp.0, runner)
 }
 
+/// Names the files that differ between two trees; a renamed file is named by both its names.
+pub fn changed_paths(
+    worktree: &Path,
+    from_tree: &str,
+    to_tree: &str,
+    runner: &dyn CommandRunner,
+) -> Result<Vec<String>, PatchError> {
+    let out = git_ok(
+        runner,
+        worktree,
+        &[
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--no-relative",
+            "--ignore-submodules=none",
+            from_tree,
+            to_tree,
+        ],
+        Some(TREE_TIMEOUT),
+        &[],
+        None,
+    )?;
+    Ok(out
+        .stdout
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_string)
+        .collect())
+}
+
 #[cfg(test)]
 #[path = "patch_tests.rs"]
 mod tests;

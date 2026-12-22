@@ -19,6 +19,7 @@ pub(super) fn sample_step(id: &str, kind: PlanStepKind) -> PlanStep {
         check_state: None,
         patch: None,
         estimate_lines: None,
+        size_noticed: false,
         looks: None,
         finished: None,
     }

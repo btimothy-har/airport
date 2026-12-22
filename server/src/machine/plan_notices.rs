@@ -10,11 +10,12 @@ use crate::plans::contract::{
     EndPlanStepResponse, EndStepOutcome, Plan, PlanBlockingItemView, PlanItemKind, PlanItemState,
     PlanSuggestionItemView,
 };
+use crate::plans::flight_store::PendingPlanDelivery;
 use crate::plans::seams::SizeNotice;
 use crate::plans::store::PlanOwner;
 use crate::store::Store;
 
-pub(crate) const PLAN_CHECK_DELIVERY_TTL_MS: i64 = 86_400_000;
+const PLAN_CHECK_DELIVERY_TTL_MS: i64 = 86_400_000;
 const PROGRAM_AUTHOR: &str = "airport";
 
 /// Single formatter for build size notices shared by the pilot response and controller board post.
@@ -74,14 +75,17 @@ pub fn build_end_response(
     }
 }
 
-/// Builds the JSON payload for a `DeliveryKind::PlanCheck` row (`step_id` + flattened response).
-pub fn plan_check_payload(step_id: &str, resp: &EndPlanStepResponse) -> Value {
+/// The `DeliveryKind::PlanCheck` message carrying `resp` (`step_id` + flattened response).
+pub fn plan_check_delivery(step_id: &str, resp: &EndPlanStepResponse) -> PendingPlanDelivery {
     let mut map = match serde_json::to_value(resp) {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
     };
     map.insert("step_id".into(), Value::String(step_id.to_string()));
-    Value::Object(map)
+    PendingPlanDelivery {
+        payload: Value::Object(map),
+        ttl_ms: PLAN_CHECK_DELIVERY_TTL_MS,
+    }
 }
 
 /// Posts a non-blocking build size notice to the tower's message board under program author kind.

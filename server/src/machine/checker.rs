@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use airport_machine::copies::mkdir_0700;
 use airport_machine::host::{ProcessEnv, user_shell, write_file_0600};
 use airport_machine::launch::new_run_id;
-use airport_machine::patch::{PatchError, capture_tree};
+use airport_machine::patch::{PatchError, capture_tree, changed_paths};
 use airport_machine::run::CommandRunner;
 use airport_machine::text::prompt_line;
 use airport_machine::{HerdrClient, HerdrError, RpcErrorKind, RunTerminal, TerminalState};
@@ -117,14 +117,18 @@ pub fn snapshot_worktree(
     })
 }
 
-/// Returns `true` when the working copy's exact tree OID matches `before.tree`
-/// (detecting whitespace-only edits as well as content, mode, and untracked-file edits).
-pub fn files_unchanged(
+/// Names the working copy's files that changed since `before`, empty when none did (whitespace-only
+/// edits count, as do content, mode, and untracked-file edits).
+pub fn changed_files(
     worktree: &Path,
     before: &WorktreeSnapshot,
     runner: &dyn CommandRunner,
-) -> Result<bool, PatchError> {
-    Ok(capture_tree(worktree, runner)? == before.tree)
+) -> Result<Vec<String>, PatchError> {
+    let now = capture_tree(worktree, runner)?;
+    if now == before.tree {
+        return Ok(Vec::new());
+    }
+    changed_paths(worktree, &before.tree, &now, runner)
 }
 
 /// Resolves symlinks on each existing prefix BEFORE applying `..`, so `<outside>/link/../x`

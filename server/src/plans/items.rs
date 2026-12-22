@@ -238,6 +238,7 @@ fn validate_answer(
     }
 }
 
+/// Records the step's measured change; the notice is the first one of a step past its estimate.
 pub fn record_step_patch(
     plan: &Plan,
     step_id: &str,
@@ -250,7 +251,8 @@ pub fn record_step_patch(
         .find(|s| s.id == step_id)
         .ok_or_else(|| StoreError::BadRequest(format!("step {step_id} is not in the plan")))?;
     let actual = patch.added.saturating_add(patch.deleted);
-    let notice = if step.kind == PlanStepKind::Build
+    let notice = if !step.size_noticed
+        && step.kind == PlanStepKind::Build
         && let Some(est) = step.estimate_lines
         && est > 0
         && actual >= SIZE_NOTICE_FLOOR
@@ -264,6 +266,7 @@ pub fn record_step_patch(
     } else {
         None
     };
+    step.size_noticed |= notice.is_some();
     step.patch = Some(patch);
     Ok((next, notice))
 }

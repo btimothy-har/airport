@@ -51,8 +51,8 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 				fs.writeFileSync(resultFile, JSON.stringify({ summary: "ok", items: [] }));
 				finish(0);
 			},
-			expectTry1: "try 1: working copy changed during check",
-			expectTry2: "try 2: working copy changed during check",
+			expectTry1: "try 1: files in the working copy changed during the check: dirty-1.txt",
+			expectTry2: "try 2: files in the working copy changed during the check: dirty-2.txt",
 		},
 	];
 

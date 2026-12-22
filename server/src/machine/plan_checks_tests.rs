@@ -25,8 +25,9 @@ use crate::machine::plan_checks::{
     CheckKey, LABEL_PLAN_ATTEMPT, LABEL_PLAN_ID, LABEL_PLAN_LOOK, LABEL_PLAN_STEP,
     PlanCheckCoordinator,
 };
-use crate::machine::test_support::build_test_app_state;
+use crate::machine::test_support::{build_test_app_state, recorded_tree};
 use crate::machine::{HerdrFeed, MachineRuntime};
+use crate::plans::checks::record_check_tree;
 use crate::plans::contract::CreateFlightPlanRequest;
 use crate::plans::flight_store::{create_flight_plan, update_flight_plan};
 use crate::plans::rules::{end_flight_step, start_flight_step};
@@ -130,6 +131,7 @@ async fn recover_disk_result_applies_valid_report_and_enqueues_plan_check_withou
             else {
                 panic!("expected StartCheck");
             };
+            let p = record_check_tree(&p, "build", String::new(), recorded_tree(&wt))?;
             Ok((Some(p), ()))
         },
     )

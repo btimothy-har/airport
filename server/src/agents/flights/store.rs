@@ -3,9 +3,11 @@ use crate::agents::flights::contract::{
 };
 use crate::agents::towers::store::{require_active_tower, require_tower};
 use crate::contract::{EventType, ServerEvent, ServerEventData};
+use crate::deliveries::{DeliveryCreatedData, DeliveryKind};
 use crate::identifiers::validate_tower_identifier;
-use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use crate::plans::store::end_plan_of_closed_flight_tx;
+use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, internal, now_ms};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use tokio::sync::broadcast;
 
 const PRODUCT_WORDS: &[&str] = &["tower", "airport", "flight", "controller", "ticket"];
@@ -201,33 +203,31 @@ pub fn upsert_flight(
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
         require_active_tower(&tx, tower_id)?;
-        if expected != ExpectedTerminal::Any {
-            let current: Option<String> = tx
-                .query_row(
-                    "SELECT terminal FROM flights WHERE tower_id = ?1 AND id = ?2",
-                    params![tower_id, flight_id],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(internal)?;
-            match (expected, current.as_deref()) {
-                (ExpectedTerminal::None, Some(cur)) => {
-                    return Err(StoreError::Conflict(format!(
-                        "flight '{flight_id}' already exists on terminal '{cur}'"
-                    )));
-                }
-                (ExpectedTerminal::Terminal(exp), None) => {
-                    return Err(StoreError::Conflict(format!(
-                        "flight '{flight_id}' does not exist, expected terminal '{exp}'"
-                    )));
-                }
-                (ExpectedTerminal::Terminal(exp), Some(cur)) if cur != exp => {
-                    return Err(StoreError::Conflict(format!(
-                        "flight '{flight_id}' is on terminal '{cur}', expected '{exp}'"
-                    )));
-                }
-                _ => {}
+        let current: Option<String> = tx
+            .query_row(
+                "SELECT terminal FROM flights WHERE tower_id = ?1 AND id = ?2",
+                params![tower_id, flight_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(internal)?;
+        match (expected, current.as_deref()) {
+            (ExpectedTerminal::None, Some(cur)) => {
+                return Err(StoreError::Conflict(format!(
+                    "flight '{flight_id}' already exists on terminal '{cur}'"
+                )));
             }
+            (ExpectedTerminal::Terminal(exp), None) => {
+                return Err(StoreError::Conflict(format!(
+                    "flight '{flight_id}' does not exist, expected terminal '{exp}'"
+                )));
+            }
+            (ExpectedTerminal::Terminal(exp), Some(cur)) if cur != exp => {
+                return Err(StoreError::Conflict(format!(
+                    "flight '{flight_id}' is on terminal '{cur}', expected '{exp}'"
+                )));
+            }
+            _ => {}
         }
         tx.execute(
             "INSERT INTO flights (tower_id, id, title, charter, repo_json, effort, terminal, launched, copy_json)
@@ -265,19 +265,72 @@ pub fn upsert_flight(
                 removed: false,
             }),
         )?;
+        let moved = match current.as_deref() {
+            Some(old) if old != req.terminal => {
+                move_plan_check_deliveries_tx(&tx, cfg, tower_id, old, &req.terminal, at)?
+            }
+            _ => Vec::new(),
+        };
         tx.commit().map_err(internal)?;
         let _ = events_tx.send(event);
+        for event in moved {
+            let _ = events_tx.send(event);
+        }
         Ok(req)
     })
 }
 
+/// Hands a flight's undelivered `plan_check` rows to its new terminal. A row the old terminal
+/// claimed and never acknowledged goes back to `pending`.
+fn move_plan_check_deliveries_tx(
+    tx: &Transaction<'_>,
+    cfg: StoreConfig,
+    tower_id: &str,
+    old_terminal: &str,
+    new_terminal: &str,
+    at: i64,
+) -> Result<Vec<ServerEvent>, StoreError> {
+    let mut ids = tx
+        .prepare(
+            "UPDATE deliveries SET terminal_key = ?3, state = 'pending', claimed_at = NULL
+             WHERE tower_id = ?1 AND terminal_key = ?2 AND kind = 'plan_check'
+               AND state IN ('pending', 'claimed') AND expires_at > ?4
+             RETURNING id",
+        )
+        .map_err(internal)?
+        .query_map(params![tower_id, old_terminal, new_terminal, at], |r| {
+            r.get(0)
+        })
+        .map_err(internal)?
+        .collect::<Result<Vec<i64>, _>>()
+        .map_err(internal)?;
+    ids.sort_unstable();
+    ids.into_iter()
+        .map(|delivery_id| {
+            insert_event_tx(
+                tx,
+                cfg,
+                EventType::DeliveryCreated,
+                Some(tower_id.to_string()),
+                at,
+                ServerEventData::DeliveryCreated(DeliveryCreatedData {
+                    delivery_id,
+                    terminal_key: new_terminal.to_string(),
+                    kind: DeliveryKind::PlanCheck,
+                }),
+            )
+        })
+        .collect()
+}
+
+/// Deletes the flight and ends its open plan; returns the id of the plan it ended.
 pub fn delete_flight(
     store: &Store,
     events_tx: &broadcast::Sender<ServerEvent>,
     tower_id: &str,
     flight_id: &str,
     expected_terminal: Option<&str>,
-) -> Result<(), StoreError> {
+) -> Result<Option<i64>, StoreError> {
     let expected = parse_expected_terminal(expected_terminal)?;
     let cfg = store.cfg();
     let at = now_ms();
@@ -311,6 +364,7 @@ pub fn delete_flight(
             }
             _ => {}
         }
+        let ended_plan = end_plan_of_closed_flight_tx(&tx, cfg, tower_id, flight_id, at)?;
         tx.execute(
             "DELETE FROM flights WHERE tower_id = ?1 AND id = ?2",
             params![tower_id, flight_id],
@@ -336,7 +390,11 @@ pub fn delete_flight(
             }),
         )?;
         tx.commit().map_err(internal)?;
+        let ended_plan_id = ended_plan.map(|(plan_id, plan_event)| {
+            let _ = events_tx.send(plan_event);
+            plan_id
+        });
         let _ = events_tx.send(event);
-        Ok(())
+        Ok(ended_plan_id)
     })
 }

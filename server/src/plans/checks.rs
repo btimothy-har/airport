@@ -3,7 +3,7 @@
 pub(crate) use super::checks_failures::begin_check_state;
 pub use super::checks_failures::{
     apply_check_failure, check_start_info, hold_check_immediately, record_check_started,
-    record_check_tree, record_step_start_tree,
+    record_check_tree, record_step_start_tree, restart_check_clock,
 };
 
 use crate::plans::contract::{

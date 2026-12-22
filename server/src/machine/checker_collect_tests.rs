@@ -10,7 +10,7 @@ use serde_json::json;
 
 use super::tests::{checker_terminal, finished_terminal};
 use super::{
-    CheckHandle, CheckOutcome, CheckerError, collect_check, files_unchanged, snapshot_worktree,
+    CheckHandle, CheckOutcome, CheckerError, changed_files, collect_check, snapshot_worktree,
 };
 use crate::machine::test_support::{spawn_herdr, unique_temp_dir};
 
@@ -385,7 +385,7 @@ async fn collect_check_collects_twice_and_when_terminal_is_already_gone() {
 }
 
 #[test]
-fn files_unchanged_compares_dirty_baseline_including_whitespace_reverts_and_untracked_files() {
+fn changed_files_names_edits_reverts_and_untracked_files_against_a_dirty_baseline() {
     let dir = unique_temp_dir("checker-dirty-snap");
     let repo = dir.join("repo");
     fs::create_dir_all(&repo).unwrap();
@@ -400,25 +400,25 @@ fn files_unchanged_compares_dirty_baseline_including_whitespace_reverts_and_untr
     let before = snapshot_worktree(&repo, &SandboxRunner).unwrap();
     assert!(!before.tree.is_empty());
 
-    // Unchanged dirty tree -> true.
-    assert!(files_unchanged(&repo, &before, &SandboxRunner).unwrap());
+    let changed = || changed_files(&repo, &before, &SandboxRunner).unwrap();
+    assert!(changed().is_empty());
 
-    // Whitespace-only re-indent on an already-changed line -> false (exact tree OID catches it).
+    // Whitespace-only re-indent on an already-changed line counts.
     fs::write(repo.join("app.txt"), "line1\n    pilot_line\n").unwrap();
-    assert!(!files_unchanged(&repo, &before, &SandboxRunner).unwrap());
+    assert_eq!(changed(), ["app.txt"]);
 
-    // Restore, then revert pre-existing edit -> false.
+    // Restore, then revert pre-existing edit.
     fs::write(repo.join("app.txt"), "line1\n").unwrap();
-    assert!(!files_unchanged(&repo, &before, &SandboxRunner).unwrap());
+    assert_eq!(changed(), ["app.txt"]);
 
-    // Restore tracked edit, then delete untracked file -> false.
+    // Restore tracked edit, then delete untracked file.
     fs::write(repo.join("app.txt"), "line1\n  pilot_line\n").unwrap();
     fs::remove_file(repo.join("added.txt")).unwrap();
-    assert!(!files_unchanged(&repo, &before, &SandboxRunner).unwrap());
+    assert_eq!(changed(), ["added.txt"]);
 
     // Restoring both returns to true.
     fs::write(repo.join("added.txt"), "new\n").unwrap();
-    assert!(files_unchanged(&repo, &before, &SandboxRunner).unwrap());
+    assert!(changed().is_empty());
 
     let _ = fs::remove_dir_all(&dir);
 }

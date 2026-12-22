@@ -267,6 +267,7 @@ fn actor_label(actor: PlanActor) -> &'static str {
         PlanActor::Person => "a person",
         PlanActor::Pilot => "the pilot",
         PlanActor::Checker => "the checker",
+        PlanActor::Program => "the program",
     }
 }
 

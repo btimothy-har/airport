@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use super::collect_tests::{SandboxRunner, run_sandbox_git};
 use super::tests::sample_schema;
 use super::{
-    CheckOutcome, CheckRequest, collect_check, files_unchanged, snapshot_worktree, start_check,
+    CheckOutcome, CheckRequest, changed_files, collect_check, snapshot_worktree, start_check,
 };
 use crate::machine::plan_checks::CHECKER_TOOLS;
 use crate::machine::test_support::unique_temp_dir;
@@ -448,7 +448,11 @@ async fn live_checker_reports_clean_run_unchanged_and_tracked_edit_as_changed() 
         clean,
         CheckOutcome::Report(json!({"verdict": "pass", "summary": "clean"}))
     );
-    assert!(files_unchanged(&repo, &before, &SandboxRunner).unwrap());
+    assert!(
+        changed_files(&repo, &before, &SandboxRunner)
+            .unwrap()
+            .is_empty()
+    );
 
     let (dirty, _) = run_to_outcome(
         &rig,
@@ -469,5 +473,8 @@ async fn live_checker_reports_clean_run_unchanged_and_tracked_edit_as_changed() 
         dirty,
         CheckOutcome::Report(json!({"verdict": "pass", "summary": "edited"}))
     );
-    assert!(!files_unchanged(&repo, &before, &SandboxRunner).unwrap());
+    assert_eq!(
+        changed_files(&repo, &before, &SandboxRunner).unwrap(),
+        ["hello.txt"]
+    );
 }

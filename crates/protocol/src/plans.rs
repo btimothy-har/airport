@@ -52,6 +52,7 @@ pub enum PlanActor {
     Checker,
     Controller,
     Person,
+    Program,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +109,9 @@ pub struct PlanStep {
     pub start_tree: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimate_lines: Option<i64>,
+    /// Set once the step's size notice was raised: it is posted once per step.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub size_noticed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub looks: Option<i64>,
     pub finished: Option<i64>,
