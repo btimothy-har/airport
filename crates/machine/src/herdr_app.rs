@@ -77,9 +77,8 @@ pub fn app_json<T: DeserializeOwned>(
         "herdr-app",
         args,
         RunOptions {
-            cwd: None,
             env,
-            timeout: None,
+            ..RunOptions::default()
         },
     );
     let text = if !out.stdout.trim().is_empty() {

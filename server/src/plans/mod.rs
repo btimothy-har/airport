@@ -2,8 +2,10 @@ pub mod contract;
 pub mod routes;
 pub mod rules;
 pub mod seams;
+pub mod step_types;
 pub mod store;
 
 pub use contract::*;
 pub use seams::*;
+pub use step_types::BuiltinStepTypes;
 pub use store::PLANS_DDL;

@@ -164,19 +164,10 @@ fn save_and_remove(
         ctx.uuid.next_uuid_v4()
     ));
     let out_arg = format!("--output={}", temp.display());
-    if let Err(why) = step(&[
-        "diff",
-        "--cached",
-        "--binary",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--no-color",
-        "--src-prefix=a/",
-        "--dst-prefix=b/",
-        "--no-relative",
-        &out_arg,
-        "HEAD",
-    ]) {
+    let mut diff_args = vec!["diff", "--cached"];
+    diff_args.extend_from_slice(super::BINARY_DIFF_FLAGS);
+    diff_args.extend_from_slice(&[out_arg.as_str(), "HEAD"]);
+    if let Err(why) = step(&diff_args) {
         let _ = fs::remove_file(&temp);
         return stays(why);
     }

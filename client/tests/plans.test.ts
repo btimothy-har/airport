@@ -92,6 +92,8 @@ describe("plans client", () => {
 		});
 		await expect(unmatchedRoute.plans.getBySession("sess-bad-url")).rejects.toThrow(PlanError);
 		await expect(unmatchedRoute.plans.getBySession("sess-bad-url")).rejects.toMatchObject({ status: 404, code: "http_error" });
+		await expect(unmatchedRoute.plans.getByFlight("flight-bad-url")).rejects.toThrow(PlanError);
+		await expect(unmatchedRoute.plans.getByFlight("flight-bad-url")).rejects.toMatchObject({ status: 404, code: "http_error" });
 	});
 
 	test("flight-keyed plan routes (createFlight, getByFlight, startStep, endStep, getItem) hit the contract endpoints and map 404 not_found to undefined", async () => {

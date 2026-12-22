@@ -5,7 +5,7 @@ description: "Use when reviewing a code change (diff, branch, commit, or PR), di
 
 # Code review
 
-Review a change for the defects it introduces, through lenses. A reviewer applies one lens charter, and a coordinated review runs its lenses as parallel reviewers, never one lens after another. Each lens has a charter in `lenses/<name>.md` (`risk.md` for `risk: <aspect>`); read only the charters you are applying. Coordinating a review (choosing lenses, dispatching reviewers, deciding and fixing) follows `dispatch.md`.
+Review a change for the defects it introduces, through lenses. Nothing in a flight plan reviews a change through lenses; this skill is for independent reviews, pull request reviews, and changes outside a flight plan. A reviewer applies one lens charter, and a coordinated review runs its lenses as parallel reviewers, never one lens after another. Each lens has a charter in `lenses/<name>.md` (`risk.md` for `risk: <aspect>`); read only the charters you are applying. Coordinating a review (choosing lenses, dispatching reviewers, deciding and fixing) follows `dispatch.md`.
 
 ## Procedure
 
@@ -82,6 +82,6 @@ A first review runs `correctness` and `security` on every change, plus every oth
 | `data` | dbt and SQL grain, lineage, contracts, materialization, cost, nulls, time semantics, key tests | touches SQL, dbt, or warehouse schemas |
 | `rollout` | scheduling, cross-pipeline gating, infra ordering, migration vs deploy, reruns, live windows | adds or reschedules jobs, models, or pipeline steps; changes dependencies between them; ships a schema migration; or adds infrastructure that targets something another process builds |
 | `scope` | a pull request's description against its diff and validation evidence | is a pull request |
-| `objectives` | for each objective of a flight plan, the code that delivers it, or a finding that nothing does | is a flight plan's review: one task for the objectives not yet found delivered |
+| `objectives` | for each stated objective, the code that delivers it, or a finding that nothing does | the review is given objectives to verify: one task for the objectives not yet found delivered |
 | `history` | the changed lines' git history: reverted fixes, reintroduced removals, dropped guards | modifies or deletes existing lines, on a local target (pull requests and supplied patches skip it) |
 | `risk: <aspect>` | one named risk probed to failure | carries a material concurrency/state, async/retry/cancellation, performance, API/protocol compatibility, or UI-state risk; one task per aspect |
