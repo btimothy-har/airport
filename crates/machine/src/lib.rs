@@ -6,6 +6,7 @@ pub mod herdr;
 pub mod herdr_app;
 pub mod host;
 pub mod launch;
+pub mod patch;
 pub mod plan_format;
 pub mod repo;
 pub mod run;
