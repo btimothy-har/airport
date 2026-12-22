@@ -319,4 +319,34 @@ mod tests {
         assert_eq!(out.code, 127);
         assert!(!out.stderr.is_empty());
     }
+
+    #[test]
+    fn run_with_stdin_delivers_bytes_and_default_rejects_non_empty_stdin() {
+        let out = SystemRunner.run_with_stdin("cat", &[], RunOptions::default(), b"hello\n");
+        assert_eq!(out.code, 0);
+        assert_eq!(out.stdout, "hello\n");
+
+        struct RunOnly;
+        impl CommandRunner for RunOnly {
+            fn run(
+                &self,
+                _program: &str,
+                _args: &[&str],
+                _options: RunOptions<'_>,
+            ) -> CommandOutput {
+                CommandOutput {
+                    code: 0,
+                    stdout: "delegated".into(),
+                    stderr: String::new(),
+                }
+            }
+        }
+        let empty = RunOnly.run_with_stdin("cat", &[], RunOptions::default(), b"");
+        assert_eq!(empty.code, 0);
+        assert_eq!(empty.stdout, "delegated");
+
+        let non_empty = RunOnly.run_with_stdin("cat", &[], RunOptions::default(), b"hello\n");
+        assert_eq!(non_empty.code, 127);
+        assert!(non_empty.stderr.contains("run_with_stdin"));
+    }
 }
