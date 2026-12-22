@@ -37,9 +37,6 @@ impl EffectiveStepType {
                     Ok(Self::Build)
                 }
             }
-            PlanStepKind::Review => Err(StoreError::BadRequest(
-                "review step kind is not supported".into(),
-            )),
         }
     }
 }

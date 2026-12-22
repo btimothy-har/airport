@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -66,34 +67,37 @@ async function setupWithHeldPlan(holdKind: "request" | "failed") {
 	expect((await api(srv, pilot, "POST", `/api/v1/towers/${towerId}/sessions`, {
 		key: `${towerId}/owl-1@t1`, terminal: "t1", worktree: wt, omp_session_id: "omp-owl-1",
 	})).status).toBe(201);
-	const created = await api<Plan>(srv, pilot, "POST", "/api/v1/plans", {
-		omp_session_id: "omp-owl-1",
+	const created = await api<Plan>(srv, pilot, "POST", "/api/v1/plans/flight", {
+		flight_id: "owl-1",
 		base: "main",
 		objectives: ["Ship feature"],
 		tickets: [],
 		steps: [
 			{ id: "build", kind: "build", goal: "Build it", criteria: ["tests pass"] },
-			{ id: "review", kind: "review", goal: "Review it", criteria: [] },
+			{ id: "build-2", kind: "build", goal: "Polish it", criteria: ["tests pass"] },
 		],
 	});
 	expect(created.status).toBe(201);
 	const planId = created.body.id;
-	expect((await api(srv, pilot, "POST", `/api/v1/plans/${planId}/act`, { by: "pilot", act: { op: "start", id: "build" } })).status).toBe(200);
+	expect((await api(srv, pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {})).status).toBe(200);
 	if (holdKind === "request") {
 		expect((await api(srv, pilot, "POST", `/api/v1/plans/${planId}/act`, {
 			by: "pilot",
 			act: { op: "criteria", id: "build", criteria: ["new criterion"], reason: "scope tightened" },
 		})).status).toBe(200);
 	} else {
-		for (let i = 1; i <= 2; i++) {
-			expect((await api(srv, pilot, "POST", `/api/v1/plans/${planId}/act`, {
-				by: "pilot",
-				act: { op: "end", id: "build", result: `try ${i}`, commits: [`abc${i}`], ...(i > 1 ? { answers: [{ disposition: "fixed" }] } : {}) },
-			})).status).toBe(200);
-			expect((await api(srv, pilot, "POST", `/api/v1/plans/${planId}/act`, {
-				by: "checker",
-				act: { op: "verdict", id: "build", n: i, verdict: "fail", explanation: "bug", findings: [{ title: "Bug", evidence: "x", priority: "P1" }], checker: "v" },
-			})).status).toBe(200);
+		const db = new Database(path.join(home, "airport.db"));
+		try {
+			const row = db.query("SELECT doc FROM flight_plans WHERE id = ?").get(planId) as { doc: string };
+			const doc = JSON.parse(row.doc) as Record<string, unknown>;
+			doc.state = "held";
+			doc.holds = 1;
+			doc.hold = { reason: "checker_failed", step: "build", text: "try 1: checker crashed; try 2: checker crashed", since: Date.now() };
+			const steps = doc.steps as Array<Record<string, unknown>>;
+			steps[0]!.state = "held";
+			db.query("UPDATE flight_plans SET state = 'held', holds = 1, doc = ? WHERE id = ?").run(JSON.stringify(doc), planId);
+		} finally {
+			db.close();
 		}
 	}
 	return { srv, towerId, place, ctrl, pilot, mint, planId };

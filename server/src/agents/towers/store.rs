@@ -556,18 +556,17 @@ pub(crate) fn evaluate_flight_conditions(
                                AND t.assigned_to IN (f.terminal, f.id, f.tower_id || '/' || f.id || '@' || f.terminal))
                     ) AS work_since
              FROM flights f
-             LEFT JOIN sessions s
-               ON s.tower_id = f.tower_id AND s.key = (f.tower_id || '/' || f.id || '@' || f.terminal)
-             LEFT JOIN flight_plans fp
-               ON fp.id = (
-                   SELECT fp2.id FROM flight_plans fp2
-                   WHERE fp2.state = 'held'
-                     AND (
-                         (fp2.omp_session_id = '' AND fp2.tower_id = f.tower_id AND fp2.flight_id = f.id)
-                         OR (s.omp_session_id IS NOT NULL AND fp2.omp_session_id = s.omp_session_id)
-                     )
-                   ORDER BY fp2.id DESC LIMIT 1
-               )
+            LEFT JOIN sessions s
+              ON s.tower_id = f.tower_id AND s.key = (f.tower_id || '/' || f.id || '@' || f.terminal)
+            LEFT JOIN flight_plans fp
+              ON fp.id = (
+                  SELECT fp2.id FROM flight_plans fp2
+                  WHERE fp2.state = 'held'
+                    AND fp2.omp_session_id = ''
+                    AND fp2.tower_id = f.tower_id
+                    AND fp2.flight_id = f.id
+                  ORDER BY fp2.id DESC LIMIT 1
+              )
              WHERE f.tower_id = ?1
              ORDER BY f.id ASC, f.terminal ASC",
         )
@@ -927,11 +926,11 @@ pub(crate) fn read_tower_status_conn(
                 .query_row(
                     "SELECT id, state, holds, doc FROM flight_plans
                      WHERE tower_id = ?1
-                       AND ((omp_session_id = '' AND flight_id = ?2)
-                            OR (?3 IS NOT NULL AND omp_session_id = ?3))
-                     ORDER BY (omp_session_id = '') DESC, state IN ('active', 'held') DESC, id DESC
+                       AND omp_session_id = ''
+                       AND flight_id = ?2
+                     ORDER BY state IN ('active', 'held') DESC, id DESC
                      LIMIT 1",
-                    params![tower_id, &fr.id, omp_id.as_deref()],
+                    params![tower_id, &fr.id],
                     |r| {
                         Ok((
                             r.get::<_, i64>(0)?,

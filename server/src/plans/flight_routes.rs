@@ -270,16 +270,6 @@ pub fn act_on_flight_plan(
     plan_id: i64,
     req: PlanActRequest,
 ) -> Response {
-    if matches!(
-        req.act,
-        PlanAct::Verdict { .. } | PlanAct::Start { .. } | PlanAct::End { .. }
-    ) {
-        return api_error(
-            StatusCode::BAD_REQUEST,
-            "bad_request",
-            "use /steps/{step_id}/{start|end} for flight-keyed plans",
-        );
-    }
     if let PlanAct::Answer {
         action,
         words,

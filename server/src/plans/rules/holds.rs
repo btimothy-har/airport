@@ -49,13 +49,7 @@ pub(super) fn answer_hold(
         .step
         .as_deref()
         .and_then(|sid| next.steps.iter().position(|s| s.id == sid));
-    if asked.reason == PlanHoldReason::Failed && action != PlanAnswerAction::Continue {
-        let sname = asked.step.as_deref().unwrap_or("");
-        return Err(StoreError::Conflict(format!(
-            "the hold on {sname} is answered with continue"
-        )));
-    }
-    if asked.reason != PlanHoldReason::Failed && action == PlanAnswerAction::Continue {
+    if action == PlanAnswerAction::Continue {
         return Err(StoreError::Conflict(match &asked.step {
             None => {
                 "the hold is a request to change the objective: answer approve or refuse".into()
@@ -65,8 +59,8 @@ pub(super) fn answer_hold(
             }
         }));
     }
-    match action {
-        PlanAnswerAction::Approve => match step_idx {
+    if action == PlanAnswerAction::Approve {
+        match step_idx {
             None => {
                 if let Some(vals) = asked.value {
                     next.objectives = vals;
@@ -82,14 +76,7 @@ pub(super) fn answer_hold(
                     next.steps[idx].criteria = vals;
                 }
             }
-        },
-        PlanAnswerAction::Continue => {
-            if let Some(idx) = step_idx {
-                let s = &mut next.steps[idx];
-                s.holds_at = s.holds_at.max(s.fails + 1);
-            }
         }
-        PlanAnswerAction::Refuse => {}
     }
     next.state = PlanState::Active;
     next.hold = None;
@@ -275,10 +262,7 @@ pub fn answer_flight_hold(
             push_log(&mut next, at, by, what, asked.step, words);
             Ok(HoldAnswerDecision::Active { plan: next })
         }
-        PlanHoldReason::Failed
-        | PlanHoldReason::Drop
-        | PlanHoldReason::Criteria
-        | PlanHoldReason::Objective => {
+        PlanHoldReason::Drop | PlanHoldReason::Criteria | PlanHoldReason::Objective => {
             answer_hold(&mut next, by, at, action, words, holds)?;
             if complete_plan_if_done(&mut next, by, at) {
                 return Ok(HoldAnswerDecision::Completed { plan: next });

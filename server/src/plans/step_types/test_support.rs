@@ -11,12 +11,9 @@ pub(super) fn sample_step(id: &str, kind: PlanStepKind) -> PlanStep {
         goal: format!("Deliver {id}"),
         criteria: vec![PlanText("Criterion A".to_string())],
         spec: None,
-        base_commit_at_start: None,
         start_tree: None,
         result: Some("Completed work and ran cargo test.".to_string()),
         dropped: None,
-        fails: 0,
-        holds_at: 2,
         started: Some(100),
         items: Vec::new(),
         check_state: None,
@@ -24,7 +21,6 @@ pub(super) fn sample_step(id: &str, kind: PlanStepKind) -> PlanStep {
         estimate_lines: None,
         looks: None,
         finished: None,
-        checks: Vec::new(),
     }
 }
 

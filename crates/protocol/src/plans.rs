@@ -8,7 +8,6 @@ pub enum PlanStepKind {
     Design,
     Spec,
     Build,
-    Review,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,7 +39,6 @@ pub enum PlanHoldReason {
     Declined,
     BlockingStanding,
     CheckerFailed,
-    Failed,
     Drop,
     Criteria,
     Objective,
@@ -58,64 +56,11 @@ pub enum PlanActor {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub enum PlanPriority {
-    P0,
-    P1,
-    P2,
-    P3,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum PlanVerdict {
-    Pass,
-    Fail,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PlanAnswerAction {
     Continue,
     Approve,
     Refuse,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum PlanFindingDisposition {
-    Fixed,
-    Declined,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct PlanFindingAnswer {
-    pub disposition: PlanFindingDisposition,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "openapi", schema(max_length = 4000))]
-    pub reason: Option<String>,
-}
-
-/// Verdict finding (`core/store/plans.ts`: checker verdicts are never refused for text length).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct PlanFinding {
-    pub priority: PlanPriority,
-    pub title: String,
-    pub evidence: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub answer: Option<PlanFindingAnswer>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct PlanCommandResult {
-    #[cfg_attr(feature = "openapi", schema(max_length = 4000))]
-    pub command: String,
-    pub exit_code: i32,
 }
 
 /// A single text item inside a flight plan, bounded by `MAX_TEXT = 4000` (`core/store/plans.ts`).
@@ -139,21 +84,6 @@ impl utoipa::ToSchema for PlanText {}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct PlanCheck {
-    pub n: i64,
-    pub started: i64,
-    pub commits: Vec<String>,
-    pub verdict: Option<PlanVerdict>,
-    pub at: Option<i64>,
-    pub explanation: Option<String>,
-    pub findings: Vec<PlanFinding>,
-    pub corrections: Vec<String>,
-    pub commands: Vec<PlanCommandResult>,
-    pub checker: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct PlanStep {
     #[cfg_attr(feature = "openapi", schema(pattern = "^[a-z0-9][a-z0-9-]*$"))]
     pub id: String,
@@ -164,13 +94,9 @@ pub struct PlanStep {
     pub criteria: Vec<PlanText>,
     #[cfg_attr(feature = "openapi", schema(max_length = 4000))]
     pub spec: Option<String>,
-    #[cfg_attr(feature = "openapi", schema(max_length = 4000))]
-    pub base_commit_at_start: Option<String>,
     pub result: Option<String>,
     #[cfg_attr(feature = "openapi", schema(max_length = 4000))]
     pub dropped: Option<String>,
-    pub fails: i64,
-    pub holds_at: i64,
     pub started: Option<i64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<PlanItem>,
@@ -185,7 +111,6 @@ pub struct PlanStep {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub looks: Option<i64>,
     pub finished: Option<i64>,
-    pub checks: Vec<PlanCheck>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -275,24 +200,6 @@ pub struct NewPlanStep {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum PlanAct {
-    Start {
-        id: String,
-        #[serde(default)]
-        #[cfg_attr(feature = "openapi", schema(max_length = 4000))]
-        spec: Option<String>,
-        #[serde(default)]
-        #[cfg_attr(feature = "openapi", schema(max_length = 4000))]
-        base_commit: Option<String>,
-    },
-    End {
-        id: String,
-        #[cfg_attr(feature = "openapi", schema(max_length = 4000))]
-        result: String,
-        #[serde(default)]
-        commits: Vec<PlanText>,
-        #[serde(default)]
-        answers: Vec<PlanFindingAnswer>,
-    },
     Add {
         step: NewPlanStep,
         #[serde(default)]
@@ -325,20 +232,6 @@ pub enum PlanAct {
         objectives: Vec<PlanText>,
         #[cfg_attr(feature = "openapi", schema(min_length = 1, max_length = 4000))]
         reason: String,
-    },
-    /// Checker verdict (`core/store/plans.ts`: verdicts are never refused for text length).
-    Verdict {
-        id: String,
-        n: i64,
-        verdict: PlanVerdict,
-        explanation: String,
-        #[serde(default)]
-        findings: Vec<PlanFinding>,
-        #[serde(default)]
-        corrections: Vec<String>,
-        #[serde(default)]
-        commands: Vec<PlanCommandResult>,
-        checker: String,
     },
     Answer {
         action: PlanAnswerAction,
