@@ -277,8 +277,14 @@ impl PlanCheckCoordinator {
                     self.poll_interval,
                 )
                 .await;
-                self.record_failure(key, CheckFailureKind::TimedOut, String::new(), &run_dir)
-                    .await;
+                self.record_failure(
+                    key,
+                    CheckFailureKind::TimedOut,
+                    String::new(),
+                    &run_dir,
+                    false,
+                )
+                .await;
                 return;
             }
             match checker::collect_check(&client, &handle).await {
@@ -347,7 +353,4 @@ impl PlanCheckCoordinator {
             }
         }
     }
-        let cs = step
-            .check_state
-            .as_ref()
 }
