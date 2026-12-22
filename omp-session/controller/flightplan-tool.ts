@@ -12,7 +12,7 @@ const PLAN_TOOL = `Reads and answers the flight plan of one of your flights. A p
 - \`approve\` {flight, holds, words?}: on a blocking item the pilot declined, the decline stands and the item is closed; on a third or later look that leaves blocking items, the step ends as it is and your \`words\` are recorded on the items you accepted; on a plan-change request, applies the request exactly as asked (drops the step, replaces the criteria or the objective).
 - \`refuse\` {flight, holds, words}: on a blocking item the pilot declined, the pilot must fix it (\`words\` is your reason); on a plan-change request, leaves the plan as it was (\`words\` is your reason).
 
-Do not let a step try again and again. When a third or later look still leaves blocking items, check whether the approach or criteria are wrong before continuing, and give a concrete direction or bring it to the user. A request that changes the scope of the work you gave the flight goes to the user. Only a person ends a plan, at the flight's terminal.`;
+Do not let a step try again and again. A step that comes back to you with blocking items after a continue is not short of one more try: its approach is wrong, its criteria do not fit the work, or the work is not what the user asked. Continue once with a direction you can name, and bring it to the user when it comes back again. A request that changes the scope of the work you gave the flight goes to the user. Only a person ends a plan, at the flight's terminal.`;
 
 type PlanOp = "show" | "continue" | "approve" | "refuse";
 type PlanParams = { op: PlanOp; flight?: string; holds?: number; words?: string };

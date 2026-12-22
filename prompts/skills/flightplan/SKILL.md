@@ -47,7 +47,7 @@ The last `build` step's check covers the plan's whole change and requires the fu
 
 ## A held plan
 
-A plan is held when: you declined a blocking item, a third or later look left blocking items, a checker failed twice (or files changed twice during a check), or you asked for a plan change that needs the controller (see below). A held plan refuses every change until it is answered (`status` still shows it). Stop all work: tell the controller with `flight send` what is held and what you propose, or what you ask and why, then wait. The controller answers with `continue`, `approve` or `refuse`, and you are told in a message that starts `The controller` and carries its words and what to do next. A person at this terminal can also answer a hold with `/flightplan resume [words]` or end the plan with `/flightplan stop <reason>`. Do not work around a hold.
+A plan is held when: you declined a blocking item, a third or later look left blocking items, a checker failed twice (or files changed twice during a check), or you asked for a plan change that needs the controller (see below). A held plan refuses every change until it is answered (`status` still shows it). Stop all work: for a plan-change request, tell the controller with `flight send` what you ask and why, and wait; for any other hold, the program notifies the controller and you simply wait. The controller answers with `continue`, `approve` or `refuse`, and you are told in a message that starts `The controller` and carries its words and what to do next. A person at this terminal can also answer a hold with `/flightplan resume [words]` or end the plan with `/flightplan stop <reason>`. Do not work around a hold.
 
 ## Changing the plan
 

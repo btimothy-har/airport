@@ -94,8 +94,8 @@ describe("controller text and launch line", () => {
 
 	test("the flight plan's texts send what only the controller decides with `flight send` to `controller`", () => {
 		const omp = (...file: string[]): string => fs.readFileSync(path.join(SOURCE_DIR, "..", "..", ...file), "utf8");
-		expect(omp("prompts", "skills", "flightplan", "SKILL.md")).toContain("tell the controller with `flight send` what is held and what you propose, or what you ask and why, then wait. The controller answers with `continue`, `approve` or `refuse`");
-		expect(omp("prompts", "skills", "flightplan", "SKILL.md")).toContain("A request holds the plan until the controller decides. Tell the controller with `flight send` what you ask and why, and wait.");
+		expect(omp("prompts", "skills", "flightplan", "SKILL.md")).toContain("for a plan-change request, tell the controller with `flight send` what you ask and why, and wait; for any other hold, the program notifies the controller and you simply wait.");
+		expect(omp("prompts", "skills", "flightplan", "SKILL.md")).toContain("The controller answers with `continue`, `approve` or `refuse`");
 	});
 
 	test("the flight plan's texts cover program-run checks, blocking items and suggestions, answers by id, later and third looks, single-build plans, and no lenses inside a plan", () => {

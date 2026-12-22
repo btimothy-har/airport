@@ -175,7 +175,7 @@ describe("flightplan: the controller's tool", () => {
 		expect(description).toContain("on a blocking item the pilot declined, the pilot must fix it");
 		expect(description).toContain("on a third or later look that leaves blocking items");
 		expect(description).toContain("the step ends as it is and your `words` are recorded on the items you accepted");
-		expect(description).toContain("give a concrete direction or bring it to the user");
+		expect(description).toContain("Continue once with a direction you can name, and bring it to the user when it comes back again.");
 		expect(description).toContain("Do not let a step try again and again.");
 	});
 });
