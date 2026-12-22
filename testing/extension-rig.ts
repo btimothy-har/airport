@@ -296,6 +296,7 @@ export async function boot(
 		["controller", "scratchpad-tool.ts"],
 		["controller", "scratchpad-command.ts"],
 		["flight", "server-mailbox.ts"],
+		["flight", "plan-check-message.ts"],
 		["flight", "plan-report.ts"],
 		["flight", "register.ts"],
 		["reporter", "publish.ts"],

@@ -6,6 +6,7 @@ use tokio::sync::broadcast;
 use crate::contract::ServerEvent;
 use crate::message_board::contract::{CreateMessageBoardTopicRequest, MessageBoardAuthorKind};
 use crate::message_board::store::{PostActor, create_topic};
+use crate::plans::checks::hide_check_paths;
 use crate::plans::contract::{
     EndPlanStepResponse, EndStepOutcome, Plan, PlanBlockingItemView, PlanItemKind, PlanItemState,
     PlanSuggestionItemView,
@@ -26,8 +27,9 @@ pub fn format_size_notice(notice: &SizeNotice) -> String {
     )
 }
 
-/// Builds the wire `EndPlanStepResponse`, redacting suggestion evidence from both the item views
-/// and the embedded `plan` snapshot (full evidence stays in SQLite for `GET /items/{item_id}`).
+/// Builds the wire `EndPlanStepResponse`, which the pilot reads: without the check files' paths, and
+/// without suggestion evidence in the item views and the embedded `plan` snapshot (full evidence
+/// stays in SQLite for `GET /items/{item_id}`).
 pub fn build_end_response(
     mut plan: Plan,
     step_id: &str,
@@ -35,6 +37,7 @@ pub fn build_end_response(
     summary: Option<String>,
     size_notice: Option<&SizeNotice>,
 ) -> EndPlanStepResponse {
+    hide_check_paths(&mut plan);
     let mut blocking = Vec::new();
     let mut suggestions = Vec::new();
     if let Some(step) = plan.steps.iter_mut().find(|s| s.id == step_id) {

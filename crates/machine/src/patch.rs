@@ -264,6 +264,25 @@ pub fn capture_tree(worktree: &Path, runner: &dyn CommandRunner) -> Result<Strin
     write_worktree_tree(worktree, &tmp.0, runner)
 }
 
+/// The commit [`capture_patch`] measures from: the merge base of `HEAD` and `base_ref`.
+pub fn base_commit(
+    worktree: &Path,
+    base_ref: &str,
+    runner: &dyn CommandRunner,
+) -> Result<String, PatchError> {
+    Ok(git_ok(
+        runner,
+        worktree,
+        &["merge-base", "HEAD", base_ref],
+        None,
+        &[],
+        None,
+    )?
+    .stdout
+    .trim()
+    .to_string())
+}
+
 /// Captures `worktree`'s working files (tracked changes and untracked non-ignored files, including
 /// binaries) against the merge base of `HEAD` and `base_ref`, without modifying `HEAD`, the real
 /// index, working files, stashes, or hooks.
@@ -275,17 +294,7 @@ pub fn capture_patch(
     base_ref: &str,
     runner: &dyn CommandRunner,
 ) -> Result<CapturedPatch, PatchError> {
-    let base = git_ok(
-        runner,
-        worktree,
-        &["merge-base", "HEAD", base_ref],
-        None,
-        &[],
-        None,
-    )?
-    .stdout
-    .trim()
-    .to_string();
+    let base = base_commit(worktree, base_ref, runner)?;
     let tmp = TempDir::new()?;
     let tree = write_worktree_tree(worktree, &tmp.0, runner)?;
     diff_into(worktree, &base, &tree, &tmp.0, runner)

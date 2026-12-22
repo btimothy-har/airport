@@ -8746,8 +8746,7 @@
         "required": [
           "patch_id",
           "added",
-          "deleted",
-          "file"
+          "deleted"
         ],
         "properties": {
           "added": {
@@ -8759,7 +8758,11 @@
             "format": "int64"
           },
           "file": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the patch lies; left out of a plan a pilot reads."
           },
           "patch_id": {
             "type": "string"

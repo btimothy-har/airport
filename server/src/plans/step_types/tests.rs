@@ -5,7 +5,9 @@ use crate::plans::contract::{
 use crate::plans::seams::StepTypeProvider;
 use crate::plans::step_types::BuiltinStepTypes;
 use crate::plans::step_types::brief::BRIEF_NOTICE;
-use crate::plans::step_types::test_support::{sample_item, sample_plan, sample_step};
+use crate::plans::step_types::test_support::{
+    sample_item, sample_patches, sample_plan, sample_step,
+};
 use crate::store::StoreError;
 
 #[test]
@@ -73,7 +75,7 @@ fn checked_step_types_table_enforces_start_prompt_first_look_and_later_look_ruli
 
         // First-look brief rulings.
         let first = provider
-            .check_spec(&plan, &step, 1, false)
+            .check_spec(&plan, &step, 1, false, &sample_patches())
             .expect("first look");
         assert!(!first.whole_change);
         assert!(
@@ -83,11 +85,11 @@ fn checked_step_types_table_enforces_start_prompt_first_look_and_later_look_ruli
         );
         let (above1, below1) = first.instructions.split_once(BRIEF_NOTICE).expect("notice");
         assert!(
-            above1.contains("- blocking (uncapped)")
+            above1.contains("- The step's own change: /checks/step.patch\n- The whole change from the plan's base (commit 0a1b2c): /checks/whole.patch\n")
+                && above1.contains("- blocking (uncapped)")
                 && above1.contains("- suggestion (at most 5")
-                && above1.contains("git clone --local --no-hardlinks")
                 && !above1.contains("git worktree add")
-                && above1.contains("apply the captured patch")
+                && above1.contains("counts as a changed file and discards your result")
                 && !above1.contains("later look")
                 && !above1.contains("Raise no suggestions"),
             "{id}: first-look brief ruling mismatch"
@@ -101,7 +103,7 @@ fn checked_step_types_table_enforces_start_prompt_first_look_and_later_look_ruli
         // Later-look brief rulings: no suggestion line, no override prose, every item with state,
         // and explicit instruction not to re-raise items already on the list.
         let later = provider
-            .check_spec(&plan, &step, 2, false)
+            .check_spec(&plan, &step, 2, false, &sample_patches())
             .expect("later look");
         assert!(
             later
@@ -116,7 +118,9 @@ fn checked_step_types_table_enforces_start_prompt_first_look_and_later_look_ruli
             "{id}: later-look brief must not contain suggestion line or override prose"
         );
         assert!(
-            above2.contains("marked `fixed`")
+            above2.contains("/checks/step.patch")
+                && above2.contains("/checks/whole.patch")
+                && above2.contains("marked `fixed`")
                 && above2.contains("`resolved` or `still_standing`")
                 && above2.contains("declared_new: true")
                 && above2.contains("Raise no suggestions")
@@ -187,7 +191,7 @@ fn step_specific_rulings_cover_research_design_estimates_blank_spec_and_whole_ch
     assert!(!d_prompt.contains("400"));
 
     let d_check = provider
-        .check_spec(&plan, &design, 1, false)
+        .check_spec(&plan, &design, 1, false, &sample_patches())
         .expect("design check");
     let (d_above, d_below) = d_check
         .instructions
@@ -207,7 +211,7 @@ fn step_specific_rulings_cover_research_design_estimates_blank_spec_and_whole_ch
         let plan = sample_plan(vec![build.clone()]);
 
         let non_last = provider
-            .check_spec(&plan, &build, 1, false)
+            .check_spec(&plan, &build, 1, false, &sample_patches())
             .expect("non-last");
         let (above, _) = non_last
             .instructions
@@ -215,7 +219,9 @@ fn step_specific_rulings_cover_research_design_estimates_blank_spec_and_whole_ch
             .expect("notice");
         assert!(above.contains("Do not run the full test suite"));
 
-        let last = provider.check_spec(&plan, &build, 1, true).expect("last");
+        let last = provider
+            .check_spec(&plan, &build, 1, true, &sample_patches())
+            .expect("last");
         assert!(last.whole_change);
         let (above_last, _) = last.instructions.split_once(BRIEF_NOTICE).expect("notice");
         assert!(
@@ -233,18 +239,18 @@ fn unsupported_kinds_and_invalid_looks_return_bad_request() {
     let research = sample_step("research", PlanStepKind::Research);
     let plan = sample_plan(vec![research.clone()]);
     assert!(matches!(
-        provider.check_spec(&plan, &research, 1, false),
+        provider.check_spec(&plan, &research, 1, false, &sample_patches()),
         Err(StoreError::BadRequest(_))
     ));
 
     let build = sample_step("build", PlanStepKind::Build);
     let plan = sample_plan(vec![build.clone()]);
     assert!(matches!(
-        provider.check_spec(&plan, &build, 0, false),
+        provider.check_spec(&plan, &build, 0, false, &sample_patches()),
         Err(StoreError::BadRequest(_))
     ));
     assert!(matches!(
-        provider.check_spec(&plan, &build, -1, false),
+        provider.check_spec(&plan, &build, -1, false, &sample_patches()),
         Err(StoreError::BadRequest(_))
     ));
 }
@@ -348,7 +354,7 @@ fn hostile_agent_text_is_isolated_and_sanitized_in_start_prompts_and_briefs() {
 
     for look in [1, 2] {
         let spec = provider
-            .check_spec(&plan, &step, look, false)
+            .check_spec(&plan, &step, look, false, &sample_patches())
             .expect("check");
         assert_eq!(
             spec.instructions
@@ -386,14 +392,18 @@ fn empty_optional_inputs_render_none_without_error() {
     assert!(prompt.contains("Objectives of the plan:\n(none)"));
     assert!(prompt.contains("Criteria:\n(none)"));
 
-    let spec = provider.check_spec(&plan, &step, 1, false).expect("brief");
+    let spec = provider
+        .check_spec(&plan, &step, 1, false, &sample_patches())
+        .expect("brief");
     let (_, below) = spec.instructions.split_once(BRIEF_NOTICE).expect("notice");
     assert!(below.contains("Objectives:\n(none)"));
     assert!(below.contains("Criteria:\n(none)"));
     assert!(below.contains("Spec: (none)"));
     assert!(below.contains("The pilot's result (claim, not evidence):\n(none)"));
 
-    let later = provider.check_spec(&plan, &step, 2, false).expect("later");
+    let later = provider
+        .check_spec(&plan, &step, 2, false, &sample_patches())
+        .expect("later");
     let (_, below2) = later.instructions.split_once(BRIEF_NOTICE).expect("notice");
     assert!(below2.contains("Step items (entire list, including closed and declined):\n(none)"));
 }

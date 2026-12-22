@@ -1808,7 +1808,8 @@ export interface components {
             added: number;
             /** Format: int64 */
             deleted: number;
-            file: string;
+            /** @description Where the patch lies; left out of a plan a pilot reads. */
+            file?: string | null;
             patch_id: string;
             tree?: string | null;
         };

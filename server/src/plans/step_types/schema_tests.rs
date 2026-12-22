@@ -5,7 +5,9 @@ use crate::plans::contract::{
 };
 use crate::plans::seams::StepTypeProvider;
 use crate::plans::step_types::BuiltinStepTypes;
-use crate::plans::step_types::test_support::{sample_item, sample_plan, sample_step};
+use crate::plans::step_types::test_support::{
+    sample_item, sample_patches, sample_plan, sample_step,
+};
 
 const ALLOWED_KEYWORDS: &[&str] = &[
     "$schema",
@@ -19,6 +21,8 @@ const ALLOWED_KEYWORDS: &[&str] = &[
     "minLength",
     "maxLength",
     "minimum",
+    "pattern",
+    "minItems",
     "maxItems",
     "contains",
     "minContains",
@@ -61,6 +65,12 @@ fn validate_schema(schema: &Value, instance: &Value) -> Result<(), String> {
     }
 
     if let Some(s) = instance.as_str() {
+        if let Some(pattern) = obj.get("pattern").and_then(Value::as_str) {
+            assert_eq!(pattern, "\\S", "the only pattern this evaluator knows");
+            if s.trim().is_empty() {
+                return Err("blank string".to_string());
+            }
+        }
         let len = s.chars().count();
         if let Some(min) = obj.get("minLength").and_then(Value::as_u64)
             && (len as u64) < min
@@ -107,6 +117,11 @@ fn validate_schema(schema: &Value, instance: &Value) -> Result<(), String> {
     }
 
     if let Some(arr) = instance.as_array() {
+        if let Some(min) = obj.get("minItems").and_then(Value::as_u64)
+            && (arr.len() as u64) < min
+        {
+            return Err(format!("array len {} < minItems {min}", arr.len()));
+        }
         if let Some(max) = obj.get("maxItems").and_then(Value::as_u64)
             && (arr.len() as u64) > max
         {
@@ -154,17 +169,17 @@ fn fitting_reports_for_every_checked_type_and_look_validate_and_round_trip() {
             PlanItemKind::Blocking,
             PlanItemState::Fixed,
         )];
-        let plan = sample_plan(vec![step.clone()]);
+        let plan = sample_plan(vec![step.clone(), sample_step("next", PlanStepKind::Build)]);
 
         let first_schema = provider
-            .check_spec(&plan, &step, 1, false)
+            .check_spec(&plan, &step, 1, false, &sample_patches())
             .expect("look 1")
             .output_schema;
         let first_report = if kind == PlanStepKind::Design {
             json!({
                 "summary": "Design complete.",
                 "items": [{ "kind": "suggestion", "title": "Clarify edge", "evidence": "design.md:10" }],
-                "estimates": { "build": 350 }
+                "estimates": { "next": 350 }
             })
         } else {
             json!({
@@ -179,7 +194,7 @@ fn fitting_reports_for_every_checked_type_and_look_validate_and_round_trip() {
         assert_eq!(parsed.items.len(), 1);
 
         let later_schema = provider
-            .check_spec(&plan, &step, 2, false)
+            .check_spec(&plan, &step, 2, false, &sample_patches())
             .expect("look 2")
             .output_schema;
         let later_report = json!({
@@ -204,7 +219,7 @@ fn first_look_schema_enforces_suggestion_cap_design_estimates_and_unknown_proper
     let plan = sample_plan(vec![design.clone(), build.clone()]);
 
     let build_schema = provider
-        .check_spec(&plan, &build, 1, false)
+        .check_spec(&plan, &build, 1, false, &sample_patches())
         .expect("build schema")
         .output_schema;
     assert_eq!(
@@ -245,13 +260,17 @@ fn first_look_schema_enforces_suggestion_cap_design_estimates_and_unknown_proper
         json!({ "summary": "ok", "items": [{ "kind": "blocking", "title": "x", "evidence": "a:1", "priority": "P1" }] }),
         json!({ "summary": "ok", "items": [{ "kind": "P1", "title": "x", "evidence": "a:1" }] }),
         json!({ "summary": "ok", "items": [{ "kind": "blocking", "title": "x".repeat(81), "evidence": "a:1" }] }),
+        json!({ "summary": "ok", "items": [{ "kind": "blocking", "title": " ", "evidence": "a:1" }] }),
+        json!({ "summary": "ok", "items": [{ "kind": "blocking", "title": "x", "evidence": "x".repeat(4001) }] }),
+        json!({ "summary": "x".repeat(4001), "items": [] }),
+        json!({ "summary": "ok", "items": vec![json!({ "kind": "blocking", "title": "x", "evidence": "a:1" }); 51] }),
     ] {
         assert!(validate_schema(&build_schema, &invalid).is_err());
     }
 
     // Design requires `estimates`, allows empty `{}` when no build follows, refuses missing/invalid.
     let design_schema = provider
-        .check_spec(&plan, &design, 1, false)
+        .check_spec(&plan, &design, 1, false, &sample_patches())
         .expect("design schema")
         .output_schema;
     assert!(
@@ -272,6 +291,8 @@ fn first_look_schema_enforces_suggestion_cap_design_estimates_and_unknown_proper
         json!({ "summary": "ok", "items": [] }),
         json!({ "summary": "ok", "items": [], "estimates": { "build": 0 } }),
         json!({ "summary": "ok", "items": [], "estimates": { "build": "350" } }),
+        json!({ "summary": "ok", "items": [], "estimates": { "design": 350 } }),
+        json!({ "summary": "ok", "items": [], "estimates": { "gone": 350 } }),
     ] {
         assert!(validate_schema(&design_schema, &bad_design).is_err());
     }
@@ -291,7 +312,7 @@ fn later_look_schema_allows_fixed_blocking_ids_only_and_refuses_suggestions_and_
     ];
     let plan = sample_plan(vec![step.clone()]);
     let schema = provider
-        .check_spec(&plan, &step, 2, false)
+        .check_spec(&plan, &step, 2, false, &sample_patches())
         .expect("later schema")
         .output_schema;
 
@@ -347,7 +368,7 @@ fn later_look_schema_allows_fixed_blocking_ids_only_and_refuses_suggestions_and_
     )];
     let plan2 = sample_plan(vec![no_fixed.clone()]);
     let schema2 = provider
-        .check_spec(&plan2, &no_fixed, 2, false)
+        .check_spec(&plan2, &no_fixed, 2, false, &sample_patches())
         .expect("empty fixed")
         .output_schema;
     assert!(

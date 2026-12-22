@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 use airport_machine::copies::mkdir_0700;
@@ -19,6 +20,7 @@ pub(crate) const CHECKER_ROLE_KEY: &str = "airport.role";
 pub(crate) const CHECKER_ROLE_VAL: &str = "checker";
 pub(crate) const CHECKER_ID_KEY: &str = "airport.check";
 const MAX_REASON_TAIL_CHARS: usize = 300;
+const MAX_RESULT_BYTES: u64 = 256 * 1024;
 
 // A checker has no airport identity and never talks to Herdr or airport-server, so unset every
 // variable whose name starts with AIRPORT_, HC_, or HERDR_ before starting omp.
@@ -364,8 +366,19 @@ fn end_reason(terminal: &airport_machine::Terminal, exit_code: Option<i32>) -> S
     }
 }
 
+/// Reads at most `MAX_RESULT_BYTES`: `None` for a larger file, which no report needs.
+fn read_result_file(path: &Path) -> io::Result<Option<String>> {
+    let mut raw = String::new();
+    let mut file = fs::File::open(path)?;
+    if file.metadata()?.len() > MAX_RESULT_BYTES {
+        return Ok(None);
+    }
+    file.read_to_string(&mut raw)?;
+    Ok(Some(raw))
+}
+
 pub(crate) fn parse_result_file(path: &Path) -> Option<Value> {
-    let raw = fs::read_to_string(path).ok()?;
+    let raw = read_result_file(path).ok()??;
     (!raw.trim().is_empty())
         .then(|| serde_json::from_str::<Value>(&raw).ok())
         .flatten()
@@ -417,11 +430,15 @@ pub async fn collect_check(
     let report = if exit_code != Some(0) {
         Err((end_reason(&terminal, exit_code), true))
     } else {
-        match fs::read_to_string(&handle.result_file) {
-            Ok(s) if s.trim().is_empty() => {
+        match read_result_file(&handle.result_file) {
+            Ok(None) => Err((
+                format!("checker wrote a report over {} KB", MAX_RESULT_BYTES / 1024),
+                false,
+            )),
+            Ok(Some(s)) if s.trim().is_empty() => {
                 Err(("checker wrote an empty result file".into(), true))
             }
-            Ok(s) => serde_json::from_str::<Value>(&s)
+            Ok(Some(s)) => serde_json::from_str::<Value>(&s)
                 .map_err(|e| (format!("checker wrote unreadable JSON: {e}"), false)),
             Err(e) => Err((format!("checker wrote no result file: {e}"), true)),
         }

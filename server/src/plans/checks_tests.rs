@@ -353,6 +353,25 @@ fn later_look_validation_refuses_missing_extra_unknown_unfixed_and_undeclared_it
             ),
         ),
         (
+            "more than 50 new blocking items",
+            later_look(
+                "ok",
+                vec![CheckerLaterStatus {
+                    id: "B1".into(),
+                    status: CheckerItemStatus::Resolved,
+                    evidence: "ok".into(),
+                }],
+                vec![
+                    CheckerNewBlocking {
+                        title: "New bug".into(),
+                        evidence: "ev".into(),
+                        declared_new: true,
+                    };
+                    51
+                ],
+            ),
+        ),
+        (
             "new blocking with blank title",
             later_look(
                 "ok",
@@ -377,6 +396,23 @@ fn later_look_validation_refuses_missing_extra_unknown_unfixed_and_undeclared_it
             "case {label} should be BadRequest, got {err:?}"
         );
     }
+}
+
+#[test]
+fn a_first_look_takes_at_most_fifty_blocking_items() {
+    let plan = start_check(&single_build_plan(None), "build", 120);
+    let look = |count| {
+        let items = vec![item(PlanItemKind::Blocking, "Bug", "ev"); count];
+        apply_check_report(
+            &plan,
+            "build",
+            1,
+            first_look("many", items, BTreeMap::new()),
+            130,
+        )
+    };
+    assert!(look(50).is_ok());
+    assert!(matches!(look(51), Err(StoreError::BadRequest(_))));
 }
 
 #[test]

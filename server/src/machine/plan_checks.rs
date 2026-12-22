@@ -278,19 +278,17 @@ impl PlanCheckCoordinator {
     }
 
     /// Captures the step's own diff (from `start_tree` to current tree, or from `base_ref` if no
-    /// start tree was recorded) and, when `whole_change` is true, writes the whole-change patch
-    /// against `base_ref` to `whole_patch_path`.
+    /// start tree was recorded) and the whole change against `base_ref`, each into its patch file.
     pub(super) async fn capture_step_patch(
         &self,
         worktree: PathBuf,
         start_tree: Option<String>,
         base_ref: String,
-        whole_change: bool,
         patch_path: PathBuf,
         whole_patch_path: PathBuf,
-    ) -> Result<(PlanStepPatch, String, Option<String>, bool), StoreError> {
+    ) -> Result<(PlanStepPatch, String, bool), StoreError> {
         let patch_file_str = patch_path.to_string_lossy().into_owned();
-        let (captured, whole_file, fell_back) = tokio::task::spawn_blocking(move || {
+        let (captured, fell_back) = tokio::task::spawn_blocking(move || {
             let (step_cap, fell_back) = match start_tree.as_deref() {
                 Some(from_tree) => {
                     let end_tree = capture_tree(&worktree, &SystemRunner)?;
@@ -306,38 +304,31 @@ impl PlanCheckCoordinator {
                     message: format!("patch dir: {e}"),
                 })?;
             }
-            let step_str = String::from_utf8_lossy(&step_cap.patch);
-            write_file_0600(&patch_path, &step_str).map_err(|e| {
+            write_file_0600(&patch_path, &step_cap.patch).map_err(|e| {
                 airport_machine::patch::PatchError {
                     message: format!("write patch: {e}"),
                 }
             })?;
-            let whole_file = if whole_change {
-                let whole_cap = capture_patch(&worktree, &base_ref, &SystemRunner)?;
-                let whole_str = String::from_utf8_lossy(&whole_cap.patch);
-                write_file_0600(&whole_patch_path, &whole_str).map_err(|e| {
-                    airport_machine::patch::PatchError {
-                        message: format!("write whole patch: {e}"),
-                    }
-                })?;
-                Some(whole_patch_path.to_string_lossy().into_owned())
-            } else {
-                None
-            };
-            Ok::<_, airport_machine::patch::PatchError>((step_cap, whole_file, fell_back))
+            let whole_cap = capture_patch(&worktree, &base_ref, &SystemRunner)?;
+            write_file_0600(&whole_patch_path, &whole_cap.patch).map_err(|e| {
+                airport_machine::patch::PatchError {
+                    message: format!("write whole patch: {e}"),
+                }
+            })?;
+            Ok::<_, airport_machine::patch::PatchError>((step_cap, fell_back))
         })
         .await
         .map_err(|e| StoreError::Internal(format!("patch capture join: {e}")))?
         .map_err(|e| StoreError::Internal(format!("patch capture: {e}")))?;
 
         let step_patch = PlanStepPatch {
-            file: patch_file_str,
+            file: Some(patch_file_str),
             patch_id: captured.patch_id.unwrap_or_default(),
             tree: Some(captured.tree.clone()),
             added: captured.added as i64,
             deleted: captured.deleted as i64,
         };
-        Ok((step_patch, captured.tree, whole_file, fell_back))
+        Ok((step_patch, captured.tree, fell_back))
     }
 
     /// Handles `POST /api/v1/plans/{plan_id}/steps/{step_id}/end`.
@@ -370,27 +361,22 @@ impl PlanCheckCoordinator {
         }
 
         // Validate before touching git or writing any patch file.
-        let preview = end_flight_step(
+        end_flight_step(
             &record.plan,
             &step_id,
             result_text.clone(),
             item_answers.clone(),
             now_ms(),
         )?;
-        let whole_change = matches!(
-            &preview,
-            EndStepDecision::StartCheck { info, .. } if info.whole_change
-        );
 
         let worktree = self.flight_worktree(&owner)?;
         let next_look = step_meta.looks.unwrap_or(0) + 1;
         let tmp_key = CheckKey::new(plan_id, &step_id, next_look, 1);
-        let (captured_patch, captured_tree, _, fell_back_to_base) = self
+        let (captured_patch, captured_tree, fell_back_to_base) = self
             .capture_step_patch(
                 worktree,
                 step_meta.start_tree.clone(),
                 record.plan.base.clone(),
-                whole_change,
                 tmp_key.patch_file(&self.machine.server_home),
                 tmp_key.whole_patch_file(&self.machine.server_home),
             )

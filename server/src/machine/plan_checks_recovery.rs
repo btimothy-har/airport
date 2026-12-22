@@ -10,6 +10,8 @@ use std::time::Duration;
 use tokio::sync::watch;
 
 use airport_machine::herdr::{HerdrError, RpcErrorKind};
+use airport_machine::patch::base_commit;
+use airport_machine::run::SystemRunner;
 
 use crate::machine::checker::{
     self, CHECKER_ID_KEY, CHECKER_ROLE_KEY, CHECKER_ROLE_VAL, CheckHandle, CheckRequest,
@@ -19,13 +21,13 @@ use crate::machine::plan_checks::{
     CHECKER_TOOLS, CheckKey, LABEL_PLAN_ATTEMPT, LABEL_PLAN_ID, LABEL_PLAN_LOOK, LABEL_PLAN_STEP,
     PlanCheckCoordinator,
 };
-use crate::machine::plan_checks_apply::{BASE_FALLBACK_NOTE, check_current_key, clean_detail};
+use crate::machine::plan_checks_apply::{check_current_key, clean_detail};
 use crate::machine::plan_notices::post_size_notice;
 use crate::plans::checks::{record_check_started, record_check_tree};
 use crate::plans::contract::{PlanState, PlanStepState};
 use crate::plans::flight_store::{list_checking_flight_plans, update_flight_plan};
 use crate::plans::items::record_step_patch;
-use crate::plans::seams::{CheckFailureKind, StepTypeProvider};
+use crate::plans::seams::{CheckFailureKind, CheckPatches, StepTypeProvider};
 use crate::plans::step_types::BuiltinStepTypes;
 use crate::plans::store::{PlanRecord, get_plan};
 use crate::store::now_ms;
@@ -198,58 +200,18 @@ impl PlanCheckCoordinator {
             )
         })?;
 
-        let prompt_patch_file = match cs.tree {
-            Some(_) => {
-                if cs.whole_change {
-                    let wp = key.whole_patch_file(&self.machine.server_home);
-                    if wp.exists() {
-                        Some(wp.to_string_lossy().into_owned())
-                    } else {
-                        step.patch.as_ref().map(|p| p.file.clone())
-                    }
-                } else {
-                    step.patch.as_ref().map(|p| p.file.clone())
-                }
-            }
-            None => {
-                let (captured_patch, captured_tree, whole_file, fb) = self
-                    .capture_step_patch(
-                        worktree.to_path_buf(),
-                        step.start_tree.clone(),
-                        plan.base.clone(),
-                        cs.whole_change,
-                        key.patch_file(&self.machine.server_home),
-                        key.whole_patch_file(&self.machine.server_home),
-                    )
-                    .await
-                    .map_err(|e| {
-                        (
-                            CheckFailureKind::StartFailed,
-                            e.message().to_string(),
-                            false,
-                        )
-                    })?;
-                fell_back = fell_back || fb;
-                let pid = captured_patch.patch_id.clone();
-                let pf = whole_file.unwrap_or_else(|| captured_patch.file.clone());
-                let (_, notice) = update_flight_plan(
-                    &self.store,
-                    &self.events_tx,
-                    plan.id,
-                    |_| Ok(()),
-                    |p, _| {
-                        check_current_key(p, key)?;
-                        let (p, notice) =
-                            record_step_patch(p, &key.step_id, captured_patch.clone())?;
-                        let p = record_check_tree(
-                            &p,
-                            &key.step_id,
-                            pid.clone(),
-                            captured_tree.clone(),
-                        )?;
-                        Ok((Some(p), notice))
-                    },
+        let step_file = key.patch_file(&self.machine.server_home);
+        let whole_file = key.whole_patch_file(&self.machine.server_home);
+        if cs.tree.is_none() {
+            let (captured_patch, captured_tree, fb) = self
+                .capture_step_patch(
+                    worktree.to_path_buf(),
+                    step.start_tree.clone(),
+                    plan.base.clone(),
+                    step_file.clone(),
+                    whole_file.clone(),
                 )
+                .await
                 .map_err(|e| {
                     (
                         CheckFailureKind::StartFailed,
@@ -257,15 +219,21 @@ impl PlanCheckCoordinator {
                         false,
                     )
                 })?;
-                if let Some(notice) = notice.as_ref() {
-                    post_size_notice(&self.store, &self.events_tx, &rec.owner, notice);
-                }
-                Some(pf)
-            }
-        };
-
-        let spec = BuiltinStepTypes
-            .check_spec(plan, step, key.look, cs.whole_change)
+            fell_back = fell_back || fb;
+            let pid = captured_patch.patch_id.clone();
+            let (_, notice) = update_flight_plan(
+                &self.store,
+                &self.events_tx,
+                plan.id,
+                |_| Ok(()),
+                |p, _| {
+                    check_current_key(p, key)?;
+                    let (p, notice) = record_step_patch(p, &key.step_id, captured_patch.clone())?;
+                    let p =
+                        record_check_tree(&p, &key.step_id, pid.clone(), captured_tree.clone())?;
+                    Ok((Some(p), notice))
+                },
+            )
             .map_err(|e| {
                 (
                     CheckFailureKind::StartFailed,
@@ -273,13 +241,34 @@ impl PlanCheckCoordinator {
                     false,
                 )
             })?;
-        let mut instructions = spec.instructions;
-        if let Some(pf) = prompt_patch_file {
-            instructions.push_str(&format!("\n\nCaptured step patch file: {pf}\n"));
+            if let Some(notice) = notice.as_ref() {
+                post_size_notice(&self.store, &self.events_tx, &rec.owner, notice);
+            }
         }
-        if fell_back {
-            instructions.push_str(&format!("\n{BASE_FALLBACK_NOTE}\n"));
-        }
+        let base_commit = {
+            let (wt, base) = (worktree.to_path_buf(), plan.base.clone());
+            tokio::task::spawn_blocking(move || base_commit(&wt, &base, &SystemRunner))
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r.map_err(|e| e.to_string()))
+                .map_err(|e| (CheckFailureKind::StartFailed, e, false))?
+        };
+        let patches = CheckPatches {
+            step_file: step_file.to_string_lossy().into_owned(),
+            whole_file: whole_file.to_string_lossy().into_owned(),
+            base_commit,
+            step_from_base: fell_back,
+        };
+
+        let spec = BuiltinStepTypes
+            .check_spec(plan, step, key.look, cs.whole_change, &patches)
+            .map_err(|e| {
+                (
+                    CheckFailureKind::StartFailed,
+                    e.message().to_string(),
+                    false,
+                )
+            })?;
         let labels = BTreeMap::from([
             (LABEL_PLAN_ID.into(), plan.id.to_string()),
             (LABEL_PLAN_STEP.into(), key.step_id.clone()),
@@ -289,7 +278,7 @@ impl PlanCheckCoordinator {
         let req = CheckRequest {
             worktree: worktree.to_path_buf(),
             run_dir: run_dir.to_path_buf(),
-            instructions,
+            instructions: spec.instructions,
             schema: spec.output_schema,
             model: None,
             tools: CHECKER_TOOLS.iter().map(|s| (*s).to_string()).collect(),

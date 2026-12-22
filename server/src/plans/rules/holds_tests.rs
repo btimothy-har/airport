@@ -125,6 +125,18 @@ fn looks_one_and_two_return_blocking_to_pilot_and_look_three_holds_for_controlle
         Some("Ship as is; tracked separately")
     );
 
+    assert!(matches!(
+        answer_flight_hold(
+            &out3.plan,
+            PlanActor::Controller,
+            PlanAnswerAction::Approve,
+            "  ".into(),
+            1,
+            180,
+        ),
+        Err(StoreError::BadRequest(_))
+    ));
+
     let continued = answer_flight_hold(
         &out3.plan,
         PlanActor::Controller,

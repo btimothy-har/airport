@@ -310,7 +310,7 @@ export function planShowText(plan: Plan, now: number): string {
 		lines.push(`- ${stepName(step.kind, step.id)} ${step.state}: ${quoted(step.goal)}${looks}${step.dropped === undefined ? "" : ` (reason: ${quoted(step.dropped)})`}`);
 		for (const item of step.items ?? []) {
 			const dup = item.duplicateOf ? ` (duplicate of ${quoted(item.duplicateOf)})` : "";
-			lines.push(`  - ${scrub(item.id)} (${item.kind}, ${item.state}) ${quoted(item.title)}: ${quoted(item.evidence)}${dup}`);
+			lines.push(`  - ${scrub(item.id)} (${item.kind}, ${item.state}) ${quoted(item.title)}${dup}`, ...promptLines(item.evidence).map(line => `    ${line}`));
 			for (const entry of item.history) {
 				const look = entry.look !== undefined ? ` (look ${entry.look})` : "";
 				const text = entry.text ? `: ${quoted(entry.text)}` : "";
@@ -338,7 +338,7 @@ export function planShowText(plan: Plan, now: number): string {
 	} else if (hold?.reason === "checker_failed") {
 		lines.push(
 			`hold ${plan.holds}: step ${hold.step}'s checker failed: ${quoted(hold.text)}`,
-			"continue (with words): try the check again, or bring it to the user if the checker cannot run.",
+			"continue (with words): the step reopens and the pilot ends it again, which starts a new check; bring it to the user when the checker cannot run.",
 		);
 	} else if (hold) {
 		const value = hold.value === undefined ? "" : `; new value: ${hold.value.map(quoted).join(" | ")}`;

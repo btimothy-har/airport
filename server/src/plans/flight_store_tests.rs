@@ -71,7 +71,7 @@ fn size_notice_respects_ratio_and_floor_table() {
                 tree: None,
                 added,
                 deleted,
-                file: "/tmp/p1.patch".into(),
+                file: Some("/tmp/x.patch".into()),
             },
         )
         .unwrap();

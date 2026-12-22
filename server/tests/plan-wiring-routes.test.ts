@@ -228,7 +228,7 @@ describe("flight-keyed plan filing, routes, and step kinds", () => {
 		expect(ended.body.blocking ?? []).toEqual([]);
 		expect(ended.body.suggestions).toEqual([{ id: "S1", title: "Consider helper" }]);
 		expect(ended.body.summary).toContain("step start tree was no longer available; measured change from plan base");
-		expect(checkerPrompt).toContain("step start tree was no longer available; measured change from plan base");
+		expect(checkerPrompt).toContain("The step's own change (its start is no longer known: measured from the plan's base)");
 	});
 
 	test("held plan refuses amendments without mutating store or events, new plan after stop keeps holds, and act auth/cross-tower refusals", async () => {

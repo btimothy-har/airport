@@ -20,13 +20,6 @@ use crate::plans::seams::CheckFailureKind;
 use crate::plans::store::get_plan;
 use crate::store::{StoreError, now_ms};
 
-fn is_bad_report_failure(exit_code: Option<i32>, reason: &str) -> bool {
-    exit_code == Some(0)
-        && (reason.contains("unreadable JSON")
-            || reason.contains("empty result file")
-            || reason.contains("no result file"))
-}
-
 impl PlanCheckCoordinator {
     /// Single take-up entry point for a checking try: registers `key` before waiting for Herdr,
     /// then takes up a recorded terminal, a Herdr-labelled terminal, an on-disk result, or starts
@@ -316,7 +309,7 @@ impl PlanCheckCoordinator {
                     return;
                 }
                 Ok(RunnerOutcome::Failed { exit_code, reason }) => {
-                    let kind = if is_bad_report_failure(exit_code, &reason) {
+                    let kind = if exit_code == Some(0) {
                         CheckFailureKind::BadReport
                     } else {
                         CheckFailureKind::Crashed

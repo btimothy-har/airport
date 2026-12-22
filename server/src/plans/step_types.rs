@@ -9,7 +9,7 @@ mod test_support;
 mod tests;
 
 use crate::plans::contract::{Plan, PlanStep, PlanStepKind};
-use crate::plans::seams::{StepCheckSpec, StepTypeProvider};
+use crate::plans::seams::{CheckPatches, StepCheckSpec, StepTypeProvider};
 use crate::store::StoreError;
 /// Built-in server-owned step types for flight plans.
 #[derive(Debug, Default, Clone, Copy)]
@@ -53,6 +53,7 @@ impl StepTypeProvider for BuiltinStepTypes {
         step: &PlanStep,
         look: i64,
         whole_change: bool,
+        patches: &CheckPatches,
     ) -> Result<StepCheckSpec, StoreError> {
         if look < 1 {
             return Err(StoreError::BadRequest("look must be at least 1".into()));
@@ -63,8 +64,9 @@ impl StepTypeProvider for BuiltinStepTypes {
                 "research steps are not checked".into(),
             ));
         }
-        let instructions = brief::render_check_brief(step_type, plan, step, look, whole_change);
-        let output_schema = schema::build_output_schema(step_type, step, look);
+        let instructions =
+            brief::render_check_brief(step_type, plan, step, look, whole_change, patches);
+        let output_schema = schema::build_output_schema(step_type, plan, step, look);
         Ok(StepCheckSpec {
             instructions,
             output_schema,

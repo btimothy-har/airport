@@ -255,8 +255,6 @@ pub struct PlanActRequest {
     pub act: PlanAct,
 }
 
-// --- Additive program-run flight plan check wire types ---
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
@@ -372,7 +370,9 @@ pub struct PlanStepPatch {
     pub tree: Option<String>,
     pub added: i64,
     pub deleted: i64,
-    pub file: String,
+    /// Where the patch lies; left out of a plan a pilot reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

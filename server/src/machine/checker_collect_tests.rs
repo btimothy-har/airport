@@ -173,6 +173,7 @@ async fn collect_check_handles_live_starting_label_mismatches_and_valid_report()
 async fn collect_check_handles_failure_scenarios_in_one_table() {
     let dir = unique_temp_dir("checker-fail-table");
     let valid_json = "{\"verdict\":\"pass\",\"summary\":\"stale\"}";
+    let too_large = json!({ "summary": "x".repeat(256 * 1024) }).to_string();
     let long_tail = format!("Working...\n{}<hc>TAIL_END_MARKER", "x".repeat(350));
 
     struct FailCase<'a> {
@@ -251,6 +252,17 @@ async fn collect_check_handles_failure_scenarios_in_one_table() {
             file_content: Some("{not json"),
             term_text: String::new(),
             must_contain: &["unreadable JSON"],
+            must_not_contain: &[],
+            max_len: None,
+        },
+        FailCase {
+            label: "report_too_large",
+            fin_reason: "exited",
+            exit_code: Some(0),
+            signal: None,
+            file_content: Some(&too_large),
+            term_text: String::new(),
+            must_contain: &["over 256 KB"],
             must_not_contain: &[],
             max_len: None,
         },

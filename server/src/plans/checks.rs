@@ -21,6 +21,7 @@ use crate::store::StoreError;
 use std::collections::HashSet;
 
 pub const MAX_FIRST_LOOK_SUGGESTIONS: usize = 5;
+pub const MAX_BLOCKING_ITEMS: usize = 50;
 
 pub(super) fn checking_step_index(plan: &Plan, step_id: &str) -> Result<usize, StoreError> {
     if plan.state != PlanState::Active {
@@ -44,6 +45,27 @@ pub(super) fn checking_step_index(plan: &Plan, step_id: &str) -> Result<usize, S
         )));
     }
     Ok(idx)
+}
+
+fn check_blocking_count(count: usize) -> Result<(), StoreError> {
+    if count > MAX_BLOCKING_ITEMS {
+        return Err(StoreError::BadRequest(format!(
+            "checker report has {count} blocking items; at most {MAX_BLOCKING_ITEMS} are allowed"
+        )));
+    }
+    Ok(())
+}
+
+/// Takes the paths of the check's files out of a plan a pilot reads.
+pub fn hide_check_paths(plan: &mut Plan) {
+    for step in &mut plan.steps {
+        if let Some(patch) = &mut step.patch {
+            patch.file = None;
+        }
+        if let Some(cs) = &mut step.check_state {
+            cs.result_file = None;
+        }
+    }
 }
 
 pub fn apply_check_report(
@@ -98,6 +120,7 @@ fn apply_first_look(
             "first-look report has {suggestion_count} suggestions; at most {MAX_FIRST_LOOK_SUGGESTIONS} are allowed"
         )));
     }
+    check_blocking_count(first.items.len() - suggestion_count)?;
     for raw in &first.items {
         check_report_text(&raw.title, "item title", true)?;
         check_report_text(&raw.evidence, "item evidence", false)?;
@@ -219,6 +242,7 @@ fn apply_later_look(
             missing.join(", ")
         )));
     }
+    check_blocking_count(later.new_blocking.len())?;
     for nb in &later.new_blocking {
         check_report_text(&nb.title, "new blocking title", true)?;
         check_report_text(&nb.evidence, "new blocking evidence", false)?;

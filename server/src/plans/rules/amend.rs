@@ -15,7 +15,7 @@ pub(super) fn waiting_for(plan: &Plan, then: &str) -> Option<StoreError> {
         .find(|s| s.state == PlanStepState::Checking)
         .map(|s| {
             StoreError::Conflict(format!(
-                "step {} is being checked: wait for its verdict{then}",
+                "step {} is being checked: wait for its result{then}",
                 s.id
             ))
         })
@@ -129,7 +129,7 @@ pub(super) fn change_objective(
     Ok(())
 }
 
-/// Adds a step to a flight-keyed plan (no trailing-review rule; rejects `Review` kind).
+/// Adds a step to a flight-keyed plan.
 pub fn add_flight_step(
     plan: &Plan,
     step: NewFlightPlanStep,
@@ -192,7 +192,7 @@ pub fn add_flight_step(
     Ok(next)
 }
 
-/// Moves a planned step on a flight-keyed plan (no trailing-review rule).
+/// Moves a planned step on a flight-keyed plan.
 pub fn move_flight_step(
     plan: &Plan,
     id: &str,
@@ -239,7 +239,7 @@ pub fn move_flight_step(
     Ok(next)
 }
 
-/// Drops a step on a flight-keyed plan (no trailing-review rule; open/held step holds for controller).
+/// Drops a step on a flight-keyed plan (an open or held step holds for the controller).
 pub fn drop_flight_step(
     plan: &Plan,
     id: &str,
