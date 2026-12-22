@@ -629,7 +629,7 @@ describe("flightplan tool", () => {
 		expect(out).toEqual({ isError: true, text: "item S1 has no answer" });
 	});
 
-	test("end waits past the client default timeout without timing out, and Esc abort tells the pilot the check is still running", async () => {
+	test("end waits past the client default timeout without timing out, and ambiguous Esc abort tells the pilot to check status", async () => {
 		// Exercises real AbortSignal.timeout(30) against a slow 90 ms stand-in response to prove endStep ignores timeoutMs.
 		const donePlan = makePlan([makeStep("build", "build", "completed")], { state: "complete" });
 		let mode: "slow" | "hang" = "slow";
@@ -661,7 +661,7 @@ describe("flightplan tool", () => {
 		const aborted = await pending;
 		expect(aborted).toEqual({
 			isError: false,
-			text: "The check for build is still running on the server. Do not call end again. Wait for the result to arrive as a message. Flightplan status shows the current state.",
+			text: "Cannot tell whether end reached the server. Run flightplan status. If the step is being checked, do not call end again: its result arrives as a message. If the step is still open, the end did not reach the server: call end again.",
 		});
 	});
 
@@ -786,7 +786,7 @@ describe("flightplan tool", () => {
 
 	test.each([
 		[
-			"two-try checker_failed preserves retry lines without collapsing or legacy guidance",
+			"two-try checker_failed renders attempts as one marked line without parsing or legacy guidance",
 			{
 				reason: "checker_failed" as const,
 				step: "build",
@@ -794,8 +794,8 @@ describe("flightplan tool", () => {
 				since: 1000,
 			},
 			undefined,
-			"step build's checker failed\n  | try 1: checker crashed\n  | try 2: checker produced an unusable report",
-			"| try 1: checker crashed\n| try 2: checker produced an unusable report",
+			"step build's checker failed\n  | try 1: checker crashed; try 2: checker produced an unusable report",
+			"| try 1: checker crashed; try 2: checker produced an unusable report",
 			["failed twice", "flight send"],
 		],
 		[

@@ -264,6 +264,7 @@ describe("flightplanEngine", () => {
 				state: "held",
 				holds: 1,
 				hold: { reason: "failed", step: "build", text: "still failing", since: 10_000 },
+				steps: [{ ...PLAN.steps[0]!, state: "dropped" }, { ...PLAN.steps[1]!, state: "held" }],
 			};
 			const m = mountEngine({ initialPlan: held });
 			await m.fire(event, {}, "sess-1");
@@ -278,6 +279,7 @@ describe("flightplanEngine", () => {
 				},
 			]);
 			expect(m.messages[0]!.content).toContain("Flight plan 3 (held)");
+			expect(m.widgets.at(-1)?.[1]).toBe("design ⊘ › build ⏸");
 			expect(m.widgets.at(-1)?.at(-1)).toBe("⏸ held: failed build");
 		});
 

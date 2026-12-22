@@ -47,20 +47,26 @@ export interface SessionStoreOptions {
 }
 
 export type PlanEndInterruptionKind = "aborted" | "lost_connection" | "server_error";
+export type PlanEndDelivery = "accepted" | "indeterminate";
 
-/** Thrown by `planEndStep` when a checked step's end request was sent and waiting was interrupted before a reply arrived. */
+/** Thrown by `planEndStep` when a checked step's end request was accepted or possibly sent and waiting was interrupted before a reply arrived. */
 export class PlanEndInterruptedError extends PlanError {
 	constructor(
 		readonly stepId: string,
 		readonly kind: PlanEndInterruptionKind,
+		readonly delivery: PlanEndDelivery,
 		options?: ErrorOptions,
 	) {
 		super(
-			kind === "aborted"
-				? `waiting for the check on ${stepId} was cancelled`
-				: kind === "lost_connection"
-					? `lost connection while waiting for the check on ${stepId}`
-					: `the airport server returned an error while waiting for the check on ${stepId}`,
+			delivery === "accepted"
+				? kind === "aborted"
+					? `waiting for the check on ${stepId} was cancelled`
+					: `lost connection while waiting for the check on ${stepId}`
+				: kind === "aborted"
+					? `ending ${stepId} was cancelled before a server response arrived`
+					: kind === "lost_connection"
+						? `lost connection while ending ${stepId} before a server response arrived`
+						: `the airport server returned an error while ending ${stepId}`,
 			options,
 		);
 		this.name = "PlanEndInterruptedError";

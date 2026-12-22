@@ -114,16 +114,25 @@ function setupServerTool(handlers: {
 	return { ...buildTool(client), seen };
 }
 
+const UNCERTAIN_GUIDANCE =
+	"Run flightplan status. If the step is being checked, do not call end again: its result arrives as a message. If the step is still open, the end did not reach the server: call end again.";
+
 function expectStillRunning(out: { isError: boolean; text: string }): void {
 	expect(out.isError).toBe(false);
 	expect(out.text).toMatch(/still (?:be )?running on the server/);
 	expect(out.text).toContain("Do not call end again. Wait for the result to arrive as a message. Flightplan status shows the current state.");
 }
 
+function expectUncertain(out: { isError: boolean; text: string }, lead: string): void {
+	expect(out.isError).toBe(false);
+	expect(out.text).toBe(`${lead} ${UNCERTAIN_GUIDANCE}`);
+}
+
 function expectNotStillRunning(out: { isError: boolean; text: string }): void {
 	expect(out.isError).toBe(true);
 	expect(out.text).not.toMatch(/still (?:be )?running/);
 	expect(out.text).not.toContain("Wait for the result");
+	expect(out.text).not.toContain(UNCERTAIN_GUIDANCE);
 }
 
 function waitUntilAborted(req: Request, onReached: () => void): Promise<Response> {
@@ -134,7 +143,7 @@ function waitUntilAborted(req: Request, onReached: () => void): Promise<Response
 }
 
 describe("flightplan end wait and cancellation", () => {
-	test("aborting after a checked end request reaches the server reports still running with status and late report", async () => {
+	test("aborting before an HTTP response arrives gives conditional status guidance without retrying", async () => {
 		const endReached = Promise.withResolvers<void>();
 		const w = setupServerTool({
 			plan: makePlan([makeStep("build", "build", "open")]),
@@ -146,23 +155,57 @@ describe("flightplan end wait and cancellation", () => {
 		await endReached.promise;
 		ac.abort();
 
-		expectStillRunning(await pending);
+		expectUncertain(await pending, "Cannot tell whether end reached the server.");
+		expect(w.seen.filter(call => call.path.endsWith("/end"))).toHaveLength(1);
 	});
 
-	test("a lost connection after sending end tells the pilot to wait, without retrying into a conflict", async () => {
+	test("aborting after a 2xx HTTP response arrives retains still-running wait guidance without retrying", async () => {
+		const plan = makePlan([makeStep("build", "build", "open")]);
+		const readingBody = Promise.withResolvers<void>();
+		let endCalls = 0;
+		const streamFetch: FetchLike = async (input, init) => {
+			const url = new URL(String(input));
+			if (url.pathname.endsWith(`/by-flight/${FLIGHT_ID}`)) return json(plan);
+			endCalls++;
+			const stream = new ReadableStream<Uint8Array>({
+				pull(controller) {
+					readingBody.resolve();
+					init?.signal?.addEventListener("abort", () => controller.error(init.signal!.reason), { once: true });
+				},
+			});
+			return new Response(stream, { status: 200 });
+		};
+		const w = buildTool(createClient({ baseUrl: "http://127.0.0.1:1", token: "tok", fetch: streamFetch }));
+		const ac = new AbortController();
+		const pending = w.run({ op: "end", id: "build", result: "Done." }, ac.signal);
+		await readingBody.promise;
+		ac.abort();
+
+		expect(await pending).toEqual({
+			isError: false,
+			text: "The check for build is still running on the server. Do not call end again. Wait for the result to arrive as a message. Flightplan status shows the current state.",
+		});
+		expect(endCalls).toBe(1);
+	});
+
+	test("a lost connection before a 2xx response gives conditional guidance without retrying, while a mid-body disconnect after 200 retains still-running guidance", async () => {
 		const plan = makePlan([makeStep("design", "design", "open")]);
-		let endSent = false;
+		let endCalls = 0;
 		const resetFetch: FetchLike = async input => {
 			const url = new URL(String(input));
 			if (url.pathname.endsWith(`/by-flight/${FLIGHT_ID}`)) return json(plan);
-			if (endSent) return json({ error: "conflict", message: "The check is running; its result will arrive as a message." }, 409);
-			endSent = true;
+			endCalls++;
+			if (endCalls > 1) return json({ error: "conflict", message: "The check is running; its result will arrive as a message." }, 409);
 			throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
 		};
 		const resetTool = buildTool(createClient({ baseUrl: "http://127.0.0.1:1", token: "tok", fetch: resetFetch }));
-		expectStillRunning(await resetTool.run({ op: "end", id: "design", result: "Design done." }));
+		expectUncertain(
+			await resetTool.run({ op: "end", id: "design", result: "Design done." }),
+			"Lost connection while ending design; cannot tell whether end reached the server.",
+		);
+		expect(endCalls).toBe(1);
 
-		// Mid-body disconnect after 200 headers also returns still running.
+		// Mid-body disconnect after 200 headers knows the server accepted end and retains still-running guidance.
 		const midBodyFetch: FetchLike = async input => {
 			const url = new URL(String(input));
 			if (url.pathname.endsWith(`/by-flight/${FLIGHT_ID}`)) return json(plan);
@@ -177,7 +220,7 @@ describe("flightplan end wait and cancellation", () => {
 		expectStillRunning(await midBodyTool.run({ op: "end", id: "design", result: "Design done." }));
 	});
 
-	test("server 5xx error after a checked end is sent reports still running, while 501 and 401/403/404 stay errors", async () => {
+	test("server 5xx error after a checked end gives conditional guidance without retrying, while 501 and 401/403/404 stay errors", async () => {
 		let status = 502;
 		const w = setupServerTool({
 			plan: makePlan([makeStep("spec", "spec", "open")]),
@@ -186,8 +229,12 @@ describe("flightplan end wait and cancellation", () => {
 
 		for (const code of [500, 502, 503, 504]) {
 			status = code;
-			expectStillRunning(await w.run({ op: "end", id: "spec", result: "Spec done." }));
+			expectUncertain(
+				await w.run({ op: "end", id: "spec", result: "Spec done." }),
+				"The server returned an error while ending spec; cannot tell whether end reached the server.",
+			);
 		}
+		expect(w.seen.filter(call => call.path.endsWith("/end"))).toHaveLength(4);
 
 		for (const code of [401, 403, 404, 501]) {
 			status = code;
@@ -388,8 +435,13 @@ describe("flightplan end wait and cancellation", () => {
 		expect(endAttempts).toBe(2);
 		expect(caught).toBeInstanceOf(PlanEndInterruptedError);
 		expect((caught as PlanEndInterruptedError).kind).toBe("lost_connection");
+		expect((caught as PlanEndInterruptedError).delivery).toBe("indeterminate");
 
 		endAttempts = 0;
-		expectStillRunning(await recoverTool.run({ op: "end", id: "build", result: "Done." }));
+		expectUncertain(
+			await recoverTool.run({ op: "end", id: "build", result: "Done." }),
+			"Lost connection while ending build; cannot tell whether end reached the server.",
+		);
+		expect(endAttempts).toBe(2);
 	});
 });

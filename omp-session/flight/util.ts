@@ -18,6 +18,7 @@ export function planBase(cwd: string, named?: string): { base: string } | { why:
 	if (!git(cwd, ["rev-parse", "--git-dir"]).ok) return { why: `base: ${cwd} is not a git repository: a flight plan needs one` };
 	const head = git(cwd, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]);
 	const base = named ?? (head.ok ? head.out.trim().replace(/^origin\//, "") : "main");
+	// A revision expression would count base commits as step work, and a symbolic ref can change its target.
 	const hasRef = [`refs/remotes/origin/${base}`, `refs/heads/${base}`].some(
 		ref => git(cwd, ["show-ref", "--verify", "--quiet", ref]).ok && !git(cwd, ["symbolic-ref", "--quiet", ref]).ok,
 	);

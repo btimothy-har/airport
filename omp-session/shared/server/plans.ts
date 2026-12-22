@@ -1,5 +1,5 @@
 /** Server implementation of the `plans` domain. */
-import { type AirportClient, ClientError, type Plan as ServerPlan } from "../../../client/index.ts";
+import { type AirportClient, ClientError, type RequestDelivery, type Plan as ServerPlan } from "../../../client/index.ts";
 import { scrub } from "../../../core/format/text.ts";
 import { PlanError } from "../../../core/store/plans.ts";
 import { actOnFlightPlan, fromItemAnswer, toEndStepResult, toPlan, toPlanItem } from "../../../core/store/plan-map.ts";
@@ -89,7 +89,7 @@ export function serverPlans(client: AirportClient): PlansDomain {
 				async plan => {
 					const step = plan.steps.find(candidate => candidate.id === stepId);
 					const checked = step !== undefined && (step.kind === "design" || step.kind === "spec" || step.kind === "build");
-					let sent = false;
+					let delivery: RequestDelivery | undefined;
 					try {
 						const ended = await client.plans.endStep(
 							plan.id,
@@ -100,21 +100,21 @@ export function serverPlans(client: AirportClient): PlansDomain {
 							},
 							{
 								signal,
-								onSent: () => {
-									sent = true;
+								onDelivery: state => {
+									delivery = state;
 								},
 							},
 						);
 						return toEndStepResult(ended);
 					} catch (error) {
 						if (error instanceof ClientError && (error.status === 400 || error.status === 409)) throw error;
-						if (checked && sent) {
-							if (isAbort(error, signal)) throw new PlanEndInterruptedError(stepId, "aborted", { cause: error });
+						if (checked && delivery !== undefined) {
+							if (isAbort(error, signal)) throw new PlanEndInterruptedError(stepId, "aborted", delivery, { cause: error });
 							if (error instanceof ClientError && error.code === "network_error") {
-								throw new PlanEndInterruptedError(stepId, "lost_connection", { cause: error });
+								throw new PlanEndInterruptedError(stepId, "lost_connection", delivery, { cause: error });
 							}
 							if (error instanceof ClientError && error.status >= 500 && error.status !== 501) {
-								throw new PlanEndInterruptedError(stepId, "server_error", { cause: error });
+								throw new PlanEndInterruptedError(stepId, "server_error", delivery, { cause: error });
 							}
 						}
 						throw error;

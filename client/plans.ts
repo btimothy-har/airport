@@ -1,5 +1,5 @@
 import { PlanError } from "./errors.ts";
-import { encodeSegment, type HttpClient } from "./http.ts";
+import { encodeSegment, type HttpClient, type RequestDelivery } from "./http.ts";
 import type { components } from "./schema.d.ts";
 
 export type Plan = components["schemas"]["Plan"];
@@ -50,7 +50,7 @@ export interface PlansClient {
 	getBySession(ompSessionId: string): Promise<Plan | undefined>;
 	getByFlight(flightId: string, opts?: { signal?: AbortSignal }): Promise<Plan | undefined>;
 	startStep(planId: number, stepId: string, req?: StartPlanStepRequest): Promise<StartPlanStepResponse>;
-	endStep(planId: number, stepId: string, req: EndPlanStepRequest, opts?: { signal?: AbortSignal; onSent?: () => void }): Promise<EndPlanStepResponse>;
+	endStep(planId: number, stepId: string, req: EndPlanStepRequest, opts?: { signal?: AbortSignal; onDelivery?: (state: RequestDelivery) => void }): Promise<EndPlanStepResponse>;
 	getItem(planId: number, stepId: string, itemId: string): Promise<PlanItem>;
 	act(planId: number, req: PlanActRequest): Promise<Plan>;
 }
@@ -125,7 +125,7 @@ export function createPlansClient(http: HttpClient): PlansClient {
 				errorClass: PlanError,
 				timeoutMs: null,
 				signal: opts?.signal,
-				onSent: opts?.onSent,
+				onDelivery: opts?.onDelivery,
 			});
 		},
 

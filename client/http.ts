@@ -86,6 +86,8 @@ function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
 
 export type QueryValue = string | number | boolean | readonly (string | number)[] | undefined;
 
+export type RequestDelivery = "indeterminate" | "accepted";
+
 export interface RequestOptions {
 	method: string;
 	path: string;
@@ -97,8 +99,8 @@ export interface RequestOptions {
 	signal?: AbortSignal;
 	/** Optional per-request timeout override in milliseconds for non-SSE requests; `null` disables timeout. */
 	timeoutMs?: number | null;
-	/** Called once an attempt is no longer a determinable pre-connect failure (response received, or non-pre-connect error/abort after fetch began). */
-	onSent?: () => void;
+	/** Called once an attempt is no longer a determinable pre-connect failure: `"accepted"` on a 2xx HTTP response, `"indeterminate"` on a non-2xx response or non-pre-connect error/abort. */
+	onDelivery?: (state: RequestDelivery) => void;
 }
 
 /** Returns a `baseUrl` resolver that reads and trims a server URL file on demand. */
@@ -245,10 +247,10 @@ export class HttpClient {
 		if (opts.signal?.aborted) throw opts.signal.reason;
 		try {
 			const res = await this.fetchFn(url, { method: opts.method, headers, body, signal });
-			opts.onSent?.();
+			opts.onDelivery?.(res.ok ? "accepted" : "indeterminate");
 			return { res, timeout };
 		} catch (error) {
-			if (!hasErrorCode(error, DEFINITE_PRE_CONNECT_CODES)) opts.onSent?.();
+			if (!hasErrorCode(error, DEFINITE_PRE_CONNECT_CODES)) opts.onDelivery?.("indeterminate");
 			this.mapTransportError(error, opts.signal, timeout);
 		}
 	}

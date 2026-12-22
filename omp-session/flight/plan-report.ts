@@ -15,20 +15,20 @@ import {
 import { linesOf } from "../../core/store/tickets/entries.ts";
 import { AGENT_TEXT_MARK } from "../../core/store/tickets/types.ts";
 
-/** Maximum code points kept for an item or finding title, matching the former checker bound. */
+/** Bounds titles so a long item name cannot crowd out the report. */
 export const TITLE_MAX = 80;
 
 /** Maximum code points kept for single-line hold/ended/decline reasons, matching `core/store/plans.ts`. */
 export const REASON_MAX = 300;
 
-export interface DeclinedEntry {
+interface DeclinedEntry {
 	step: string;
 	id: string;
 	title: string;
 	reason: string;
 }
 
-export type FormatReportResult = { ok: true; text: string } | { ok: false; why: string };
+type FormatReportResult = { ok: true; text: string } | { ok: false; why: string };
 
 /** Collapses every Unicode line break and run of whitespace to a single space, scrubs controls/bidi/tags, and optionally caps code points. */
 function cleanOneLine(text: string, max?: number): string {
@@ -72,15 +72,12 @@ function holdHeader(plan: Plan): string {
 	}
 }
 
-const RETRY_SPLIT = /;\s*(?=try \d+:)/g;
-
 function holdBodyLines(plan: Plan): string[] {
 	const { hold } = plan;
 	if (hold === undefined) return ["awaiting controller decision"];
 	const lines = [holdHeader(plan)];
 	if (hold.text.trim() !== "") {
-		const detail = hold.reason === "checker_failed" ? hold.text.replace(RETRY_SPLIT, "\n") : hold.text;
-		lines.push(...quoteAgentBlock(detail, "  "));
+		lines.push(...quoteAgentBlock(hold.text, "  "));
 	}
 	if (hold.value !== undefined && hold.value.length > 0) {
 		lines.push("  proposed:", ...hold.value.map(value => `  - ${quoteAgentLine(value)}`));
@@ -181,10 +178,7 @@ export function formatEndResult(step: Step | string, ended: EndStepResult): Form
 		case "held_for_controller": {
 			const [holdHead, ...holdRest] = holdBodyLines(plan);
 			lines.push(`${label} is held for the controller. Wait for the controller's answer.`, AGENT_TEXT_MARK, `hold: ${holdHead}`, ...holdRest);
-			if (summary?.trim()) {
-				const summaryText = plan.hold?.reason === "checker_failed" ? summary.replace(RETRY_SPLIT, "\n") : summary;
-				lines.push("summary:", ...quoteAgentBlock(summaryText));
-			}
+			if (summary?.trim()) lines.push("summary:", ...quoteAgentBlock(summary));
 			if (blocking.length > 0) lines.push(...formatBlockingLines(blocking));
 			if (suggestions.length > 0) {
 				lines.push("Suggestions:", ...formatSuggestionLines(suggestions));
