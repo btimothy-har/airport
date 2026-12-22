@@ -1,4 +1,4 @@
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -25,6 +25,24 @@ pub struct RunOptions<'a> {
 /// Process runner seam so callers can inject fakes in unit tests.
 pub trait CommandRunner: Send + Sync {
     fn run(&self, program: &str, args: &[&str], options: RunOptions<'_>) -> CommandOutput;
+
+    fn run_with_stdin(
+        &self,
+        program: &str,
+        args: &[&str],
+        options: RunOptions<'_>,
+        stdin: &[u8],
+    ) -> CommandOutput {
+        if stdin.is_empty() {
+            self.run(program, args, options)
+        } else {
+            CommandOutput {
+                code: 127,
+                stdout: String::new(),
+                stderr: "CommandRunner::run_with_stdin not implemented".into(),
+            }
+        }
+    }
 }
 
 /// Runs a real subprocess matching `spawnRun` in `core/host/run.ts`: captures stdout and stderr,
@@ -70,11 +88,16 @@ fn run_with_grace(
     program: &str,
     args: &[&str],
     options: RunOptions<'_>,
+    stdin: Option<&[u8]>,
     grace: Duration,
 ) -> CommandOutput {
     let mut cmd = Command::new(program);
     cmd.args(args)
-        .stdin(Stdio::null())
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(dir) = options.cwd {
@@ -94,6 +117,13 @@ fn run_with_grace(
             };
         }
     };
+    if let Some(bytes) = stdin {
+        let mut pipe = child.stdin.take().expect("piped stdin");
+        let data = bytes.to_vec();
+        thread::spawn(move || {
+            let _ = pipe.write_all(&data);
+        });
+    }
     let out_rx = read_pipe(child.stdout.take().expect("piped stdout"));
     let err_rx = read_pipe(child.stderr.take().expect("piped stderr"));
     let limit = options.timeout.unwrap_or(DEFAULT_TIMEOUT);
@@ -149,7 +179,17 @@ fn run_with_grace(
 
 impl CommandRunner for SystemRunner {
     fn run(&self, program: &str, args: &[&str], options: RunOptions<'_>) -> CommandOutput {
-        run_with_grace(program, args, options, KILL_GRACE)
+        run_with_grace(program, args, options, None, KILL_GRACE)
+    }
+
+    fn run_with_stdin(
+        &self,
+        program: &str,
+        args: &[&str],
+        options: RunOptions<'_>,
+        stdin: &[u8],
+    ) -> CommandOutput {
+        run_with_grace(program, args, options, Some(stdin), KILL_GRACE)
     }
 }
 
@@ -210,6 +250,7 @@ mod tests {
                 timeout: Some(Duration::from_millis(300)),
                 ..Default::default()
             },
+            None,
             Duration::from_millis(500),
         );
         assert_eq!(out.code, 124);
@@ -249,6 +290,7 @@ mod tests {
                 timeout: Some(Duration::from_millis(300)),
                 ..Default::default()
             },
+            None,
             Duration::from_millis(80),
         );
         assert_eq!(out.code, 124);
