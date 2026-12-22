@@ -1,13 +1,11 @@
 //! Background checker driver loop, report application, and retry/failure transitions.
 
+use airport_machine::run::SystemRunner;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
-
-use airport_machine::patch::capture_tree;
-use airport_machine::run::SystemRunner;
 
 use crate::machine::checker::{
     self, CheckHandle, CheckOutcome as RunnerOutcome, CheckRequest, CheckerError, WorktreeSnapshot,
@@ -16,7 +14,7 @@ use crate::machine::plan_checks::{
     CHECKER_TOOLS, LABEL_PLAN_ATTEMPT, LABEL_PLAN_ID, LABEL_PLAN_LOOK, LABEL_PLAN_STEP,
     PlanCheckCoordinator,
 };
-use crate::machine::plan_checks_recovery::{end_if_present, read_result_json};
+use crate::machine::plan_checks_recovery::end_if_present;
 use crate::machine::plan_notices::build_end_response;
 use crate::plans::checks::{
     apply_check_failure, apply_check_report, record_check_started, record_check_tree,
@@ -25,6 +23,7 @@ use crate::plans::contract::{
     CheckerFirstLookReport, CheckerLaterLookReport, CheckerReport, EndStepOutcome, Plan,
 };
 use crate::plans::flight_store::update_flight_plan;
+use crate::plans::items::record_step_patch;
 use crate::plans::seams::{CheckFailureKind, CheckNextAction, StepTypeProvider};
 use crate::plans::step_types::BuiltinStepTypes;
 use crate::plans::store::{PlanOwner, get_plan};
@@ -137,6 +136,16 @@ impl PlanCheckCoordinator {
             if *shutdown_rx.borrow() {
                 return;
             }
+            if get_plan(&self.store, plan_id)
+                .ok()
+                .flatten()
+                .is_none_or(|r| r.plan.state != airport_protocol::PlanState::Active)
+            {
+                end_if_present(&client, &handle.terminal).await;
+                let _ = fs::remove_dir_all(&run_dir);
+                self.drop_waiters(plan_id, step_id, look);
+                return;
+            }
             match checker::collect_check(&client, &handle).await {
                 Ok(RunnerOutcome::Running) => {
                     if Instant::now() >= deadline {
@@ -220,29 +229,39 @@ impl PlanCheckCoordinator {
             .as_ref()
             .ok_or_else(|| format!("step {step_id} has no check_state"))?;
 
-        let tree = match cs.tree.clone() {
-            Some(t) => t,
+        let (tree, patch_id_for_start, patch_file_for_prompt) = match cs.tree.clone() {
+            Some(t) => (
+                t,
+                cs.patch_id.clone().unwrap_or_default(),
+                step.patch.as_ref().map(|p| p.file.clone()),
+            ),
             None => {
-                let wt = worktree.to_path_buf();
-                let t = tokio::task::spawn_blocking(move || capture_tree(&wt, &SystemRunner))
+                let patch_path = self.patch_file_for(plan.id, step_id, look);
+                let (captured_patch, captured_tree) = self
+                    .capture_step_patch(worktree.to_path_buf(), plan.base.clone(), patch_path)
                     .await
-                    .map_err(|e| format!("snapshot join: {e}"))?
-                    .map_err(|e| format!("snapshot tree: {e}"))?;
-                let pid = cs.patch_id.clone().unwrap_or_default();
-                let t_tx = t.clone();
+                    .map_err(|e| format!("snapshot patch: {e:?}"))?;
+                let pid = captured_patch.patch_id.clone();
+                let pf = captured_patch.file.clone();
                 let _ = update_flight_plan(
                     &self.store,
                     &self.events_tx,
                     plan.id,
                     |_| Ok(()),
                     |p, _| {
-                        Ok((
-                            Some(record_check_tree(p, step_id, pid.clone(), t_tx.clone())?),
-                            (),
-                        ))
+                        let cur = p.steps.iter().find(|s| s.id == step_id);
+                        if cur
+                            .and_then(|s| s.check_state.as_ref())
+                            .is_some_and(|c| c.look != look)
+                        {
+                            return Err(StoreError::Conflict("stale check look".into()));
+                        }
+                        let (p, _) = record_step_patch(p, step_id, captured_patch.clone())?;
+                        let p = record_check_tree(&p, step_id, pid.clone(), captured_tree.clone())?;
+                        Ok((Some(p), ()))
                     },
                 );
-                t
+                (captured_tree, pid, Some(pf))
             }
         };
 
@@ -250,8 +269,8 @@ impl PlanCheckCoordinator {
             .check_spec(plan, step, look, cs.whole_change)
             .map_err(|e| format!("check_spec: {e:?}"))?;
         let mut instructions = spec.instructions;
-        if let Some(patch) = step.patch.as_ref() {
-            instructions.push_str(&format!("\n\nCaptured step patch file: {}\n", patch.file));
+        if let Some(pf) = patch_file_for_prompt {
+            instructions.push_str(&format!("\n\nCaptured step patch file: {pf}\n"));
         }
         let mut labels = BTreeMap::new();
         labels.insert(LABEL_PLAN_ID.into(), plan.id.to_string());
@@ -286,7 +305,7 @@ impl PlanCheckCoordinator {
                         result_file,
                         check_id,
                     }
-                } else if read_result_json(&result_file).is_some() {
+                } else if checker::parse_result_file(&result_file).is_some() {
                     return Ok(StartResult::DiskResult(result_file));
                 } else {
                     return Err(format!("start uncertain: {source}"));
@@ -297,7 +316,7 @@ impl PlanCheckCoordinator {
 
         let h_term = handle.terminal.clone();
         let h_file = handle.result_file.to_string_lossy().into_owned();
-        let pid = cs.patch_id.clone().unwrap_or_default();
+        let pid = patch_id_for_start;
         let _ = update_flight_plan(
             &self.store,
             &self.events_tx,
@@ -405,6 +424,13 @@ impl PlanCheckCoordinator {
             plan_id,
             |_| Ok(()),
             |p, at| {
+                let cur = p.steps.iter().find(|s| s.id == step_id);
+                if cur
+                    .and_then(|s| s.check_state.as_ref())
+                    .is_some_and(|c| c.look != look)
+                {
+                    return Err(StoreError::Conflict("stale check look".into()));
+                }
                 let out = apply_check_report(p, step_id, attempt, report.clone(), at)?;
                 Ok((Some(out.plan), out.next_action))
             },
@@ -438,8 +464,11 @@ impl PlanCheckCoordinator {
             }
             Err(StoreError::Conflict(_)) => {
                 let _ = fs::remove_dir_all(run_dir);
+                self.drop_waiters(plan_id, step_id, look);
             }
-            Err(_) => {}
+            Err(_) => {
+                self.drop_waiters(plan_id, step_id, look);
+            }
         }
     }
 
@@ -458,6 +487,7 @@ impl PlanCheckCoordinator {
         let _guard = lock.lock().await;
         let Some(rec) = get_plan(&self.store, plan_id).ok().flatten() else {
             let _ = fs::remove_dir_all(run_dir);
+            self.drop_waiters(plan_id, step_id, look);
             return;
         };
         let owner = rec.owner;
@@ -467,6 +497,13 @@ impl PlanCheckCoordinator {
             plan_id,
             |_| Ok(()),
             |p, at| {
+                let cur = p.steps.iter().find(|s| s.id == step_id);
+                if cur
+                    .and_then(|s| s.check_state.as_ref())
+                    .is_some_and(|c| c.look != look)
+                {
+                    return Err(StoreError::Conflict("stale check look".into()));
+                }
                 let out = apply_check_failure(p, step_id, attempt, kind, detail.clone(), at)?;
                 Ok((Some(out.plan), out.next_action))
             },
@@ -496,8 +533,11 @@ impl PlanCheckCoordinator {
             }
             Ok(_) | Err(StoreError::Conflict(_)) => {
                 let _ = fs::remove_dir_all(run_dir);
+                self.drop_waiters(plan_id, step_id, look);
             }
-            Err(_) => {}
+            Err(_) => {
+                self.drop_waiters(plan_id, step_id, look);
+            }
         }
     }
 }

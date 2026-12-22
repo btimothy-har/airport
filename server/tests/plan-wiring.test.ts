@@ -225,6 +225,8 @@ describe("flight-keyed plan wiring", () => {
 		const item = await api<PlanItem>(ctx.srv, ctx.pilot, "GET", `/api/v1/plans/${planId}/steps/build/items/S1`);
 		expect(item.status).toBe(200);
 		expect(item.body.evidence).toBe("secret suggestion evidence");
+		const pendingAfterWait = (await api<Deliveries>(ctx.srv, ctx.pilot, "GET", "/api/v1/deliveries?terminal_key=t1&state=pending")).body.deliveries ?? [];
+		expect(pendingAfterWait.some(d => d.kind === "plan_check")).toBe(false);
 	});
 
 	test("declined blocking item holds plan, notifies controller inbox, and refuse/approve deliver PlanHold", async () => {
@@ -374,6 +376,8 @@ describe("flight-keyed plan wiring", () => {
 	});
 
 	test("dead + bad checker retries once, holds checker_failed, and continue restarts cleanly", async () => {
+		let staleSeenAtStart: boolean | null = null;
+		let staleMarker = "";
 		const ctx = await setupFlight(({ runIndex, resultFile, finish }) => {
 			if (runIndex === 1) {
 				finish(1);
@@ -381,6 +385,7 @@ describe("flight-keyed plan wiring", () => {
 				fs.writeFileSync(resultFile, JSON.stringify({ invalid: true }));
 				finish(0);
 			} else {
+				staleSeenAtStart = fs.existsSync(staleMarker);
 				fs.writeFileSync(resultFile, JSON.stringify({ summary: "Clean pass", items: [] }));
 				finish(0);
 			}
@@ -394,7 +399,7 @@ describe("flight-keyed plan wiring", () => {
 		expect(held.body.outcome).toBe("held_for_controller");
 		expect(held.body.plan.hold?.reason).toBe("checker_failed");
 		expect(ctx.herdr.runs.length).toBe(2);
-		const staleMarker = path.join(ctx.home, "plan-checks", `p${planId}-build-l1-a1`, "stale.txt");
+		staleMarker = path.join(ctx.home, "plan-checks", `p${planId}-build-l1-a1`, "stale.txt");
 		fs.mkdirSync(path.dirname(staleMarker), { recursive: true });
 		fs.writeFileSync(staleMarker, "leftover");
 
@@ -413,7 +418,7 @@ describe("flight-keyed plan wiring", () => {
 		expect(passed.body.plan.state).toBe("complete");
 		expect(ctx.herdr.runs[2]!.labels["airport.plan_look"]).toBe("1");
 		expect(ctx.herdr.runs[2]!.labels["airport.plan_attempt"]).toBe("1");
-		expect(fs.existsSync(staleMarker)).toBe(false);
+		expect(staleSeenAtStart).toBe(false);
 		expect(ctx.herdr.runs.length).toBe(3);
 	});
 
@@ -541,5 +546,62 @@ describe("flight-keyed plan wiring", () => {
 		const finalPlan = (await api<Plan>(srv2, ctx.pilot, "GET", "/api/v1/plans/by-flight/owl-1")).body;
 		expect(finalPlan.state).toBe("complete");
 		expect(runGit(ctx.wt, "status", "--porcelain")).toBe("");
+	});
+
+	test("flight-keyed act amendments, route authorization, and stopping a checking plan release waiters", async () => {
+		const ctx = await setupFlight(() => {}); // stays live so Stop interrupts an in-flight check
+		const otherPilot = (await mintTokenFile(ctx.srv, {
+			role: "pilot", tower_id: ctx.towerId, flight_id: "jay-2", terminal_key: "t2",
+		})).token;
+		expect((await api(ctx.srv, ctx.ctrl, "POST", "/api/v1/plans/flight", {
+			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			steps: [{ id: "a", kind: "build", goal: "A", criteria: ["ok"] }],
+		})).status).toBe(403);
+
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
+			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			steps: [
+				{ id: "a", kind: "build", goal: "A", criteria: ["ok"] },
+				{ id: "b", kind: "build", goal: "B", criteria: ["ok"] },
+			],
+		})).body.id;
+		expect((await api(ctx.srv, otherPilot, "GET", "/api/v1/plans/by-flight/owl-1")).status).toBe(403);
+		expect((await api(ctx.srv, ctx.ctrl, "POST", `/api/v1/plans/${planId}/steps/a/start`, {})).status).toBe(403);
+		expect((await api(ctx.srv, ctx.ctrl, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "x", item_answers: [] })).status).toBe(403);
+
+		const added = await api<Plan>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/act`, {
+			by: "pilot", act: { op: "add", step: { id: "c", kind: "build", goal: "C", criteria: ["ok"] }, after: "b", reason: "extra" },
+		});
+		expect(added.status).toBe(200);
+		expect(added.body.steps.map(s => s.id)).toEqual(["a", "b", "c"]);
+		const moved = await api<Plan>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/act`, {
+			by: "pilot", act: { op: "move", id: "c", after: "a", reason: "earlier" },
+		});
+		expect(moved.body.steps.map(s => s.id)).toEqual(["a", "c", "b"]);
+		const dropped = await api<Plan>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/act`, {
+			by: "pilot", act: { op: "drop", id: "c", reason: "not needed" },
+		});
+		expect(dropped.body.steps.find(s => s.id === "c")?.state).toBe("dropped");
+		expect((await api(ctx.srv, ctx.ctrl, "POST", `/api/v1/plans/${planId}/act`, {
+			by: "controller", act: { op: "drop", id: "b", reason: "nope" },
+		})).status).toBe(403);
+		expect((await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/act`, {
+			by: "pilot", act: { op: "stop", reason: "pilot cannot stop" },
+		})).status).toBe(403);
+		expect((await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/act`, {
+			by: "pilot", act: { op: "answer", action: "approve", words: "", holds: 1 },
+		})).status).toBe(400);
+
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
+		const waitingEnd = api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "x", item_answers: [] });
+		while (ctx.herdr.runs.length === 0) await Bun.sleep(15); // waiting for live server to start checker
+		const stopped = await api<Plan>(ctx.srv, ctx.srv.humanToken, "POST", `/api/v1/plans/${planId}/act`, {
+			by: "person", act: { op: "stop", reason: "cancelled" },
+		});
+		expect(stopped.status).toBe(200);
+		expect(stopped.body.state).toBe("ended");
+		const endRes = await waitingEnd;
+		expect(endRes.status).toBe(500);
+		expect(ctx.herdr.killed.length).toBe(1);
 	});
 });

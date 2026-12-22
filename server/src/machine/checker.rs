@@ -360,7 +360,7 @@ fn end_reason(terminal: &airport_machine::Terminal, exit_code: Option<i32>) -> S
     }
 }
 
-fn parse_result_file(path: &Path) -> Option<Value> {
+pub(crate) fn parse_result_file(path: &Path) -> Option<Value> {
     let raw = fs::read_to_string(path).ok()?;
     (!raw.trim().is_empty())
         .then(|| serde_json::from_str::<Value>(&raw).ok())

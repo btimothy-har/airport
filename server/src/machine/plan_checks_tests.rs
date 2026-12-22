@@ -214,6 +214,8 @@ fn find_herdr_checker_matches_finished_terminal_so_unrecorded_checkers_are_colle
         coord.find_herdr_checker(7, "build", 1, 1),
         Some(("t-finished".into(), "chk-42".into()))
     );
+    assert_eq!(coord.find_herdr_checker(7, "build", 2, 1), None);
+    assert_eq!(coord.find_herdr_checker(7, "build", 1, 2), None);
     let _ = fs::remove_dir_all(&home);
 }
 

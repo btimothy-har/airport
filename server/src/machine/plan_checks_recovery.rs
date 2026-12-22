@@ -85,7 +85,7 @@ impl PlanCheckCoordinator {
                     );
                     continue;
                 }
-                if let Some((_check_id, result_file)) = find_disk_check_dir(&run_dir) {
+                if let Some(result_file) = find_disk_check_dir(&run_dir) {
                     self.recover_disk_result(
                         rec.plan.id,
                         &rec.owner,
@@ -123,7 +123,7 @@ impl PlanCheckCoordinator {
         result_file: &Path,
         run_dir: &Path,
     ) {
-        if let Some(val) = read_result_json(result_file) {
+        if let Some(val) = crate::machine::checker::parse_result_file(result_file) {
             if let Ok(worktree) = self.flight_worktree(owner) {
                 self.apply_collected_report(
                     plan_id, owner, &worktree, step_id, look, attempt, val, run_dir,
@@ -195,13 +195,6 @@ pub(crate) async fn end_if_present(client: &airport_machine::HerdrClient, termin
     let _ = client.remove_terminal(terminal).await;
 }
 
-pub(crate) fn read_result_json(path: &Path) -> Option<serde_json::Value> {
-    let raw = fs::read_to_string(path).ok()?;
-    (!raw.trim().is_empty())
-        .then(|| serde_json::from_str::<serde_json::Value>(&raw).ok())
-        .flatten()
-}
-
 fn extract_check_id(result_file: &Path) -> String {
     result_file
         .parent()
@@ -212,17 +205,15 @@ fn extract_check_id(result_file: &Path) -> String {
         .to_string()
 }
 
-fn find_disk_check_dir(run_dir: &Path) -> Option<(String, PathBuf)> {
+fn find_disk_check_dir(run_dir: &Path) -> Option<PathBuf> {
     let entries = fs::read_dir(run_dir).ok()?;
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name_str) = name.to_str() else {
             continue;
         };
-        if let Some(check_id) = name_str.strip_prefix("check-")
-            && entry.path().is_dir()
-        {
-            return Some((check_id.to_string(), entry.path().join("result.json")));
+        if name_str.starts_with("check-") && entry.path().is_dir() {
+            return Some(entry.path().join("result.json"));
         }
     }
     None
