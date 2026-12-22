@@ -332,24 +332,27 @@ async fn live_checker_recovers_from_misfit_and_fails_with_reason_when_never_fitt
         CheckOutcome::Report(json!({"verdict": "pass", "summary": "fixed"}))
     );
 
-    let (bad, _) = run_to_outcome(
-        &rig,
-        &repo,
-        vec![tool("yield", json!({"data": {"verdict": "pass"}}))],
-    )
-    .await;
-    assert!(matches!(
-        bad,
-        CheckOutcome::Failed { exit_code: Some(4), ref reason }
-            if reason.contains("schema") || reason.contains("summary")
-    ));
-
-    let (plain, _) =
-        run_to_outcome(&rig, &repo, vec![ScriptReply::Text("just prose".into())]).await;
-    assert!(matches!(
-        plain,
-        CheckOutcome::Failed { exit_code: Some(4), ref reason } if reason.contains("yield")
-    ));
+    for (label, script, expected_sub) in [
+        (
+            "invalid yield",
+            vec![tool("yield", json!({"data": {"verdict": "pass"}}))],
+            "summary",
+        ),
+        (
+            "no yield",
+            vec![ScriptReply::Text("just prose".into())],
+            "yield",
+        ),
+    ] {
+        let (outcome, _) = run_to_outcome(&rig, &repo, script).await;
+        assert!(
+            matches!(
+                outcome,
+                CheckOutcome::Failed { exit_code: Some(4), ref reason } if reason.contains(expected_sub)
+            ),
+            "{label}: unexpected outcome {outcome:?}"
+        );
+    }
 }
 
 #[tokio::test]

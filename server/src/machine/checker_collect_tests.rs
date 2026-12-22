@@ -273,15 +273,14 @@ fn files_unchanged_compares_dirty_baseline_including_whitespace_reverts_and_untr
     fs::write(repo.join("app.txt"), "line1\n  pilot_line\n").unwrap();
     fs::write(repo.join("added.txt"), "new\n").unwrap();
     let before = snapshot_worktree(&repo, &base, &SandboxRunner).unwrap();
-    assert!(before.patch_id.is_some());
+    assert!(!before.tree.is_empty());
 
     // Unchanged dirty tree -> true.
     assert!(files_unchanged(&repo, &before, &SandboxRunner).unwrap());
 
-    // Whitespace-only re-indent on an already-changed line -> false (exact patch sha256 catches it).
+    // Whitespace-only re-indent on an already-changed line -> false (exact tree OID catches it).
     fs::write(repo.join("app.txt"), "line1\n    pilot_line\n").unwrap();
     assert!(!files_unchanged(&repo, &before, &SandboxRunner).unwrap());
-
     // Restore, then revert pre-existing edit -> false.
     fs::write(repo.join("app.txt"), "line1\n").unwrap();
     assert!(!files_unchanged(&repo, &before, &SandboxRunner).unwrap());

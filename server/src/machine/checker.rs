@@ -15,7 +15,6 @@ use airport_machine::text::prompt_line;
 use airport_machine::{HerdrClient, HerdrError, RpcErrorKind, RunTerminal, TerminalState};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 const CHECKER_ROLE_KEY: &str = "airport.role";
 const CHECKER_ROLE_VAL: &str = "checker";
@@ -88,45 +87,32 @@ impl std::error::Error for CheckerError {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorktreeSnapshot {
-    pub base: String,
-    pub patch_id: Option<String>,
-    pub patch_sha256: String,
+    pub base_ref: String,
+    pub tree: String,
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(digest.len() * 2);
-    for b in digest {
-        use std::fmt::Write;
-        let _ = write!(&mut out, "{b:02x}");
-    }
-    out
-}
-
-/// Captures the working copy's patch identity against `base` (any commit revision, stored resolved
-/// to its commit OID).
+/// Captures an exact working-copy tree snapshot against the merge base of `HEAD` and `base_ref`.
 pub fn snapshot_worktree(
     worktree: &Path,
-    base: &str,
+    base_ref: &str,
     runner: &dyn CommandRunner,
 ) -> Result<WorktreeSnapshot, PatchError> {
-    let cap = capture_patch(worktree, base, runner)?;
+    let cap = capture_patch(worktree, base_ref, runner)?;
     Ok(WorktreeSnapshot {
-        base: cap.base,
-        patch_id: cap.patch_id,
-        patch_sha256: sha256_hex(&cap.patch),
+        base_ref: base_ref.to_string(),
+        tree: cap.tree,
     })
 }
 
-/// Returns `true` when the working copy's patch identity and exact patch bytes against
-/// `before.base` are unchanged (detecting whitespace-only edits as well as content edits).
+/// Returns `true` when the working copy's exact tree OID against `before.base_ref` is unchanged
+/// (detecting whitespace-only edits as well as content, mode, and untracked-file edits).
 pub fn files_unchanged(
     worktree: &Path,
     before: &WorktreeSnapshot,
     runner: &dyn CommandRunner,
 ) -> Result<bool, PatchError> {
-    let after = capture_patch(worktree, &before.base, runner)?;
-    Ok(after.patch_id == before.patch_id && sha256_hex(&after.patch) == before.patch_sha256)
+    let after = capture_patch(worktree, &before.base_ref, runner)?;
+    Ok(after.tree == before.tree)
 }
 
 fn resolve_for_containment(path: &Path) -> Result<PathBuf, CheckerError> {

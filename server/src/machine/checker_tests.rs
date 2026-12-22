@@ -15,28 +15,18 @@ pub(super) struct SandboxRunner;
 
 impl CommandRunner for SandboxRunner {
     fn run(&self, program: &str, args: &[&str], options: RunOptions<'_>) -> CommandOutput {
-        self.run_with_stdin(program, args, options, &[])
-    }
-
-    fn run_with_stdin(
-        &self,
-        program: &str,
-        args: &[&str],
-        options: RunOptions<'_>,
-        stdin: &[u8],
-    ) -> CommandOutput {
         let mut env: Vec<(&str, String)> = options.env.to_vec();
         env.push(("GIT_CONFIG_NOSYSTEM", "1".into()));
         env.push(("GIT_CONFIG_GLOBAL", "/dev/null".into()));
-        SystemRunner.run_with_stdin(
+        SystemRunner.run(
             program,
             args,
             RunOptions {
                 cwd: options.cwd,
                 env: &env,
                 timeout: options.timeout,
+                stdin_file: options.stdin_file,
             },
-            stdin,
         )
     }
 }
