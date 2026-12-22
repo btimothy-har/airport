@@ -215,6 +215,17 @@ impl PlanCheckCoordinator {
     /// Delivers `resp` to the waiting `end` caller if still connected (settling the atomically
     /// written `DeliveryKind::PlanCheck` row first so no duplicate message is sent); otherwise
     /// broadcasts the already-committed `DeliveryCreated` event so the pilot mailbox delivers it.
+    #[cfg(test)]
+    pub(super) fn register_waiter_for_test(
+        &self,
+        key: &CheckKey,
+    ) -> oneshot::Receiver<Result<EndPlanStepResponse, StoreError>> {
+        self.register_waiter(key)
+    }
+
+    /// Delivers `resp` to the waiting `end` caller if still connected, settling the atomically
+    /// written `DeliveryKind::PlanCheck` row ONLY after handing over succeeds; otherwise broadcasts
+    /// `DeliveryCreated` so the pilot mailbox delivers the pending row once.
     pub(super) fn settle_or_broadcast_delivery(
         &self,
         key: &CheckKey,
@@ -227,15 +238,12 @@ impl PlanCheckCoordinator {
             .unwrap_or_else(|e| e.into_inner())
             .remove(&key.waiter_key());
         if let Some(tx) = waiter
-            && !tx.is_closed()
+            && tx.send(Ok(resp)).is_ok()
         {
-            let settled = deliv_info
-                .as_ref()
-                .and_then(|(id, _)| settle_pending_delivery(&self.store, *id).ok())
-                .unwrap_or(true);
-            if settled && tx.send(Ok(resp)).is_ok() {
-                return;
+            if let Some((id, _)) = deliv_info {
+                let _ = settle_pending_delivery(&self.store, id);
             }
+            return;
         }
         if let Some((_, dev)) = deliv_info {
             let _ = self.events_tx.send(dev);
@@ -271,15 +279,18 @@ impl PlanCheckCoordinator {
         whole_change: bool,
         patch_path: PathBuf,
         whole_patch_path: PathBuf,
-    ) -> Result<(PlanStepPatch, String, Option<String>), StoreError> {
+    ) -> Result<(PlanStepPatch, String, Option<String>, bool), StoreError> {
         let patch_file_str = patch_path.to_string_lossy().into_owned();
-        let (captured, whole_file) = tokio::task::spawn_blocking(move || {
-            let step_cap = match start_tree.as_deref() {
+        let (captured, whole_file, fell_back) = tokio::task::spawn_blocking(move || {
+            let (step_cap, fell_back) = match start_tree.as_deref() {
                 Some(from_tree) => {
                     let end_tree = capture_tree(&worktree, &SystemRunner)?;
-                    diff_trees(&worktree, from_tree, &end_tree, &SystemRunner)?
+                    match diff_trees(&worktree, from_tree, &end_tree, &SystemRunner) {
+                        Ok(cap) => (cap, false),
+                        Err(_) => (capture_patch(&worktree, &base_ref, &SystemRunner)?, true),
+                    }
                 }
-                None => capture_patch(&worktree, &base_ref, &SystemRunner)?,
+                None => (capture_patch(&worktree, &base_ref, &SystemRunner)?, false),
             };
             if let Some(parent) = patch_path.parent() {
                 mkdir_0700(parent).map_err(|e| airport_machine::patch::PatchError {
@@ -304,7 +315,7 @@ impl PlanCheckCoordinator {
             } else {
                 None
             };
-            Ok::<_, airport_machine::patch::PatchError>((step_cap, whole_file))
+            Ok::<_, airport_machine::patch::PatchError>((step_cap, whole_file, fell_back))
         })
         .await
         .map_err(|e| StoreError::Internal(format!("patch capture join: {e}")))?
@@ -317,7 +328,7 @@ impl PlanCheckCoordinator {
             added: captured.added as i64,
             deleted: captured.deleted as i64,
         };
-        Ok((step_patch, captured.tree, whole_file))
+        Ok((step_patch, captured.tree, whole_file, fell_back))
     }
 
     /// Handles `POST /api/v1/plans/{plan_id}/steps/{step_id}/end`.
@@ -366,7 +377,7 @@ impl PlanCheckCoordinator {
         let next_look = step_meta.looks.unwrap_or(0) + 1;
         let had_patch = step_meta.patch.is_some();
         let tmp_key = CheckKey::new(plan_id, &step_id, next_look, 1);
-        let (captured_patch, captured_tree, _) = self
+        let (captured_patch, captured_tree, _, fell_back_to_base) = self
             .capture_step_patch(
                 worktree,
                 step_meta.start_tree.clone(),
@@ -440,7 +451,7 @@ impl PlanCheckCoordinator {
         if let Some(key) = start_check {
             let rx = self.register_waiter(&key);
             drop(guard);
-            self.take_up_check(key, true);
+            self.take_up_check_with_fallback(key, true, fell_back_to_base);
             return self.await_waiter(rx).await;
         }
 
@@ -449,11 +460,15 @@ impl PlanCheckCoordinator {
         if plan_closed {
             self.cleanup_closed_plan(plan_id);
         }
+        let summary = fell_back_to_base.then(|| {
+            "Note: step start tree was no longer available; measured change from plan base."
+                .to_string()
+        });
         Ok(build_end_response(
             next_plan,
             &step_id,
             done_outcome.expect("non-check decision always yields outcome"),
-            None,
+            summary,
             size_notice.as_ref(),
         ))
     }

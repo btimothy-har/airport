@@ -452,7 +452,7 @@ pub fn record_check_started(
     result_file: String,
     patch_id: String,
     tree: String,
-    at: i64,
+    _at: i64,
 ) -> Result<Plan, StoreError> {
     let idx = checking_step_index(plan, step_id)?;
     let mut next = plan.clone();
@@ -461,8 +461,63 @@ pub fn record_check_started(
     cs.result_file = Some(result_file);
     cs.patch_id = Some(patch_id);
     cs.tree = Some(tree);
-    cs.started_at = at;
+    // Preserve cs.started_at set when this try began so restarts/take-ups never extend the limit.
     Ok(next)
+}
+
+/// Holds the plan immediately without consuming a second try (e.g. Herdr unreachable for the full limit).
+pub fn hold_check_immediately(
+    plan: &Plan,
+    step_id: &str,
+    attempt: i64,
+    kind: CheckFailureKind,
+    detail: String,
+    at: i64,
+) -> Result<CheckOutcome, StoreError> {
+    let idx = checking_step_index(plan, step_id)?;
+    let current_attempt = plan.steps[idx]
+        .check_state
+        .as_ref()
+        .expect("checked")
+        .attempt;
+    if current_attempt != attempt {
+        return Err(StoreError::Conflict(format!(
+            "check try {attempt} of {step_id} is not the current try ({current_attempt})"
+        )));
+    }
+    let mut next = plan.clone();
+    let mut notes = next.steps[idx]
+        .check_state
+        .as_ref()
+        .expect("checked")
+        .failure_notes
+        .clone();
+    notes.push(failure_note(current_attempt, kind, &detail));
+    let reason_text = notes.join("; ");
+    next.steps[idx].check_state = None;
+    next.steps[idx].state = PlanStepState::Held;
+    hold_plan(
+        &mut next,
+        PlanHoldReason::CheckerFailed,
+        Some(step_id.into()),
+        reason_text.clone(),
+        None,
+        at,
+    );
+    push_log(
+        &mut next,
+        at,
+        PlanActor::Checker,
+        PlanLogWhat::Held,
+        Some(step_id.into()),
+        reason_text,
+    );
+    Ok(CheckOutcome {
+        plan: next,
+        next_action: CheckNextAction::HoldForController {
+            reason: PlanHoldReason::CheckerFailed,
+        },
+    })
 }
 
 /// Records the pre-check worktree tree and patch id before launching a checker terminal.

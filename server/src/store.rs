@@ -83,6 +83,18 @@ pub enum StoreError {
     Internal(String),
 }
 
+impl StoreError {
+    pub fn message(&self) -> &str {
+        match self {
+            Self::BadRequest(m)
+            | Self::Forbidden(m)
+            | Self::NotFound(m)
+            | Self::Conflict(m)
+            | Self::Internal(m) => m,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct ReplayPlan {
     pub latest_id: i64,

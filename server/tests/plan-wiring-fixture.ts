@@ -58,6 +58,8 @@ export interface HerdrHarnessOpts {
 	onFailGet?: () => void;
 	failRunRemaining?: () => number;
 	onFailRun?: () => void;
+	corruptRunRemaining?: () => number;
+	onCorruptRun?: () => void;
 }
 
 export async function startCheckerHerdr(
@@ -79,6 +81,10 @@ export async function startCheckerHerdr(
 			if (opts.failRunRemaining && opts.failRunRemaining() > 0) {
 				opts.onFailRun?.();
 				return fail("unavailable", "herdr temporarily unreachable");
+			}
+			if (opts.corruptRunRemaining && opts.corruptRunRemaining() > 0) {
+				opts.onCorruptRun?.();
+				return reply("not-an-object");
 			}
 			const argv = Array.isArray(req.params?.argv) ? (req.params.argv as string[]) : [];
 			const resultFile = argv[6] ?? "";
@@ -137,7 +143,7 @@ export async function startCheckerHerdr(
 
 export async function setupFlight(
 	onCheckerRun: CheckerAction,
-	opts: { timeoutMs?: number; herdrOpts?: HerdrHarnessOpts } = {},
+	opts: { timeoutMs?: number; herdrOpts?: HerdrHarnessOpts; extraEnv?: Record<string, string> } = {},
 ) {
 	const home = mkHome();
 	const { repo, wt } = makeGitWorktree(home, "wt-owl");
@@ -146,6 +152,7 @@ export async function setupFlight(
 		AIRPORT_HERDR_SOCKET: herdr.standIn.sockPath,
 		AIRPORT_CHECK_POLL_MS: "25",
 		...(opts.timeoutMs ? { AIRPORT_CHECK_TIMEOUT_MS: String(opts.timeoutMs) } : {}),
+		...(opts.extraEnv ?? {}),
 	};
 	const srv = await startServer(home, env);
 	await herdr.standIn.waitConnected();

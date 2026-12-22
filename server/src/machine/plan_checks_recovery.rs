@@ -1,5 +1,7 @@
-//! Startup recovery, Herdr label lookup, disk-result recovery, and resilient terminal cleanup.
+//! Startup recovery, Herdr label lookup, disk-result recovery, checker startup (with StartUncertain
+//! grace re-start), and resilient terminal cleanup.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -9,14 +11,34 @@ use tokio::sync::watch;
 
 use airport_machine::herdr::{HerdrError, RpcErrorKind};
 
-use crate::machine::checker::{self, CHECKER_ID_KEY, CHECKER_ROLE_KEY, CHECKER_ROLE_VAL};
+use crate::machine::checker::{
+    self, CHECKER_ID_KEY, CHECKER_ROLE_KEY, CHECKER_ROLE_VAL, CheckHandle, CheckRequest,
+    CheckerError,
+};
 use crate::machine::plan_checks::{
-    CheckKey, LABEL_PLAN_ATTEMPT, LABEL_PLAN_ID, LABEL_PLAN_LOOK, LABEL_PLAN_STEP,
+    CHECKER_TOOLS, CheckKey, LABEL_PLAN_ATTEMPT, LABEL_PLAN_ID, LABEL_PLAN_LOOK, LABEL_PLAN_STEP,
     PlanCheckCoordinator,
 };
-use crate::plans::contract::PlanStepState;
-use crate::plans::flight_store::list_checking_flight_plans;
-use crate::plans::seams::CheckFailureKind;
+use crate::machine::plan_checks_apply::{BASE_FALLBACK_NOTE, check_current_key, clean_detail};
+use crate::plans::checks::{record_check_started, record_check_tree};
+use crate::plans::contract::{Plan, PlanStepState};
+use crate::plans::flight_store::{list_checking_flight_plans, update_flight_plan};
+use crate::plans::items::record_step_patch;
+use crate::plans::seams::{CheckFailureKind, StepTypeProvider};
+use crate::plans::step_types::BuiltinStepTypes;
+use crate::plans::store::get_plan;
+use crate::store::now_ms;
+
+const DEFAULT_START_UNCERTAIN_GRACE_MS: i64 = 30_000;
+
+fn start_uncertain_grace_ms() -> i64 {
+    // Injectable grace window exists for fast deterministic tests; production uses 30s.
+    std::env::var("AIRPORT_START_UNCERTAIN_GRACE_MS")
+        .ok()
+        .and_then(|s| s.parse::<i64>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(DEFAULT_START_UNCERTAIN_GRACE_MS)
+}
 
 impl PlanCheckCoordinator {
     /// Takes up every active flight-keyed plan with a `Checking` step on server startup.
@@ -49,7 +71,7 @@ impl PlanCheckCoordinator {
         run_dir: &Path,
     ) {
         if let Some(val) = checker::parse_result_file(result_file) {
-            self.apply_collected_report(key, worktree, val, run_dir)
+            self.apply_collected_report(key, worktree, val, run_dir, false)
                 .await;
         } else {
             self.record_failure(
@@ -57,6 +79,7 @@ impl PlanCheckCoordinator {
                 CheckFailureKind::Crashed,
                 "checker terminal disappeared before writing a valid result".into(),
                 run_dir,
+                false,
             )
             .await;
         }

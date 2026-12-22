@@ -9,6 +9,7 @@ import {
 	type AnswerRes,
 	type CheckerAction,
 	type EndRes,
+	type ErrBody,
 	type Inbox,
 	mutatePlanDoc,
 	type Plan,
@@ -170,5 +171,76 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 		const deliv = await waitPendingDelivery(srv2, ctx.pilot, "t1", "plan_check");
 		expect((deliv.payload as Record<string, unknown>).outcome).toBe("held_for_controller");
 		expect(ctx.herdr.runs.length).toBe(1);
+	});
+
+	test("StartUncertain re-starts after grace window and succeeds on try 1", async () => {
+		let corruptRuns = 1;
+		const ctx = await setupFlight(
+			({ resultFile, finish }) => {
+				fs.writeFileSync(resultFile, JSON.stringify({ summary: "ok after uncertain", items: [] }));
+				finish(0);
+			},
+			{
+				extraEnv: { AIRPORT_START_UNCERTAIN_GRACE_MS: "150" },
+				herdrOpts: {
+					corruptRunRemaining: () => corruptRuns,
+					onCorruptRun: () => { corruptRuns -= 1; },
+				},
+			},
+		);
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
+			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
+		})).body.id;
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
+		const done = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "ok", item_answers: [] });
+		expect(done.status).toBe(200);
+		expect(done.body.outcome).toBe("completed");
+		expect(corruptRuns).toBe(0);
+		expect(ctx.herdr.runs.length).toBe(1);
+		expect(ctx.herdr.runs[0]!.labels["airport.plan_attempt"]).toBe("1");
+	});
+
+	test("Herdr unreachable past limit holds immediately on try 1 without a second wait", async () => {
+		const ctx = await setupFlight(() => {}, {
+			timeoutMs: 400,
+			herdrOpts: { failRunRemaining: () => 999 },
+		});
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
+			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
+		})).body.id;
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
+		const held = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "ok", item_answers: [] });
+		expect(held.status).toBe(200);
+		expect(held.body.outcome).toBe("held_for_controller");
+		const text = held.body.plan.hold?.text ?? "";
+		expect(text).toContain("try 1: checker could not be started: Herdr unreachable");
+		expect(text).not.toContain("try 2:");
+	});
+
+	test("plan stopped while driver waits on Herdr answers waiting end caller with 409", async () => {
+		let failRuns = 0;
+		const ctx = await setupFlight(() => {}, {
+			timeoutMs: 10_000,
+			herdrOpts: {
+				failRunRemaining: () => 999,
+				onFailRun: () => { failRuns += 1; },
+			},
+		});
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
+			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
+		})).body.id;
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
+		const waiting = api<ErrBody>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "ok", item_answers: [] });
+		while (failRuns === 0) await Bun.sleep(15); // wait until driver enters Herdr retry loop
+		const stopped = await api<Plan>(ctx.srv, ctx.srv.humanToken, "POST", `/api/v1/plans/${planId}/act`, {
+			by: "person", act: { op: "stop", reason: "cancelled while unreachable" },
+		});
+		expect(stopped.status).toBe(200);
+		const res = await waiting;
+		expect(res.status).toBe(409);
+		expect(res.body.message).toContain("stopped");
 	});
 });

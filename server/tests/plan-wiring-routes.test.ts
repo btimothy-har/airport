@@ -8,6 +8,7 @@ import {
 	type Deliveries,
 	type EndRes,
 	type ErrBody,
+	mutatePlanDoc,
 	type Plan,
 	type PlanItem,
 	setFlightFolderFlag,
@@ -194,5 +195,39 @@ describe("flight-keyed plan filing, routes, and step kinds", () => {
 		expect(endRes.status).toBe(409);
 		expect(endRes.body.message).toContain("stopped");
 		expect(ctx.herdr.killed.length).toBe(1);
+	});
+
+	test("suggestions-only report returns await_pilot_answers and pruned start_tree falls back to base with a note", async () => {
+		let checkerPrompt = "";
+		const ctx = await setupFlight(({ resultFile, finish }) => {
+			const promptFile = path.join(path.dirname(resultFile), "prompt.txt");
+			if (fs.existsSync(promptFile)) checkerPrompt = fs.readFileSync(promptFile, "utf8");
+			fs.writeFileSync(resultFile, JSON.stringify({
+				summary: "Looks clean with one idea",
+				items: [
+					{ kind: "suggestion", title: "Consider helper", evidence: "private suggestion detail" },
+				],
+			}));
+			finish(0);
+		});
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
+			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
+		})).body.id;
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
+		fs.writeFileSync(path.join(ctx.wt, "fallback.txt"), "hello\n");
+		mutatePlanDoc(ctx.home, planId, doc => {
+			const steps = doc.steps as Array<Record<string, unknown>>;
+			steps[0]!.start_tree = "0000000000000000000000000000000000000000";
+		});
+		const ended = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, {
+			result: "built", item_answers: [],
+		});
+		expect(ended.status).toBe(200);
+		expect(ended.body.outcome).toBe("await_pilot_answers");
+		expect(ended.body.blocking ?? []).toEqual([]);
+		expect(ended.body.suggestions).toEqual([{ id: "S1", title: "Consider helper" }]);
+		expect(ended.body.summary).toContain("step start tree was no longer available; measured change from plan base");
+		expect(checkerPrompt).toContain("step start tree was no longer available; measured change from plan base");
 	});
 });

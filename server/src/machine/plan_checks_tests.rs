@@ -250,6 +250,7 @@ async fn stale_try_one_report_is_rejected_once_try_two_is_active() {
             &wt,
             json!({ "summary": "stale pass", "items": [] }),
             &stale_dir,
+            false,
         )
         .await;
     let after = get_plan(&store, created.id).unwrap().unwrap().plan;

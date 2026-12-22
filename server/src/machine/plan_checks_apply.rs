@@ -11,7 +11,7 @@ use crate::machine::plan_checks::{CheckKey, PlanCheckCoordinator};
 use crate::machine::plan_notices::{
     PLAN_CHECK_DELIVERY_TTL_MS, build_end_response, plan_check_payload,
 };
-use crate::plans::checks::{apply_check_failure, apply_check_report};
+use crate::plans::checks::{apply_check_failure, apply_check_report, hold_check_immediately};
 use crate::plans::contract::{
     CheckerFirstLookReport, CheckerLaterLookReport, CheckerReport, EndStepOutcome, Plan, PlanState,
     PlanStepState,
@@ -20,6 +20,9 @@ use crate::plans::flight_store::{PendingPlanDelivery, update_flight_plan_with_de
 use crate::plans::seams::{CheckFailureKind, CheckNextAction};
 use crate::plans::store::get_plan;
 use crate::store::StoreError;
+
+pub(super) const BASE_FALLBACK_NOTE: &str =
+    "Note: step start tree was no longer available; measured change from plan base.";
 
 /// Ensures the plan is still `Active` and the step is `Checking` at `key`'s exact `(look, attempt)`.
 pub(super) fn check_current_key(plan: &Plan, key: &CheckKey) -> Result<(), StoreError> {
@@ -54,6 +57,7 @@ impl PlanCheckCoordinator {
         worktree: &Path,
         value: serde_json::Value,
         run_dir: &Path,
+        base_fallback: bool,
     ) {
         let Some(rec) = get_plan(&self.store, key.plan_id).ok().flatten() else {
             let _ = fs::remove_dir_all(run_dir);
@@ -82,6 +86,7 @@ impl PlanCheckCoordinator {
                         CheckFailureKind::PatchChanged,
                         String::new(),
                         run_dir,
+                        false,
                     )
                     .await;
                     return;
@@ -92,6 +97,7 @@ impl PlanCheckCoordinator {
                         CheckFailureKind::CompareFailed,
                         clean_detail(&e.to_string()),
                         run_dir,
+                        false,
                     )
                     .await;
                     return;
@@ -102,6 +108,7 @@ impl PlanCheckCoordinator {
                         CheckFailureKind::CompareFailed,
                         clean_detail(&e.to_string()),
                         run_dir,
+                        false,
                     )
                     .await;
                     return;
@@ -117,15 +124,26 @@ impl PlanCheckCoordinator {
         let report = match report {
             Ok(r) => r,
             Err(e) => {
-                self.record_failure(key, CheckFailureKind::BadReport, e.to_string(), run_dir)
-                    .await;
+                self.record_failure(
+                    key,
+                    CheckFailureKind::BadReport,
+                    e.to_string(),
+                    run_dir,
+                    false,
+                )
+                .await;
                 return;
             }
         };
-        let summary = match &report {
-            CheckerReport::FirstLook(f) => Some(f.summary.clone()),
-            CheckerReport::LaterLook(l) => Some(l.summary.clone()),
+        let raw_summary = match &report {
+            CheckerReport::FirstLook(f) => f.summary.clone(),
+            CheckerReport::LaterLook(l) => l.summary.clone(),
         };
+        let summary = Some(if base_fallback {
+            format!("{raw_summary}\n{BASE_FALLBACK_NOTE}")
+        } else {
+            raw_summary
+        });
 
         let lock = self.plan_lock(key.plan_id);
         let _guard = lock.lock().await;
@@ -139,9 +157,8 @@ impl PlanCheckCoordinator {
                 let out = apply_check_report(p, &key.step_id, key.attempt, report.clone(), at)?;
                 let outcome = match out.next_action {
                     CheckNextAction::Completed => EndStepOutcome::Completed,
-                    CheckNextAction::AwaitPilotAnswers | CheckNextAction::HoldForPilot => {
-                        EndStepOutcome::HeldForPilot
-                    }
+                    CheckNextAction::AwaitPilotAnswers => EndStepOutcome::AwaitPilotAnswers,
+                    CheckNextAction::HoldForPilot => EndStepOutcome::HeldForPilot,
                     CheckNextAction::HoldForController { .. } => EndStepOutcome::HeldForController,
                     CheckNextAction::RetryCheck { .. } => EndStepOutcome::HeldForPilot,
                 };
@@ -171,7 +188,7 @@ impl PlanCheckCoordinator {
             }
             Err(StoreError::BadRequest(msg)) => {
                 drop(_guard);
-                self.record_failure(key, CheckFailureKind::BadReport, msg, run_dir)
+                self.record_failure(key, CheckFailureKind::BadReport, msg, run_dir, false)
                     .await;
             }
             Err(err) => {
@@ -187,6 +204,7 @@ impl PlanCheckCoordinator {
         kind: CheckFailureKind,
         detail: String,
         run_dir: &Path,
+        immediate_hold: bool,
     ) {
         let lock = self.plan_lock(key.plan_id);
         let _guard = lock.lock().await;
@@ -197,8 +215,11 @@ impl PlanCheckCoordinator {
             |_| Ok(()),
             |p, at| {
                 check_current_key(p, key)?;
-                let out =
-                    apply_check_failure(p, &key.step_id, key.attempt, kind, detail.clone(), at)?;
+                let out = if immediate_hold {
+                    hold_check_immediately(p, &key.step_id, key.attempt, kind, detail.clone(), at)?
+                } else {
+                    apply_check_failure(p, &key.step_id, key.attempt, kind, detail.clone(), at)?
+                };
                 let (resp_opt, deliv_opt) = match &out.next_action {
                     CheckNextAction::HoldForController { .. } => {
                         let summary = out.plan.hold.as_ref().map(|h| h.text.clone());
