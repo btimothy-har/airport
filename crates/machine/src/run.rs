@@ -26,6 +26,9 @@ pub struct RunOptions<'a> {
 pub trait CommandRunner: Send + Sync {
     fn run(&self, program: &str, args: &[&str], options: RunOptions<'_>) -> CommandOutput;
 
+    /// Like [`CommandRunner::run`], piping `stdin` to the child process and closing stdin on EOF.
+    /// Default implementation delegates to `run` when `stdin` is empty and returns exit code 127
+    /// when `stdin` is non-empty.
     fn run_with_stdin(
         &self,
         program: &str,
@@ -46,10 +49,10 @@ pub trait CommandRunner: Send + Sync {
 }
 
 /// Runs a real subprocess matching `spawnRun` in `core/host/run.ts`: captures stdout and stderr,
-/// enforces `GIT_TERMINAL_PROMPT=0` and null stdin, returns 127 on spawn failure, and on timeout
-/// sends `SIGTERM` then `SIGKILL` after `KILL_GRACE` and returns 124. Unlike async JS `spawnRun`,
-/// waits up to `KILL_GRACE` before returning 124 so a short-lived CLI process does not exit before
-/// `SIGKILL` is delivered.
+/// enforces `GIT_TERMINAL_PROMPT=0`, uses null stdin for `run` (and a piped-then-closed stdin for
+/// `run_with_stdin`), returns 127 on spawn failure, and on timeout sends `SIGTERM` then `SIGKILL`
+/// after `KILL_GRACE` and returns 124. Unlike async JS `spawnRun`, waits up to `KILL_GRACE` before
+/// returning 124 so a short-lived CLI process does not exit before `SIGKILL` is delivered.
 pub struct SystemRunner;
 
 fn read_pipe<R: Read + Send + 'static>(mut pipe: R) -> Receiver<Vec<u8>> {
@@ -322,9 +325,10 @@ mod tests {
 
     #[test]
     fn run_with_stdin_delivers_bytes_and_default_rejects_non_empty_stdin() {
-        let out = SystemRunner.run_with_stdin("cat", &[], RunOptions::default(), b"hello\n");
+        let big = "a".repeat(1024 * 1024);
+        let out = SystemRunner.run_with_stdin("cat", &[], RunOptions::default(), big.as_bytes());
         assert_eq!(out.code, 0);
-        assert_eq!(out.stdout, "hello\n");
+        assert_eq!(out.stdout, big);
 
         struct RunOnly;
         impl CommandRunner for RunOnly {
