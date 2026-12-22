@@ -8,6 +8,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const NET_TIMEOUT: Duration = Duration::from_secs(120);
 pub const TREE_TIMEOUT: Duration = Duration::from_secs(600);
+pub(crate) const BINARY_DIFF_FLAGS: &[&str] = &[
+    "--binary",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--no-relative",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CopyError {
@@ -207,23 +216,35 @@ impl<'a> Git<'a> {
         timeout: Option<Duration>,
         extra_env: &[(&str, String)],
     ) -> CommandOutput {
-        let dir_s = self.dir.to_string_lossy();
-        let mut full = Vec::with_capacity(args.len() + 2);
-        full.extend_from_slice(&["-C", dir_s.as_ref()]);
-        full.extend_from_slice(args);
-        let mut env = Vec::with_capacity(extra_env.len() + 1);
-        env.push(("LC_ALL", "C".into()));
-        env.extend_from_slice(extra_env);
-        self.ctx.runner.run(
-            "git",
-            &full,
-            RunOptions {
-                cwd: None,
-                env: &env,
-                timeout,
-            },
-        )
+        git_exec(self.ctx.runner, self.dir, args, timeout, extra_env, None)
     }
+}
+
+pub(crate) fn git_exec(
+    runner: &dyn CommandRunner,
+    dir: &Path,
+    args: &[&str],
+    timeout: Option<Duration>,
+    extra_env: &[(&str, String)],
+    stdin_file: Option<&Path>,
+) -> CommandOutput {
+    let dir_s = dir.to_string_lossy();
+    let mut full = Vec::with_capacity(args.len() + 2);
+    full.extend_from_slice(&["-C", dir_s.as_ref()]);
+    full.extend_from_slice(args);
+    let mut env = Vec::with_capacity(extra_env.len() + 1);
+    env.push(("LC_ALL", "C".into()));
+    env.extend_from_slice(extra_env);
+    runner.run(
+        "git",
+        &full,
+        RunOptions {
+            cwd: None,
+            env: &env,
+            timeout,
+            stdin_file,
+        },
+    )
 }
 
 /// Relative POSIX path of `target` strictly inside `root`, or `None` when equal or outside.
@@ -420,7 +441,7 @@ pub fn could_not_make(id: &str, error: CopyError) -> CopyError {
 }
 
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;
 

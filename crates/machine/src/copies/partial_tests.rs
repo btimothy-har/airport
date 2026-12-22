@@ -122,6 +122,7 @@ fn refuses_sparse_misconfigurations_and_unusable_worktree_folder() {
                     cwd: options.cwd,
                     env: &env,
                     timeout: options.timeout,
+                    stdin_file: options.stdin_file,
                 },
             )
         }

@@ -1,4 +1,5 @@
-use std::io::{Read, Write};
+use std::fs::File;
+use std::io::Read;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -20,39 +21,19 @@ pub struct RunOptions<'a> {
     pub cwd: Option<&'a Path>,
     pub env: &'a [(&'a str, String)],
     pub timeout: Option<Duration>,
+    pub stdin_file: Option<&'a Path>,
 }
 
 /// Process runner seam so callers can inject fakes in unit tests.
 pub trait CommandRunner: Send + Sync {
     fn run(&self, program: &str, args: &[&str], options: RunOptions<'_>) -> CommandOutput;
-
-    /// Like [`CommandRunner::run`], piping `stdin` to the child process and closing stdin on EOF.
-    /// Default implementation delegates to `run` when `stdin` is empty and returns exit code 127
-    /// when `stdin` is non-empty.
-    fn run_with_stdin(
-        &self,
-        program: &str,
-        args: &[&str],
-        options: RunOptions<'_>,
-        stdin: &[u8],
-    ) -> CommandOutput {
-        if stdin.is_empty() {
-            self.run(program, args, options)
-        } else {
-            CommandOutput {
-                code: 127,
-                stdout: String::new(),
-                stderr: "CommandRunner::run_with_stdin not implemented".into(),
-            }
-        }
-    }
 }
 
 /// Runs a real subprocess matching `spawnRun` in `core/host/run.ts`: captures stdout and stderr,
-/// enforces `GIT_TERMINAL_PROMPT=0`, uses null stdin for `run` (and a piped-then-closed stdin for
-/// `run_with_stdin`), returns 127 on spawn failure, and on timeout sends `SIGTERM` then `SIGKILL`
-/// after `KILL_GRACE` and returns 124. Unlike async JS `spawnRun`, waits up to `KILL_GRACE` before
-/// returning 124 so a short-lived CLI process does not exit before `SIGKILL` is delivered.
+/// enforces `GIT_TERMINAL_PROMPT=0` and null stdin (unless `options.stdin_file` is given), returns
+/// 127 on spawn failure, and on timeout sends `SIGTERM` then `SIGKILL` after `KILL_GRACE` and
+/// returns 124. Unlike async JS `spawnRun`, waits up to `KILL_GRACE` before returning 124 so a
+/// short-lived CLI process does not exit before `SIGKILL` is delivered.
 pub struct SystemRunner;
 
 fn read_pipe<R: Read + Send + 'static>(mut pipe: R) -> Receiver<Vec<u8>> {
@@ -91,16 +72,24 @@ fn run_with_grace(
     program: &str,
     args: &[&str],
     options: RunOptions<'_>,
-    stdin: Option<&[u8]>,
     grace: Duration,
 ) -> CommandOutput {
+    let stdin = match options.stdin_file {
+        Some(path) => match File::open(path) {
+            Ok(file) => Stdio::from(file),
+            Err(err) => {
+                return CommandOutput {
+                    code: 1,
+                    stdout: String::new(),
+                    stderr: err.to_string(),
+                };
+            }
+        },
+        None => Stdio::null(),
+    };
     let mut cmd = Command::new(program);
     cmd.args(args)
-        .stdin(if stdin.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(dir) = options.cwd {
@@ -120,13 +109,6 @@ fn run_with_grace(
             };
         }
     };
-    if let Some(bytes) = stdin {
-        let mut pipe = child.stdin.take().expect("piped stdin");
-        let data = bytes.to_vec();
-        thread::spawn(move || {
-            let _ = pipe.write_all(&data);
-        });
-    }
     let out_rx = read_pipe(child.stdout.take().expect("piped stdout"));
     let err_rx = read_pipe(child.stderr.take().expect("piped stderr"));
     let limit = options.timeout.unwrap_or(DEFAULT_TIMEOUT);
@@ -182,17 +164,7 @@ fn run_with_grace(
 
 impl CommandRunner for SystemRunner {
     fn run(&self, program: &str, args: &[&str], options: RunOptions<'_>) -> CommandOutput {
-        run_with_grace(program, args, options, None, KILL_GRACE)
-    }
-
-    fn run_with_stdin(
-        &self,
-        program: &str,
-        args: &[&str],
-        options: RunOptions<'_>,
-        stdin: &[u8],
-    ) -> CommandOutput {
-        run_with_grace(program, args, options, Some(stdin), KILL_GRACE)
+        run_with_grace(program, args, options, KILL_GRACE)
     }
 }
 
@@ -226,9 +198,8 @@ mod tests {
                 "stdin_ok=no; [ /dev/fd/0 -ef /dev/null ] && stdin_ok=null; printf '%s|%s' \"$GIT_TERMINAL_PROMPT\" \"$stdin_ok\"",
             ],
             RunOptions {
-                cwd: None,
                 env: &env,
-                timeout: None,
+                ..Default::default()
             },
         );
         assert_eq!(out.code, 0);
@@ -253,7 +224,6 @@ mod tests {
                 timeout: Some(Duration::from_millis(300)),
                 ..Default::default()
             },
-            None,
             Duration::from_millis(500),
         );
         assert_eq!(out.code, 124);
@@ -293,7 +263,6 @@ mod tests {
                 timeout: Some(Duration::from_millis(300)),
                 ..Default::default()
             },
-            None,
             Duration::from_millis(80),
         );
         assert_eq!(out.code, 124);
@@ -324,33 +293,20 @@ mod tests {
     }
 
     #[test]
-    fn run_with_stdin_delivers_bytes_and_default_rejects_non_empty_stdin() {
-        let big = "a".repeat(1024 * 1024);
-        let out = SystemRunner.run_with_stdin("cat", &[], RunOptions::default(), big.as_bytes());
+    fn stdin_file_feeds_child_process() {
+        let dir = temp_dir("stdin");
+        let file = dir.join("in.txt");
+        fs::write(&file, "from-file\n").unwrap();
+        let out = SystemRunner.run(
+            "cat",
+            &[],
+            RunOptions {
+                stdin_file: Some(&file),
+                ..Default::default()
+            },
+        );
         assert_eq!(out.code, 0);
-        assert_eq!(out.stdout, big);
-
-        struct RunOnly;
-        impl CommandRunner for RunOnly {
-            fn run(
-                &self,
-                _program: &str,
-                _args: &[&str],
-                _options: RunOptions<'_>,
-            ) -> CommandOutput {
-                CommandOutput {
-                    code: 0,
-                    stdout: "delegated".into(),
-                    stderr: String::new(),
-                }
-            }
-        }
-        let empty = RunOnly.run_with_stdin("cat", &[], RunOptions::default(), b"");
-        assert_eq!(empty.code, 0);
-        assert_eq!(empty.stdout, "delegated");
-
-        let non_empty = RunOnly.run_with_stdin("cat", &[], RunOptions::default(), b"hello\n");
-        assert_eq!(non_empty.code, 127);
-        assert!(non_empty.stderr.contains("run_with_stdin"));
+        assert_eq!(out.stdout, "from-file\n");
+        let _ = fs::remove_dir_all(&dir);
     }
 }
