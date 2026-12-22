@@ -5,11 +5,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use airport_machine::flight_state::{flight_session_key, is_main};
-use airport_machine::host::{ProcessEnv, user_home_from_env, user_shell};
+use airport_machine::host::{ProcessEnv, user_shell};
 use airport_machine::launch::{
-    LAUNCH_GAP_MS, LAUNCH_LOCK_STALE, LAUNCH_LOCK_WAIT_MS, LaunchRestart, ServerUrlArg,
-    acquire_launch_lock, flight_shell_argv, flight_shell_line, launch_cwd, new_run_id,
-    terminal_name,
+    LAUNCH_GAP_MS, LAUNCH_LOCK_WAIT_MS, LaunchRestart, ServerUrlArg, flight_shell_argv,
+    flight_shell_line, launch_cwd, new_run_id, terminal_name,
 };
 use airport_machine::text::prompt_line;
 use airport_machine::{HerdrClient, HerdrError, RunTerminal, WaitReason};
@@ -33,7 +32,6 @@ pub struct LaunchSpec<'a> {
     pub worktree: Option<&'a Path>,
     pub restart: Option<&'a LaunchRestart>,
     pub parent: Option<&'a str>,
-    pub user_home: Option<&'a Path>,
     pub wait_timeout: Duration,
     pub launch_gap: Duration,
     pub lock_wait: Duration,
@@ -48,7 +46,6 @@ impl<'a> LaunchSpec<'a> {
             worktree,
             restart: None,
             parent: None,
-            user_home: None,
             wait_timeout: LAUNCH_WAIT,
             launch_gap: Duration::from_millis(LAUNCH_GAP_MS as u64),
             lock_wait: Duration::from_millis(LAUNCH_LOCK_WAIT_MS as u64),
@@ -144,11 +141,6 @@ pub async fn launch_flight<F>(
 where
     F: FnOnce(&FlightRecord) -> Result<(), String> + Send + 'static,
 {
-    let uhome = match spec.user_home {
-        Some(h) => h.to_path_buf(),
-        None => user_home_from_env(&ProcessEnv)
-            .ok_or_else(|| LaunchError::internal("HOME is not set"))?,
-    };
     let run_id = new_run_id().map_err(LaunchError::internal)?;
 
     let home = &state.machine.airport_home;
@@ -208,15 +200,12 @@ where
     tokio::spawn(async move {
         let home = &state_owned.machine.airport_home;
         let address = {
-            let _lock = acquire_launch_lock(
-                &uhome,
-                &flight_owned.id,
-                launch_gap,
-                lock_wait,
-                LAUNCH_LOCK_STALE,
-            )
-            .await
-            .map_err(LaunchError::plain)?;
+            let _lock = state_owned
+                .machine
+                .launch_turn()
+                .acquire(&flight_owned.id, launch_gap, lock_wait)
+                .await
+                .map_err(LaunchError::plain)?;
             client_owned
                 .run_terminal(&req)
                 .await

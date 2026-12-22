@@ -182,6 +182,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 			HOME: fakeUserHome,
 			AIRPORT_INSTALL_DIR: installDir,
 			AIRPORT_HERDR_SOCKET: sockPath,
+			AIRPORT_LAUNCH_GAP_MS: "0",
 		});
 		await herdr.waitConnected();
 		const human = createClient({ baseUrl: srv.url, token: srv.humanToken });
@@ -204,16 +205,12 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		await human.agents.updateTower(plainTower.id, { folder: plainReal });
 		await human.agents.registerSession(tower.id, { key: `${tower.id}/falcon-10@t_old`, terminal: "t_old" });
 
-		// Remove the cross-process settled file between independent test steps so launches do not sleep 5s.
-		const clearSettled = () => fs.rmSync(path.join(fakeUserHome, ".local/state/airport-launch-settled"), { force: true });
-		const postNew = (tid: string, body: Record<string, unknown>, token = srv.humanToken) => {
-			clearSettled();
-			return fetch(`${srv.url}/api/v1/machine/towers/${tid}/flights`, {
+		const postNew = (tid: string, body: Record<string, unknown>, token = srv.humanToken) =>
+			fetch(`${srv.url}/api/v1/machine/towers/${tid}/flights`, {
 				method: "POST",
 				headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
 				body: JSON.stringify(body),
 			});
-		};
 		const listWts = () => {
 			const wtRoot = path.join(fakeUserHome, ".airport/wt");
 			return fs.existsSync(wtRoot) ? fs.readdirSync(wtRoot, { recursive: true }) : [];
@@ -238,6 +235,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(created.text).toBe("started falcon-10 · Fix bug as t_1");
 		expect((await human.agents.listFlights(tower.id)).map(f => f.id)).toContain("falcon-10");
 		expect((await human.agents.listSessions(tower.id, `${tower.id}/falcon-10@`)).some(s => s.terminal === "t_old")).toBe(false);
+		expect(fs.existsSync(path.join(fakeUserHome, ".local/state/airport-launch.lock"))).toBe(false);
+		expect(fs.existsSync(path.join(fakeUserHome, ".local/state/airport-launch-settled"))).toBe(false);
 
 		// Finished controller terminal is NOT passed as parent.
 		const finRes = await postNew(finishedCtrlTower.id, { id: "finch-11", title: "No parent", charter: "Go" });
@@ -259,7 +258,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(((await patchedRes.json()) as ErrorBody).message).toContain("a tower works in its own folder");
 
 		// Client newFlight smoke (auto callsign pick).
-		clearSettled();
 		const auto = await human.machine.newFlight(tower.id, { title: "Auto", charter: "Go" });
 		expect(auto.flight.id).toMatch(/^[a-z]+-[0-9]{2}$/);
 		expect(fs.existsSync(auto.flight.copy.path)).toBe(true);
@@ -319,7 +317,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		// Concurrent POSTs serialize under tower_lock: one 201, one 409, single terminal.run.
 		mode = "slow";
 		const seqBeforeConc = seq;
-		clearSettled();
 		const [c1, c2] = await Promise.all([
 			postNew(tower.id, { id: "conc-1", title: "Concurrent", charter: "Go" }),
 			postNew(tower.id, { id: "conc-1", title: "Concurrent", charter: "Go" }),

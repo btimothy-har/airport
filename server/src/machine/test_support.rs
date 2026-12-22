@@ -242,7 +242,6 @@ impl LaunchHarness {
 
     pub(crate) fn spec(&self) -> LaunchSpec<'_> {
         let mut s = LaunchSpec::new("repo-a", &self.main, Some(&self.worktree));
-        s.user_home = Some(&self.user_home);
         s.wait_timeout = Duration::from_secs(2);
         s.launch_gap = Duration::ZERO;
         s.lock_wait = Duration::from_millis(500);

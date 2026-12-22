@@ -58,12 +58,13 @@ async fn happy_path_writes_role_spawns_mints_token_closes_stale_conn_and_records
         "terminal.run" => {
             assert!(!flight_token_id_path(&ap_for_cb, "tw_1", "falcon-10").exists());
             assert!(fs::symlink_metadata(flight_token_path(&ap_for_cb, "tw_1", "falcon-10")).is_err());
-            assert!(uhome_for_cb.join(".local/state/airport-launch.lock").is_dir());
+            assert!(!uhome_for_cb.join(".local/state/airport-launch.lock").exists());
+            assert!(!uhome_for_cb.join(".local/state/airport-launch-settled").exists());
             json!({ "result": wire_terminal("t_new") })
         }
         "terminal.wait" => {
             assert!(!uhome_for_cb.join(".local/state/airport-launch.lock").exists());
-            assert!(uhome_for_cb.join(".local/state/airport-launch-settled").is_file());
+            assert!(!uhome_for_cb.join(".local/state/airport-launch-settled").exists());
             json!({ "result": { "terminal": "t_new", "ended": false, "reason": "timeout", "turn": 1 } })
         }
         _ => json!({ "result": {} }),
@@ -166,7 +167,7 @@ async fn happy_path_writes_role_spawns_mints_token_closes_stale_conn_and_records
 }
 
 #[tokio::test]
-async fn continued_restart_rejects_sibling_worktree_and_launch_lock_spaces_and_times_out() {
+async fn continued_restart_rejects_sibling_worktree() {
     let h = LaunchHarness::new("cont", true);
     let shared_wt = h.dir.join("shared-wt");
     fs::create_dir_all(&shared_wt).unwrap();
@@ -321,17 +322,38 @@ async fn continued_restart_rejects_sibling_worktree_and_launch_lock_spaces_and_t
         "expected scrubbed tag: {}",
         err2.message
     );
-    // Launch lock spacing + timeout when held.
-    // Measure the gap between the two `terminal.run` calls themselves: `LaunchLockGuard` writes
-    // `airport-launch-settled` right after `terminal.run` #1 (before `mint_flight_token` and
-    // `terminal.wait`), so timing only after `launch_flight` #1 returns would subtract post-run
-    // work from the gap.
+}
+
+#[tokio::test]
+async fn launch_turn_spaces_concurrent_and_failed_launches_across_towers_without_state_files() {
+    let h = LaunchHarness::new("turn", true);
+    let other_main = h.dir.join("repo-b");
+    fs::create_dir_all(&other_main).unwrap();
+    let other_main_s = other_main.to_string_lossy().into_owned();
+    h.state
+        .store
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO towers (id, place_key, place_path, created_at) VALUES ('tw_2', ?1, ?1, 1000)",
+                [&other_main_s],
+            )
+            .map_err(internal)
+        })
+        .unwrap();
+    let tower2 = h.state.store.get_tower("tw_2").unwrap().unwrap();
+
     let run_times: Arc<Mutex<Vec<Instant>>> = Arc::new(Mutex::new(Vec::new()));
     let run_times_cb = Arc::clone(&run_times);
-    let (client2, _) = spawn_herdr(&h.dir, move |m, _| match m {
+    let fail_next = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let fail_next_cb = Arc::clone(&fail_next);
+    let (client, _) = spawn_herdr(&h.dir, move |m, _| match m {
         "terminal.run" => {
             run_times_cb.lock().unwrap().push(Instant::now());
-            json!({ "result": wire_terminal("t_s") })
+            if fail_next_cb.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                json!({ "error": { "code": -32000, "message": "spawn failed" } })
+            } else {
+                json!({ "result": wire_terminal("t_s") })
+            }
         }
         "terminal.wait" => {
             json!({ "result": { "terminal": "t_s", "ended": false, "reason": "timeout", "turn": 1 } })
@@ -339,26 +361,54 @@ async fn continued_restart_rejects_sibling_worktree_and_launch_lock_spaces_and_t
         _ => json!({ "result": {} }),
     })
     .await;
-    let mut spec2 = h.spec();
-    spec2.launch_gap = Duration::from_millis(80);
-    launch_flight(&h.state, &client2, &h.tower, &flight, spec2, |_| Ok(()))
+
+    let f1 = h.flight("falcon-10", None);
+    let f2 = h.flight("heron-11", None);
+    let mut spec = h.spec();
+    spec.launch_gap = Duration::from_millis(80);
+
+    // Two concurrent launches across two towers serialize with the gap between terminal.run calls.
+    let (r1, r2) = tokio::join!(
+        launch_flight(&h.state, &client, &h.tower, &f1, spec, |_| Ok(())),
+        launch_flight(&h.state, &client, &tower2, &f2, spec, |_| Ok(())),
+    );
+    r1.unwrap();
+    r2.unwrap();
+
+    // A launch whose terminal.run fails still sets the settle time so the next launch waits the gap.
+    fail_next.store(true, std::sync::atomic::Ordering::SeqCst);
+    let err = launch_flight(&h.state, &client, &h.tower, &f1, spec, |_| Ok(()))
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("spawn failed"));
+    launch_flight(&h.state, &client, &tower2, &f2, spec, |_| Ok(()))
         .await
         .unwrap();
-    launch_flight(&h.state, &client2, &h.tower, &flight, spec2, |_| Ok(()))
-        .await
-        .unwrap();
+
     let times = run_times.lock().unwrap().clone();
-    assert_eq!(times.len(), 2);
+    assert_eq!(times.len(), 4);
     assert!(
         times[1].duration_since(times[0]) >= Duration::from_millis(75),
-        "expected >= 75ms between terminal.run calls for 80ms gap, got {:?}",
+        "expected >= 75ms between concurrent terminal.run calls, got {:?}",
         times[1].duration_since(times[0])
     );
-    let lock_dir = h.user_home.join(".local/state/airport-launch.lock");
-    fs::create_dir_all(&lock_dir).unwrap();
-    let mut spec3 = h.spec();
-    spec3.lock_wait = Duration::from_millis(60);
-    let err = launch_flight(&h.state, &client2, &h.tower, &flight, spec3, |_| Ok(()))
+    assert!(
+        times[3].duration_since(times[2]) >= Duration::from_millis(75),
+        "expected >= 75ms after failed terminal.run, got {:?}",
+        times[3].duration_since(times[2])
+    );
+
+    // While the in-memory launch turn is held, a waiter gives up with the refusal after lock_wait.
+    let held = h
+        .state
+        .machine
+        .launch_turn()
+        .acquire("holder", Duration::ZERO, Duration::from_secs(1))
+        .await
+        .unwrap();
+    let mut spec_timeout = h.spec();
+    spec_timeout.lock_wait = Duration::from_millis(60);
+    let timeout_err = launch_flight(&h.state, &client, &h.tower, &f1, spec_timeout, |_| Ok(()))
         .await
         .unwrap_err();
     assert!(err.message.contains("other launches held") && err.message.contains("for a minute"));

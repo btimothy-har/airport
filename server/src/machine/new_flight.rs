@@ -302,7 +302,7 @@ pub async fn handle_new_flight(
             copy: (&copy).into(),
         };
         let mut spec = LaunchSpec::new(&tlabel, &main_path, Some(&copy.path));
-        spec.user_home = Some(&uhome);
+        spec.launch_gap = state.machine.launch_gap;
         spec.parent = parent_terminal.as_deref();
 
         let recorded = Arc::new(Mutex::new(None::<FlightRecord>));
