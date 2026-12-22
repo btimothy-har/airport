@@ -278,7 +278,6 @@ pub async fn start_flight(
                 .or_else(|| made_copy.as_ref().map(|c| c.path.as_path()));
             let label = tower_label(&tower).unwrap_or("");
             let mut spec = LaunchSpec::new(label, Path::new(&flight.repo.main), wt_path);
-            spec.launch_gap = state_owned.machine.launch_gap;
             spec.restart = Some(&restart);
             spec.parent = tower
                 .controller

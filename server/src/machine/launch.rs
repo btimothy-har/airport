@@ -7,8 +7,8 @@ use std::time::Duration;
 use airport_machine::flight_state::{flight_session_key, is_main};
 use airport_machine::host::{ProcessEnv, user_shell};
 use airport_machine::launch::{
-    LAUNCH_GAP_MS, LAUNCH_LOCK_WAIT_MS, LaunchRestart, ServerUrlArg, flight_shell_argv,
-    flight_shell_line, launch_cwd, new_run_id, terminal_name,
+    LAUNCH_TURN_WAIT_MS, LaunchRestart, ServerUrlArg, flight_shell_argv, flight_shell_line,
+    launch_cwd, new_run_id, terminal_name,
 };
 use airport_machine::text::prompt_line;
 use airport_machine::{HerdrClient, HerdrError, RunTerminal, WaitReason};
@@ -33,8 +33,7 @@ pub struct LaunchSpec<'a> {
     pub restart: Option<&'a LaunchRestart>,
     pub parent: Option<&'a str>,
     pub wait_timeout: Duration,
-    pub launch_gap: Duration,
-    pub lock_wait: Duration,
+    pub turn_wait: Duration,
     pub reveal_other_towers: bool,
 }
 
@@ -47,8 +46,7 @@ impl<'a> LaunchSpec<'a> {
             restart: None,
             parent: None,
             wait_timeout: LAUNCH_WAIT,
-            launch_gap: Duration::from_millis(LAUNCH_GAP_MS as u64),
-            lock_wait: Duration::from_millis(LAUNCH_LOCK_WAIT_MS as u64),
+            turn_wait: Duration::from_millis(LAUNCH_TURN_WAIT_MS as u64),
             reveal_other_towers: false,
         }
     }
@@ -194,16 +192,15 @@ where
     let flight_owned = flight.clone();
     let is_continued = matches!(spec.restart, Some(LaunchRestart::Continued));
     let wait_timeout = spec.wait_timeout;
-    let launch_gap = spec.launch_gap;
-    let lock_wait = spec.lock_wait;
+    let turn_wait = spec.turn_wait;
     let reveal_other_towers = spec.reveal_other_towers;
     tokio::spawn(async move {
         let home = &state_owned.machine.airport_home;
         let address = {
-            let _lock = state_owned
+            let _turn = state_owned
                 .machine
                 .launch_turn()
-                .acquire(&flight_owned.id, launch_gap, lock_wait)
+                .acquire(&flight_owned.id, turn_wait)
                 .await
                 .map_err(LaunchError::plain)?;
             client_owned

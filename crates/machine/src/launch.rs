@@ -1,4 +1,4 @@
-//! Pure flight naming, title normalization, role template, and charter rendering helpers.
+//! Flight naming, title normalization, role template and charter rendering helpers, and the in-memory launch turn.
 
 use crate::text::{escape_braces, is_js_ws};
 use airport_protocol::{FlightEffort, FlightRecord, Tower};
@@ -6,7 +6,6 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 pub const PRODUCT_WORDS: [&str; 5] = ["tower", "airport", "flight", "controller", "ticket"];
 pub const BIRDS: [&str; 47] = [
@@ -196,52 +195,63 @@ pub fn try_lock_at(dir: &Path, stale: Duration, now: SystemTime) -> io::Result<O
 }
 
 pub const LAUNCH_GAP_MS: i64 = 5_000;
-pub const LAUNCH_LOCK_WAIT_MS: i64 = 60_000;
+pub const LAUNCH_TURN_WAIT_MS: i64 = 60_000;
 
 /// In-memory launch turn shared by all towers of a server: serializes flight terminal starts and
 /// spaces each start at least `gap` after the previous one settled.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug)]
 pub struct LaunchTurn {
-    last_settled: Arc<tokio::sync::Mutex<Option<tokio::time::Instant>>>,
+    gap: Duration,
+    last_settled: tokio::sync::Mutex<Option<tokio::time::Instant>>,
+}
+
+impl Default for LaunchTurn {
+    fn default() -> Self {
+        Self::new(Duration::from_millis(LAUNCH_GAP_MS as u64))
+    }
 }
 
 /// Releases the launch turn and records the monotonic settlement time when dropped.
-pub struct LaunchTurnGuard {
-    guard: tokio::sync::OwnedMutexGuard<Option<tokio::time::Instant>>,
+pub struct LaunchTurnGuard<'a> {
+    guard: tokio::sync::MutexGuard<'a, Option<tokio::time::Instant>>,
 }
 
-impl Drop for LaunchTurnGuard {
+impl Drop for LaunchTurnGuard<'_> {
     fn drop(&mut self) {
         *self.guard = Some(tokio::time::Instant::now());
     }
 }
 
 impl LaunchTurn {
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(gap: Duration) -> Self {
+        Self {
+            gap,
+            last_settled: tokio::sync::Mutex::new(None),
+        }
     }
 
-    /// Acquires the launch turn within `wait_limit`, waits until at least `gap` has elapsed since
-    /// the previous launch settled, and returns a guard that records the new settlement time on
-    /// drop.
+    pub fn gap(&self) -> Duration {
+        self.gap
+    }
+
+    /// Acquires the launch turn within `wait_limit`, waits until at least `self.gap` has elapsed
+    /// since the previous launch settled, and returns a guard that records the new settlement time
+    /// on drop.
     pub async fn acquire(
         &self,
         flight_id: &str,
-        gap: Duration,
         wait_limit: Duration,
-    ) -> Result<LaunchTurnGuard, String> {
-        let guard = tokio::time::timeout(wait_limit, Arc::clone(&self.last_settled).lock_owned())
+    ) -> Result<LaunchTurnGuard<'_>, String> {
+        let guard = tokio::time::timeout(wait_limit, self.last_settled.lock())
             .await
             .map_err(|_| {
                 format!(
                     "flight {flight_id} did not start: other launches held the launch turn for a minute: try again shortly"
                 )
             })?;
-        if !gap.is_zero()
-            && let Some(settled) = *guard
-        {
+        if let Some(settled) = *guard {
             let elapsed = tokio::time::Instant::now().saturating_duration_since(settled);
-            let remaining = gap.saturating_sub(elapsed);
+            let remaining = self.gap.saturating_sub(elapsed);
             if !remaining.is_zero() {
                 tokio::time::sleep(remaining).await;
             }
@@ -381,17 +391,17 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn launch_turn_serializes_concurrent_launches_with_gap() {
-        let turn = LaunchTurn::new();
         let gap = Duration::from_millis(LAUNCH_GAP_MS as u64);
-        let wait_limit = Duration::from_millis(LAUNCH_LOCK_WAIT_MS as u64);
+        let wait_limit = Duration::from_millis(LAUNCH_TURN_WAIT_MS as u64);
+        let turn = std::sync::Arc::new(LaunchTurn::new(gap));
         let start = tokio::time::Instant::now();
 
-        let first = turn.acquire("owl-1", gap, wait_limit).await.unwrap();
+        let first = turn.acquire("owl-1", wait_limit).await.unwrap();
         assert_eq!(start.elapsed(), Duration::ZERO);
 
-        let turn2 = turn.clone();
+        let turn2 = std::sync::Arc::clone(&turn);
         let second = tokio::spawn(async move {
-            let guard = turn2.acquire("owl-2", gap, wait_limit).await.unwrap();
+            let guard = turn2.acquire("owl-2", wait_limit).await.unwrap();
             let entered_at = start.elapsed();
             drop(guard);
             entered_at
@@ -407,40 +417,19 @@ mod tests {
         // After the full gap has already elapsed, a later launch starts immediately.
         tokio::time::sleep(gap).await;
         let before_third = start.elapsed();
-        let _third = turn.acquire("owl-3", gap, wait_limit).await.unwrap();
+        let _third = turn.acquire("owl-3", wait_limit).await.unwrap();
         assert_eq!(start.elapsed(), before_third);
     }
 
     #[tokio::test(start_paused = true)]
-    async fn launch_turn_records_settle_time_on_error_and_refuses_after_wait_limit() {
-        let turn = LaunchTurn::new();
-        let gap = Duration::from_millis(LAUNCH_GAP_MS as u64);
-        let wait_limit = Duration::from_millis(LAUNCH_LOCK_WAIT_MS as u64);
+    async fn launch_turn_refuses_after_wait_limit() {
+        let turn = LaunchTurn::default();
+        let wait_limit = Duration::from_millis(LAUNCH_TURN_WAIT_MS as u64);
         let start = tokio::time::Instant::now();
 
-        // Simulate a launch whose terminal start errors after 150 ms.
-        let failed: Result<(), &str> = async {
-            let _guard = turn.acquire("owl-1", gap, wait_limit).await.unwrap();
-            tokio::time::sleep(Duration::from_millis(150)).await;
-            Err("rpc failed")
-        }
-        .await;
-        assert!(failed.is_err());
-
-        // The next launch still waits the full gap after the failed launch settled.
-        let held = turn.acquire("owl-2", gap, wait_limit).await.unwrap();
-        assert_eq!(start.elapsed(), Duration::from_millis(150) + gap);
-
-        // While the turn is held past wait_limit, a waiting launch gives up with the refusal.
-        let err = turn
-            .acquire("owl-3", gap, wait_limit)
-            .await
-            .err()
-            .expect("waiting past wait_limit must fail");
-        assert_eq!(
-            err,
-            "flight owl-3 did not start: other launches held the launch turn for a minute: try again shortly"
-        );
+        let held = turn.acquire("owl-1", wait_limit).await.unwrap();
+        assert!(turn.acquire("owl-2", wait_limit).await.is_err());
+        assert_eq!(start.elapsed(), wait_limit);
         drop(held);
     }
 

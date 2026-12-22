@@ -139,8 +139,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights copies, remotes, setup 
 		expect(rel.flight.copy.base).toBe("refs/remotes/origin/main");
 		expect(fs.readFileSync(path.join(rel.flight.copy.path, "FRESH.txt"), "utf8").trim()).toBe("from-origin");
 		expect(fs.readFileSync(path.join(rel.flight.copy.path, ".setup-marker"), "utf8").trim()).toBe("ran");
-		expect(fs.existsSync(path.join(fakeUserHome, ".local/state/airport-launch.lock"))).toBe(false);
-		expect(fs.existsSync(path.join(fakeUserHome, ".local/state/airport-launch-settled"))).toBe(false);
 
 		// Tilde repo "~/myrepo" is accepted.
 		const rTilde = await postNew({ id: "tilde-1", title: "Tilde", charter: "Go", repo: "~/myrepo" });
