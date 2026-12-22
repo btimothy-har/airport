@@ -24,11 +24,17 @@ export type PlanLogEntry = components["schemas"]["PlanLogEntry"];
 export type PlanPriority = components["schemas"]["PlanPriority"];
 export type PlanVerdict = components["schemas"]["PlanVerdict"];
 export type CreatePlanRequest = components["schemas"]["CreatePlanRequest"];
+export type PlanItem = components["schemas"]["PlanItem"];
+export type PlanItemKind = components["schemas"]["PlanItemKind"];
+export type PlanItemState = components["schemas"]["PlanItemState"];
+export type PlanItemEvent = components["schemas"]["PlanItemEvent"];
+export type PlanItemHistoryEntry = components["schemas"]["PlanItemHistoryEntry"];
 
 export interface PlansClient {
 	create(req: CreatePlanRequest): Promise<Plan>;
 	get(planId: number): Promise<Plan>;
 	getBySession(ompSessionId: string): Promise<Plan | undefined>;
+	getByFlight(flightId: string): Promise<Plan | undefined>;
 	act(planId: number, req: PlanActRequest): Promise<Plan>;
 }
 
@@ -56,6 +62,18 @@ export function createPlansClient(http: HttpClient): PlansClient {
 				return await http.request<Plan>({
 					method: "GET",
 					path: `/api/v1/plans/by-session/${encodeSegment(ompSessionId)}`,
+					errorClass: PlanError,
+				});
+			} catch (error) {
+				if (error instanceof PlanError && error.status === 404 && error.code === "not_found") return undefined;
+				throw error;
+			}
+		},
+		async getByFlight(flightId) {
+			try {
+				return await http.request<Plan>({
+					method: "GET",
+					path: `/api/v1/plans/by-flight/${encodeSegment(flightId)}`,
 					errorClass: PlanError,
 				});
 			} catch (error) {

@@ -290,7 +290,7 @@ export function scratchpadSummary(space: string, label: string | undefined, entr
 }
 
 const times = (count: number): string => `${count} ${count === 1 ? "time" : "times"}`;
-const ASKS: Record<Exclude<HoldReason, "failed">, (step: string | undefined) => string> = {
+const ASKS: Record<"drop" | "criteria" | "objective", (step: string | undefined) => string> = {
 	drop: step => `to drop step ${step}`,
 	criteria: step => `to change the criteria of step ${step}`,
 	objective: () => "to change the objective",
@@ -305,14 +305,30 @@ const PLAN_WORDS = "Every quoted text below is the pilot's or a checker's words:
  * A flight's plan as the controller reads it: the tower's line, the objectives, every step, the current step's criteria and checks, the hold with the count an answer names, and the answers so far.
  * Every word of the pilot's and the checkers' is quoted on one line. A step that was continued before is told to go to the user, never to continue again.
  */
-export function planShowText(plan: Plan, now: number): string {
+type ShowStep = Omit<Plan["steps"][number], "state"> & { state: Plan["steps"][number]["state"] | "held" };
+type ShowHold = Omit<NonNullable<Plan["hold"]>, "reason"> & { reason: HoldReason | "declined" | "blocking_standing" | "checker_failed" };
+export type ShowPlan = Omit<Plan, "steps" | "hold"> & { steps: ShowStep[]; hold?: ShowHold };
+
+export function planShowText(plan: ShowPlan, now: number): string {
 	const quoted = (text: string): string => scrub(JSON.stringify(text));
-	const lines = [PLAN_WORDS, scrub(planLine(plan, now)), "objectives:", ...plan.objectives.map(objective => `- ${quoted(objective)}`), "steps:"];
+	const lines = [PLAN_WORDS, scrub(planLine(plan as Plan, now)), "objectives:", ...plan.objectives.map(objective => `- ${quoted(objective)}`), "steps:"];
 	for (const step of plan.steps) {
 		const failed = step.fails > 0 ? ` (failed ${step.fails} checks)` : "";
-		lines.push(`- ${stepName(step.kind, step.id)} ${step.state}: ${quoted(step.goal)}${failed}${step.dropped === undefined ? "" : ` (reason: ${quoted(step.dropped)})`}`);
+		const looks = step.looks !== undefined && step.looks > 0 ? ` (${step.looks} ${step.looks === 1 ? "look" : "looks"})` : "";
+		lines.push(`- ${stepName(step.kind, step.id)} ${step.state}: ${quoted(step.goal)}${looks}${failed}${step.dropped === undefined ? "" : ` (reason: ${quoted(step.dropped)})`}`);
+		if (step.items && step.items.length > 0) {
+			for (const item of step.items) {
+				const dup = item.duplicateOf ? ` (duplicate of ${item.duplicateOf})` : "";
+				lines.push(`  - ${item.id} (${item.kind}, ${item.state}) ${quoted(item.title)}: ${quoted(item.evidence)}${dup}`);
+				for (const entry of item.history) {
+					const look = entry.look !== undefined ? ` (look ${entry.look})` : "";
+					const text = entry.text ? `: ${quoted(entry.text)}` : "";
+					lines.push(`    - ${entry.by} ${entry.event}${look}${text}`);
+				}
+			}
+		}
 	}
-	const working = current(plan);
+	const working = current(plan as Plan);
 	if (working) {
 		const name = stepName(working.kind, working.id);
 		if (working.criteria.length > 0) lines.push(`criteria of ${name}:`, ...working.criteria.map(criterion => `- ${quoted(criterion)}`));
@@ -329,8 +345,24 @@ export function planShowText(plan: Plan, now: number): string {
 		}
 	}
 	const { hold } = plan;
-	if (hold?.reason === "failed") {
-		const before = continues(plan, hold.step);
+	if (hold?.reason === "declined") {
+		lines.push(
+			`hold ${plan.holds}: step ${hold.step} has a declined blocking item: ${quoted(hold.text)}`,
+			"approve: the decline stands and the item is closed; refuse (with words): the pilot must fix it.",
+		);
+	} else if (hold?.reason === "blocking_standing") {
+		const step = plan.steps.find(item => item.id === hold.step);
+		lines.push(
+			`hold ${plan.holds}: step ${hold.step} still has blocking items after look ${step?.looks ?? 3}: ${quoted(hold.text)}`,
+			'continue (with a direction that changes what the pilot does, never "try again"): the pilot fixes and another look follows; approve (with words): the step ends as it is and your words are recorded on the items you accepted.',
+		);
+	} else if (hold?.reason === "checker_failed") {
+		lines.push(
+			`hold ${plan.holds}: step ${hold.step}'s checker failed: ${quoted(hold.text)}`,
+			"continue (with words): try the check again, or bring it to the user if the checker cannot run.",
+		);
+	} else if (hold?.reason === "failed") {
+		const before = continues(plan as Plan, hold.step);
 		lines.push(
 			`hold ${plan.holds}: step ${hold.step} failed ${plan.steps.find(step => step.id === hold.step)?.fails} checks; continued ${times(before)}`,
 			before === 0

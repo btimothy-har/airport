@@ -16,7 +16,7 @@ import {
 	type Tower as ServerTower,
 } from "../../client/index.ts";
 import { SERVER_OLDER_MESSAGE, scrub } from "../format/text.ts";
-import type { Act as PlanAct, Plan } from "./plans.ts";
+import type { Act as PlanAct, HoldReason, Plan, StepState } from "./plans.ts";
 import type { Entry as ScratchpadEntry } from "./scratchpad.ts";
 import { AirportError, type Flight, type Tower } from "./store.ts";
 import type { ListedTicket, LogEntry, LogKind, Note, SessionRow, Ticket, TicketDetail } from "./tickets/types.ts";
@@ -195,6 +195,7 @@ export function toPlan(p: ServerPlan): Plan {
 	return {
 		id: p.id,
 		session: p.omp_session_id,
+		...(p.flight_id ? { flightId: p.flight_id } : {}),
 		state: p.state,
 		objectives: p.objectives,
 		tickets: p.tickets,
@@ -207,7 +208,7 @@ export function toPlan(p: ServerPlan): Plan {
 				kind: s.kind,
 				goal: s.goal,
 				criteria: s.criteria,
-				state: s.state,
+				state: s.state as StepState,
 				fails: s.fails,
 				holdsAt: s.holds_at,
 				checks: s.checks.map(c => ({
@@ -231,9 +232,29 @@ export function toPlan(p: ServerPlan): Plan {
 				...(s.finished !== undefined && s.finished !== null ? { finished: s.finished } : {}),
 				...(s.result ? { result: s.result } : {}),
 				...(s.dropped ? { dropped: s.dropped } : {}),
+				...(s.items && s.items.length > 0
+					? {
+							items: s.items.map(item => ({
+								id: item.id,
+								kind: item.kind,
+								title: item.title,
+								evidence: item.evidence,
+								state: item.state,
+								history: (item.history ?? []).map(h => ({
+									at: h.at,
+									by: h.by,
+									event: h.event,
+									...(h.text ? { text: h.text } : {}),
+									...(h.look !== undefined && h.look !== null ? { look: h.look } : {}),
+								})),
+								...(item.duplicate_of ? { duplicateOf: item.duplicate_of } : {}),
+							})),
+						}
+					: {}),
+				...(s.looks !== undefined && s.looks !== null ? { looks: s.looks } : {}),
 			}),
 		),
-		...(p.hold ? { hold: { reason: p.hold.reason, text: p.hold.text, since: p.hold.since, ...(p.hold.step ? { step: p.hold.step } : {}), ...(p.hold.value !== undefined && p.hold.value !== null ? { value: p.hold.value } : {}) } } : {}),
+		...(p.hold ? { hold: { reason: p.hold.reason as HoldReason, text: p.hold.text, since: p.hold.since, ...(p.hold.step ? { step: p.hold.step } : {}), ...(p.hold.value !== undefined && p.hold.value !== null ? { value: p.hold.value } : {}) } } : {}),
 		...(p.ended ? { ended: p.ended } : {}),
 		...(p.closed !== undefined && p.closed !== null ? { closed: p.closed } : {}),
 		log: p.log.map(entry => ({
