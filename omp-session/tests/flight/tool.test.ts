@@ -661,7 +661,7 @@ describe("flightplan tool", () => {
 		const aborted = await pending;
 		expect(aborted).toEqual({
 			isError: false,
-			text: "The check for build is still running on the server; run flightplan status to check its state, and its report will arrive as a message when it finishes.",
+			text: "The check for build is still running on the server. Do not call end again. Wait for the result to arrive as a message. Flightplan status shows the current state.",
 		});
 	});
 

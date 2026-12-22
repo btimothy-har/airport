@@ -117,14 +117,13 @@ function setupServerTool(handlers: {
 function expectStillRunning(out: { isError: boolean; text: string }): void {
 	expect(out.isError).toBe(false);
 	expect(out.text).toMatch(/still (?:be )?running on the server/);
-	expect(out.text).toContain("flightplan status");
-	expect(out.text).toContain("report will arrive as a message");
+	expect(out.text).toContain("Do not call end again. Wait for the result to arrive as a message. Flightplan status shows the current state.");
 }
 
 function expectNotStillRunning(out: { isError: boolean; text: string }): void {
 	expect(out.isError).toBe(true);
 	expect(out.text).not.toMatch(/still (?:be )?running/);
-	expect(out.text).not.toContain("report will arrive");
+	expect(out.text).not.toContain("Wait for the result");
 }
 
 function waitUntilAborted(req: Request, onReached: () => void): Promise<Response> {
@@ -150,11 +149,14 @@ describe("flightplan end wait and cancellation", () => {
 		expectStillRunning(await pending);
 	});
 
-	test("lost connection after a checked end request is sent reports still running with status and late report", async () => {
+	test("a lost connection after sending end tells the pilot to wait, without retrying into a conflict", async () => {
 		const plan = makePlan([makeStep("design", "design", "open")]);
+		let endSent = false;
 		const resetFetch: FetchLike = async input => {
 			const url = new URL(String(input));
 			if (url.pathname.endsWith(`/by-flight/${FLIGHT_ID}`)) return json(plan);
+			if (endSent) return json({ error: "conflict", message: "The check is running; its result will arrive as a message." }, 409);
+			endSent = true;
 			throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
 		};
 		const resetTool = buildTool(createClient({ baseUrl: "http://127.0.0.1:1", token: "tok", fetch: resetFetch }));
@@ -195,7 +197,7 @@ describe("flightplan end wait and cancellation", () => {
 
 	test.each([
 		["an unanswered item", "held", 400, "invalid_input", "item B1 has no answer"],
-		["an end with a result while checking", "checking", 409, "conflict", "step build is already checking; omit the result and answers to wait"],
+		["an end while checking", "checking", 409, "conflict", "The check for build is running; its result will arrive as a message."],
 		["a person stopping the plan during the wait", "open", 409, "conflict", "plan stopped by a person: work is no longer needed"],
 	] as const)("end shows the server refusal for %s without a running-check notice", async (_name, state, status, error, message) => {
 		const w = setupServerTool({

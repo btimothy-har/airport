@@ -155,15 +155,11 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 							if (error instanceof PlanEndInterruptedError) {
 								const lead =
 									error.kind === "aborted"
-										? `The check for ${id} is still running on the server;`
+										? `The check for ${id} is still running on the server.`
 										: error.kind === "lost_connection"
 											? `Lost connection while waiting for ${id}; the check may still be running on the server.`
 											: `The server returned an error while waiting for ${id}; the check may still be running on the server.`;
-								const tail =
-									error.kind === "aborted"
-										? "run flightplan status to check its state, and its report will arrive as a message when it finishes."
-										: "Run flightplan status to check its state — its report will arrive as a message when it finishes.";
-								return textOut(`${lead} ${tail}`);
+								return textOut(`${lead} Do not call end again. Wait for the result to arrive as a message. Flightplan status shows the current state.`);
 							}
 							if (signal?.aborted || ((error instanceof Error || error instanceof DOMException) && error.name === "AbortError")) {
 								return fail(`ending ${id} was cancelled; run flightplan status to check the plan state`);
