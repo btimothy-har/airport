@@ -1,6 +1,7 @@
 /**
  * Live flight-plan driver in a real omp against a stand-in provider and a real scratch airport server.
  */
+import { Database } from "bun:sqlite";
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -55,9 +56,12 @@ esac
 /** Never executes terminal.run. The test supplies the result after the real server polls a live checker. */
 async function checkerGate(home: string, cwd: string) {
 	const polling = Promise.withResolvers<(report: object) => void>();
+	let runs = 0;
+	const killed: string[] = [];
 	let terminal: (StandInTerminal & { reason?: string; exit_code?: number }) | undefined;
 	const herdr = await startHerdrStandIn(home, [], (req, reply, fail) => {
 		if (req.method === "terminal.run") {
+			runs += 1;
 			const argv = req.params?.argv as string[];
 			terminal = { address: "checker", state: "live", argv, cwd, labels: req.params?.labels as Record<string, string> };
 			reply(terminal);
@@ -70,6 +74,12 @@ async function checkerGate(home: string, cwd: string) {
 					Object.assign(live, { state: "finished", reason: "exited", exit_code: 0 });
 				});
 			}
+		} else if (req.method === "terminal.kill" && terminal && req.params?.terminal === terminal.address) {
+			killed.push(terminal.address);
+			Object.assign(terminal, { state: "finished", reason: "killed" });
+			reply(terminal);
+		} else if (req.method === "terminal.wait" && terminal && req.params?.terminal === terminal.address) {
+			reply({ terminal: terminal.address, ended: true, reason: "killed", exit_code: null, signal: 9, status: null, turn: 0 });
 		} else if (req.method === "terminal.rm") {
 			reply({ removed: req.params?.terminal });
 			terminal = undefined;
@@ -78,7 +88,26 @@ async function checkerGate(home: string, cwd: string) {
 		}
 	});
 	stops.push(() => herdr.close());
-	return { herdr, polling: polling.promise };
+	return {
+		herdr,
+		polling: polling.promise,
+		get runs() {
+			return runs;
+		},
+		killed,
+	};
+}
+
+function setStepStartTree(serverHome: string, planId: number, startTree: string): void {
+	const db = new Database(path.join(serverHome, "airport.db"));
+	try {
+		const row = db.query("SELECT doc FROM flight_plans WHERE id = ?").get(planId) as { doc: string };
+		const doc = JSON.parse(row.doc) as { steps: Array<Record<string, unknown>> };
+		doc.steps[0]!.start_tree = startTree;
+		db.query("UPDATE flight_plans SET doc = ? WHERE id = ?").run(JSON.stringify(doc), planId);
+	} finally {
+		db.close();
+	}
 }
 
 /** A tower of one flight, `a`, in the repository `alpha` and its linked worktree, backed by a scratch server. */
@@ -177,6 +206,7 @@ async function rig(withChecker = false) {
 		admin,
 		fly,
 		gate,
+		serverHome,
 		restartServer: async () => {
 			await server.stop();
 			const restarted = await startServer(serverHome, env);
@@ -262,5 +292,98 @@ describe("a flight plan, end to end", () => {
 		expect(status?.text).toContain(`Flight plan ${checking!.id} (active)`);
 		expect(status!.text).toContain('S1 [suggestion, open] "Extract writer"');
 		expect(refusal).toEqual({ isError: true, text: "cannot end step build with unanswered item(s): S1" });
+	}, 180_000);
+
+	test("a repeat end during a live check is refused 409 and a person's stop refuses the waiting end", async () => {
+		const { worktree, admin, fly, gate } = await rig(true);
+		fs.writeFileSync(path.join(worktree, "export.txt"), "nightly report\n");
+		const end = { op: "end", id: "build", result: "Wrote the nightly export." };
+		const flight = fly([
+			{ tool: "flightplan", input: { op: "file", base: "main", objectives: ["Ship the export"], steps: [{ step: "build", goal: "Write the export", criteria: ["Write the nightly report"] }] } },
+			{ tool: "flightplan", input: { op: "start", id: "build" } },
+			{ tool: "flightplan", input: end },
+			"text",
+		]);
+		await Promise.race([
+			gate!.polling,
+			flight.land().then(() => {
+				throw new Error(`omp finished before the checker was polled: ${JSON.stringify(toolResultsOf(flight.provider.requests))}`);
+			}),
+		]);
+		const checking = await admin.plans.getByFlight("a");
+		expect(checking?.steps[0]?.state).toBe("checking");
+
+		const repeat = fly([
+			{ tool: "flightplan", input: { op: "end", id: "build", result: "Repeat end." } },
+			"text",
+		]);
+		await repeat.land();
+		expect(toolResultsOf(repeat.provider.requests)).toEqual([
+			{ isError: true, text: "step check is already running; its result will arrive as a message" },
+		]);
+		expect(gate!.runs).toBe(1);
+
+		const stopped = await admin.plans.act(checking!.id, {
+			by: "person",
+			act: { op: "stop", reason: "cancelled by person" },
+		});
+		expect(stopped.state).toBe("ended");
+		await flight.land();
+
+		const [, , stoppedEnd] = toolResultsOf(flight.provider.requests);
+		expect(stoppedEnd).toEqual({ isError: true, text: "plan was stopped while check was running" });
+		expect(gate!.runs).toBe(1);
+		expect(gate!.killed).toEqual(["checker"]);
+	}, 180_000);
+
+	test("a suggestions-only report with a missing start tree surfaces the base note and closes on answer without re-checking", async () => {
+		const { worktree, admin, fly, gate, serverHome } = await rig(true);
+		fs.writeFileSync(path.join(worktree, "export.txt"), "nightly report\n");
+		const end = { op: "end", id: "build", result: "Wrote the nightly export." };
+		const flight = fly([
+			{ tool: "flightplan", input: { op: "file", base: "main", objectives: ["Ship the export"], steps: [{ step: "build", goal: "Write the export", criteria: ["Write the nightly report"] }] } },
+			{ tool: "flightplan", input: { op: "start", id: "build" } },
+			async () => {
+				const plan = await admin.plans.getByFlight("a");
+				setStepStartTree(serverHome, plan!.id, "0000000000000000000000000000000000000000");
+				return { tool: "flightplan", input: end };
+			},
+			{ tool: "flightplan", input: { ...end, answers: [{ id: "S1", disposition: "ignored" }] } },
+			"text",
+		]);
+		const finish = await Promise.race([
+			gate!.polling,
+			flight.land().then(() => {
+				throw new Error(`omp finished before the checker was polled: ${JSON.stringify(toolResultsOf(flight.provider.requests))}`);
+			}),
+		]);
+		finish({
+			summary: "Looks clean with one idea",
+			items: [{ kind: "suggestion", title: "Consider helper", evidence: "The helper could be shared." }],
+		});
+		await flight.land();
+
+		const [, , suggested, completed] = toolResultsOf(flight.provider.requests);
+		expect(suggested).toEqual({
+			isError: false,
+			text: [
+				"build has open suggestions (no blocking items). Use flightplan item to read an item's evidence. Call flightplan end again with one answer per open suggestion (actioned, ignored, or duplicate).",
+				AGENT_TEXT_MARK,
+				"summary:",
+				"| Looks clean with one idea",
+				"| Note: step start tree was no longer available; measured change from plan base.",
+				'- S1 "Consider helper"',
+			].join("\n"),
+		});
+		expect(completed).toEqual({
+			isError: false,
+			text: [
+				"build completed. The flight plan is complete: report it as your assignment says.",
+				AGENT_TEXT_MARK,
+				"summary:",
+				"| Note: step start tree was no longer available; measured change from plan base.",
+			].join("\n"),
+		});
+		expect(gate!.runs).toBe(1);
 	}, 180_000);
 });

@@ -8,7 +8,6 @@ import { createClient } from "../../../client/index.ts";
 import type { EndPlanStepResponse, Plan as ServerPlan, PlanItem as ServerPlanItem } from "../../../client/plans.ts";
 import { unfitText } from "../../../core/format/text.ts";
 import { toPlan } from "../../../core/store/plan-map.ts";
-import { holdText, type Plan } from "../../../core/store/plans.ts";
 import { AGENT_TEXT_MARK } from "../../../core/store/tickets/types.ts";
 import { serverPlans } from "../../shared/server/plans.ts";
 import { sessionPlans } from "../../flight/index.ts";
@@ -325,7 +324,8 @@ describe("flightplan tool", () => {
 		expect(heldForController.isError).toBe(false);
 		expect(heldForController.text).toContain("build is held for the controller. Wait for the controller's answer.");
 		expect(heldForController.text).toContain(AGENT_TEXT_MARK);
-		expect(heldForController.text).toContain(`hold: ${holdText(toPlan(heldPlan) as Plan)}`);
+		expect(heldForController.text).toContain("hold: step build has a declined blocking item\n  | B1 declined");
+		expect(heldForController.text).not.toContain("flight send");
 		expect(heldForController.text).toContain('- B1 "Null deref"\n  | src/a.ts:12');
 	});
 
@@ -743,5 +743,164 @@ describe("flightplan tool", () => {
 		expect(afterRestart.text).toContain('- S1 [suggestion, actioned] "Clarify boundary"');
 		expect(afterRestart.text).toContain('- B1 [blocking, open] "Handle empty input"');
 		expect(renderStatus(toPlan(plan), 5_000)).toBe(afterRestart.text);
+	});
+
+	test("end displays server summary base-fallback notes plainly as marked lines both alone and after checker summaries", async () => {
+		const baseNote = "Note: step start tree was no longer available; measured change from plan base.";
+		let nextEnd: EndPlanStepResponse = {
+			plan: makePlan([makeStep("design", "design", "completed"), makeStep("build", "build", "planned")]),
+			outcome: "completed",
+			summary: baseNote,
+			blocking: [],
+			suggestions: [],
+		};
+		const w = setupTool({
+			plan: makePlan([makeStep("design", "design", "open"), makeStep("build", "build", "planned")]),
+			onEnd: () => json(nextEnd),
+		});
+
+		const alone = await w.run({ op: "end", id: "design", result: "Designed." });
+		expect(alone.isError).toBe(false);
+		expect(alone.text).toBe(
+			[
+				"design completed.",
+				AGENT_TEXT_MARK,
+				"Next: start build",
+				"summary:",
+				`| ${baseNote}`,
+			].join("\n"),
+		);
+
+		nextEnd = {
+			plan: makePlan([makeStep("design", "design", "completed"), makeStep("build", "build", "open")]),
+			outcome: "await_pilot_answers",
+			summary: `Looks clean with one idea\n${baseNote}`,
+			blocking: [],
+			suggestions: [{ id: "S1", title: "Consider helper" }],
+		};
+		const appended = await w.run({ op: "end", id: "build", result: "Built." });
+		expect(appended.isError).toBe(false);
+		expect(appended.text).toContain(`${AGENT_TEXT_MARK}\nsummary:\n| Looks clean with one idea\n| ${baseNote}\n- S1 "Consider helper"`);
+		expect(unfitText(appended.text)).toBeUndefined();
+	});
+
+	test.each([
+		[
+			"two-try checker_failed preserves retry lines without collapsing or legacy guidance",
+			{
+				reason: "checker_failed" as const,
+				step: "build",
+				text: "try 1: checker crashed; try 2: checker produced an unusable report",
+				since: 1000,
+			},
+			undefined,
+			"step build's checker failed\n  | try 1: checker crashed\n  | try 2: checker produced an unusable report",
+			"| try 1: checker crashed\n| try 2: checker produced an unusable report",
+			["failed twice", "flight send"],
+		],
+		[
+			"single-try checker_failed shows only try 1 without inventing a second try",
+			{
+				reason: "checker_failed" as const,
+				step: "build",
+				text: "try 1: checker could not be started: Herdr unreachable",
+				since: 1000,
+			},
+			undefined,
+			"step build's checker failed\n  | try 1: checker could not be started: Herdr unreachable",
+			"| try 1: checker could not be started: Herdr unreachable",
+			["try 2", "failed twice", "flight send"],
+		],
+		[
+			"blocking_standing preserves multi-line summary and look count without flight send",
+			{
+				reason: "blocking_standing" as const,
+				step: "build",
+				text: "B1 still fails on empty input\nB2 still missing guard",
+				since: 1000,
+			},
+			4,
+			"step build still has blocking items after look 4\n  | B1 still fails on empty input\n  | B2 still missing guard",
+			"| B1 still fails on empty input\n| B2 still missing guard",
+			["flight send"],
+		],
+	])("held_for_controller and status: %s", async (_label, hold, looks, expectedBlock, expectedSummary, forbidden) => {
+		const step = { ...makeStep("build", "build", "held"), ...(looks !== undefined ? { looks } : {}) };
+		const heldPlan = makePlan([step], { state: "held", holds: 1, hold });
+		const w = setupTool({
+			plan: heldPlan,
+			onEnd: () => json({ plan: heldPlan, outcome: "held_for_controller", summary: hold.text, blocking: [], suggestions: [] }),
+		});
+
+		const endOut = await w.run({ op: "end", id: "build", result: "Done." });
+		expect(endOut.isError).toBe(false);
+		expect(endOut.text).toContain(AGENT_TEXT_MARK);
+		expect(endOut.text).toContain(`hold: ${expectedBlock}`);
+		expect(endOut.text).toContain(`summary:\n${expectedSummary}`);
+		for (const stale of forbidden) expect(endOut.text).not.toContain(stale);
+		expect(unfitText(endOut.text)).toBeUndefined();
+
+		const statusOut = await w.run({ op: "status" });
+		expect(statusOut.isError).toBe(false);
+		expect(statusOut.text).toContain(AGENT_TEXT_MARK);
+		expect(statusOut.text).toContain(`Held (4s): ${expectedBlock}`);
+		expect(statusOut.text).toContain("next: the plan is held; stop all work and wait for the controller's answer; a person at this terminal can lift it with /flightplan resume");
+		for (const stale of forbidden) expect(statusOut.text).not.toContain(stale);
+		expect(unfitText(statusOut.text)).toBeUndefined();
+	});
+
+	test("status keeps flight send guidance for pilot plan-change request holds", async () => {
+		const heldPlan = makePlan([makeStep("design", "design", "open")], {
+			state: "held",
+			holds: 1,
+			hold: { reason: "drop", step: "design", text: "already covered", since: 1000 },
+		});
+		const w = setupTool({ plan: heldPlan });
+		const statusOut = await w.run({ op: "status" });
+		expect(statusOut.isError).toBe(false);
+		expect(statusOut.text).toContain('Held (4s): the pilot asked to drop step design\n  | already covered');
+		expect(statusOut.text).toContain("next: the plan is held; stop all work: tell the controller with flight send what you ask and why, and wait for its answer; a person at this terminal can lift it with /flightplan resume");
+	});
+
+	test("completed plan lists accepted declined items and omits items declined, refused, and later resolved", async () => {
+		const acceptedDecline: ServerPlanItem = {
+			id: "B1",
+			kind: "blocking",
+			title: "Accept upstream guard",
+			evidence: "src/a.ts:5",
+			state: "accepted",
+			history: [
+				{ at: 1000, by: "checker", event: "raised", look: 1 },
+				{ at: 2000, by: "pilot", event: "declined", text: "handled upstream" },
+				{ at: 3000, by: "controller", event: "accepted", text: "ok" },
+			],
+		};
+		const resolvedAfterRefusal: ServerPlanItem = {
+			id: "B2",
+			kind: "blocking",
+			title: "Fixed after refusal",
+			evidence: "src/b.ts:9",
+			state: "resolved",
+			history: [
+				{ at: 1000, by: "checker", event: "raised", look: 1 },
+				{ at: 2000, by: "pilot", event: "declined", text: "wanted to skip" },
+				{ at: 3000, by: "controller", event: "reopened", text: "fix it" },
+				{ at: 4000, by: "pilot", event: "fixed" },
+				{ at: 5000, by: "checker", event: "resolved", look: 2 },
+			],
+		};
+		const donePlan = makePlan([makeStep("build", "build", "completed", [acceptedDecline, resolvedAfterRefusal])], {
+			state: "complete",
+		});
+		const w = setupTool({
+			plan: makePlan([makeStep("build", "build", "open")]),
+			onEnd: () => json({ plan: donePlan, outcome: "completed", blocking: [], suggestions: [] }),
+		});
+
+		const out = await w.run({ op: "end", id: "build", result: "Done." });
+		expect(out.isError).toBe(false);
+		expect(out.text).toContain('Declined items (include in your done report):\n- build B1 "Accept upstream guard" — "handled upstream"');
+		expect(out.text).not.toContain("B2");
+		expect(out.text).not.toContain("Declined findings");
 	});
 });

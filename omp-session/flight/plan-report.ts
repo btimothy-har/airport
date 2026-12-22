@@ -5,7 +5,6 @@ import {
 	current,
 	duration,
 	type EndStepResult,
-	holdText,
 	type Item,
 	nextText,
 	type Plan,
@@ -48,38 +47,82 @@ export function quoteAgentBlock(text: string, indent = ""): string[] {
 	return promptLines(text).map(line => (indent === "" ? line : `${indent}${line}`));
 }
 
-/** Scrubbed single-line `holdText(plan)`. */
-export function formatHoldText(plan: Plan): string {
-	return cleanOneLine(holdText(plan));
+function holdHeader(plan: Plan): string {
+	const hold = plan.hold!;
+	const step = hold.step === undefined ? "" : cleanOneLine(hold.step, TITLE_MAX);
+	switch (hold.reason) {
+		case "declined":
+			return `step ${step} has a declined blocking item`;
+		case "blocking_standing": {
+			const looks = plan.steps.find(candidate => candidate.id === hold.step)?.looks ?? 3;
+			return `step ${step} still has blocking items after look ${looks}`;
+		}
+		case "checker_failed":
+			return `step ${step}'s checker failed`;
+		case "failed": {
+			const fails = plan.steps.find(candidate => candidate.id === hold.step)?.fails ?? 0;
+			return `step ${step} failed ${fails} checks`;
+		}
+		case "drop":
+			return `the pilot asked to drop step ${step}`;
+		case "criteria":
+			return `the pilot asked to change the criteria of step ${step}`;
+		case "objective":
+			return "the pilot asked to change the objective";
+	}
+}
+
+const RETRY_SPLIT = /;\s*(?=try \d+:)/g;
+
+function holdBodyLines(plan: Plan): string[] {
+	const { hold } = plan;
+	if (hold === undefined) return ["awaiting controller decision"];
+	const lines = [holdHeader(plan)];
+	if (hold.text.trim() !== "") {
+		const detail = hold.reason === "checker_failed" ? hold.text.replace(RETRY_SPLIT, "\n") : hold.text;
+		lines.push(...quoteAgentBlock(detail, "  "));
+	}
+	if (hold.value !== undefined && hold.value.length > 0) {
+		lines.push("  proposed:", ...hold.value.map(value => `  - ${quoteAgentLine(value)}`));
+	}
+	return lines;
+}
+
+function formatNextLine(plan: Plan): string {
+	if (plan.ended !== undefined) {
+		return `the plan was ended by ${plan.ended.by}: ${quoteAgentLine(plan.ended.reason, REASON_MAX)}`;
+	}
+	if (plan.state === "held" && plan.hold !== undefined) {
+		const guidance =
+			plan.hold.reason === "drop" || plan.hold.reason === "criteria" || plan.hold.reason === "objective"
+				? ": tell the controller with flight send what you ask and why, and wait for its answer"
+				: " and wait for the controller's answer";
+		return `the plan is held; stop all work${guidance}; a person at this terminal can lift it with /flightplan resume`;
+	}
+	return cleanOneLine(nextText(plan));
 }
 
 function declinedEntriesOf(plan: Plan): DeclinedEntry[] {
-	return plan.steps.flatMap(step => [
-		...step.checks.flatMap(check =>
-			check.findings
-				.filter(f => f.answer?.disposition === "declined")
-				.map(f => ({
-					step: `${step.id}#${check.n}`,
-					id: f.priority,
-					title: f.title,
-					reason: f.answer!.reason ?? "",
-				})),
-		),
-		...(step.items ?? [])
-			.filter(item => item.state === "declined" || item.history.some(entry => entry.event === "declined"))
+	return plan.steps.flatMap(step =>
+		(step.items ?? [])
+			.filter(
+				item =>
+					item.state === "declined" ||
+					(item.state === "accepted" && item.history.some(entry => entry.event === "declined")),
+			)
 			.map(item => ({
 				step: step.id,
 				id: item.id,
 				title: item.title,
 				reason: item.history.findLast(entry => entry.event === "declined")?.text ?? "",
 			})),
-	]);
+	);
 }
 
 function formatDeclinedSection(entries: readonly DeclinedEntry[]): string[] {
 	if (entries.length === 0) return [];
 	return [
-		"Declined findings (include in your done report):",
+		"Declined items (include in your done report):",
 		...entries.map(
 			entry =>
 				`- ${cleanOneLine(entry.step, TITLE_MAX)} ${cleanOneLine(entry.id, TITLE_MAX)} ${quoteAgentLine(entry.title, TITLE_MAX)} — ${quoteAgentLine(entry.reason, REASON_MAX)}`,
@@ -109,7 +152,7 @@ export function formatEndResult(step: Step | string, ended: EndStepResult): Form
 			if (plan.state === "complete") lines.push(`${label} completed. The flight plan is complete: report it as your assignment says.`);
 			else lines.push(`${label} completed.`);
 			lines.push(AGENT_TEXT_MARK);
-			if (plan.state !== "complete") lines.push(`Next: ${cleanOneLine(nextText(plan))}`);
+			if (plan.state !== "complete") lines.push(`Next: ${formatNextLine(plan)}`);
 			if (summary?.trim()) lines.push("summary:", ...quoteAgentBlock(summary));
 			if (plan.state === "complete") lines.push(...formatDeclinedSection(declinedEntriesOf(plan)));
 			break;
@@ -136,9 +179,12 @@ export function formatEndResult(step: Step | string, ended: EndStepResult): Form
 			break;
 		}
 		case "held_for_controller": {
-			const hold = plan.hold ? formatHoldText(plan) : "awaiting controller decision";
-			lines.push(`${label} is held for the controller. Wait for the controller's answer.`, AGENT_TEXT_MARK, `hold: ${hold}`);
-			if (summary?.trim()) lines.push("summary:", ...quoteAgentBlock(summary));
+			const [holdHead, ...holdRest] = holdBodyLines(plan);
+			lines.push(`${label} is held for the controller. Wait for the controller's answer.`, AGENT_TEXT_MARK, `hold: ${holdHead}`, ...holdRest);
+			if (summary?.trim()) {
+				const summaryText = plan.hold?.reason === "checker_failed" ? summary.replace(RETRY_SPLIT, "\n") : summary;
+				lines.push("summary:", ...quoteAgentBlock(summaryText));
+			}
 			if (blocking.length > 0) lines.push(...formatBlockingLines(blocking));
 			if (suggestions.length > 0) {
 				lines.push("Suggestions:", ...formatSuggestionLines(suggestions));
@@ -216,8 +262,11 @@ export function renderStatus(plan: Plan, now: number): string {
 			);
 		}
 	}
-	if (plan.hold !== undefined) lines.push(`Held: ${formatHoldText(plan)} (held for ${duration(now - plan.hold.since)})`);
+	if (plan.hold !== undefined) {
+		const [holdHead, ...holdRest] = holdBodyLines(plan);
+		lines.push(`Held (${duration(now - plan.hold.since)}): ${holdHead}`, ...holdRest);
+	}
 	if (plan.ended !== undefined) lines.push(`Ended by ${plan.ended.by}: ${quoteAgentLine(plan.ended.reason, REASON_MAX)}`);
-	lines.push(`next: ${cleanOneLine(nextText(plan))}`);
+	lines.push(`next: ${formatNextLine(plan)}`);
 	return lines.join("\n");
 }
