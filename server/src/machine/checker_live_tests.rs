@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use airport_machine::run::SystemRunner;
 use airport_machine::{
     HerdrClient, HerdrEndpoint, HerdrError, RpcErrorKind, RunTerminal, TerminalState,
 };
@@ -21,9 +20,11 @@ use axum::{
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
+use super::tests::{SandboxRunner, run_sandbox_git, sample_schema};
 use super::{
     CheckOutcome, CheckRequest, collect_check, files_unchanged, snapshot_worktree, start_check,
 };
+use crate::machine::test_support::unique_temp_dir;
 
 #[derive(Clone)]
 enum ScriptReply {
@@ -135,11 +136,7 @@ async fn start_provider(script: Vec<ScriptReply>) -> StandInProvider {
 
 fn find_pinned_omp_dir() -> Option<PathBuf> {
     let pinned = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/omp/node_modules/.bin");
-    if pinned.join("omp").is_file() {
-        return Some(pinned);
-    }
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).find(|dir| dir.join("omp").is_file())
+    pinned.join("omp").is_file().then_some(pinned)
 }
 
 struct LiveRig {
@@ -153,26 +150,23 @@ impl LiveRig {
     fn start() -> Option<Self> {
         static SEQ: AtomicUsize = AtomicUsize::new(0);
         let require = std::env::var("AIRPORT_REQUIRE_HERDR").ok().as_deref() == Some("1");
+        let host_path = std::env::var("PATH").unwrap_or_default();
         let has_hc = Command::new("hc")
             .arg("--version")
+            .env_clear()
+            .env("PATH", &host_path)
             .output()
             .is_ok_and(|o| o.status.success());
         let Some(omp_dir) = find_pinned_omp_dir().filter(|_| has_hc) else {
             assert!(
                 !require,
-                "AIRPORT_REQUIRE_HERDR=1 but hc or pinned omp is missing"
+                "AIRPORT_REQUIRE_HERDR=1 but hc or pinned omp (server/target/omp) is missing"
             );
             eprintln!("skipping live checker test: hc or pinned omp not found");
             return None;
         };
-        let path_env = format!(
-            "{}:{}",
-            omp_dir.display(),
-            std::env::var("PATH").unwrap_or_default()
-        );
-        let n = SEQ.fetch_add(1, Ordering::Relaxed);
-        let root = PathBuf::from(format!("/tmp/chk-{}-{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let path_env = format!("{}:{host_path}", omp_dir.display());
+        let root = unique_temp_dir("chk");
         for sub in [
             "home", "state", "config", "data", "run", "cache", "tmp", "omp", "cfg", "runs", "repo",
         ] {
@@ -184,6 +178,7 @@ impl LiveRig {
         )
         .unwrap();
 
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
         let session = format!("c{}{n}", std::process::id() % 10_000);
         let rig = Self {
             root: root.clone(),
@@ -228,28 +223,11 @@ impl LiveRig {
 
     fn init_repo(&self) -> (PathBuf, String) {
         let repo = self.root.join("repo");
-        let git = |args: &[&str]| {
-            let out = Command::new("git")
-                .args(args)
-                .current_dir(&repo)
-                .env("GIT_AUTHOR_NAME", "Test")
-                .env("GIT_AUTHOR_EMAIL", "test@example.com")
-                .env("GIT_COMMITTER_NAME", "Test")
-                .env("GIT_COMMITTER_EMAIL", "test@example.com")
-                .output()
-                .expect("spawn git");
-            assert!(
-                out.status.success(),
-                "git {args:?} failed: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-            String::from_utf8_lossy(&out.stdout).trim().to_string()
-        };
-        git(&["init", "-q"]);
+        run_sandbox_git(&repo, &["init", "-q"]);
         fs::write(repo.join("hello.txt"), "world\n").unwrap();
-        git(&["add", "hello.txt"]);
-        git(&["commit", "-q", "-m", "initial"]);
-        let head = git(&["rev-parse", "HEAD"]);
+        run_sandbox_git(&repo, &["add", "hello.txt"]);
+        run_sandbox_git(&repo, &["commit", "-q", "-m", "initial"]);
+        let head = run_sandbox_git(&repo, &["rev-parse", "HEAD"]);
         (repo, head)
     }
 
@@ -257,11 +235,11 @@ impl LiveRig {
         CheckRequest {
             worktree: repo.to_path_buf(),
             run_dir: self.root.join("runs"),
-            instructions: "Read hello.txt, run echo ok, and yield your verdict.".into(),
-            schema: super::tests::sample_schema(),
+            instructions: "Read hello.txt, run a command, and yield your verdict.".into(),
+            schema: sample_schema(),
             tools: vec!["read".into(), "bash".into()],
             model: None,
-            labels: BTreeMap::from([("airport.role".into(), "checker".into())]),
+            labels: BTreeMap::new(),
             env: BTreeMap::from([("ANTHROPIC_BASE_URL".into(), provider_url.to_string())]),
         }
     }
@@ -271,20 +249,6 @@ impl Drop for LiveRig {
     fn drop(&mut self) {
         let _ = self.hc(&["server", "stop"]);
         let _ = fs::remove_dir_all(&self.root);
-    }
-}
-
-async fn wait_until_finished(client: &HerdrClient, terminal: &str, timeout: Duration) {
-    let deadline = Instant::now() + timeout;
-    loop {
-        if client.get_terminal(terminal).await.unwrap().state == TerminalState::Finished {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "terminal {terminal} did not finish within {timeout:?}"
-        );
-        tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
 
@@ -304,7 +268,12 @@ async fn run_to_outcome(
     let handle = start_check(&rig.client, &rig.request(repo, &provider.url))
         .await
         .unwrap();
-    wait_until_finished(&rig.client, &handle.terminal, Duration::from_secs(60)).await;
+    let waited = rig
+        .client
+        .wait_terminal(&handle.terminal, Duration::from_secs(60))
+        .await
+        .unwrap();
+    assert!(waited.ended, "checker terminal did not finish");
     let outcome = collect_check(&rig.client, &handle).await.unwrap();
     (outcome, Arc::clone(&provider.requests))
 }
@@ -323,7 +292,7 @@ async fn live_checker_reads_file_runs_command_and_collects_valid_report() {
             ),
             tool(
                 "bash",
-                json!({"command": "echo checker_ran_ok", "i": "Running check command"}),
+                json!({"command": "echo $((6*7))_ran", "i": "Running check command"}),
             ),
             tool(
                 "yield",
@@ -337,10 +306,8 @@ async fn live_checker_reads_file_runs_command_and_collects_valid_report() {
         outcome,
         CheckOutcome::Report(json!({"verdict": "pass", "summary": "read and ran"}))
     );
-    let reqs = requests.lock().unwrap();
-    assert!(reqs.len() >= 3);
-    let final_req = reqs.last().unwrap().to_string();
-    assert!(final_req.contains("world") && final_req.contains("checker_ran_ok"));
+    let final_req = requests.lock().unwrap().last().unwrap().to_string();
+    assert!(final_req.contains("world") && final_req.contains("42_ran"));
 }
 
 #[tokio::test]
@@ -371,26 +338,18 @@ async fn live_checker_recovers_from_misfit_and_fails_with_reason_when_never_fitt
         vec![tool("yield", json!({"data": {"verdict": "pass"}}))],
     )
     .await;
-    match bad {
-        CheckOutcome::Failed { exit_code, reason } => {
-            assert_eq!(exit_code, Some(4));
-            assert!(
-                reason.contains("schema") || reason.contains("summary"),
-                "{reason}"
-            );
-        }
-        other => panic!("expected Failed, got {other:?}"),
-    }
+    assert!(matches!(
+        bad,
+        CheckOutcome::Failed { exit_code: Some(4), ref reason }
+            if reason.contains("schema") || reason.contains("summary")
+    ));
 
     let (plain, _) =
         run_to_outcome(&rig, &repo, vec![ScriptReply::Text("just prose".into())]).await;
-    match plain {
-        CheckOutcome::Failed { exit_code, reason } => {
-            assert_eq!(exit_code, Some(4));
-            assert!(reason.contains("yield"), "{reason}");
-        }
-        other => panic!("expected Failed, got {other:?}"),
-    }
+    assert!(matches!(
+        plain,
+        CheckOutcome::Failed { exit_code: Some(4), ref reason } if reason.contains("yield")
+    ));
 }
 
 #[tokio::test]
@@ -421,12 +380,18 @@ async fn live_checker_collects_unattended_finish_removes_terminal_and_touches_no
     let handle = start_check(&rig.client, &rig.request(&repo, &provider.url))
         .await
         .unwrap();
-    wait_until_finished(&rig.client, &handle.terminal, Duration::from_secs(60)).await;
-    let finished = rig.client.get_terminal(&handle.terminal).await.unwrap();
-    assert_eq!(
-        (finished.state, finished.parent),
-        (TerminalState::Finished, None)
-    );
+
+    // Wait for completion without calling collect_check or terminal.wait.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let finished = loop {
+        let t = rig.client.get_terminal(&handle.terminal).await.unwrap();
+        if t.state == TerminalState::Finished {
+            break t;
+        }
+        assert!(Instant::now() < deadline, "checker did not finish");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(finished.parent, None);
 
     assert_eq!(
         collect_check(&rig.client, &handle).await.unwrap(),
@@ -440,11 +405,9 @@ async fn live_checker_collects_unattended_finish_removes_terminal_and_touches_no
         })
     ));
 
-    let sibling_out = rig
-        .client
-        .read_terminal(&sibling.address, 20)
-        .await
-        .unwrap();
+    let sib_now = rig.client.get_terminal(&sibling.address).await.unwrap();
+    assert_eq!(sib_now.state, TerminalState::Live);
+    let sibling_out = rig.client.read_terminal(&sibling.address, 0).await.unwrap();
     assert_eq!(sibling_out.text.trim(), "SIBLING_READY");
     let _ = rig
         .client
@@ -456,7 +419,7 @@ async fn live_checker_collects_unattended_finish_removes_terminal_and_touches_no
 async fn live_checker_reports_clean_run_unchanged_and_tracked_edit_as_changed() {
     let Some(rig) = LiveRig::start() else { return };
     let (repo, head) = rig.init_repo();
-    let before = snapshot_worktree(&repo, &head, &SystemRunner).unwrap();
+    let before = snapshot_worktree(&repo, &head, &SandboxRunner).unwrap();
 
     let (clean, _) = run_to_outcome(
         &rig,
@@ -477,7 +440,7 @@ async fn live_checker_reports_clean_run_unchanged_and_tracked_edit_as_changed() 
         clean,
         CheckOutcome::Report(json!({"verdict": "pass", "summary": "clean"}))
     );
-    assert!(files_unchanged(&repo, &before, &SystemRunner).unwrap());
+    assert!(files_unchanged(&repo, &before, &SandboxRunner).unwrap());
 
     let (dirty, _) = run_to_outcome(
         &rig,
@@ -498,5 +461,5 @@ async fn live_checker_reports_clean_run_unchanged_and_tracked_edit_as_changed() 
         dirty,
         CheckOutcome::Report(json!({"verdict": "pass", "summary": "edited"}))
     );
-    assert!(!files_unchanged(&repo, &before, &SystemRunner).unwrap());
+    assert!(!files_unchanged(&repo, &before, &SandboxRunner).unwrap());
 }

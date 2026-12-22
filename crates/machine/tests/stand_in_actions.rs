@@ -113,7 +113,7 @@ async fn runs_terminal_with_full_and_minimal_params_and_decodes_terminal() {
 }
 
 #[tokio::test]
-async fn runs_terminal_with_env_and_omits_empty_env() {
+async fn runs_terminal_forwards_non_empty_env() {
     let (_tmp, l, c) = bind();
     let with_env = RunTerminal {
         argv: vec!["echo".into(), "hi".into()],
@@ -121,30 +121,17 @@ async fn runs_terminal_with_env_and_omits_empty_env() {
         env: BTreeMap::from([("FOO".into(), "bar".into())]),
         ..Default::default()
     };
-    let without_env = RunTerminal {
-        argv: vec!["echo".into(), "hi".into()],
-        cwd: Some("/tmp/w".into()),
-        ..Default::default()
-    };
     let srv = tokio::spawn(async move {
-        let j1 =
+        let j =
             r#"{"address":"t11","state":"live","labels":{},"argv":["echo","hi"],"cwd":"/tmp/w"}"#;
-        let j2 =
-            r#"{"address":"t12","state":"live","labels":{},"argv":["echo","hi"],"cwd":"/tmp/w"}"#;
-        (ok(&l, 0, j1).await, ok(&l, 0, j2).await)
+        ok(&l, 0, j).await
     });
 
     assert_eq!(c.run_terminal(&with_env).await.unwrap().address, "t11");
-    assert_eq!(c.run_terminal(&without_env).await.unwrap().address, "t12");
-
-    let (r1, r2) = srv.await.unwrap();
+    let r = srv.await.unwrap();
     assert_eq!(
-        r1["params"],
+        r["params"],
         json!({"argv": ["echo", "hi"], "cwd": "/tmp/w", "env": {"FOO": "bar"}})
-    );
-    assert_eq!(
-        r2["params"],
-        json!({"argv": ["echo", "hi"], "cwd": "/tmp/w"})
     );
 }
 

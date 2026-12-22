@@ -1,13 +1,68 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use airport_machine::{HerdrClient, HerdrEndpoint, HerdrError};
+use airport_machine::HerdrError;
+use airport_machine::host::{ProcessEnv, user_shell};
+use airport_machine::run::{CommandOutput, CommandRunner, RunOptions, SystemRunner};
 use serde_json::{Value, json};
 
-use super::{CheckHandle, CheckOutcome, CheckRequest, CheckerError, collect_check, start_check};
+use super::{CheckRequest, CheckerError, start_check};
 use crate::machine::test_support::{spawn_herdr, unique_temp_dir, wire_terminal};
+
+pub(super) struct SandboxRunner;
+
+impl CommandRunner for SandboxRunner {
+    fn run(&self, program: &str, args: &[&str], options: RunOptions<'_>) -> CommandOutput {
+        self.run_with_stdin(program, args, options, &[])
+    }
+
+    fn run_with_stdin(
+        &self,
+        program: &str,
+        args: &[&str],
+        options: RunOptions<'_>,
+        stdin: &[u8],
+    ) -> CommandOutput {
+        let mut env: Vec<(&str, String)> = options.env.to_vec();
+        env.push(("GIT_CONFIG_NOSYSTEM", "1".into()));
+        env.push(("GIT_CONFIG_GLOBAL", "/dev/null".into()));
+        SystemRunner.run_with_stdin(
+            program,
+            args,
+            RunOptions {
+                cwd: options.cwd,
+                env: &env,
+                timeout: options.timeout,
+            },
+            stdin,
+        )
+    }
+}
+
+pub(super) fn run_sandbox_git(repo: &Path, args: &[&str]) -> String {
+    let path_env = std::env::var("PATH").unwrap_or_default();
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(repo)
+        .env_clear()
+        .env("PATH", path_env)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.com")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.com")
+        .output()
+        .expect("spawn git");
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
 
 pub(super) fn sample_schema() -> Value {
     json!({
@@ -34,24 +89,41 @@ fn sample_request(worktree: PathBuf, run_dir: PathBuf) -> CheckRequest {
     }
 }
 
-fn finished_terminal(address: &str, exit_code: Option<i32>) -> Value {
+pub(super) fn checker_terminal(address: &str, state: &str, check_id: &str) -> Value {
     let mut v = wire_terminal(address);
-    v["state"] = json!("finished");
-    v["reason"] = json!("exited");
+    v["state"] = json!(state);
+    v["labels"] = json!({"airport.role": "checker", "airport.check": check_id});
+    v
+}
+
+pub(super) fn finished_terminal(
+    address: &str,
+    check_id: &str,
+    reason: &str,
+    exit_code: Option<i32>,
+    signal: Option<i32>,
+) -> Value {
+    let mut v = checker_terminal(address, "finished", check_id);
+    v["reason"] = json!(reason);
     if let Some(code) = exit_code {
         v["exit_code"] = json!(code);
+    }
+    if let Some(sig) = signal {
+        v["signal"] = json!(sig);
     }
     v
 }
 
 #[tokio::test]
-async fn start_check_rejects_invalid_inputs_before_any_herdr_call() {
+async fn start_check_rejects_invalid_inputs_including_symlink_containment_before_herdr() {
     let dir = unique_temp_dir("checker-invalid");
     let wt = dir.join("wt");
     let runs = dir.join("runs");
-    fs::create_dir_all(&wt).unwrap();
+    fs::create_dir_all(wt.join("sub")).unwrap();
     let plain = dir.join("plain.txt");
     fs::write(&plain, "x").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(wt.join("sub"), dir.join("link_into_wt")).unwrap();
 
     let (client, log) = spawn_herdr(&dir, |_, _| json!({"result": {}})).await;
     let mutate = |f: fn(&mut CheckRequest)| {
@@ -59,7 +131,7 @@ async fn start_check_rejects_invalid_inputs_before_any_herdr_call() {
         f(&mut r);
         r
     };
-    let cases = [
+    let mut cases = vec![
         (
             "blank instructions",
             mutate(|r| r.instructions = "  \n ".into()),
@@ -95,6 +167,11 @@ async fn start_check_rejects_invalid_inputs_before_any_herdr_call() {
         ),
         ("blank model", mutate(|r| r.model = Some("  ".into()))),
     ];
+    #[cfg(unix)]
+    cases.push((
+        "symlink into worktree",
+        sample_request(wt.clone(), dir.join("link_into_wt")),
+    ));
 
     for (label, req) in cases {
         let err = start_check(&client, &req).await.expect_err(label);
@@ -109,7 +186,7 @@ async fn start_check_rejects_invalid_inputs_before_any_herdr_call() {
 }
 
 #[tokio::test]
-async fn start_check_launches_parentless_terminal_with_files_outside_worktree() {
+async fn start_check_launches_login_shell_with_ownership_labels_and_files_outside_worktree() {
     let dir = unique_temp_dir("checker-start");
     let wt = dir.join("wt");
     let runs = dir.join("runs");
@@ -122,11 +199,12 @@ async fn start_check_launches_parentless_terminal_with_files_outside_worktree() 
     .await;
 
     let mut req = sample_request(wt.clone(), runs.clone());
-    req.labels.insert("airport.role".into(), "checker".into());
+    req.model = Some(" stub/m ".into());
     req.env.insert("CUSTOM_VAR".into(), "1".into());
     let handle = start_check(&client, &req).await.unwrap();
 
     assert_eq!(handle.terminal, "t42");
+    assert!(handle.check_id.starts_with("run_"));
     assert!(
         handle
             .result_file
@@ -148,20 +226,22 @@ async fn start_check_launches_parentless_terminal_with_files_outside_worktree() 
         assert!(params.get(absent).is_none(), "unexpected {absent}");
     }
     assert_eq!(params["labels"]["airport.role"], "checker");
+    assert_eq!(params["labels"]["airport.check"], handle.check_id);
     assert_eq!(params["env"]["CUSTOM_VAR"], "1");
 
     let argv = params["argv"].as_array().unwrap();
-    assert_eq!(
-        (&argv[0], &argv[1], &argv[3], &argv[7], &argv[8]),
-        (
-            &json!("sh"),
-            &json!("-c"),
-            &json!("checker"),
-            &json!(""),
-            &json!("read,bash")
-        )
+    assert_eq!(argv[0], user_shell(&ProcessEnv));
+    assert_eq!(argv[1], "-lc");
+    assert!(
+        argv[2]
+            .as_str()
+            .unwrap()
+            .starts_with("unset AIRPORT_ADMIN_TOKEN_FILE;")
     );
+    assert_eq!(argv[3], "checker");
     assert_eq!(PathBuf::from(argv[6].as_str().unwrap()), handle.result_file);
+    assert_eq!(argv[7], "stub/m");
+    assert_eq!(argv[8], "read,bash");
     assert_eq!(
         serde_json::from_str::<Value>(&fs::read_to_string(argv[4].as_str().unwrap()).unwrap())
             .unwrap(),
@@ -175,7 +255,7 @@ async fn start_check_launches_parentless_terminal_with_files_outside_worktree() 
 }
 
 #[tokio::test]
-async fn start_check_cleans_up_per_run_directory_on_spawn_failure() {
+async fn start_check_cleans_up_per_run_directory_on_rpc_failure() {
     let dir = unique_temp_dir("checker-spawn-fail");
     let wt = dir.join("wt");
     let runs = dir.join("runs");
@@ -195,7 +275,7 @@ async fn start_check_cleans_up_per_run_directory_on_spawn_failure() {
 }
 
 #[test]
-fn checker_shell_script_resolves_model_role_order_override_and_tools() {
+fn checker_shell_script_resolves_model_role_order_override_tools_and_at_prompt() {
     let dir = unique_temp_dir("checker-roles");
     let bin = dir.join("bin");
     fs::create_dir_all(&bin).unwrap();
@@ -269,6 +349,7 @@ fn checker_shell_script_resolves_model_role_order_override_and_tools() {
                 explicit,
                 tools,
             ])
+            .env_clear()
             .env("PATH", &path_env)
             .env("FAKE_ROLES_JSON", roles)
             .status()
@@ -292,9 +373,15 @@ fn checker_shell_script_resolves_model_role_order_override_and_tools() {
         ] {
             assert!(args.iter().any(|a| a == flag), "{label}: missing {flag}");
         }
+        let schema_idx = args
+            .iter()
+            .position(|a| a == "--output-schema")
+            .expect(label);
+        assert_eq!(args[schema_idx + 1], schema.to_string_lossy(), "{label}");
+        assert_eq!(args[args.len() - 2], "--", "{label}");
         assert_eq!(
-            args.last().map(String::as_str),
-            Some("check now"),
+            args[args.len() - 1],
+            format!("@{}", prompt.display()),
             "{label}"
         );
         assert_eq!(
@@ -312,178 +399,5 @@ fn checker_shell_script_resolves_model_role_order_override_and_tools() {
             "{label}"
         );
     }
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[tokio::test]
-async fn collect_check_handles_running_valid_report_and_nonzero_exit() {
-    let dir = unique_temp_dir("checker-collect");
-    for sub in ["a", "b", "c"] {
-        fs::create_dir_all(dir.join(sub)).unwrap();
-    }
-
-    // Live terminal -> Running, no terminal.rm.
-    let (c_live, log_live) = spawn_herdr(
-        &dir.join("a"),
-        |_, _| json!({"result": wire_terminal("t1")}),
-    )
-    .await;
-    let h1 = CheckHandle {
-        terminal: "t1".into(),
-        result_file: dir.join("r1.json"),
-    };
-    assert_eq!(
-        collect_check(&c_live, &h1).await.unwrap(),
-        CheckOutcome::Running
-    );
-    assert_eq!(
-        log_live
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|(m, _)| m.as_str())
-            .collect::<Vec<_>>(),
-        vec!["terminal.get"]
-    );
-
-    // Finished exit 0 + valid JSON -> Report + terminal.rm.
-    let r2 = dir.join("r2.json");
-    fs::write(&r2, "{\"verdict\":\"pass\",\"summary\":\"ok\"}\n").unwrap();
-    let (c_ok, log_ok) = spawn_herdr(&dir.join("b"), |m, _| match m {
-        "terminal.get" => json!({"result": finished_terminal("t2", Some(0))}),
-        "terminal.rm" => json!({"result": {"removed": "t2"}}),
-        other => panic!("unexpected {other}"),
-    })
-    .await;
-    assert_eq!(
-        collect_check(
-            &c_ok,
-            &CheckHandle {
-                terminal: "t2".into(),
-                result_file: r2
-            }
-        )
-        .await
-        .unwrap(),
-        CheckOutcome::Report(json!({"verdict": "pass", "summary": "ok"}))
-    );
-    assert_eq!(
-        log_ok
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|(m, _)| m.as_str())
-            .collect::<Vec<_>>(),
-        vec!["terminal.get", "terminal.rm"]
-    );
-
-    // Non-zero exit ignores even valid JSON on disk, reads terminal output, and removes terminal.
-    let r3 = dir.join("r3.json");
-    fs::write(&r3, "{\"verdict\":\"pass\",\"summary\":\"stale\"}").unwrap();
-    let (c_fail, log_fail) = spawn_herdr(&dir.join("c"), |m, _| match m {
-        "terminal.get" => json!({"result": finished_terminal("t3", Some(4))}),
-        "terminal.read" => json!({"result": {"text": "Working...\nError: schema_violation: missing summary", "complete": true, "how": "history", "why": null}}),
-        "terminal.rm" => json!({"result": {"removed": "t3"}}),
-        other => panic!("unexpected {other}"),
-    })
-    .await;
-    match collect_check(
-        &c_fail,
-        &CheckHandle {
-            terminal: "t3".into(),
-            result_file: r3,
-        },
-    )
-    .await
-    .unwrap()
-    {
-        CheckOutcome::Failed { exit_code, reason } => {
-            assert_eq!(exit_code, Some(4));
-            assert!(
-                reason.contains("exit 4") && reason.contains("schema_violation"),
-                "{reason}"
-            );
-        }
-        other => panic!("expected Failed, got {other:?}"),
-    }
-    assert_eq!(
-        log_fail
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|(m, _)| m.as_str())
-            .collect::<Vec<_>>(),
-        vec!["terminal.get", "terminal.read", "terminal.rm"]
-    );
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[tokio::test]
-async fn collect_check_handles_bad_result_files_not_found_and_transport_error() {
-    let dir = unique_temp_dir("checker-errors");
-    for (label, content, expected_sub) in [
-        ("missing", None, "no result file"),
-        ("empty", Some("   \n"), "empty result file"),
-        ("unreadable", Some("{not json"), "unreadable JSON"),
-    ] {
-        let sub = dir.join(label);
-        fs::create_dir_all(&sub).unwrap();
-        let rf = sub.join("result.json");
-        if let Some(text) = content {
-            fs::write(&rf, text).unwrap();
-        }
-        let (client, log) = spawn_herdr(&sub, |m, _| match m {
-            "terminal.get" => json!({"result": finished_terminal("t5", Some(0))}),
-            "terminal.read" => {
-                json!({"result": {"text": "", "complete": true, "how": "history", "why": null}})
-            }
-            "terminal.rm" => json!({"result": {"removed": "t5"}}),
-            other => panic!("unexpected {other}"),
-        })
-        .await;
-        match collect_check(
-            &client,
-            &CheckHandle {
-                terminal: "t5".into(),
-                result_file: rf,
-            },
-        )
-        .await
-        .unwrap()
-        {
-            CheckOutcome::Failed { exit_code, reason } => {
-                assert_eq!(exit_code, Some(0), "{label}");
-                assert!(reason.contains(expected_sub), "{label}: {reason}");
-            }
-            other => panic!("{label}: expected Failed, got {other:?}"),
-        }
-        assert!(
-            log.lock().unwrap().iter().any(|(m, _)| m == "terminal.rm"),
-            "{label}"
-        );
-    }
-    fs::create_dir_all(dir.join("nf")).unwrap();
-
-    let (c_nf, _) = spawn_herdr(&dir.join("nf"), |_, _| {
-        json!({"error": {"code": -32000, "message": "not found", "data": {"kind": "not_found"}}})
-    })
-    .await;
-    let h_nf = CheckHandle {
-        terminal: "t99".into(),
-        result_file: dir.join("r.json"),
-    };
-    match collect_check(&c_nf, &h_nf).await.unwrap() {
-        CheckOutcome::Failed { exit_code, reason } => {
-            assert_eq!(exit_code, None);
-            assert!(reason.contains("not found"), "{reason}");
-        }
-        other => panic!("expected Failed, got {other:?}"),
-    }
-
-    let broken = HerdrClient::new(HerdrEndpoint::from_socket(dir.join("missing.sock")));
-    assert!(matches!(
-        collect_check(&broken, &h_nf).await.unwrap_err(),
-        CheckerError::Herdr(HerdrError::Connect { .. })
-    ));
     let _ = fs::remove_dir_all(&dir);
 }

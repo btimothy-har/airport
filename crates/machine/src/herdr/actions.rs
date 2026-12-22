@@ -140,7 +140,9 @@ impl HerdrClient {
         self.call("terminal.send", params).await
     }
 
-    /// Reads the screen plus `lines` of history for `terminal` via `terminal.read`.
+    /// Reads `terminal` via `terminal.read`. Pass `lines: 0` on live terminals to avoid sending
+    /// mouse-wheel scroll input (see `docs/refs/traps.md`); finished terminals return their full
+    /// retained history regardless of `lines`.
     pub async fn read_terminal(
         &self,
         terminal: &str,
