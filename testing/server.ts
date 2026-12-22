@@ -1,4 +1,3 @@
-import { onTestFinished } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -102,18 +101,6 @@ export async function startServer(home: string, extraEnv: Record<string, string>
 		stderr: "pipe",
 	});
 	procs.push(proc);
-	try {
-		onTestFinished(async () => {
-			try {
-				proc.kill("SIGKILL");
-				await proc.exited;
-			} catch {
-				// already exited
-			}
-		});
-	} catch {
-		// Called outside a bun:test case (e.g. beforeAll); caller cleans up via cleanupTestServers.
-	}
 	const deadline = Date.now() + 5000;
 	while (Date.now() < deadline) {
 		if (fs.existsSync(urlFile)) {
