@@ -32,7 +32,8 @@ use crate::store::{Store, StoreError, now_ms};
 
 pub const DEFAULT_CHECK_TIMEOUT_MS: u64 = 60 * 60 * 1000;
 const DEFAULT_POLL_INTERVAL_MS: u64 = 200;
-pub(super) const CHECKER_TOOLS: [&str; 5] = ["read", "grep", "glob", "find", "bash"];
+// Only tools omp gives every session: `--tools` with one it leaves out (`find` without a judge model) fails the start.
+pub(super) const CHECKER_TOOLS: [&str; 4] = ["read", "grep", "glob", "bash"];
 pub(super) const LABEL_PLAN_ID: &str = "airport.plan_id";
 pub(super) const LABEL_PLAN_STEP: &str = "airport.plan_step";
 pub(super) const LABEL_PLAN_LOOK: &str = "airport.plan_look";

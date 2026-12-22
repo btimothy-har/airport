@@ -64,7 +64,7 @@ describe("flight-keyed plan filing, routes, and step kinds", () => {
 		expect(ended.status).toBe(200);
 		expect(ctx.herdr.runs.length).toBe(1);
 		const tools = ctx.herdr.runs[0]!.tools.split(",");
-		expect(tools).toEqual(["read", "grep", "glob", "find", "bash"]);
+		expect(tools).toEqual(["read", "grep", "glob", "bash"]);
 		expect(tools).not.toContain("edit");
 		expect(tools).not.toContain("write");
 		expect(ended.body.outcome).toBe("held_for_pilot");

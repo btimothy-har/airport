@@ -11,6 +11,7 @@ use super::tests::sample_schema;
 use super::{
     CheckOutcome, CheckRequest, collect_check, files_unchanged, snapshot_worktree, start_check,
 };
+use crate::machine::plan_checks::CHECKER_TOOLS;
 use crate::machine::test_support::unique_temp_dir;
 use airport_machine::{
     HerdrClient, HerdrEndpoint, HerdrError, RpcErrorKind, RunTerminal, TerminalState,
@@ -237,7 +238,7 @@ impl LiveRig {
             run_dir: self.root.join("runs"),
             instructions: "Read hello.txt, run a command, and yield your verdict.".into(),
             schema: sample_schema(),
-            tools: vec!["read".into(), "bash".into()],
+            tools: CHECKER_TOOLS.map(String::from).to_vec(),
             model: None,
             labels: BTreeMap::new(),
             env: BTreeMap::from([("ANTHROPIC_BASE_URL".into(), provider_url.to_string())]),

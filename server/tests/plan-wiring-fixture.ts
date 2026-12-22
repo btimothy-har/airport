@@ -96,6 +96,7 @@ export async function startCheckerHerdr(
 			terms.set(address, term);
 			runs.push({ address, resultFile, tools, labels });
 			standIn.setNextSnapshot(Array.from(terms.values()));
+			standIn.sendStarted(address, null, null, labels);
 			reply(term);
 			const finish = (exitCode: number) => {
 				const cur = terms.get(address);
@@ -134,6 +135,7 @@ export async function startCheckerHerdr(
 			removed.push(addr);
 			terms.delete(addr);
 			standIn.setNextSnapshot(Array.from(terms.values()));
+			standIn.sendRemoved(addr);
 			reply({ removed: addr });
 		}
 	});

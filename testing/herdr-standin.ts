@@ -41,6 +41,7 @@ export interface HerdrStandIn {
 	sendStatus(terminal: string, status: { app?: string; state: string } | null, statusMs?: number | null): void;
 	sendLabels(terminal: string, labels: Record<string, string>): void;
 	sendFinished(terminal: string, reason?: string, exitCode?: number): void;
+	sendRemoved(terminal: string): void;
 	setNextSnapshot(terms: StandInTerminal[]): void;
 	dropClient(): void;
 	close(): Promise<void>;
@@ -89,6 +90,7 @@ export async function startHerdrStandIn(
 		sendStatus: (terminal, status, statusMs = Date.now()) => send(active!, { jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "status", data: { status, status_ms: statusMs } } }),
 		sendLabels: (terminal, labels) => send(active!, { jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "labels", data: { labels } } }),
 		sendFinished: (terminal, reason = "exited", exitCode = 0) => send(active!, { jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "finished", data: { reason, exit_code: exitCode } } }),
+		sendRemoved: terminal => send(active!, { jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "removed", data: {} } }),
 		setNextSnapshot: terms => { nextTerms = terms; },
 		dropClient: () => { active?.destroy(); active = null; },
 		async close() { while (sockets.length) sockets.pop()!.destroy(); await new Promise<void>(r => server.close(() => r())); },
