@@ -231,6 +231,26 @@ export function toPlan(p: ServerPlan): Plan {
 				...(s.finished !== undefined && s.finished !== null ? { finished: s.finished } : {}),
 				...(s.result ? { result: s.result } : {}),
 				...(s.dropped ? { dropped: s.dropped } : {}),
+				...(s.items && s.items.length > 0
+					? {
+							items: s.items.map(item => ({
+								id: item.id,
+								kind: item.kind,
+								title: item.title,
+								evidence: item.evidence,
+								state: item.state,
+								history: (item.history ?? []).map(h => ({
+									at: h.at,
+									by: h.by,
+									event: h.event,
+									...(h.text ? { text: h.text } : {}),
+									...(h.look !== undefined && h.look !== null ? { look: h.look } : {}),
+								})),
+								...(item.duplicate_of ? { duplicateOf: item.duplicate_of } : {}),
+							})),
+						}
+					: {}),
+				...(s.looks !== undefined && s.looks !== null ? { looks: s.looks } : {}),
 			}),
 		),
 		...(p.hold ? { hold: { reason: p.hold.reason, text: p.hold.text, since: p.hold.since, ...(p.hold.step ? { step: p.hold.step } : {}), ...(p.hold.value !== undefined && p.hold.value !== null ? { value: p.hold.value } : {}) } } : {}),

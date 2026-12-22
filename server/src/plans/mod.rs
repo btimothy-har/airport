@@ -9,10 +9,12 @@ mod items_tests;
 pub mod routes;
 pub mod rules;
 pub mod seams;
+pub mod step_types;
 pub mod store;
 #[cfg(test)]
 pub(crate) mod test_helpers;
 
 pub use contract::*;
 pub use seams::*;
+pub use step_types::BuiltinStepTypes;
 pub use store::PLANS_DDL;

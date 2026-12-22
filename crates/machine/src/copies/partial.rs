@@ -272,6 +272,7 @@ pub(super) fn make_copy_with_setup_timeout(
                 cwd: Some(&folder),
                 env: &env,
                 timeout: Some(setup_timeout),
+                stdin_file: None,
             },
         );
         if done.code != 0 {
