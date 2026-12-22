@@ -53,17 +53,13 @@ async fn happy_path_writes_role_spawns_mints_token_closes_stale_conn_and_records
         .register(&stale_id, &pilot_id, None, None);
 
     let ap_for_cb = h.state.machine.airport_home.clone();
-    let uhome_for_cb = h.user_home.clone();
     let (client, log) = spawn_herdr(&h.dir, move |m, _| match m {
         "terminal.run" => {
             assert!(!flight_token_id_path(&ap_for_cb, "tw_1", "falcon-10").exists());
             assert!(fs::symlink_metadata(flight_token_path(&ap_for_cb, "tw_1", "falcon-10")).is_err());
-            assert!(uhome_for_cb.join(".local/state/airport-launch.lock").is_dir());
             json!({ "result": wire_terminal("t_new") })
         }
         "terminal.wait" => {
-            assert!(!uhome_for_cb.join(".local/state/airport-launch.lock").exists());
-            assert!(uhome_for_cb.join(".local/state/airport-launch-settled").is_file());
             json!({ "result": { "terminal": "t_new", "ended": false, "reason": "timeout", "turn": 1 } })
         }
         _ => json!({ "result": {} }),
@@ -166,7 +162,7 @@ async fn happy_path_writes_role_spawns_mints_token_closes_stale_conn_and_records
 }
 
 #[tokio::test]
-async fn continued_restart_rejects_sibling_worktree_and_launch_lock_spaces_and_times_out() {
+async fn continued_restart_rejects_sibling_worktree() {
     let h = LaunchHarness::new("cont", true);
     let shared_wt = h.dir.join("shared-wt");
     fs::create_dir_all(&shared_wt).unwrap();
@@ -321,63 +317,130 @@ async fn continued_restart_rejects_sibling_worktree_and_launch_lock_spaces_and_t
         "expected scrubbed tag: {}",
         err2.message
     );
-    // Launch lock spacing + timeout when held.
-    // Measure the gap between the two `terminal.run` calls themselves: `LaunchLockGuard` writes
-    // `airport-launch-settled` right after `terminal.run` #1 (before `mint_flight_token` and
-    // `terminal.wait`), so timing only after `launch_flight` #1 returns would subtract post-run
-    // work from the gap.
-    let run_times: Arc<Mutex<Vec<Instant>>> = Arc::new(Mutex::new(Vec::new()));
-    let run_times_cb = Arc::clone(&run_times);
-    let (client2, _) = spawn_herdr(&h.dir, move |m, _| match m {
+}
+
+#[tokio::test]
+async fn launch_turn_spaces_concurrent_and_failed_launches_across_towers() {
+    let h = LaunchHarness::with_launch_gap("turn", true, Duration::from_millis(80));
+    let other_main = h.dir.join("repo-b");
+    fs::create_dir_all(&other_main).unwrap();
+    let other_main_s = other_main.to_string_lossy().into_owned();
+    h.state
+        .store
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO towers (id, place_key, place_path, created_at) VALUES ('tw_2', ?1, ?1, 1000)",
+                [&other_main_s],
+            )
+            .map_err(internal)
+        })
+        .unwrap();
+    let tower2 = h.state.store.get_tower("tw_2").unwrap().unwrap();
+
+    let run_spans: Arc<Mutex<Vec<(Instant, Instant)>>> = Arc::new(Mutex::new(Vec::new()));
+    let run_spans_cb = Arc::clone(&run_spans);
+    let wait_ends: Arc<Mutex<Vec<Instant>>> = Arc::new(Mutex::new(Vec::new()));
+    let wait_ends_cb = Arc::clone(&wait_ends);
+    let fail_next = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let fail_next_cb = Arc::clone(&fail_next);
+    let (client, _) = spawn_herdr(&h.dir, move |m, _| match m {
         "terminal.run" => {
-            run_times_cb.lock().unwrap().push(Instant::now());
-            json!({ "result": wire_terminal("t_s") })
+            let started = Instant::now();
+            std::thread::sleep(Duration::from_millis(120));
+            let ended = Instant::now();
+            run_spans_cb.lock().unwrap().push((started, ended));
+            if fail_next_cb.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                json!({ "error": { "code": -32000, "message": "spawn failed" } })
+            } else {
+                json!({ "result": wire_terminal("t_s") })
+            }
         }
         "terminal.wait" => {
+            std::thread::sleep(Duration::from_millis(350));
+            wait_ends_cb.lock().unwrap().push(Instant::now());
             json!({ "result": { "terminal": "t_s", "ended": false, "reason": "timeout", "turn": 1 } })
         }
         _ => json!({ "result": {} }),
     })
     .await;
-    let mut spec2 = h.spec();
-    spec2.launch_gap = Duration::from_millis(80);
-    launch_flight(&h.state, &client2, &h.tower, &flight, spec2, |_| Ok(()))
-        .await
-        .unwrap();
-    launch_flight(&h.state, &client2, &h.tower, &flight, spec2, |_| Ok(()))
-        .await
-        .unwrap();
-    let times = run_times.lock().unwrap().clone();
-    assert_eq!(times.len(), 2);
-    assert!(
-        times[1].duration_since(times[0]) >= Duration::from_millis(75),
-        "expected >= 75ms between terminal.run calls for 80ms gap, got {:?}",
-        times[1].duration_since(times[0])
+
+    let f1 = h.flight("falcon-10", None);
+    let f2 = h.flight("heron-11", None);
+    let spec = h.spec();
+
+    // Two concurrent launches across two towers hold the turn across terminal.run, wait the gap
+    // after terminal.run settles, and release the turn before terminal.wait finishes.
+    let (r1, r2) = tokio::join!(
+        launch_flight(&h.state, &client, &h.tower, &f1, spec, |_| Ok(())),
+        launch_flight(&h.state, &client, &tower2, &f2, spec, |_| Ok(())),
     );
-    let lock_dir = h.user_home.join(".local/state/airport-launch.lock");
-    fs::create_dir_all(&lock_dir).unwrap();
-    let mut spec3 = h.spec();
-    spec3.lock_wait = Duration::from_millis(60);
-    let err = launch_flight(&h.state, &client2, &h.tower, &flight, spec3, |_| Ok(()))
+    r1.unwrap();
+    r2.unwrap();
+
+    // A launch whose terminal.run fails still sets the settle time so the next launch waits the gap.
+    fail_next.store(true, std::sync::atomic::Ordering::SeqCst);
+    let err = launch_flight(&h.state, &client, &h.tower, &f1, spec, |_| Ok(()))
         .await
         .unwrap_err();
-    assert!(err.message.contains("other launches held") && err.message.contains("for a minute"));
+    assert!(err.message.contains("spawn failed"));
+    launch_flight(&h.state, &client, &tower2, &f2, spec, |_| Ok(()))
+        .await
+        .unwrap();
+
+    let spans = run_spans.lock().unwrap().clone();
+    let waits = wait_ends.lock().unwrap().clone();
+    assert_eq!(spans.len(), 4);
+    assert!(
+        spans[1].0.duration_since(spans[0].1) >= Duration::from_millis(75),
+        "expected run #2 to start >= 75ms after run #1 settled, got {:?}",
+        spans[1].0.duration_since(spans[0].1)
+    );
+    assert!(
+        spans[1].0 < waits[0],
+        "expected run #2 to start before run #1's terminal.wait ended"
+    );
+    assert!(
+        spans[3].0.duration_since(spans[2].1) >= Duration::from_millis(75),
+        "expected >= 75ms after failed terminal.run settled, got {:?}",
+        spans[3].0.duration_since(spans[2].1)
+    );
+
+    // While the in-memory launch turn is held, a waiter gives up with the refusal after turn_wait.
+    let held = h
+        .state
+        .machine
+        .launch_turn()
+        .acquire("holder", Duration::from_secs(1))
+        .await
+        .unwrap();
+    let mut spec_timeout = h.spec();
+    spec_timeout.turn_wait = Duration::from_millis(60);
+    let timeout_err = launch_flight(&h.state, &client, &h.tower, &f1, spec_timeout, |_| Ok(()))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        timeout_err.message,
+        "flight falcon-10 did not start: other launches held the launch turn for a minute: try again shortly"
+    );
+    drop(held);
 }
 
 #[tokio::test]
-async fn dropping_caller_future_mid_wait_still_completes_record_in_spawned_task() {
-    let h = LaunchHarness::new("cancel-safe", true);
+async fn dropping_caller_future_mid_run_still_completes_and_records_settle_time() {
+    let h = LaunchHarness::with_launch_gap("cancel-safe", true, Duration::from_millis(400));
     let flight = h.flight("falcon-10", None);
-    let wait_entered = Arc::new(Notify::new());
-    let wait_entered_cb = Arc::clone(&wait_entered);
+    let run_entered = Arc::new(Notify::new());
+    let run_entered_cb = Arc::clone(&run_entered);
     let recorded = Arc::new(Notify::new());
     let recorded_cb = Arc::clone(&recorded);
 
     let (client, _) = spawn_herdr(&h.dir, move |m, _| match m {
-        "terminal.run" => json!({ "result": wire_terminal("t_drop") }),
+        "terminal.run" => {
+            run_entered_cb.notify_one();
+            std::thread::sleep(Duration::from_millis(100));
+            json!({ "result": wire_terminal("t_drop") })
+        }
         "terminal.wait" => {
-            wait_entered_cb.notify_one();
-            std::thread::sleep(Duration::from_millis(80));
             json!({ "result": { "terminal": "t_drop", "ended": false, "reason": "timeout", "turn": 1 } })
         }
         _ => json!({ "result": {} }),
@@ -398,13 +461,27 @@ async fn dropping_caller_future_mid_wait_still_completes_record_in_spawned_task(
             },
         ));
         tokio::select! {
-            _ = &mut fut => panic!("launch finished before wait_entered"),
-            _ = wait_entered.notified() => {}
+            _ = &mut fut => panic!("launch finished before run_entered"),
+            _ = run_entered.notified() => {}
         }
-        // `fut` is dropped here while `terminal.wait` is in flight.
+        // `fut` is dropped here while `terminal.run` is still in flight, before the turn settles.
     }
 
     tokio::time::timeout(Duration::from_secs(2), recorded.notified())
         .await
         .expect("spawned launch task must still finish and call record after caller drop");
+
+    let t0 = Instant::now();
+    let _next = h
+        .state
+        .machine
+        .launch_turn()
+        .acquire("heron-11", Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert!(
+        t0.elapsed() >= Duration::from_millis(200),
+        "expected next launch to wait for remaining gap after dropped caller settled, got {:?}",
+        t0.elapsed()
+    );
 }

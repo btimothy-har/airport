@@ -130,7 +130,12 @@ where
                             .lock()
                             .unwrap()
                             .push((method.clone(), params.clone()));
-                        resp_conn(&method, &params)
+                        let resp_blocking = Arc::clone(&resp_conn);
+                        let m = method.clone();
+                        let p = params.clone();
+                        tokio::task::spawn_blocking(move || resp_blocking(&m, &p))
+                            .await
+                            .unwrap()
                     };
                     let mut out = json!({ "jsonrpc": "2.0", "id": id });
                     if let Some(err) = reply.get("error") {
@@ -156,11 +161,14 @@ pub(crate) struct LaunchHarness {
     pub(crate) tower: Tower,
     pub(crate) main: PathBuf,
     pub(crate) worktree: PathBuf,
-    pub(crate) user_home: PathBuf,
 }
 
 impl LaunchHarness {
     pub(crate) fn new(tag: &str, with_template: bool) -> Self {
+        Self::with_launch_gap(tag, with_template, Duration::ZERO)
+    }
+
+    pub(crate) fn with_launch_gap(tag: &str, with_template: bool, launch_gap: Duration) -> Self {
         let dir = unique_temp_dir(&format!("ap-ml-{tag}"));
         let (srv_home, ap_home, install, user_home, main, worktree) = (
             dir.join("srv"),
@@ -186,13 +194,16 @@ impl LaunchHarness {
             ("AIRPORT_INSTALL_DIR", install.to_str().unwrap()),
             ("HOME", user_home.to_str().unwrap()),
         ]);
-        let machine = Arc::new(MachineRuntime::from_env(
-            &env,
-            srv_home.clone(),
-            "http://127.0.0.1:7420".into(),
-            None,
-            None,
-        ));
+        let machine = Arc::new(
+            MachineRuntime::from_env(
+                &env,
+                srv_home.clone(),
+                "http://127.0.0.1:7420".into(),
+                None,
+                None,
+            )
+            .with_launch_gap(launch_gap),
+        );
         let state = build_test_app_state(&srv_home, machine, false);
         let main_s = main.to_string_lossy().into_owned();
         state
@@ -212,7 +223,6 @@ impl LaunchHarness {
             tower,
             main,
             worktree,
-            user_home,
         }
     }
 
@@ -242,10 +252,8 @@ impl LaunchHarness {
 
     pub(crate) fn spec(&self) -> LaunchSpec<'_> {
         let mut s = LaunchSpec::new("repo-a", &self.main, Some(&self.worktree));
-        s.user_home = Some(&self.user_home);
         s.wait_timeout = Duration::from_secs(2);
-        s.launch_gap = Duration::ZERO;
-        s.lock_wait = Duration::from_millis(500);
+        s.turn_wait = Duration::from_millis(500);
         s
     }
 
