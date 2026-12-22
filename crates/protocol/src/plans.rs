@@ -461,6 +461,8 @@ pub struct PlanStepCheckState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tree: Option<String>,
     pub whole_change: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failure_notes: Vec<String>,
     pub started_at: i64,
 }
 

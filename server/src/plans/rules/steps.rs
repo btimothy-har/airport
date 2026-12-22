@@ -38,7 +38,10 @@ pub(super) fn start_step(
         return Err(waiting_for(next, "")
             .unwrap_or_else(|| StoreError::Conflict(format!("step {id} is being checked"))));
     }
-    if next.steps[idx].state == PlanStepState::Open {
+    if matches!(
+        next.steps[idx].state,
+        PlanStepState::Open | PlanStepState::Held
+    ) {
         return Ok(false);
     }
     if let Some(before) = next.steps[..idx].iter().find(|s| !is_done(s)) {

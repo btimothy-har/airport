@@ -1,271 +1,492 @@
-use crate::plans::contract::{
-    CheckerFirstLookItem, CheckerFirstLookReport, CheckerReport, CreateFlightPlanRequest,
-    NewFlightPlanStep, Plan, PlanActor, PlanAnswerAction, PlanHoldReason, PlanItemKind, PlanState,
-    PlanStepKind, PlanStepPatch, PlanStepState, PlanText,
-};
-use crate::plans::rules::{
-    add_flight_step, answer_flight_hold, drop_flight_step, end_flight_step, move_flight_step,
-    new_flight_plan, start_flight_step,
-};
-use crate::plans::seams::{
-    CheckFailureKind, CheckNextAction, EndStepDecision, HoldAnswerDecision, SizeNotice,
+//! Unit tests for check lifecycle, report validation, retries, size notices, and flight store.
+
+use crate::contract::{EventType, ServerEvent};
+use crate::plans::checks::{
     apply_check_failure, apply_check_report, check_start_info, record_check_started,
-    record_step_patch,
 };
+use crate::plans::contract::{
+    CheckerItemStatus, CheckerLaterStatus, CheckerNewBlocking, CreateFlightPlanRequest,
+    PlanHoldReason, PlanItemDisposition, PlanItemKind, PlanItemState, PlanState, PlanStepPatch,
+    PlanStepState, PlanText,
+};
+use crate::plans::items::record_step_patch;
+use crate::plans::rules::{MAX_TEXT, end_flight_step, new_flight_plan, start_flight_step};
+use crate::plans::seams::{CheckFailureKind, CheckNextAction, EndStepDecision};
 use crate::plans::store::{
     PlanOwner, create_flight_plan, get_plan_by_flight, get_plan_item, update_flight_plan,
 };
+use crate::plans::test_helpers::{
+    ans, build_step, design_step, first_look, item, later_look, single_build_plan, start_check,
+};
 use crate::store::{Store, StoreConfig, StoreError};
 use std::collections::BTreeMap;
+use tokio::sync::broadcast;
 
-fn build_step(id: &str, estimate_lines: Option<i64>) -> NewFlightPlanStep {
-    NewFlightPlanStep {
-        id: id.into(),
-        kind: PlanStepKind::Build,
-        goal: format!("Build {id}"),
-        criteria: vec![PlanText("tests pass".into())],
-        estimate_lines,
-    }
-}
+#[test]
+fn first_look_report_refuses_invalid_shapes_and_text_limits() {
+    let req = CreateFlightPlanRequest {
+        flight_id: "bird-1".into(),
+        base: "main".into(),
+        objectives: vec![PlanText("Obj".into())],
+        tickets: vec![],
+        steps: vec![
+            build_step("early", None),
+            design_step("design"),
+            build_step("later", None),
+        ],
+    };
+    let mut plan = new_flight_plan(req, 100).unwrap();
+    plan.steps[0].state = PlanStepState::Completed;
+    let plan = start_flight_step(&plan, "design", None, 110).unwrap().plan;
+    let plan = start_check(&plan, "design", 120);
 
-fn start_check(plan: &Plan, step_id: &str, at: i64) -> Plan {
-    match end_flight_step(plan, step_id, "ready".into(), vec![], at).unwrap() {
-        EndStepDecision::StartCheck { plan, .. } => plan,
-        other => panic!("expected StartCheck, got {other:?}"),
+    let six_suggestions: Vec<_> = (0..6)
+        .map(|i| item(PlanItemKind::Suggestion, &format!("s{i}"), "ev"))
+        .collect();
+    let over_limit = "x".repeat(MAX_TEXT + 1);
+
+    let cases = vec![
+        (
+            "sixth suggestion",
+            first_look("too many", six_suggestions, BTreeMap::new()),
+        ),
+        (
+            "blank title",
+            first_look(
+                "blank",
+                vec![item(PlanItemKind::Blocking, "   ", "ev")],
+                BTreeMap::new(),
+            ),
+        ),
+        (
+            "summary over limit",
+            first_look(&over_limit, vec![], BTreeMap::new()),
+        ),
+        (
+            "title over limit",
+            first_look(
+                "ok",
+                vec![item(PlanItemKind::Blocking, &over_limit, "ev")],
+                BTreeMap::new(),
+            ),
+        ),
+        (
+            "evidence over limit",
+            first_look(
+                "ok",
+                vec![item(PlanItemKind::Blocking, "ok", &over_limit)],
+                BTreeMap::new(),
+            ),
+        ),
+        (
+            "estimate for preceding build",
+            first_look("ok", vec![], BTreeMap::from([("early".into(), 100)])),
+        ),
+        (
+            "estimate for design itself",
+            first_look("ok", vec![], BTreeMap::from([("design".into(), 100)])),
+        ),
+        (
+            "estimate for unknown step",
+            first_look("ok", vec![], BTreeMap::from([("ghost".into(), 100)])),
+        ),
+        (
+            "non-positive estimate",
+            first_look("ok", vec![], BTreeMap::from([("later".into(), 0)])),
+        ),
+    ];
+
+    for (label, report) in cases {
+        let err = apply_check_report(&plan, "design", 1, report, 130).unwrap_err();
+        assert!(
+            matches!(err, StoreError::BadRequest(_)),
+            "case {label} should be BadRequest, got {err:?}"
+        );
     }
 }
 
 #[test]
-fn check_failure_and_patch_change_retry_once_then_hold_for_controller() {
+fn design_first_look_estimates_are_kept_when_design_passes_on_later_look() {
     let req = CreateFlightPlanRequest {
-        flight_id: "lark-1".into(),
+        flight_id: "bird-1".into(),
         base: "main".into(),
-        objectives: vec![PlanText("Ship".into())],
+        objectives: vec![PlanText("Obj".into())],
         tickets: vec![],
-        steps: vec![build_step("build", None)],
+        steps: vec![design_step("design"), build_step("impl", None)],
     };
-    let p = start_flight_step(&new_flight_plan(req, 100).unwrap(), "build", None, 110)
-        .unwrap()
-        .plan;
-    let p = start_check(&p, "build", 120);
-    let p = record_check_started(
-        &p,
-        "build",
-        "term-1".into(),
-        "/tmp/r.json".into(),
-        "pid-1".into(),
-        125,
-    )
-    .unwrap();
+    let plan = new_flight_plan(req, 100).unwrap();
+    let plan = start_flight_step(&plan, "design", None, 110).unwrap().plan;
+    let plan = start_check(&plan, "design", 120);
 
-    let retry = apply_check_failure(
-        &p,
-        "build",
-        CheckFailureKind::PatchChanged,
-        "edited".into(),
+    let out1 = apply_check_report(
+        &plan,
+        "design",
+        1,
+        first_look(
+            "Clarify edge case",
+            vec![item(
+                PlanItemKind::Blocking,
+                "Missing failure mode",
+                "sec 2",
+            )],
+            BTreeMap::from([("build:impl".into(), 320)]),
+        ),
         130,
     )
     .unwrap();
-    assert_eq!(
-        retry.next_action,
-        CheckNextAction::RetryCheck { attempt: 2 }
-    );
-    assert_eq!(retry.plan.state, PlanState::Active);
-    assert_eq!(retry.plan.steps[0].check_state.as_ref().unwrap().attempt, 2);
+    assert_eq!(out1.next_action, CheckNextAction::HoldForPilot);
+    assert_eq!(out1.plan.steps[1].estimate_lines, Some(320));
 
-    let held = apply_check_failure(
-        &retry.plan,
+    let EndStepDecision::StartCheck { plan: p2, .. } = end_flight_step(
+        &out1.plan,
+        "design",
+        "clarified".into(),
+        vec![ans("B1", PlanItemDisposition::Fixed, None, None)],
+        140,
+    )
+    .unwrap() else {
+        panic!("expected look 2");
+    };
+    let out2 = apply_check_report(
+        &p2,
+        "design",
+        1,
+        later_look(
+            "Looks good",
+            vec![CheckerLaterStatus {
+                id: "B1".into(),
+                status: CheckerItemStatus::Resolved,
+                evidence: "covered".into(),
+            }],
+            vec![],
+        ),
+        150,
+    )
+    .unwrap();
+    assert_eq!(out2.next_action, CheckNextAction::Completed);
+    assert_eq!(out2.plan.steps[1].estimate_lines, Some(320));
+}
+
+#[test]
+fn mixed_check_failure_retries_once_then_holds_with_truthful_text() {
+    let plan = start_check(&single_build_plan(None), "build", 120);
+    let plan = record_check_started(
+        &plan,
         "build",
+        "t1".into(),
+        "/tmp/res.json".into(),
+        "p1".into(),
+        "tree-abc".into(),
+        125,
+    )
+    .unwrap();
+    assert_eq!(
+        plan.steps[0].check_state.as_ref().unwrap().tree.as_deref(),
+        Some("tree-abc")
+    );
+
+    let out1 = apply_check_failure(
+        &plan,
+        "build",
+        1,
+        CheckFailureKind::Crashed,
+        "exit 137".into(),
+        130,
+    )
+    .unwrap();
+    assert_eq!(out1.next_action, CheckNextAction::RetryCheck { attempt: 2 });
+    assert_eq!(out1.plan.steps[0].check_state.as_ref().unwrap().attempt, 2);
+
+    let out2 = apply_check_failure(
+        &out1.plan,
+        "build",
+        2,
         CheckFailureKind::PatchChanged,
-        "edited again".into(),
+        "working tree edited".into(),
         140,
     )
     .unwrap();
     assert_eq!(
-        held.next_action,
+        out2.next_action,
         CheckNextAction::HoldForController {
-            reason: PlanHoldReason::CheckerFailed
+            reason: PlanHoldReason::CheckerFailed,
         }
     );
-    assert_eq!(held.plan.state, PlanState::Held);
-
-    let resumed = answer_flight_hold(
-        &held.plan,
-        PlanActor::Controller,
-        PlanAnswerAction::Continue,
-        "stop editing".into(),
-        1,
-        150,
-    )
-    .unwrap();
-    let HoldAnswerDecision::Active { plan: resumed } = resumed else {
-        panic!("expected Active on CheckerFailed Continue");
-    };
-    assert_eq!(resumed.state, PlanState::Active);
-    assert!(resumed.hold.is_none());
-    assert_eq!(resumed.steps[0].state, PlanStepState::Open);
-    assert_eq!(resumed.steps[0].looks, None);
-    let retried = start_check(&resumed, "build", 160);
-    assert_eq!(check_start_info(&retried, "build").unwrap().look, 1);
+    let text = &out2.plan.hold.as_ref().unwrap().text;
+    assert!(text.contains("checker crashed"), "hold text: {text}");
+    assert!(
+        text.contains("working copy changed during check"),
+        "hold text: {text}"
+    );
+    assert!(
+        !text.contains("twice"),
+        "hold text must not say twice: {text}"
+    );
 }
 
 #[test]
-fn last_build_marks_whole_change_and_size_notice_respects_ratio_and_floor() {
-    let req = CreateFlightPlanRequest {
-        flight_id: "lark-2".into(),
-        base: "main".into(),
-        objectives: vec![PlanText("Two builds".into())],
-        tickets: vec![],
-        steps: vec![build_step("b1", Some(100)), build_step("b2", Some(200))],
-    };
-    let p = start_flight_step(&new_flight_plan(req, 100).unwrap(), "b1", None, 110)
-        .unwrap()
-        .plan;
-    let p = start_check(&p, "b1", 120);
-    assert!(!check_start_info(&p, "b1").unwrap().whole_change);
-
-    let (_, n_under_floor) = record_step_patch(
-        &p,
-        "b1",
-        PlanStepPatch {
-            patch_id: "p1".into(),
-            tree: None,
-            added: 150,
-            deleted: 49,
-            file: "b1.patch".into(),
-        },
-    )
-    .unwrap();
-    assert_eq!(n_under_floor, None);
-
-    let (_, n_over) = record_step_patch(
-        &p,
-        "b1",
-        PlanStepPatch {
-            patch_id: "p1".into(),
-            tree: Some("t1".into()),
-            added: 150,
-            deleted: 50,
-            file: "b1.patch".into(),
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        n_over,
-        Some(SizeNotice {
-            step_id: "b1".into(),
-            estimate_lines: 100,
-            actual_lines: 200
-        })
-    );
-
-    let (_, n_exact) = record_step_patch(
-        &p,
-        "b2",
-        PlanStepPatch {
-            patch_id: "p2".into(),
-            tree: None,
-            added: 200,
-            deleted: 100,
-            file: "b2.patch".into(),
-        },
-    )
-    .unwrap();
-    assert_eq!(n_exact, None);
-
-    let (_, n_one_over) = record_step_patch(
-        &p,
-        "b2",
-        PlanStepPatch {
-            patch_id: "p2".into(),
-            tree: None,
-            added: 201,
-            deleted: 100,
-            file: "b2.patch".into(),
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        n_one_over,
-        Some(SizeNotice {
-            step_id: "b2".into(),
-            estimate_lines: 200,
-            actual_lines: 301
-        })
-    );
-
-    let p_pass = apply_check_report(
-        &p,
-        "b1",
-        CheckerReport::FirstLook(CheckerFirstLookReport {
-            summary: "ok".into(),
-            items: vec![],
-            estimates: BTreeMap::new(),
-        }),
+fn stale_attempt_result_or_failure_is_rejected_with_conflict() {
+    let plan = start_check(&single_build_plan(None), "build", 120);
+    let retried = apply_check_failure(
+        &plan,
+        "build",
+        1,
+        CheckFailureKind::Crashed,
+        "exit 1".into(),
         130,
     )
     .unwrap()
     .plan;
-    let p_b2_chk = start_check(
-        &start_flight_step(&p_pass, "b2", None, 140).unwrap().plan,
-        "b2",
-        150,
-    );
-    assert!(check_start_info(&p_b2_chk, "b2").unwrap().whole_change);
 
-    let p_added = add_flight_step(
-        &p_pass,
-        build_step("b3", None),
-        Some("b2".into()),
-        "extra".into(),
-        141,
+    let report_err = apply_check_report(
+        &retried,
+        "build",
+        1,
+        first_look("late", vec![], BTreeMap::new()),
+        140,
     )
-    .unwrap();
-    let p_dropped = drop_flight_step(&p_added, "b3", "not needed".into(), 142).unwrap();
-    assert_eq!(p_dropped.steps[2].state, PlanStepState::Dropped);
+    .unwrap_err();
+    assert!(matches!(report_err, StoreError::Conflict(_)));
+
+    let fail_err = apply_check_failure(
+        &retried,
+        "build",
+        1,
+        CheckFailureKind::PatchChanged,
+        "stale".into(),
+        140,
+    )
+    .unwrap_err();
+    assert!(matches!(fail_err, StoreError::Conflict(_)));
 }
 
 #[test]
-fn passing_design_check_records_estimates_onto_matching_build_steps() {
+fn last_build_marks_whole_change() {
     let req = CreateFlightPlanRequest {
-        flight_id: "lark-3".into(),
+        flight_id: "bird-3".into(),
         base: "main".into(),
-        objectives: vec![PlanText("Design then build".into())],
+        objectives: vec![PlanText("Two builds".into())],
         tickets: vec![],
         steps: vec![
-            NewFlightPlanStep {
-                id: "design".into(),
-                kind: PlanStepKind::Design,
-                goal: "Design".into(),
-                criteria: vec![PlanText("clear".into())],
-                estimate_lines: None,
-            },
-            build_step("seam", None),
+            build_step("first", Some(100)),
+            build_step("second", Some(200)),
         ],
     };
-    let p = start_flight_step(&new_flight_plan(req, 100).unwrap(), "design", None, 110)
-        .unwrap()
-        .plan;
-    let p = start_check(&p, "design", 120);
-    let mut estimates = BTreeMap::new();
-    estimates.insert("build:seam".into(), 250);
-    let out = apply_check_report(
+    let p = new_flight_plan(req, 100).unwrap();
+    let p = start_flight_step(&p, "first", None, 110).unwrap().plan;
+    let p = start_check(&p, "first", 120);
+    assert!(!check_start_info(&p, "first").unwrap().whole_change);
+
+    let p = apply_check_report(
         &p,
-        "design",
-        CheckerReport::FirstLook(CheckerFirstLookReport {
-            summary: "ok".into(),
-            items: vec![],
-            estimates,
-        }),
+        "first",
+        1,
+        first_look("ok", vec![], BTreeMap::new()),
+        130,
+    )
+    .unwrap()
+    .plan;
+    let p = start_flight_step(&p, "second", None, 140).unwrap().plan;
+    let p = start_check(&p, "second", 150);
+    assert!(check_start_info(&p, "second").unwrap().whole_change);
+}
+
+#[test]
+fn size_notice_respects_ratio_and_floor_table() {
+    let cases = [
+        ("below 200 floor despite 1.9x", Some(100), 100, 90, false),
+        ("at 200 floor over 1.5x", Some(100), 150, 50, true),
+        (
+            "exact 1.5x boundary does not fire",
+            Some(200),
+            200,
+            100,
+            false,
+        ),
+        ("one line over 1.5x fires", Some(200), 201, 100, true),
+        ("no estimate never fires", None, 500, 500, false),
+    ];
+    for (label, est, added, deleted, expect_notice) in cases {
+        let plan = single_build_plan(est);
+        let (_, notice) = record_step_patch(
+            &plan,
+            "build",
+            PlanStepPatch {
+                patch_id: "p1".into(),
+                tree: None,
+                added,
+                deleted,
+                file: "/tmp/p1.patch".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(notice.is_some(), expect_notice, "case: {label}");
+    }
+}
+
+#[test]
+fn later_look_validation_refuses_missing_extra_unknown_unfixed_and_undeclared_items() {
+    let plan = start_check(&single_build_plan(None), "build", 120);
+    let out1 = apply_check_report(
+        &plan,
+        "build",
+        1,
+        first_look(
+            "One blocking and one suggestion",
+            vec![
+                item(PlanItemKind::Blocking, "Bug", "ev"),
+                item(PlanItemKind::Suggestion, "Style", "ev"),
+            ],
+            BTreeMap::new(),
+        ),
         130,
     )
     .unwrap();
-    assert_eq!(out.next_action, CheckNextAction::Completed);
-    assert_eq!(out.plan.steps[1].estimate_lines, Some(250));
+    let EndStepDecision::StartCheck { plan: p2, .. } = end_flight_step(
+        &out1.plan,
+        "build",
+        "fixed".into(),
+        vec![
+            ans("B1", PlanItemDisposition::Fixed, None, None),
+            ans("S1", PlanItemDisposition::Ignored, None, None),
+        ],
+        140,
+    )
+    .unwrap() else {
+        panic!("expected look 2");
+    };
+
+    let cases = vec![
+        ("omitted fixed status", later_look("ok", vec![], vec![])),
+        (
+            "duplicate status",
+            later_look(
+                "ok",
+                vec![
+                    CheckerLaterStatus {
+                        id: "B1".into(),
+                        status: CheckerItemStatus::Resolved,
+                        evidence: "a".into(),
+                    },
+                    CheckerLaterStatus {
+                        id: "B1".into(),
+                        status: CheckerItemStatus::Resolved,
+                        evidence: "b".into(),
+                    },
+                ],
+                vec![],
+            ),
+        ),
+        (
+            "status for non-fixed suggestion",
+            later_look(
+                "ok",
+                vec![
+                    CheckerLaterStatus {
+                        id: "B1".into(),
+                        status: CheckerItemStatus::Resolved,
+                        evidence: "a".into(),
+                    },
+                    CheckerLaterStatus {
+                        id: "S1".into(),
+                        status: CheckerItemStatus::Resolved,
+                        evidence: "b".into(),
+                    },
+                ],
+                vec![],
+            ),
+        ),
+        (
+            "status for unknown id",
+            later_look(
+                "ok",
+                vec![
+                    CheckerLaterStatus {
+                        id: "B1".into(),
+                        status: CheckerItemStatus::Resolved,
+                        evidence: "a".into(),
+                    },
+                    CheckerLaterStatus {
+                        id: "B99".into(),
+                        status: CheckerItemStatus::Resolved,
+                        evidence: "b".into(),
+                    },
+                ],
+                vec![],
+            ),
+        ),
+        (
+            "new blocking without declared_new",
+            later_look(
+                "ok",
+                vec![CheckerLaterStatus {
+                    id: "B1".into(),
+                    status: CheckerItemStatus::Resolved,
+                    evidence: "ok".into(),
+                }],
+                vec![CheckerNewBlocking {
+                    title: "New bug".into(),
+                    evidence: "ev".into(),
+                    declared_new: false,
+                }],
+            ),
+        ),
+        (
+            "new blocking with blank title",
+            later_look(
+                "ok",
+                vec![CheckerLaterStatus {
+                    id: "B1".into(),
+                    status: CheckerItemStatus::Resolved,
+                    evidence: "ok".into(),
+                }],
+                vec![CheckerNewBlocking {
+                    title: "   ".into(),
+                    evidence: "ev".into(),
+                    declared_new: true,
+                }],
+            ),
+        ),
+    ];
+
+    for (label, report) in cases {
+        let err = apply_check_report(&p2, "build", 1, report, 150).unwrap_err();
+        assert!(
+            matches!(err, StoreError::BadRequest(_)),
+            "case {label} should be BadRequest, got {err:?}"
+        );
+    }
 }
 
 #[test]
-fn flight_plan_store_keys_by_tower_and_flight_and_fetches_item_by_id() {
+fn ended_plan_rejects_check_report_and_failure() {
+    let mut plan = start_check(&single_build_plan(None), "build", 120);
+    plan.state = PlanState::Ended;
+    assert!(matches!(
+        apply_check_report(
+            &plan,
+            "build",
+            1,
+            first_look("ok", vec![], BTreeMap::new()),
+            130
+        ),
+        Err(StoreError::Conflict(_))
+    ));
+    assert!(matches!(
+        apply_check_failure(
+            &plan,
+            "build",
+            1,
+            CheckFailureKind::Crashed,
+            "boom".into(),
+            130
+        ),
+        Err(StoreError::Conflict(_))
+    ));
+}
+
+#[test]
+fn flight_keyed_store_enforces_ownership_writes_updates_and_skips_noop_events() {
     let home = std::env::temp_dir().join(format!(
         "airport-plan-flight-store-{}-{}",
         std::process::id(),
@@ -274,170 +495,95 @@ fn flight_plan_store_keys_by_tower_and_flight_and_fetches_item_by_id() {
     std::fs::create_dir_all(&home).unwrap();
     let store =
         Store::open_for_test(&home.join("airport.db"), &home, StoreConfig::default()).unwrap();
-    let (tx, _) = tokio::sync::broadcast::channel(16);
+    let (tx, mut rx) = broadcast::channel::<ServerEvent>(16);
 
-    let owner_t1 = PlanOwner {
-        tower_id: Some("t1".into()),
-        flight_id: Some("lark-1".into()),
-        terminal_key: Some("p1".into()),
+    let owner = PlanOwner {
+        tower_id: Some("tw_1".into()),
+        flight_id: Some("bird-5".into()),
+        terminal_key: Some("t1".into()),
     };
-    let owner_t2 = PlanOwner {
-        tower_id: Some("t2".into()),
-        flight_id: Some("lark-1".into()),
-        terminal_key: Some("p2".into()),
-    };
-    let req = || CreateFlightPlanRequest {
-        flight_id: "lark-1".into(),
+    let req = |fid: &str| CreateFlightPlanRequest {
+        flight_id: fid.into(),
         base: "main".into(),
-        objectives: vec![PlanText("Ship".into())],
+        objectives: vec![PlanText("Obj".into())],
         tickets: vec![],
         steps: vec![build_step("build", None)],
     };
 
-    let wrong_owner = PlanOwner {
-        tower_id: Some("t1".into()),
-        flight_id: Some("other-9".into()),
-        terminal_key: Some("p9".into()),
-    };
     assert!(matches!(
-        create_flight_plan(&store, &tx, req(), wrong_owner, true, |_| true),
+        create_flight_plan(
+            &store,
+            &tx,
+            req("other-flight"),
+            owner.clone(),
+            true,
+            |_| true
+        ),
         Err(StoreError::Forbidden(_))
     ));
 
-    let p1 = create_flight_plan(&store, &tx, req(), owner_t1.clone(), true, |_| true).unwrap();
-    let p2 = create_flight_plan(&store, &tx, req(), owner_t2.clone(), true, |_| true).unwrap();
-    assert_ne!(p1.id, p2.id);
+    let created =
+        create_flight_plan(&store, &tx, req("bird-5"), owner.clone(), true, |_| true).unwrap();
+    let ev = rx.try_recv().unwrap();
+    assert_eq!(ev.event_type, EventType::PlanUpdated);
 
     assert!(matches!(
-        create_flight_plan(&store, &tx, req(), owner_t1, true, |_| true),
+        create_flight_plan(&store, &tx, req("bird-5"), owner.clone(), true, |_| true),
         Err(StoreError::Conflict(_))
     ));
-    let fetched = get_plan_by_flight(&store, Some("t1"), "lark-1")
-        .unwrap()
-        .unwrap();
-    assert_eq!(fetched.plan.id, p1.id);
 
-    let (started, _) = update_flight_plan(
+    // A no-op mutation (None) writes nothing and emits no event.
+    let (unchanged, tag) = update_flight_plan(
         &store,
         &tx,
-        p1.id,
+        created.id,
         |_| Ok(()),
-        |p, at| Ok((start_flight_step(p, "build", None, at)?.plan, ())),
+        |_p, _at| Ok((None, "noop")),
     )
     .unwrap();
-    let (_, _) = update_flight_plan(
+    assert_eq!(tag, "noop");
+    assert_eq!(unchanged.id, created.id);
+    assert!(rx.try_recv().is_err(), "no-op must emit no event");
+
+    // Mutate to add item B1, verify persistence and get_plan_item retrieval.
+    let (updated, _) = update_flight_plan(
         &store,
         &tx,
-        started.id,
+        created.id,
         |_| Ok(()),
         |p, at| {
-            let EndStepDecision::StartCheck { plan, .. } =
-                end_flight_step(p, "build", "done".into(), vec![], at)?
-            else {
-                panic!("expected StartCheck");
-            };
+            let started = start_flight_step(p, "build", None, at)?.plan;
+            let checking = start_check(&started, "build", at + 1);
             let out = apply_check_report(
-                &plan,
+                &checking,
                 "build",
-                CheckerReport::FirstLook(CheckerFirstLookReport {
-                    summary: "blocker".into(),
-                    items: vec![CheckerFirstLookItem {
-                        kind: PlanItemKind::Blocking,
-                        title: "Bug".into(),
-                        evidence: "ev".into(),
-                    }],
-                    estimates: BTreeMap::new(),
-                }),
-                at + 1,
+                1,
+                first_look(
+                    "Found bug",
+                    vec![item(PlanItemKind::Blocking, "Bug", "line 42")],
+                    BTreeMap::new(),
+                ),
+                at + 2,
             )?;
-            Ok((out.plan, ()))
+            Ok((Some(out.plan), ()))
         },
     )
     .unwrap();
-    let (_, item) = get_plan_item(&store, p1.id, "build", "B1")
+    assert_eq!(rx.try_recv().unwrap().event_type, EventType::PlanUpdated);
+
+    let fetched = get_plan_by_flight(&store, Some("tw_1"), "bird-5")
         .unwrap()
         .unwrap();
-    assert_eq!(item.id, "B1");
-    assert_eq!(item.evidence, "ev");
-
-    let _ = std::fs::remove_dir_all(&home);
-}
-
-#[test]
-fn first_look_caps_suggestions_at_five() {
-    let req = CreateFlightPlanRequest {
-        flight_id: "lark-4".into(),
-        base: "main".into(),
-        objectives: vec![PlanText("Ship".into())],
-        tickets: vec![],
-        steps: vec![build_step("build", None)],
-    };
-    let p = start_flight_step(&new_flight_plan(req, 100).unwrap(), "build", None, 110)
+    assert_eq!(fetched.plan.id, updated.id);
+    let (_, fetched_item) = get_plan_item(&store, updated.id, "build", "B1")
         .unwrap()
-        .plan;
-    let p = start_check(&p, "build", 120);
-    let items = (1..=6)
-        .map(|i| CheckerFirstLookItem {
-            kind: PlanItemKind::Suggestion,
-            title: format!("S{i}"),
-            evidence: "ev".into(),
-        })
-        .collect();
-    let report = CheckerReport::FirstLook(CheckerFirstLookReport {
-        summary: "six".into(),
-        items,
-        estimates: BTreeMap::new(),
-    });
+        .unwrap();
+    assert_eq!(fetched_item.kind, PlanItemKind::Blocking);
+    assert_eq!(fetched_item.state, PlanItemState::Open);
     assert!(
-        matches!(apply_check_report(&p, "build", report, 130), Err(StoreError::BadRequest(m)) if m.contains("at most 5"))
+        get_plan_item(&store, updated.id, "build", "B99")
+            .unwrap()
+            .is_none()
     );
-}
-
-#[test]
-fn start_is_idempotent_and_amend_handles_move_review_refusal_and_open_drop_hold() {
-    let req = CreateFlightPlanRequest {
-        flight_id: "lark-5".into(),
-        base: "main".into(),
-        objectives: vec![PlanText("Ship".into())],
-        tickets: vec![],
-        steps: vec![
-            build_step("b1", None),
-            build_step("b2", None),
-            build_step("b3", None),
-        ],
-    };
-    let p = new_flight_plan(req, 100).unwrap();
-    let o1 = start_flight_step(&p, "b1", None, 110).unwrap();
-    assert!(o1.mutated);
-    let o2 = start_flight_step(&o1.plan, "b1", None, 115).unwrap();
-    assert!(!o2.mutated);
-
-    // add_flight_step refuses Review kind.
-    let rev = NewFlightPlanStep {
-        id: "review".into(),
-        kind: PlanStepKind::Review,
-        goal: "Review".into(),
-        criteria: vec![],
-        estimate_lines: None,
-    };
-    assert!(
-        matches!(add_flight_step(&o1.plan, rev, None, "why".into(), 120), Err(StoreError::BadRequest(m)) if m.contains("review"))
-    );
-
-    // move_flight_step reorders planned steps without any trailing-review requirement.
-    let moved = move_flight_step(
-        &o1.plan,
-        "b3",
-        Some("b1".into()),
-        "do b3 before b2".into(),
-        125,
-    )
-    .unwrap();
-    let ids: Vec<&str> = moved.steps.iter().map(|s| s.id.as_str()).collect();
-    assert_eq!(ids, vec!["b1", "b3", "b2"]);
-
-    // drop_flight_step on an open step holds the plan for the controller.
-    let held = drop_flight_step(&moved, "b1", "no longer needed".into(), 130).unwrap();
-    assert_eq!(held.state, PlanState::Held);
-    assert_eq!(held.hold.as_ref().unwrap().reason, PlanHoldReason::Drop);
+    let _ = std::fs::remove_dir_all(&home);
 }

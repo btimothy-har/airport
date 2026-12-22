@@ -10,6 +10,8 @@ pub mod routes;
 pub mod rules;
 pub mod seams;
 pub mod store;
+#[cfg(test)]
+pub(crate) mod test_helpers;
 
 pub use contract::*;
 pub use seams::*;

@@ -3,9 +3,11 @@
 use crate::plans::contract::{
     CheckerFirstLookReport, CheckerItemStatus, CheckerLaterLookReport, CheckerReport, Plan,
     PlanActor, PlanHoldReason, PlanItem, PlanItemEvent, PlanItemHistoryEntry, PlanItemKind,
-    PlanItemState, PlanLogWhat, PlanState, PlanStepCheckState, PlanStepKind, PlanStepState,
+    PlanItemState, PlanLogWhat, PlanState, PlanStepCheckState, PlanStepState,
 };
-use crate::plans::items::{is_item_open, is_last_build, next_item_id};
+use crate::plans::items::{
+    check_report_text, is_item_open, is_last_build, next_item_id, resolve_design_estimates,
+};
 use crate::plans::rules::holds::hold_plan;
 use crate::plans::rules::{complete_step, opt_non_blank, push_log};
 use crate::plans::seams::{CheckFailureKind, CheckNextAction, CheckOutcome, CheckStartInfo};
@@ -41,11 +43,19 @@ fn checking_step_index(plan: &Plan, step_id: &str) -> Result<usize, StoreError> 
 pub fn apply_check_report(
     plan: &Plan,
     step_id: &str,
+    attempt: i64,
     report: CheckerReport,
     at: i64,
 ) -> Result<CheckOutcome, StoreError> {
     let idx = checking_step_index(plan, step_id)?;
-    let look = plan.steps[idx].check_state.as_ref().expect("checked").look;
+    let cs = plan.steps[idx].check_state.as_ref().expect("checked");
+    if cs.attempt != attempt {
+        return Err(StoreError::Conflict(format!(
+            "check attempt {attempt} of {step_id} is not the current attempt ({})",
+            cs.attempt
+        )));
+    }
+    let look = cs.look;
 
     let mut next = plan.clone();
     match report {
@@ -71,6 +81,7 @@ fn apply_first_look(
             "step {step_id} is on look {look}, expected a later-look report"
         )));
     }
+    check_report_text(&first.summary, "summary", false)?;
     let suggestion_count = first
         .items
         .iter()
@@ -81,6 +92,12 @@ fn apply_first_look(
             "first-look report has {suggestion_count} suggestions; at most {MAX_FIRST_LOOK_SUGGESTIONS} are allowed"
         )));
     }
+    for raw in &first.items {
+        check_report_text(&raw.title, "item title", true)?;
+        check_report_text(&raw.evidence, "item evidence", false)?;
+    }
+    let resolved_estimates = resolve_design_estimates(next, idx, &first.estimates)?;
+
     let mut blocking_count = 0usize;
     for raw in first.items {
         if raw.kind == PlanItemKind::Blocking {
@@ -104,20 +121,8 @@ fn apply_first_look(
         });
     }
     next.steps[idx].check_state = None;
-    if next.steps[idx].kind == PlanStepKind::Design
-        && blocking_count == 0
-        && !first.estimates.is_empty()
-    {
-        for (target_key, lines) in first.estimates {
-            if lines > 0 {
-                let target_id = target_key
-                    .split_once(':')
-                    .map_or(target_key.as_str(), |(_, id)| id);
-                if let Some(target_step) = next.steps.iter_mut().find(|s| s.id == target_id) {
-                    target_step.estimate_lines = Some(lines);
-                }
-            }
-        }
+    for (target_idx, lines) in resolved_estimates {
+        next.steps[target_idx].estimate_lines = Some(lines);
     }
 
     let next_action = if blocking_count > 0 {
@@ -172,6 +177,10 @@ fn apply_later_look(
             "step {step_id} is on look {look}, expected a first-look report"
         )));
     }
+    check_report_text(&later.summary, "summary", false)?;
+    for st in &later.statuses {
+        check_report_text(&st.evidence, "status evidence", false)?;
+    }
     let fixed_ids: HashSet<String> = next.steps[idx]
         .items
         .iter()
@@ -205,6 +214,8 @@ fn apply_later_look(
         )));
     }
     for nb in &later.new_blocking {
+        check_report_text(&nb.title, "new blocking title", true)?;
+        check_report_text(&nb.evidence, "new blocking evidence", false)?;
         if !nb.declared_new {
             return Err(StoreError::BadRequest(format!(
                 "new blocking item {:?} must set declared_new = true",
@@ -324,23 +335,44 @@ fn apply_later_look(
     })
 }
 
+fn failure_note(attempt: i64, kind: CheckFailureKind, detail: &str) -> String {
+    let label = match kind {
+        CheckFailureKind::Crashed => "checker crashed",
+        CheckFailureKind::BadReport => "checker produced an unusable report",
+        CheckFailureKind::PatchChanged => "working copy changed during check",
+    };
+    if detail.trim().is_empty() {
+        format!("attempt {attempt}: {label}")
+    } else {
+        format!("attempt {attempt}: {label}: {}", detail.trim())
+    }
+}
+
 pub fn apply_check_failure(
     plan: &Plan,
     step_id: &str,
+    attempt: i64,
     kind: CheckFailureKind,
     detail: String,
     at: i64,
 ) -> Result<CheckOutcome, StoreError> {
     let idx = checking_step_index(plan, step_id)?;
-    let attempt = plan.steps[idx]
+    let current_attempt = plan.steps[idx]
         .check_state
         .as_ref()
         .expect("checked")
         .attempt;
+    if current_attempt != attempt {
+        return Err(StoreError::Conflict(format!(
+            "check attempt {attempt} of {step_id} is not the current attempt ({current_attempt})"
+        )));
+    }
+    let note = failure_note(current_attempt, kind, &detail);
     let mut next = plan.clone();
-    if attempt < 2 {
-        let next_attempt = attempt + 1;
+    if current_attempt < 2 {
+        let next_attempt = current_attempt + 1;
         let cs = next.steps[idx].check_state.as_mut().expect("checked above");
+        cs.failure_notes.push(note);
         cs.attempt = next_attempt;
         cs.terminal = None;
         cs.result_file = None;
@@ -352,16 +384,14 @@ pub fn apply_check_failure(
             },
         })
     } else {
-        let label = match kind {
-            CheckFailureKind::Crashed => "checker crashed twice",
-            CheckFailureKind::BadReport => "checker produced an unusable report twice",
-            CheckFailureKind::PatchChanged => "working copy changed during check twice",
-        };
-        let reason_text = if detail.trim().is_empty() {
-            label.to_string()
-        } else {
-            format!("{label}: {}", detail.trim())
-        };
+        let mut notes = next.steps[idx]
+            .check_state
+            .as_ref()
+            .expect("checked")
+            .failure_notes
+            .clone();
+        notes.push(note);
+        let reason_text = notes.join("; ");
         next.steps[idx].check_state = None;
         next.steps[idx].state = PlanStepState::Held;
         hold_plan(
@@ -413,6 +443,7 @@ pub fn record_check_started(
     terminal: String,
     result_file: String,
     patch_id: String,
+    tree: String,
     at: i64,
 ) -> Result<Plan, StoreError> {
     let idx = checking_step_index(plan, step_id)?;
@@ -421,6 +452,7 @@ pub fn record_check_started(
     cs.terminal = Some(terminal);
     cs.result_file = Some(result_file);
     cs.patch_id = Some(patch_id);
+    cs.tree = Some(tree);
     cs.started_at = at;
     Ok(next)
 }
@@ -441,6 +473,7 @@ pub(crate) fn begin_check_state(plan: &mut Plan, idx: usize, at: i64) -> CheckSt
         tree: None,
         whole_change,
         started_at: at,
+        failure_notes: Vec::new(),
     });
     check_start_info(plan, &step_id).expect("step just entered checking")
 }

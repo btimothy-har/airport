@@ -5,7 +5,7 @@ use crate::plans::contract::{
     PlanItemHistoryEntry, PlanItemKind, PlanItemState, PlanStep, PlanStepKind, PlanStepPatch,
     PlanStepState,
 };
-use crate::plans::rules::opt_non_blank;
+use crate::plans::rules::{MAX_TEXT, opt_non_blank};
 use crate::plans::seams::SizeNotice;
 use crate::store::StoreError;
 use std::collections::{HashMap, HashSet};
@@ -266,4 +266,65 @@ pub fn record_step_patch(
     };
     step.patch = Some(patch);
     Ok((next, notice))
+}
+
+pub(crate) fn check_report_text(
+    text: &str,
+    field: &str,
+    require_non_blank: bool,
+) -> Result<(), StoreError> {
+    if require_non_blank && text.trim().is_empty() {
+        return Err(StoreError::BadRequest(format!(
+            "checker report {field} must be non-blank"
+        )));
+    }
+    let len = text.chars().count();
+    if len > MAX_TEXT {
+        return Err(StoreError::BadRequest(format!(
+            "checker report {field} is {len} characters; keep it to {MAX_TEXT} or fewer"
+        )));
+    }
+    Ok(())
+}
+
+pub(crate) fn resolve_design_estimates(
+    plan: &Plan,
+    idx: usize,
+    estimates: &std::collections::BTreeMap<String, i64>,
+) -> Result<Vec<(usize, i64)>, StoreError> {
+    if estimates.is_empty() {
+        return Ok(Vec::new());
+    }
+    if plan.steps[idx].kind != PlanStepKind::Design {
+        return Err(StoreError::BadRequest(
+            "estimates are only allowed on a design step's first look".into(),
+        ));
+    }
+    let mut out = Vec::with_capacity(estimates.len());
+    for (target_key, &lines) in estimates {
+        if lines < 1 {
+            return Err(StoreError::BadRequest(format!(
+                "estimate for {target_key} must be positive"
+            )));
+        }
+        let target_id = target_key
+            .split_once(':')
+            .map_or(target_key.as_str(), |(_, id)| id);
+        let Some(target_idx) = plan.steps.iter().position(|s| s.id == target_id) else {
+            return Err(StoreError::BadRequest(format!(
+                "estimate target {target_key} is not a following build step"
+            )));
+        };
+        let target = &plan.steps[target_idx];
+        if target_idx <= idx
+            || target.kind != PlanStepKind::Build
+            || target.state == PlanStepState::Dropped
+        {
+            return Err(StoreError::BadRequest(format!(
+                "estimate target {target_key} is not a following build step"
+            )));
+        }
+        out.push((target_idx, lines));
+    }
+    Ok(out)
 }

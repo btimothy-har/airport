@@ -9193,6 +9193,12 @@
             "type": "integer",
             "format": "int64"
           },
+          "failure_notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "look": {
             "type": "integer",
             "format": "int64"

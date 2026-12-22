@@ -1912,6 +1912,7 @@ export interface components {
         PlanStepCheckState: {
             /** Format: int64 */
             attempt: number;
+            failure_notes?: string[];
             /** Format: int64 */
             look: number;
             patch_id?: string | null;

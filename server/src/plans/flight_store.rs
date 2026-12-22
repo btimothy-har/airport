@@ -166,7 +166,7 @@ pub fn update_flight_plan<R>(
     events_tx: &broadcast::Sender<ServerEvent>,
     plan_id: i64,
     authorize: impl FnOnce(&PlanOwner) -> Result<(), StoreError>,
-    mutate: impl FnOnce(&Plan, i64) -> Result<(Plan, R), StoreError>,
+    mutate: impl FnOnce(&Plan, i64) -> Result<(Option<Plan>, R), StoreError>,
 ) -> Result<(Plan, R), StoreError> {
     let at = now_ms();
     let cfg = store.cfg();
@@ -188,7 +188,11 @@ pub fn update_flight_plan<R>(
             return Err(StoreError::NotFound(format!("plan {plan_id} not found")));
         };
         authorize(&record.owner)?;
-        let (next_plan, extra) = mutate(&record.plan, at)?;
+        let (maybe_next, extra) = mutate(&record.plan, at)?;
+        let Some(next_plan) = maybe_next else {
+            tx.commit().map_err(internal)?;
+            return Ok((record.plan, extra));
+        };
         let next_doc = serde_json::to_string(&next_plan).map_err(internal)?;
         tx.execute(
             "UPDATE flight_plans SET state = ?1, holds = ?2, doc = ?3 WHERE id = ?4",

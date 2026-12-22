@@ -187,14 +187,6 @@ pub fn answer_flight_hold(
                         let info = begin_check_state(&mut next, idx, at);
                         return Ok(HoldAnswerDecision::StartCheck { plan: next, info });
                     }
-                    let has_open_suggestions = next.steps[idx]
-                        .items
-                        .iter()
-                        .any(|i| i.kind == PlanItemKind::Suggestion && is_item_open(i));
-                    if has_open_suggestions {
-                        next.steps[idx].state = PlanStepState::Open;
-                        return Ok(HoldAnswerDecision::Active { plan: next });
-                    }
                     next.steps[idx].state = PlanStepState::Completed;
                     next.steps[idx].finished = Some(at);
                     complete_plan_if_done(&mut next, by, at);
