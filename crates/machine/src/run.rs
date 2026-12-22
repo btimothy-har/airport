@@ -1,3 +1,4 @@
+use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
@@ -20,6 +21,7 @@ pub struct RunOptions<'a> {
     pub cwd: Option<&'a Path>,
     pub env: &'a [(&'a str, String)],
     pub timeout: Option<Duration>,
+    pub stdin_file: Option<&'a Path>,
 }
 
 /// Process runner seam so callers can inject fakes in unit tests.
@@ -28,10 +30,10 @@ pub trait CommandRunner: Send + Sync {
 }
 
 /// Runs a real subprocess matching `spawnRun` in `core/host/run.ts`: captures stdout and stderr,
-/// enforces `GIT_TERMINAL_PROMPT=0` and null stdin, returns 127 on spawn failure, and on timeout
-/// sends `SIGTERM` then `SIGKILL` after `KILL_GRACE` and returns 124. Unlike async JS `spawnRun`,
-/// waits up to `KILL_GRACE` before returning 124 so a short-lived CLI process does not exit before
-/// `SIGKILL` is delivered.
+/// enforces `GIT_TERMINAL_PROMPT=0` and null stdin (unless `options.stdin_file` is given), returns
+/// 127 on spawn failure, and on timeout sends `SIGTERM` then `SIGKILL` after `KILL_GRACE` and
+/// returns 124. Unlike async JS `spawnRun`, waits up to `KILL_GRACE` before returning 124 so a
+/// short-lived CLI process does not exit before `SIGKILL` is delivered.
 pub struct SystemRunner;
 
 fn read_pipe<R: Read + Send + 'static>(mut pipe: R) -> Receiver<Vec<u8>> {
@@ -72,9 +74,22 @@ fn run_with_grace(
     options: RunOptions<'_>,
     grace: Duration,
 ) -> CommandOutput {
+    let stdin = match options.stdin_file {
+        Some(path) => match File::open(path) {
+            Ok(file) => Stdio::from(file),
+            Err(err) => {
+                return CommandOutput {
+                    code: 1,
+                    stdout: String::new(),
+                    stderr: err.to_string(),
+                };
+            }
+        },
+        None => Stdio::null(),
+    };
     let mut cmd = Command::new(program);
     cmd.args(args)
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(dir) = options.cwd {
@@ -183,9 +198,8 @@ mod tests {
                 "stdin_ok=no; [ /dev/fd/0 -ef /dev/null ] && stdin_ok=null; printf '%s|%s' \"$GIT_TERMINAL_PROMPT\" \"$stdin_ok\"",
             ],
             RunOptions {
-                cwd: None,
                 env: &env,
-                timeout: None,
+                ..Default::default()
             },
         );
         assert_eq!(out.code, 0);
@@ -276,5 +290,23 @@ mod tests {
         );
         assert_eq!(out.code, 127);
         assert!(!out.stderr.is_empty());
+    }
+
+    #[test]
+    fn stdin_file_feeds_child_process() {
+        let dir = temp_dir("stdin");
+        let file = dir.join("in.txt");
+        fs::write(&file, "from-file\n").unwrap();
+        let out = SystemRunner.run(
+            "cat",
+            &[],
+            RunOptions {
+                stdin_file: Some(&file),
+                ..Default::default()
+            },
+        );
+        assert_eq!(out.code, 0);
+        assert_eq!(out.stdout, "from-file\n");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

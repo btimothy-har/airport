@@ -81,6 +81,7 @@ impl CommandRunner for HerdrHomeRunner<'_> {
                 cwd: options.cwd,
                 env: &env,
                 timeout: options.timeout,
+                stdin_file: options.stdin_file,
             },
         )
     }
