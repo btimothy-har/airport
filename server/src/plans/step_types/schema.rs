@@ -64,7 +64,9 @@ fn first_look_schema(step_type: EffectiveStepType) -> Value {
         }),
     );
 
+    let mut required = vec!["summary", "items"];
     if step_type == EffectiveStepType::Design {
+        required.push("estimates");
         properties.insert(
             "estimates".to_string(),
             json!({
@@ -80,14 +82,14 @@ fn first_look_schema(step_type: EffectiveStepType) -> Value {
     json!({
         "$schema": SCHEMA_DRAFT_2020_12,
         "type": "object",
-        "required": ["summary", "items"],
+        "required": required,
         "additionalProperties": false,
         "properties": Value::Object(properties)
     })
 }
 
 fn later_look_schema(step: &PlanStep) -> Value {
-    let checkable_ids: Vec<Value> = step
+    let fixed_ids: Vec<Value> = step
         .items
         .iter()
         .filter(|item| {
@@ -100,10 +102,10 @@ fn later_look_schema(step: &PlanStep) -> Value {
         .map(|item| Value::String(item.id.clone()))
         .collect();
 
-    let id_schema = if checkable_ids.is_empty() {
+    let id_schema = if fixed_ids.is_empty() {
         json!({ "type": "string" })
     } else {
-        json!({ "type": "string", "enum": checkable_ids })
+        json!({ "type": "string", "enum": fixed_ids })
     };
 
     let mut statuses_schema = Map::new();
@@ -127,7 +129,7 @@ fn later_look_schema(step: &PlanStep) -> Value {
             }
         }),
     );
-    if checkable_ids.is_empty() {
+    if fixed_ids.is_empty() {
         statuses_schema.insert("maxItems".to_string(), json!(0));
     }
 

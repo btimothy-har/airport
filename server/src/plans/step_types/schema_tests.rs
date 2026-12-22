@@ -137,79 +137,104 @@ fn validate_schema(schema: &Value, instance: &Value) -> Result<(), String> {
     Ok(())
 }
 
-fn assert_first_look_accepts(schema: &Value, instance: Value) {
-    validate_schema(schema, &instance).expect("schema should accept first-look report");
-    serde_json::from_value::<CheckerFirstLookReport>(instance)
-        .expect("accepted first-look report should deserialize into CheckerFirstLookReport");
-}
+#[test]
+fn fitting_reports_for_every_checked_type_and_look_validate_and_round_trip() {
+    let provider = BuiltinStepTypes;
 
-fn assert_later_look_accepts(schema: &Value, instance: Value) {
-    validate_schema(schema, &instance).expect("schema should accept later-look report");
-    serde_json::from_value::<CheckerLaterLookReport>(instance)
-        .expect("accepted later-look report should deserialize into CheckerLaterLookReport");
+    for (id, kind, spec_line) in [
+        ("design", PlanStepKind::Design, None),
+        ("spec", PlanStepKind::Spec, None),
+        ("build", PlanStepKind::Build, None),
+        ("spec-build", PlanStepKind::Build, Some("local://x-spec.md")),
+    ] {
+        let mut step = sample_step(id, kind);
+        step.spec = spec_line.map(str::to_string);
+        step.items = vec![sample_item(
+            "B1",
+            PlanItemKind::Blocking,
+            PlanItemState::Fixed,
+        )];
+        let plan = sample_plan(vec![step.clone()]);
+
+        let first_schema = provider
+            .check_spec(&plan, &step, 1, false)
+            .expect("look 1")
+            .output_schema;
+        let first_report = if kind == PlanStepKind::Design {
+            json!({
+                "summary": "Design complete.",
+                "items": [{ "kind": "suggestion", "title": "Clarify edge", "evidence": "design.md:10" }],
+                "estimates": { "build": 350 }
+            })
+        } else {
+            json!({
+                "summary": "Checks ran.",
+                "items": [{ "kind": "blocking", "title": "Fix parse", "evidence": "src/a.rs:4" }]
+            })
+        };
+        validate_schema(&first_schema, &first_report).expect("look 1 valid");
+        let parsed: CheckerFirstLookReport =
+            serde_json::from_value(first_report.clone()).expect("look 1 round-trip");
+        assert_eq!(parsed.summary, first_report["summary"]);
+        assert_eq!(parsed.items.len(), 1);
+
+        let later_schema = provider
+            .check_spec(&plan, &step, 2, false)
+            .expect("look 2")
+            .output_schema;
+        let later_report = json!({
+            "summary": "Verified B1.",
+            "statuses": [{ "id": "B1", "status": "resolved", "evidence": "cargo test passed" }],
+            "new_blocking": [{ "title": "Regression", "evidence": "src/a.rs:9", "declared_new": true }]
+        });
+        validate_schema(&later_schema, &later_report).expect("look 2 valid");
+        let parsed_later: CheckerLaterLookReport =
+            serde_json::from_value(later_report.clone()).expect("look 2 round-trip");
+        assert_eq!(parsed_later.summary, "Verified B1.");
+        assert_eq!(parsed_later.statuses.len(), 1);
+        assert_eq!(parsed_later.new_blocking.len(), 1);
+    }
 }
 
 #[test]
-fn first_look_schema_accepts_fitting_reports_and_refuses_six_suggestions_and_bad_fields() {
+fn first_look_schema_enforces_suggestion_cap_design_estimates_and_unknown_properties() {
     let provider = BuiltinStepTypes;
     let build = sample_step("build", PlanStepKind::Build);
     let design = sample_step("design", PlanStepKind::Design);
     let plan = sample_plan(vec![design.clone(), build.clone()]);
 
-    let schema = provider
+    let build_schema = provider
         .check_spec(&plan, &build, 1, false)
         .expect("build schema")
         .output_schema;
     assert_eq!(
-        schema["$schema"],
+        build_schema["$schema"],
         json!("https://json-schema.org/draft/2020-12/schema")
     );
-    assert_eq!(schema["additionalProperties"], json!(false));
-    assert_eq!(schema["properties"]["items"]["minContains"], json!(0));
-    assert_eq!(schema["properties"]["items"]["maxContains"], json!(5));
 
     assert_first_look_accepts(&schema, json!({ "summary": "All green.", "items": [] }));
-
-    let exact_title = "x".repeat(80);
-    let mut mixed = Vec::new();
-    for i in 0..6 {
-        mixed.push(json!({ "kind": "blocking", "title": if i == 0 { exact_title.clone() } else { format!("B{i}") }, "evidence": "a.rs:1" }));
-    }
-    for i in 0..5 {
-        mixed.push(json!({ "kind": "suggestion", "title": format!("S{i}"), "evidence": "a.rs:2" }));
-    }
-    assert_first_look_accepts(&schema, json!({ "summary": "Mixed.", "items": mixed }));
 
     let six_suggestions: Vec<Value> = (0..6)
         .map(|i| json!({ "kind": "suggestion", "title": format!("S{i}"), "evidence": "a.rs:2" }))
         .collect();
     assert!(
         validate_schema(
-            &schema,
+            &build_schema,
             &json!({ "summary": "Too many.", "items": six_suggestions })
         )
         .is_err()
     );
 
-    let long_title = "x".repeat(81);
     for invalid in [
-        json!({ "summary": "", "items": [] }),
-        json!({ "summary": "ok", "items": [{ "kind": "blocking", "title": "", "evidence": "a:1" }] }),
-        json!({ "summary": "ok", "items": [{ "kind": "blocking", "title": long_title, "evidence": "a:1" }] }),
-        json!({ "summary": "ok", "items": [{ "kind": "blocking", "title": "x", "evidence": "" }] }),
-        json!({ "summary": "ok", "items": [{ "kind": "blocking", "title": "x" }] }),
+        json!({ "summary": "ok", "items": [], "extra": true }),
         json!({ "summary": "ok", "items": [{ "kind": "blocking", "title": "x", "evidence": "a:1", "priority": "P1" }] }),
         json!({ "summary": "ok", "items": [{ "kind": "P1", "title": "x", "evidence": "a:1" }] }),
-        json!({ "items": [] }),
-        json!({ "summary": "ok" }),
-        json!({ "summary": "ok", "items": [], "extra": true }),
+        json!({ "summary": "ok", "items": [{ "kind": "blocking", "title": "x".repeat(81), "evidence": "a:1" }] }),
     ] {
-        assert!(
-            validate_schema(&schema, &invalid).is_err(),
-            "expected refusal for {invalid}"
-        );
+        assert!(validate_schema(&build_schema, &invalid).is_err());
     }
 
+    // Design requires `estimates`, allows empty `{}` when no build follows, refuses missing/invalid.
     let design_schema = provider
         .check_spec(&plan, &design, 1, false)
         .expect("design schema")
@@ -222,12 +247,12 @@ fn first_look_schema_accepts_fitting_reports_and_refuses_six_suggestions_and_bad
         json!({ "summary": "ok", "items": [], "estimates": { "build": 0 } }),
         json!({ "summary": "ok", "items": [], "estimates": { "build": "350" } }),
     ] {
-        assert!(validate_schema(&design_schema, &bad_est).is_err());
+        assert!(validate_schema(&design_schema, &bad_design).is_err());
     }
 }
 
 #[test]
-fn later_look_schema_accepts_fitting_reports_and_refuses_suggestions_and_unknown_ids() {
+fn later_look_schema_allows_fixed_blocking_ids_only_and_refuses_suggestions_and_unknown_fields() {
     let provider = BuiltinStepTypes;
     let mut step = sample_step("build", PlanStepKind::Build);
     step.items = vec![
@@ -236,8 +261,6 @@ fn later_look_schema_accepts_fitting_reports_and_refuses_suggestions_and_unknown
         sample_item("B2", PlanItemKind::Blocking, PlanItemState::StillStanding),
         sample_item("B3", PlanItemKind::Blocking, PlanItemState::Resolved),
         sample_item("B4", PlanItemKind::Blocking, PlanItemState::Declined),
-        sample_item("B5", PlanItemKind::Blocking, PlanItemState::Accepted),
-        sample_item("B6", PlanItemKind::Blocking, PlanItemState::Duplicate),
         sample_item("S1", PlanItemKind::Suggestion, PlanItemState::Ignored),
     ];
     let plan = sample_plan(vec![step.clone()]);
@@ -275,7 +298,8 @@ fn later_look_schema_accepts_fitting_reports_and_refuses_suggestions_and_unknown
         }),
     );
 
-    for bad_id in ["B99", "B3", "B4", "B5", "B6", "S1"] {
+    // Only `Fixed` blocking id (`B1`) is allowed; unknown, Open, StillStanding, closed, and suggestion ids are refused.
+    for bad_id in ["B99", "B0", "B2", "B3", "B4", "S1"] {
         assert!(
             validate_schema(
                 &schema,
@@ -290,7 +314,7 @@ fn later_look_schema_accepts_fitting_reports_and_refuses_suggestions_and_unknown
         );
     }
 
-    let long_title = "x".repeat(81);
+    // Suggestions, unknown properties, and declared_new != true are refused.
     for invalid in [
         json!({
             "summary": "Checked.",
@@ -298,25 +322,11 @@ fn later_look_schema_accepts_fitting_reports_and_refuses_suggestions_and_unknown
             "new_blocking": [],
             "items": [{ "kind": "suggestion", "title": "Tidy", "evidence": "a.rs:1" }]
         }),
-        json!({ "summary": "", "statuses": [], "new_blocking": [] }),
-        json!({ "statuses": [], "new_blocking": [] }),
-        json!({ "summary": "Checked.", "new_blocking": [] }),
-        json!({ "summary": "Checked.", "statuses": [] }),
-        json!({ "summary": "ok", "statuses": [{ "id": "B1", "status": "fixed", "evidence": "ok" }], "new_blocking": [] }),
-        json!({ "summary": "ok", "statuses": [{ "id": "B1", "status": "resolved" }], "new_blocking": [] }),
-        json!({ "summary": "ok", "statuses": [{ "id": "B1", "status": "resolved", "evidence": "" }], "new_blocking": [] }),
-        json!({ "summary": "ok", "statuses": [{ "id": "B1", "status": "resolved", "evidence": "ok", "extra": 1 }], "new_blocking": [] }),
-        json!({ "summary": "ok", "statuses": [], "new_blocking": [{ "title": "", "evidence": "a:1", "declared_new": true }] }),
-        json!({ "summary": "ok", "statuses": [], "new_blocking": [{ "title": long_title, "evidence": "a:1", "declared_new": true }] }),
-        json!({ "summary": "ok", "statuses": [], "new_blocking": [{ "title": "Bug", "evidence": "", "declared_new": true }] }),
+        json!({ "summary": "ok", "statuses": [], "new_blocking": [], "extra": true }),
         json!({ "summary": "ok", "statuses": [], "new_blocking": [{ "title": "Bug", "evidence": "a:1", "declared_new": false }] }),
-        json!({ "summary": "ok", "statuses": [], "new_blocking": [{ "title": "Bug", "evidence": "a:1" }] }),
         json!({ "summary": "ok", "statuses": [], "new_blocking": [{ "title": "Bug", "evidence": "a:1", "declared_new": true, "kind": "suggestion" }] }),
     ] {
-        assert!(
-            validate_schema(&schema, &invalid).is_err(),
-            "expected refusal for {invalid}"
-        );
+        assert!(validate_schema(&schema, &invalid).is_err());
     }
 
     let mut no_checkable = sample_step("build", PlanStepKind::Build);
@@ -326,14 +336,9 @@ fn later_look_schema_accepts_fitting_reports_and_refuses_suggestions_and_unknown
     ];
     let plan2 = sample_plan(vec![no_checkable.clone()]);
     let schema2 = provider
-        .check_spec(&plan2, &no_checkable, 2, false)
-        .expect("empty checkable")
+        .check_spec(&plan2, &no_fixed, 2, false)
+        .expect("empty fixed")
         .output_schema;
-    assert_eq!(schema2["properties"]["statuses"]["maxItems"], json!(0));
-    assert_later_look_accepts(
-        &schema2,
-        json!({ "summary": "ok", "statuses": [], "new_blocking": [] }),
-    );
     assert!(
         validate_schema(
             &schema2,

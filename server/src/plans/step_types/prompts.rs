@@ -1,5 +1,6 @@
-use crate::plans::contract::{Plan, PlanStep, PlanText};
+use crate::plans::contract::{Plan, PlanStep};
 use crate::plans::step_types::EffectiveStepType;
+use crate::plans::step_types::brief::{BRIEF_NOTICE, safe_one_line, sanitized_bullets};
 
 const ADVOCATE_AGENT: &str = "devils-advocate";
 
@@ -9,18 +10,10 @@ pub(crate) fn render_start_prompt(
     step: &PlanStep,
 ) -> String {
     let id = step.id.as_str();
-    let goal = collapse_ws(&step.goal);
-    let objectives = bullet_lines(&plan.objectives);
-    let criteria = bullet_lines(&step.criteria);
-
-    match step_type {
+    let body = match step_type {
         EffectiveStepType::Research => format!(
             "\
-Research step {id}. Goal: {goal}
-Objectives of the plan:
-{objectives}
-Criteria:
-{criteria}
+Research step {id}.
 Research only; change nothing. Map what the objectives touch: files and symbols, the contracts other code relies on,
 risks and open questions. Split wide areas across read-only subagents. Write the findings to a local:// file and
 name it in your reply.
@@ -28,11 +21,7 @@ When this work is done, call flightplan end {{id: \"{id}\", result: \"<…>\"}}.
         ),
         EffectiveStepType::Design => format!(
             "\
-Design step {id}. Goal: {goal}
-Objectives of the plan:
-{objectives}
-Criteria:
-{criteria}
+Design step {id}.
 Write the design to `local://<slug>-design.md`, in the format of skill://planning-flights under The design file,
 grounding every claim in the code. Every objective gets a part of the design. Make the design thorough: every later
 step is held to it.
@@ -41,8 +30,8 @@ each build the design names, name the spec step that precedes it, or say in one 
 none.
 Before the approach is fixed, ask once whether a materially smaller change meets the objectives (an existing helper,
 one layer or file fewer, a value derived instead of stored), and say under Approach & decisions which shape you took
-and why. State the parts of the change and give each build step a rough size estimate of changed lines, code and tests
-apart, so the program can record the estimate. There is no fixed line limit.
+and why. State the parts of the change and give one rough total of changed lines per build step so the program can
+record the estimate. There is no fixed line limit.
 For a large or risky design, an adversarial round is advised: dispatch one `{ADVOCATE_AGENT}` task on the design file.
 For each objection that would change a decision, change the design or write why not under Approach & decisions in
 the file, naming the objection.
@@ -52,11 +41,7 @@ When this work is done, call flightplan end {{id: \"{id}\", result: \"<…>\"}}.
         ),
         EffectiveStepType::Spec => format!(
             "\
-Spec step {id}. Goal: {goal}
-Objectives of the plan:
-{objectives}
-Criteria:
-{criteria}
+Spec step {id}.
 Write the spec sheet for this goal to `local://<slug>-{id}.md`. The sheet is the requirement the build step
 tests and implements: write no implementation and no tests, and change nothing in the repository. Every clause has
 an ID, is concrete (exact values, no \"should\" or \"appropriate\") and can be observed at the Interface, so that a
@@ -83,11 +68,7 @@ When this work is done, call flightplan end {{id: \"{id}\", result: \"<…>\"}}.
         ),
         EffectiveStepType::Build => format!(
             "\
-Build step {id}. Goal: {goal}
-Objectives of the plan:
-{objectives}
-Criteria:
-{criteria}
+Build step {id}.
 Scope: this orchestration request is step {id} only. Other steps of the plan are their own requests and own
 their own files. Its work is done when the tests for what it changed and the typecheck (or the project's
 equivalent) pass. You do not need to commit to be checked: the program captures your working copy's patch when
@@ -106,18 +87,10 @@ once, in a scratch copy, and runs that check.
 When you write a test, skill://writing-tests says how.
 When this work is done, call flightplan end {{id: \"{id}\", result: \"<…>\"}}. You do not start a checker: ending the step waits for the check and returns the report. Result: What changed (files or modules), how it was verified (commands and their outcome), each fix with the test that guards it, and anything left undone."
         ),
-        EffectiveStepType::SpecBuild => {
-            let spec = step.spec.as_deref().map(collapse_ws).unwrap_or_default();
-            format!(
-                "\
-Build step {id}, held to a spec. Goal: {goal}
-Objectives of the plan:
-{objectives}
-Criteria:
-{criteria}
-Spec:
-{spec}
-The spec sheet (the first file the line names) is the requirement: its clauses take the place of the step's criteria.
+        EffectiveStepType::SpecBuild => format!(
+            "\
+Build step {id}, held to a spec.
+The spec sheet (the first file named under Spec below) is the requirement: its clauses take the place of the step's criteria.
 Always build test first. The spec sheet's Examples and Rules are your list of behaviours. Take one, write one
 failing test at the Interface and see it fail for the reason you expect, make it pass with the smallest change,
 tidy, take the next. Never write the list out as tests before any code. This holds over any rule in your prompt
@@ -147,25 +120,28 @@ Clauses and tests:
 - Implement against the Interface exactly; the spec sheet's Decisions bind.
 Each defect this step fixes in existing code, a fix after a failed check included, gets a test, or names the
 existing check, that fails when that fix alone is reverted.
-If the spec is wrong, correct it yourself and start this step again with the spec.
+If the spec is wrong, correct the spec file in place.
 When this work is done, call flightplan end {{id: \"{id}\", result: \"<…>\"}}. You do not start a checker: ending the step waits for the check and returns the report. Result: What changed (files or modules), how it was verified (commands and their outcome), each fix with the test that guards it, each clause ID mapped to the test that asserts it (file, test name, and row where it is one), and anything left undone."
-            )
-        }
+        ),
+    };
+
+    let mut lines = vec![
+        body,
+        String::new(),
+        BRIEF_NOTICE.to_string(),
+        format!("Goal: {}", safe_one_line(&step.goal)),
+        "Objectives of the plan:".to_string(),
+        sanitized_bullets(&plan.objectives),
+        "Criteria:".to_string(),
+        sanitized_bullets(&step.criteria),
+    ];
+    if step_type == EffectiveStepType::SpecBuild {
+        let spec = step.spec.as_deref().map(safe_one_line).unwrap_or_default();
+        lines.push(format!("Spec: {spec}"));
     }
+    lines.join("\n")
 }
 
 pub(crate) fn collapse_ws(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn bullet_lines(items: &[PlanText]) -> String {
-    if items.is_empty() {
-        "(none)".to_string()
-    } else {
-        items
-            .iter()
-            .map(|item| format!("- {}", collapse_ws(&item.0)))
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
 }
