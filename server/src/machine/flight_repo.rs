@@ -189,16 +189,21 @@ mod tests {
     use std::process::Command;
 
     fn git(dir: &Path, args: &[&str]) {
-        let out = Command::new("git")
+        let mut cmd = Command::new("git");
+        cmd.env_clear()
             .arg("-C")
             .arg(dir)
             .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_AUTHOR_NAME", "t")
             .env("GIT_AUTHOR_EMAIL", "t@t")
             .env("GIT_COMMITTER_NAME", "t")
-            .env("GIT_COMMITTER_EMAIL", "t@t")
-            .output()
-            .unwrap();
+            .env("GIT_COMMITTER_EMAIL", "t@t");
+        if let Ok(path) = std::env::var("PATH") {
+            cmd.env("PATH", path);
+        }
+        let out = cmd.output().unwrap();
         assert!(
             out.status.success(),
             "git {:?} failed: {}",

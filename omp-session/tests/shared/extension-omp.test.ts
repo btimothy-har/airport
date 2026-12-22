@@ -11,7 +11,7 @@ import { controllerRole, flightRole } from "../../../core/format/text.ts";
 import { git, gitSandbox } from "../../../testing/world.ts";
 import { builtTemplates } from "../../../testing/templates.ts";
 import { partsOf, type ProviderRequest, type Reply, resultText, standInProvider } from "../../../testing/provider.ts";
-import { cleanupTestServers, mintTokenFile, mkHome, type RunningServer, startServer } from "../../../testing/server.ts";
+import { cleanHostEnv, cleanupTestServers, mintTokenFile, mkHome, type RunningServer, startServer } from "../../../testing/server.ts";
 import { ALPHA, TOWER, SERVER_FLIGHT_ENV, WORK_TOOLS, TICKET_OPS, FLIGHT_OPS, TOWER_NAME, type Outcome, boot, sorted, REPORT, CREATED, REPORTER_MD, CONTROLLER_MD, INSTEAD, SECRET_REFUSAL, notFiled, ISSUE_LIST, LABEL_LIST, LABEL_CREATE, issueCreate, fence, CAPTURE_EXTENSION, type Payload, scratch, ompBinary, closeRigs, removeScratch, controllerArgv } from "../../../testing/extension-rig.ts";
 const SOURCE_DIR = path.join(import.meta.dir, "..", "..", "shared");
 
@@ -88,17 +88,15 @@ const SCRATCHPAD_SCHEMA = {
 };
 
 
-const ENV_ALLOWLIST: Record<string, true> = { PATH: true, TERM: true, LANG: true, LC_ALL: true, TMPDIR: true, SHELL: true };
-
 /** Clean host/git-sandbox environment with an isolated scratch HOME and agent/XDG folders so host omp settings and plugins never leak into native runs. */
 function isolatedEnv(over: Record<string, string | undefined> = {}): Record<string, string | undefined> {
 	const base = scratch();
 	const [homeDir, agentDir, cfgDir, xdgCfg, xdgData, xdgState, xdgCache] = ["home", "agent", "cfg", "xdg-cfg", "xdg-data", "xdg-state", "xdg-cache"].map(name => path.join(base, name));
 	for (const folder of [homeDir, agentDir, cfgDir, xdgCfg, xdgData, xdgState, xdgCache]) fs.mkdirSync(folder, { recursive: true });
 	fs.writeFileSync(path.join(agentDir, "config.yml"), "setupVersion: 2\nstartup:\n  setupWizard: false\n");
-	const kept = Object.fromEntries(Object.entries(process.env).filter(([name]) => ENV_ALLOWLIST[name] || name.startsWith("GIT_")));
-	const merged: Record<string, string | undefined> = {
-		...kept,
+	return cleanHostEnv({
+		GIT_CONFIG_NOSYSTEM: "1",
+		GIT_CONFIG_GLOBAL: "/dev/null",
 		HOME: homeDir,
 		PI_CODING_AGENT_DIR: agentDir,
 		PI_CONFIG_DIR: cfgDir,
@@ -108,8 +106,7 @@ function isolatedEnv(over: Record<string, string | undefined> = {}): Record<stri
 		XDG_CACHE_HOME: xdgCache,
 		ANTHROPIC_API_KEY: "placeholder-no-requests-are-sent",
 		...over,
-	};
-	return Object.fromEntries(Object.entries(merged).filter(([, v]) => v !== undefined));
+	});
 }
 
 async function startOmpServer(reportsEnabled = true): Promise<{
@@ -514,7 +511,7 @@ export default function (pi) {
 		const overlay = `--config=${path.join(SOURCE_DIR, "..", "controller", "controller.yml")}`;
 		expect(launch).toContain(overlay);
 		expect(launch).toContain("--continue");
-		const worktrees = (): number => Bun.spawnSync(["git", "worktree", "list", "--porcelain"], { cwd: repo }).stdout.toString().split("\n").filter(line => line.startsWith("worktree ")).length;
+		const worktrees = (): number => Bun.spawnSync(["git", "worktree", "list", "--porcelain"], { cwd: repo, env: cleanHostEnv({ GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }) }).stdout.toString().split("\n").filter(line => line.startsWith("worktree ")).length;
 		/**
 		 * Runs the controller's command as it is, apart from its session folder, which is a new empty one each time: a session
 		 * that omp saved in the folder of its worktree would otherwise leave a later start nothing to resume but its own, and a

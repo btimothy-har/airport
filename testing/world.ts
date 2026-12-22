@@ -2,6 +2,7 @@ import { afterAll, beforeAll } from "bun:test";
 import * as path from "node:path";
 import type { Run } from "../core/host/run.ts";
 import type { Flight, WorkingCopy } from "../core/store/store.ts";
+import { cleanHostEnv } from "./server.ts";
 
 const ENV_KEYS = ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"] as const;
 
@@ -21,8 +22,10 @@ export function gitSandbox(): void {
 	});
 }
 
+const REAL_GIT = Bun.which("git") ?? "git";
+
 export const git = (cwd: string, ...args: string[]): void => {
-	const proc = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd });
+	const proc = Bun.spawnSync([REAL_GIT, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd, env: cleanHostEnv({ GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }) });
 	if (proc.exitCode !== 0) throw new Error(proc.stderr.toString());
 };
 
@@ -251,7 +254,7 @@ export class World {
 		this.calls.push(cmd);
 		if (cmd[0] === "git") {
 			try {
-				const proc = Bun.spawnSync(cmd, { cwd: options?.cwd, stdin: "ignore" });
+				const proc = Bun.spawnSync([REAL_GIT, ...cmd.slice(1)], { cwd: options?.cwd, env: cleanHostEnv({ GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }), stdin: "ignore" });
 				return { code: proc.exitCode, stdout: proc.stdout.toString(), stderr: proc.stderr.toString() };
 			} catch (error) {
 				return { code: 127, stdout: "", stderr: String(error) };

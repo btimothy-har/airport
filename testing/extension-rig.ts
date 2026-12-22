@@ -12,7 +12,7 @@ import { ACCEPT_MS, LINGER_MS } from "../core/store/deliveries.ts";
 import type { Tower, Repo } from "../core/store/store.ts";
 import { git } from "./world.ts";
 import { controllerTemplate } from "./templates.ts";
-import { mintTokenFile, type RunningServer, startServer } from "./server.ts";
+import { cleanHostEnv, mintTokenFile, type RunningServer, startServer } from "./server.ts";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 
 export { controllerArgv } from "./world.ts";
@@ -634,8 +634,8 @@ export function ompBinary(): string {
 }
 
 
-/** This process's environment without the airport's variables, which a test gives to omp one by one. */
-export const plainEnv = (): Record<string, string | undefined> => Object.fromEntries(Object.entries(process.env).filter(([name]) => !ENV_NAMES.includes(name) || name === "HOME" || name === "PATH"));
+/** A closed host environment without airport, herdr, omp, XDG, or HOME variables, which a test gives to omp one by one. */
+export const plainEnv = (): Record<string, string> => cleanHostEnv();
 
 /** Removes the folders `scratch()` made; each test file that makes some runs it after its last test. */
 export function removeScratch(): void {

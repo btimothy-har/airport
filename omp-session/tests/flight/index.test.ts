@@ -8,7 +8,7 @@ import { createClient } from "../../../client/index.ts";
 import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
 import { type Act, type NewStep, nextText, type Plan, type Who } from "../../../core/store/plans.ts";
 import { AirportError } from "../../../core/store/store.ts";
-import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../../testing/server.ts";
+import { cleanHostEnv, cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../../testing/server.ts";
 import { CHECKER } from "../../flight/checker.ts";
 import type { Flight } from "../../flight/index.ts";
 import { openSessionStore } from "../../shared/store.ts";
@@ -103,7 +103,7 @@ async function world(steps?: NewStep[], objective = OBJECTIVE) {
 	const repo = path.join(dir, "repo");
 	fs.mkdirSync(repo);
 	const git = (...args: string[]): void => {
-		const proc = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd: repo });
+		const proc = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd: repo, env: cleanHostEnv({ GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }) });
 		if (proc.exitCode !== 0) throw new Error(proc.stderr.toString());
 	};
 	git("init", "-q", "-b", "main");

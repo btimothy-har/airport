@@ -5,7 +5,7 @@ import * as net from "node:net";
 import * as path from "node:path";
 import { createClient } from "../../client/index.ts";
 import type { components } from "../../client/schema.d.ts";
-import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../testing/server.ts";
+import { cleanHostEnv, cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../testing/server.ts";
 
 type NewFlightResponse = components["schemas"]["NewFlightResponse"];
 type ErrorBody = { error: string; message: string };
@@ -30,15 +30,14 @@ function git(cwd: string, ...args: string[]) {
 	execFileSync("git", args, {
 		cwd,
 		stdio: "ignore",
-		env: {
-			...process.env,
+		env: cleanHostEnv({
 			GIT_CONFIG_GLOBAL: "/dev/null",
 			GIT_CONFIG_SYSTEM: "/dev/null",
 			GIT_AUTHOR_NAME: "T",
 			GIT_AUTHOR_EMAIL: "t@e",
 			GIT_COMMITTER_NAME: "T",
 			GIT_COMMITTER_EMAIL: "t@e",
-		},
+		}),
 	});
 }
 

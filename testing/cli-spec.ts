@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createClient } from "../client/index.ts";
 import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_FILE_ENV } from "../core/host/server-env.ts";
-import { cleanupTestServers, mkHome, type RunningServer, startServer } from "./server.ts";
+import { cleanHostEnv, cleanupTestServers, mkHome, type RunningServer, startServer } from "./server.ts";
 import { World } from "./world.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
@@ -90,13 +90,13 @@ function writeShim(binDir: string, tool: "hc" | "herdr-app", url: string): void 
 export function initGitRepo(repo: string, gitconfig?: string): string {
 	fs.mkdirSync(repo, { recursive: true });
 	if (!gitconfig) {
-		const res = Bun.spawnSync(["git", "init", "-q"], { cwd: repo, stdin: "ignore" });
+		const res = Bun.spawnSync(["git", "init", "-q"], { cwd: repo, env: cleanHostEnv({ GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }), stdin: "ignore" });
 		if (res.exitCode !== 0) {
 			throw new Error(`git init failed (${res.exitCode}): ${res.stderr.toString()}`);
 		}
 		return fs.realpathSync(repo);
 	}
-	const env = { ...process.env, GIT_CONFIG_GLOBAL: gitconfig, GIT_CONFIG_NOSYSTEM: "1" };
+	const env = cleanHostEnv({ GIT_CONFIG_GLOBAL: gitconfig, GIT_CONFIG_NOSYSTEM: "1" });
 	for (const args of [["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "init"]]) {
 		const res = Bun.spawnSync(["git", ...args], { cwd: repo, env, stdin: "ignore" });
 		if (res.exitCode !== 0) {

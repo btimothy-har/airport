@@ -3,12 +3,14 @@
  * zero polling timers, real-server `inbox_unread_updated` count-only pushes, busy deferral + `afterTurn`,
  * total-0 cancellation, and `flight watch` mute/unmute.
  */
-import { describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { createClient } from "../../../client/index.ts";
 import { unreadLine } from "../../controller/updates.ts";
 import { AFTER_TURN_MS } from "../../shared/turns.ts";
-import { ALPHA, CONTROLLER_ENV, boot, type Rig } from "../../../testing/extension-rig.ts";
+import { ALPHA, CONTROLLER_ENV, boot, closeRigs, type Rig } from "../../../testing/extension-rig.ts";
 
+afterEach(closeRigs);
+afterAll(closeRigs);
 const pilotClient = async (rig: Rig, flightId = "a", terminal = "t7") => {
 	const srv = rig.server!;
 	const mint = await srv.admin.http.mintToken({ role: "pilot", tower_id: rig.space, flight_id: flightId, terminal_key: terminal });

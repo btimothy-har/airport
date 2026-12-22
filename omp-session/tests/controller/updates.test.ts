@@ -3,11 +3,13 @@
  * `/inbox` + `/inbox/read` only (zero CLI subprocesses),
  * optional `status: true`, all 6 server `InboxCondition` kinds, `PULL_COUNT` & `PULL_LIMIT` cursor safety, and abort safety.
  */
-import { describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { createClient, type InboxCondition } from "../../../client/index.ts";
 import { PULL_COUNT } from "../../controller/updates.ts";
-import { ALPHA, CONTROLLER_ENV, boot, type Rig } from "../../../testing/extension-rig.ts";
+import { ALPHA, CONTROLLER_ENV, boot, closeRigs, type Rig } from "../../../testing/extension-rig.ts";
 
+afterEach(closeRigs);
+afterAll(closeRigs);
 const pilotClient = async (rig: Rig, flightId = "a", terminal = "t7", space = rig.space) => {
 	const srv = rig.server!;
 	const mint = await srv.admin.http.mintToken({ role: "pilot", tower_id: space, flight_id: flightId, terminal_key: terminal });

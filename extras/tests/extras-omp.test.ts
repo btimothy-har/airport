@@ -7,10 +7,10 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { RUST_CLI_BIN_ENV } from "../../testing/cli-spec.ts";
+import { cleanHostEnv } from "../../testing/server.ts";
 
 const ROOT = path.resolve(import.meta.dir, "..", "..");
 const RUST_BIN = path.resolve(process.env[RUST_CLI_BIN_ENV]?.trim() || path.join(ROOT, "target", "debug", "airport"));
-const ENV_ALLOWLIST: Record<string, true> = { PATH: true, TERM: true, LANG: true, LC_ALL: true, TMPDIR: true, SHELL: true };
 const CAPTURE_EXTENSION = `
 import * as fs from "node:fs";
 export default function (pi) {
@@ -24,12 +24,6 @@ export default function (pi) {
 let scratch: string;
 let agent: string;
 let cfgDir: string;
-
-function cleanHostEnv(): Record<string, string> {
-	return Object.fromEntries(
-		Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined && (ENV_ALLOWLIST[entry[0]] === true || entry[0].startsWith("GIT_"))),
-	);
-}
 
 beforeAll(() => {
 	scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "extras-omp-")));
@@ -75,7 +69,7 @@ beforeAll(() => {
 	fs.writeFileSync(path.join(stubBin, "hc"), '#!/bin/sh\necho \'{"terminals":[]}\'\n', { mode: 0o755 });
 	const installed = Bun.spawnSync([checkoutBin, "install", herdr, "--server", fakeServer], {
 		cwd: scratch,
-		env: { ...cleanHostEnv(), PATH: `${stubBin}:${process.env.PATH ?? "/usr/bin:/bin"}`, HOME: scratch, XDG_CONFIG_HOME: cfgDir, AIRPORT_HOME: state, AIRPORT_SERVER_HOME: srvHome, PI_CODING_AGENT_DIR: agent, PI_CONFIG_DIR: cfgDir },
+		env: cleanHostEnv({ PATH: `${stubBin}:${process.env.PATH ?? "/usr/bin:/bin"}`, HOME: scratch, XDG_CONFIG_HOME: cfgDir, AIRPORT_HOME: state, AIRPORT_SERVER_HOME: srvHome, PI_CODING_AGENT_DIR: agent, PI_CONFIG_DIR: cfgDir }),
 	});
 	if (installed.exitCode !== 0) throw new Error(`airport install failed (${installed.exitCode}): ${installed.stderr.toString()}`);
 	fs.writeFileSync(path.join(scratch, "capture.ts"), CAPTURE_EXTENSION);
@@ -88,7 +82,7 @@ function firstRequest(prompt: string): string {
 	if (!omp) throw new Error("`omp` not found on PATH");
 	const out = path.join(scratch, "payload.json");
 	fs.rmSync(out, { force: true });
-	const proc = Bun.spawnSync([omp, "-p", "--no-session", "--no-title", "-e", path.join(scratch, "capture.ts"), prompt], { cwd: scratch, env: { ...cleanHostEnv(), HOME: scratch, PI_CODING_AGENT_DIR: agent, PI_CONFIG_DIR: cfgDir, ANTHROPIC_API_KEY: "test-key", CAPTURE_OUT: out } });
+	const proc = Bun.spawnSync([omp, "-p", "--no-session", "--no-title", "-e", path.join(scratch, "capture.ts"), prompt], { cwd: scratch, env: cleanHostEnv({ HOME: scratch, PI_CODING_AGENT_DIR: agent, PI_CONFIG_DIR: cfgDir, ANTHROPIC_API_KEY: "test-key", CAPTURE_OUT: out }) });
 	if (proc.exitCode !== 0) throw new Error(`omp exited ${proc.exitCode}: ${proc.stderr.toString()}`);
 	return fs.readFileSync(out, "utf8");
 }
@@ -105,7 +99,7 @@ test("a plain session lists the laid skills and the laid agent, and omp's rule e
 	const request = firstRequest("hi");
 	for (const skill of ["pull-request", "browser-checks"]) expect(request).toContain(`${skill}: `);
 	expect(request).toMatch(/`data-model-specialist`(?: \(configured models: [^)\n]*\))? \(read-only, no edits\)/);
-	const listed = Bun.spawnSync([Bun.which("omp")!, "ttsr", "list", "--json"], { cwd: scratch, env: { ...process.env, PI_CODING_AGENT_DIR: agent } });
+	const listed = Bun.spawnSync([Bun.which("omp")!, "ttsr", "list", "--json"], { cwd: scratch, env: cleanHostEnv({ HOME: scratch, PI_CODING_AGENT_DIR: agent, PI_CONFIG_DIR: cfgDir }) });
 	const names = (JSON.parse(listed.stdout.toString()) as { name: string }[]).map(rule => rule.name).sort();
 	const laid = fs.readdirSync(path.join(ROOT, "extras", "code-standards", "rules")).map(file => file.replace(/\.md$/, "")).sort();
 	// omp's own rules are listed beside them.

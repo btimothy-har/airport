@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { testServerEnv } from "../../testing/server.ts";
+import { cleanHostEnv, testServerEnv } from "../../testing/server.ts";
 import type { components } from "../../client/schema.d.ts";
 
 type Tower = components["schemas"]["Tower"];
@@ -37,7 +37,7 @@ function mkHome(): string {
 
 async function runCli(args: string[], extraEnv: Record<string, string> = {}) {
 	const proc = Bun.spawn([BIN, ...args], {
-		env: { ...process.env, ...extraEnv },
+		env: cleanHostEnv(extraEnv),
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -304,15 +304,12 @@ describe("airport HTTP server", () => {
 
 		const xdgState = mkHome();
 		const serverHome = path.join(xdgState, "airport-server");
-		const env: Record<string, string | undefined> = {
-			...process.env,
+		const env = testServerEnv(xdgState, {
 			AIRPORT_HOME: legacyHome,
 			XDG_STATE_HOME: xdgState,
-			AIRPORT_BIND: "127.0.0.1:0",
+			AIRPORT_SERVER_HOME: undefined,
 			AIRPORT_ADMIN_TOKEN_FILE: path.join(serverHome, "human-token"),
-		};
-		delete env.AIRPORT_SERVER_HOME;
-		delete env.AIRPORT_SERVER_DB_PATH;
+		});
 		const proc = Bun.spawn([BIN, "serve"], { env, stdout: "pipe", stderr: "pipe" });
 		procs.push(proc);
 

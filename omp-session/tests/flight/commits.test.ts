@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { cleanHostEnv } from "../../../testing/server.ts";
 import { baseRef, changedLines, missingCommits, planBase, resolveCommits } from "../../flight/commits.ts";
 
 const dirs: string[] = [];
@@ -25,7 +26,7 @@ function repo() {
 	const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "fp-commits-"));
 	dirs.push(cwd);
 	const run = (args: string[], env: Record<string, string> = {}): string => {
-		const proc = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd, env: { ...process.env, ...env } });
+		const proc = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd, env: cleanHostEnv({ GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", ...env }) });
 		if (proc.exitCode !== 0) throw new Error(proc.stderr.toString());
 		return proc.stdout.toString().trim();
 	};

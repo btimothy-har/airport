@@ -39,28 +39,55 @@ export interface RunningServer {
 	stop(signal?: NodeJS.Signals): Promise<void>;
 }
 
-/** Builds an isolated environment for spawning `airport-server` in tests, pinning HOME and XDG paths under `home`. */
-export function testServerEnv(
-	home: string,
-	extraEnv: Record<string, string | undefined> = {},
-): Record<string, string> {
+const HOST_ENV_ALLOWLIST = [
+	"PATH",
+	"TERM",
+	"LANG",
+	"LC_ALL",
+	"TZ",
+	"SHELL",
+	"USER",
+	"LOGNAME",
+	"TMPDIR",
+	"NO_COLOR",
+	"RUST_LOG",
+	"RUST_BACKTRACE",
+] as const;
+
+/** Builds a closed child environment keeping only safe host tool variables (never AIRPORT_*, HERDR_*, HC_*, OMP*, PI_*, XDG_*, or HOME). */
+export function cleanHostEnv(extra: Record<string, string | undefined> = {}): Record<string, string> {
 	const env: Record<string, string> = {};
-	for (const [k, v] of Object.entries(process.env)) {
-		if (v === undefined) continue;
-		if (k === "AIRPORT_SERVER_DB_PATH" || k === "AIRPORT_HERDR_SOCKET" || k.startsWith("AIRPORT_EVENT_")) continue;
-		env[k] = v;
+	for (const key of HOST_ENV_ALLOWLIST) {
+		const value = process.env[key];
+		if (value !== undefined) env[key] = value;
 	}
-	env.HOME = home;
-	env.XDG_CONFIG_HOME = path.join(home, ".config");
-	env.XDG_STATE_HOME = path.join(home, ".local", "state");
-	env.AIRPORT_SERVER_HOME = home;
-	env.AIRPORT_ADMIN_TOKEN_FILE = path.join(home, "human-token");
-	env.AIRPORT_BIND = "127.0.0.1:0";
-	for (const [k, v] of Object.entries(extraEnv)) {
+	for (const [k, v] of Object.entries(extra)) {
 		if (v === undefined) delete env[k];
 		else env[k] = v;
 	}
 	return env;
+}
+
+/** Builds a closed environment for spawning `airport-server` in tests, pinning HOME, XDG, PI, and AIRPORT_HOME under `home`. */
+export function testServerEnv(
+	home: string,
+	extraEnv: Record<string, string | undefined> = {},
+): Record<string, string> {
+	return cleanHostEnv({
+		HOME: home,
+		XDG_CONFIG_HOME: path.join(home, ".config"),
+		XDG_STATE_HOME: path.join(home, ".local", "state"),
+		XDG_DATA_HOME: path.join(home, ".local", "share"),
+		XDG_CACHE_HOME: path.join(home, ".cache"),
+		XDG_RUNTIME_DIR: path.join(home, ".run"),
+		AIRPORT_HOME: path.join(home, ".local", "state", "airport"),
+		AIRPORT_SERVER_HOME: home,
+		AIRPORT_ADMIN_TOKEN_FILE: path.join(home, "human-token"),
+		AIRPORT_BIND: "127.0.0.1:0",
+		PI_CODING_AGENT_DIR: path.join(home, ".omp", "agent"),
+		PI_CONFIG_DIR: path.join(home, ".omp", "config"),
+		...extraEnv,
+	});
 }
 
 export async function startServer(home: string, extraEnv: Record<string, string> = {}): Promise<RunningServer> {

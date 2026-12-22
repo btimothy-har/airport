@@ -263,4 +263,45 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		expect((await readJson<{ message: string }>(humanRes)).message).toContain("jay-3 of the secret-tower tower (t3)");
 		expect(standIn.calls).toEqual([]);
 	}, 15_000);
+
+	test("does not touch inherited AIRPORT_*, HERDR_*, or HOME decoy folder during flight launch", async () => {
+		const decoy = mkHome();
+		const overrides: Record<string, string> = {
+			AIRPORT_HOME: decoy,
+			AIRPORT_SPACE: "decoy-space",
+			AIRPORT_TOKEN_FILE: path.join(decoy, "tok"),
+			HERDR_APP_HOME: decoy,
+			HOME: decoy,
+		};
+		const saved: Record<string, string | undefined> = {};
+		for (const [k, v] of Object.entries(overrides)) {
+			saved[k] = process.env[k];
+			process.env[k] = v;
+		}
+		try {
+			const home = mkHome();
+			const { repo, wt } = makeGitWorktree(home, "wt-decoy");
+			const installDir = path.join(home, "install");
+			const tplDir = path.join(installDir, "prompts", "templates");
+			fs.mkdirSync(tplDir, { recursive: true });
+			fs.writeFileSync(path.join(tplDir, "FLIGHT_TEMPLATE.md"), "# Role\nFlight {{flight}} of {{tower}}\n");
+
+			const standIn = await startStandIn(home, [{ address: "t1", state: "finished" }]);
+			const srv = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath, AIRPORT_INSTALL_DIR: installDir });
+			await standIn.waitConnected();
+			const human = srv.humanToken;
+			const tw1 = await createTower(srv, human, { place_key: repo, place_path: repo });
+			await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
+			const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null, terminal_key: `controller:${tw1}` })).token;
+
+			const res = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/hawk-1/start`, ctrl);
+			expect(res.status).toBe(200);
+			expect(fs.readdirSync(decoy)).toEqual([]);
+		} finally {
+			for (const [k, v] of Object.entries(saved)) {
+				if (v === undefined) delete process.env[k];
+				else process.env[k] = v;
+			}
+		}
+	}, 15_000);
 });

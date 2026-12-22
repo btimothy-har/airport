@@ -10,7 +10,7 @@ import { createClient, readUrlFile, type AirportClient } from "../../../client/i
 import { folderPlaceKey } from "../../../core/host/run.ts";
 import { SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
 import { partsOf, type ProviderRequest, type Reply, resultText, standInProvider } from "../../../testing/provider.ts";
-import { cleanupTestServers, mintTokenFile, mkHome, type RunningServer, startServer } from "../../../testing/server.ts";
+import { cleanHostEnv, cleanupTestServers, mintTokenFile, mkHome, type RunningServer, startServer } from "../../../testing/server.ts";
 import { git, gitSandbox } from "../../../testing/world.ts";
 
 const REPO_ROOT = path.join(import.meta.dir, "..", "..", "..");
@@ -41,13 +41,6 @@ function scratch(): string {
 	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "airport-omp-srv-")));
 	scratchDirs.push(dir);
 	return dir;
-}
-
-const ENV_ALLOWLIST: Record<string, true> = { PATH: true, TERM: true, LANG: true, LC_ALL: true, TMPDIR: true, SHELL: true };
-
-/** Keeps only safe host/git-sandbox variables so host credentials, plugins, HC_* and OMPCODE never reach native omp runs. */
-function cleanHostEnv(): Record<string, string | undefined> {
-	return Object.fromEntries(Object.entries(process.env).filter(([name]) => ENV_ALLOWLIST[name] || name.startsWith("GIT_")));
 }
 
 afterEach(async () => {
@@ -110,8 +103,9 @@ function isolatedOmpEnv(root: string, roleTag: string, providerUrl: string): Rec
 	const [homeDir, agentDir, cfgDir, xdgCfg, xdgData, xdgState, xdgCache] = ["home", "agent", "cfg", "xdg-cfg", "xdg-data", "xdg-state", "xdg-cache"].map(name => path.join(base, name));
 	for (const folder of [homeDir, agentDir, cfgDir, xdgCfg, xdgData, xdgState, xdgCache]) fs.mkdirSync(folder, { recursive: true });
 	fs.writeFileSync(path.join(agentDir, "config.yml"), "setupVersion: 2\nstartup:\n  setupWizard: false\n");
-	return {
-		...cleanHostEnv(),
+	return cleanHostEnv({
+		GIT_CONFIG_NOSYSTEM: "1",
+		GIT_CONFIG_GLOBAL: "/dev/null",
 		HOME: homeDir,
 		PI_CODING_AGENT_DIR: agentDir,
 		PI_CONFIG_DIR: cfgDir,
@@ -121,7 +115,7 @@ function isolatedOmpEnv(root: string, roleTag: string, providerUrl: string): Rec
 		XDG_CACHE_HOME: xdgCache,
 		ANTHROPIC_BASE_URL: providerUrl,
 		ANTHROPIC_API_KEY: "placeholder-no-requests-are-sent",
-	};
+	});
 }
 
 /** Starts a fresh Rust server with one git-repo tower, one flight, and minted controller + pilot tokens. */
@@ -526,7 +520,7 @@ describe("a real omp against the real Rust server", () => {
 			{ tool: "flightplan", input: { op: "start", id: "build" } },
 			() => {
 				git(world.worktree, "commit", "-q", "--allow-empty", "-m", "Add the nightly export");
-				commit = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: world.worktree }).stdout.toString().trim();
+				commit = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: world.worktree, env: cleanHostEnv({ GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }) }).stdout.toString().trim();
 				return { tool: "flightplan", input: { op: "end", id: "build", result: "Built the export.", commits: [commit] } };
 			},
 			{ tool: "task", input: { context: PILOT_CONTEXT, tasks: [{ agent: "flight-validator", task: "Check build#1", solutionSpace: "one check" }] } },

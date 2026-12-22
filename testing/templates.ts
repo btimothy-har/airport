@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { cleanHostEnv } from "./server.ts";
 
 const PROMPT = path.join(import.meta.dir, "..", "prompts", "templates");
 
@@ -17,7 +18,7 @@ export function builtTemplates(): Built {
 	if (built) return built;
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "templates-"));
 	process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
-	const result = Bun.spawnSync([process.execPath, path.join(PROMPT, "build.ts"), dir]);
+	const result = Bun.spawnSync([process.execPath, path.join(PROMPT, "build.ts"), dir], { env: cleanHostEnv() });
 	if (result.exitCode !== 0) throw new Error(`prompt build failed: ${result.stderr.toString()}`);
 	built = { flight: fs.readFileSync(path.join(dir, "FLIGHT_TEMPLATE.md"), "utf8") };
 	return built;

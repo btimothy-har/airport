@@ -7,7 +7,9 @@
  */
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
+import { cleanHostEnv } from "../../../testing/server.ts";
 const SOURCE_DIR = path.join(import.meta.dir, "..", "..", "code-standards");
 
 const RULES_DIR = path.join(SOURCE_DIR, "rules");
@@ -26,12 +28,20 @@ interface TtsrReport {
 function ttsrTest(rule: string, filePath: string, snippet: string): TtsrReport {
 	const omp = Bun.which("omp");
 	if (!omp) throw new Error("`omp` not found on PATH");
-	const proc = Bun.spawnSync(
-		[omp, "ttsr", "test", "--rule", path.join(RULES_DIR, `${rule}.md`), "--source", "tool", "--tool", "edit", "--path", filePath, "--file", "-", "--json"],
-		{ stdin: Buffer.from(snippet) },
-	);
-	if (proc.exitCode !== 0) throw new Error(`omp ttsr test failed for ${rule}: ${proc.stderr.toString()}`);
-	return JSON.parse(proc.stdout.toString());
+	const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "rules-test-"));
+	try {
+		const proc = Bun.spawnSync(
+			[omp, "ttsr", "test", "--rule", path.join(RULES_DIR, `${rule}.md`), "--source", "tool", "--tool", "edit", "--path", filePath, "--file", "-", "--json"],
+			{
+				stdin: Buffer.from(snippet),
+				env: cleanHostEnv({ HOME: tmpHome, PI_CODING_AGENT_DIR: path.join(tmpHome, "agent"), PI_CONFIG_DIR: path.join(tmpHome, "cfg") }),
+			},
+		);
+		if (proc.exitCode !== 0) throw new Error(`omp ttsr test failed for ${rule}: ${proc.stderr.toString()}`);
+		return JSON.parse(proc.stdout.toString());
+	} finally {
+		fs.rmSync(tmpHome, { recursive: true, force: true });
+	}
 }
 
 function fires(rule: string, filePath: string, snippet: string): boolean {
