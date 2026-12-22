@@ -3,11 +3,11 @@ use crate::agents::flights::contract::{
 };
 use crate::agents::towers::store::{require_active_tower, require_tower};
 use crate::contract::{EventType, ServerEvent, ServerEventData};
-use crate::deliveries::{DeliveryCreatedData, DeliveryKind};
+use crate::deliveries::store::move_plan_check_deliveries_tx;
 use crate::identifiers::validate_tower_identifier;
 use crate::plans::store::end_plan_of_closed_flight_tx;
-use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, internal, now_ms};
-use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use tokio::sync::broadcast;
 
 const PRODUCT_WORDS: &[&str] = &["tower", "airport", "flight", "controller", "ticket"];
@@ -278,49 +278,6 @@ pub fn upsert_flight(
         }
         Ok(req)
     })
-}
-
-/// Hands a flight's undelivered `plan_check` rows to its new terminal. A row the old terminal
-/// claimed and never acknowledged goes back to `pending`.
-fn move_plan_check_deliveries_tx(
-    tx: &Transaction<'_>,
-    cfg: StoreConfig,
-    tower_id: &str,
-    old_terminal: &str,
-    new_terminal: &str,
-    at: i64,
-) -> Result<Vec<ServerEvent>, StoreError> {
-    let mut ids = tx
-        .prepare(
-            "UPDATE deliveries SET terminal_key = ?3, state = 'pending', claimed_at = NULL
-             WHERE tower_id = ?1 AND terminal_key = ?2 AND kind = 'plan_check'
-               AND state IN ('pending', 'claimed') AND expires_at > ?4
-             RETURNING id",
-        )
-        .map_err(internal)?
-        .query_map(params![tower_id, old_terminal, new_terminal, at], |r| {
-            r.get(0)
-        })
-        .map_err(internal)?
-        .collect::<Result<Vec<i64>, _>>()
-        .map_err(internal)?;
-    ids.sort_unstable();
-    ids.into_iter()
-        .map(|delivery_id| {
-            insert_event_tx(
-                tx,
-                cfg,
-                EventType::DeliveryCreated,
-                Some(tower_id.to_string()),
-                at,
-                ServerEventData::DeliveryCreated(DeliveryCreatedData {
-                    delivery_id,
-                    terminal_key: new_terminal.to_string(),
-                    kind: DeliveryKind::PlanCheck,
-                }),
-            )
-        })
-        .collect()
 }
 
 /// Deletes the flight and ends its open plan; returns the id of the plan it ended.

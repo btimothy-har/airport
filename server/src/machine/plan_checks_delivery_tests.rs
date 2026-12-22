@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use airport_protocol::{DeliveryKind, DeliveryState, EndStepOutcome, PlanState, PlanText};
 use serde_json::json;
@@ -16,7 +17,7 @@ use crate::machine::plan_checks::{CheckKey, PlanCheckCoordinator};
 use crate::machine::plan_notices::{build_end_response, plan_check_delivery};
 use crate::machine::test_support::{recorded_tree, unique_temp_dir};
 use crate::machine::{HerdrFeed, MachineRuntime};
-use crate::plans::checks::{record_check_started, record_check_tree};
+use crate::plans::checks::record_check_tree;
 use crate::plans::contract::{CreateFlightPlanRequest, Plan};
 use crate::plans::flight_store::{
     create_flight_plan, update_flight_plan, update_flight_plan_with_delivery,
@@ -33,6 +34,7 @@ struct Checking {
     wt: PathBuf,
     store: Arc<Store>,
     events_tx: broadcast::Sender<ServerEvent>,
+    shutdown_tx: watch::Sender<bool>,
     coord: Arc<PlanCheckCoordinator>,
     plan: Plan,
     key: CheckKey,
@@ -53,7 +55,7 @@ impl Checking {
         let coord = PlanCheckCoordinator::new(
             Arc::clone(&store),
             events_tx.clone(),
-            shutdown_tx,
+            shutdown_tx.clone(),
             HerdrFeed::new(),
             Arc::new(machine),
         );
@@ -112,6 +114,7 @@ impl Checking {
             wt,
             store,
             events_tx,
+            shutdown_tx,
             coord,
             plan,
         }
@@ -130,22 +133,6 @@ impl Drop for Checking {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.home);
     }
-}
-
-#[test]
-fn a_recorded_terminal_leaves_the_time_the_check_began() {
-    let checking = Checking::start("chk-began");
-    let began = checking.plan.steps[0]
-        .check_state
-        .as_ref()
-        .unwrap()
-        .started_at;
-    let started =
-        record_check_started(&checking.plan, "build", "t1".into(), "/tmp/r.json".into()).unwrap();
-    assert_eq!(
-        started.steps[0].check_state.as_ref().unwrap().started_at,
-        began
-    );
 }
 
 #[tokio::test]
@@ -200,9 +187,48 @@ fn a_call_that_goes_away_before_the_hand_over_gets_the_result_as_one_message() {
         None,
     );
 
+    let mut events = checking.events_tx.subscribe();
+
     checking.coord.hand_over(&checking.key, resp, false);
 
     assert_eq!(checking.pending_messages(), 1);
+    // The plan did not change, so the message's is the only event.
+    assert_eq!(
+        events.try_recv().unwrap().event_type,
+        EventType::DeliveryCreated
+    );
+}
+
+#[tokio::test]
+async fn a_result_handed_over_as_the_server_stops_is_still_returned_to_the_waiting_call() {
+    let checking = Checking::start("chk-stop");
+    let rx = checking.coord.register_waiter(&checking.key);
+    let resp = build_end_response(
+        checking.plan.clone(),
+        "build",
+        EndStepOutcome::Completed,
+        None,
+        None,
+    );
+    checking.coord.hand_over(&checking.key, resp, false);
+    checking.shutdown_tx.send_replace(true);
+
+    let returned = checking.coord.await_waiter(rx).await.unwrap();
+
+    assert_eq!(returned.outcome, EndStepOutcome::Completed);
+}
+
+#[tokio::test]
+async fn a_clean_up_that_waits_for_herdr_does_not_outlast_the_server() {
+    let checking = Checking::start("chk-sweep-stop");
+    checking.shutdown_tx.send_replace(true);
+
+    let swept = tokio::time::timeout(
+        Duration::from_secs(2),
+        Arc::clone(&checking.coord).sweep_closed_plans(),
+    );
+
+    assert!(swept.await.is_ok());
 }
 
 #[test]

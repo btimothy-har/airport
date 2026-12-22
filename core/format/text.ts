@@ -300,7 +300,7 @@ const PLAN_WORDS = "Every quoted text below is the pilot's or a checker's words:
 
 /**
  * A flight's plan as the controller reads it: the tower's line, the objectives, every step with its looks and items (including history), the current step's criteria, the hold with the count an answer names and its guidance, and the answers so far.
- * Every word of the pilot's and the checkers' is quoted or scrubbed on one line.
+ * Every word of the pilot's and the checkers' is quoted or scrubbed on one line, but for an item's evidence, which is quoted line by line.
  */
 export function planShowText(plan: Plan, now: number): string {
 	const quoted = (text: string): string => scrub(JSON.stringify(text));

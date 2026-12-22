@@ -8,6 +8,7 @@ import {
 	cleanupWiringTests,
 	type AnswerRes,
 	type CheckerAction,
+	type Deliveries,
 	type EndRes,
 	type ErrBody,
 	type Inbox,
@@ -89,6 +90,8 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 
 			const inbox = (await api<Inbox>(ctx.srv, ctx.ctrl, "GET", `/api/v1/towers/${ctx.towerId}/inbox`)).body;
 			expect(inbox.conditions.some(c => c.condition === "held" && c.hold_number === 1)).toBe(true);
+			const messages = (await api<Deliveries>(ctx.srv, ctx.pilot, "GET", "/api/v1/deliveries?terminal_key=t1")).body.deliveries;
+			expect(messages.filter(d => d.kind === "plan_check")).toEqual([]);
 		});
 	}
 

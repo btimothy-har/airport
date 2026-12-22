@@ -73,10 +73,11 @@ describe("results of program-run checks", () => {
 
 	test("a check that got no checker before the server stopped past the time limit gets one after the restart", async () => {
 		let refuse = 999;
-		const ctx = await setupFlight(reportOf(PASS), { timeoutMs: 60_000, herdrOpts: { failRunRemaining: () => refuse } });
+		const { promise: refused, resolve: onFailRun } = Promise.withResolvers<void>();
+		const ctx = await setupFlight(reportOf(PASS), { timeoutMs: 60_000, herdrOpts: { failRunRemaining: () => refuse, onFailRun } });
 		const planId = await startBuild(ctx);
 		const cut = endBuild(ctx, planId).catch(() => null); // the wait breaks when the server stops
-		await Bun.sleep(100); // the server keeps asking Herdr, which refuses
+		await refused;
 		await ctx.srv.stop();
 		await cut;
 
@@ -85,6 +86,45 @@ describe("results of program-run checks", () => {
 		const srv = await startServer(ctx.home, ctx.env);
 
 		expect((await waitPendingDelivery(srv, ctx.pilot, "t1", "plan_check")).payload).toMatchObject({ outcome: "completed" });
+	});
+
+	test("a report written by a checker that still runs at the time limit is applied", async () => {
+		const ctx = await setupFlight(({ resultFile }) => fs.writeFileSync(resultFile, JSON.stringify(PASS)), { timeoutMs: 1000 });
+
+		const ended = await endBuild(ctx, await startBuild(ctx));
+
+		expect(ended.body).toMatchObject({ outcome: "completed", summary: "All clear" });
+		expect(ctx.herdr.runs.length).toBe(1);
+	});
+
+	test("Herdr calls that fail for a moment at the time limit leave the check its second try", async () => {
+		let ran = 0;
+		const ctx = await setupFlight(run => {
+			if (run.runIndex === 1) ran = Date.now();
+			else return reportOf(PASS)(run);
+		}, {
+			timeoutMs: 1000,
+			herdrOpts: { failGetRemaining: () => (Date.now() - ran > 300 && Date.now() - ran < 1500 ? 1 : 0) },
+		});
+
+		const ended = await endBuild(ctx, await startBuild(ctx));
+
+		expect(ended.body.outcome).toBe("completed");
+		expect(ended.body.summary).toContain("try 1: checker did not report within the time limit");
+		expect(ctx.herdr.runs.length).toBe(2);
+	});
+
+	test("a check whose Herdr stays away past the time limit holds the plan and says so", async () => {
+		const ctx = await setupFlight(() => {}, { timeoutMs: 1000, extraEnv: { AIRPORT_START_UNCERTAIN_GRACE_MS: "200" } });
+		const end = endBuild(ctx, await startBuild(ctx));
+		while (ctx.herdr.runs.length === 0) await Bun.sleep(15); // polling the live server until its checker runs
+		await Bun.sleep(50); // the server records the terminal right after the run
+
+		await ctx.herdr.standIn.close();
+
+		const held = (await end).body;
+		expect(held.outcome).toBe("held_for_controller");
+		expect(held.plan.hold?.text).toContain("try 1: checker did not report within the time limit: Herdr unreachable");
 	});
 
 	test("a result the waiting end returns is never stored as a message", async () => {

@@ -84,7 +84,6 @@ pub struct CheckStartInfo {
     pub kind: PlanStepKind,
     pub look: i64,
     pub attempt: i64,
-    pub whole_change: bool,
     pub base: String,
     pub criteria: Vec<String>,
     pub existing_items: Vec<PlanItem>,

@@ -252,3 +252,19 @@ impl PlanCheckCoordinator {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::name_files;
+
+    #[test]
+    fn at_most_twenty_changed_files_are_named_each_on_one_line() {
+        let mut files = vec!["a\nb.txt".to_string()];
+        files.extend((1..21).map(|n| format!("f{n}")));
+
+        let named = name_files(&files);
+
+        assert!(!named.contains('\n'), "{named}");
+        assert!(named.ends_with("f19 and 1 more"), "{named}");
+    }
+}

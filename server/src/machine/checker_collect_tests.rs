@@ -428,9 +428,13 @@ fn changed_files_names_edits_reverts_and_untracked_files_against_a_dirty_baselin
     fs::remove_file(repo.join("added.txt")).unwrap();
     assert_eq!(changed(), ["added.txt"]);
 
-    // Restoring both returns to true.
+    // Restoring both leaves no changed file.
     fs::write(repo.join("added.txt"), "new\n").unwrap();
     assert!(changed().is_empty());
+
+    // A renamed file is named by both its names.
+    fs::rename(repo.join("app.txt"), repo.join("moved.txt")).unwrap();
+    assert_eq!(changed(), ["app.txt", "moved.txt"]);
 
     let _ = fs::remove_dir_all(&dir);
 }

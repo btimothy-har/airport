@@ -1,8 +1,10 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { components } from "../../client/schema.d.ts";
 import { mintTokenFile, startServer } from "../../testing/server.ts";
+import { runGit } from "./machine-start-flight-fixture.ts";
 import {
 	api,
 	cleanupWiringTests,
@@ -73,9 +75,10 @@ describe("a flight plan when its flight is closed or started again", () => {
 	});
 
 	test.each([
-		["closing it", "POST", "/api/v1/machine/towers/TOWER/flights/owl-1/close"],
-		["deleting its record", "DELETE", "/api/v1/towers/TOWER/flights/owl-1"],
-	])("%s ends the flight's plan and removes its files between checks", async (_case, method, route) => {
+		["closing it", "POST", "/api/v1/machine/towers/TOWER/flights/owl-1/close", "active"],
+		["deleting its record", "DELETE", "/api/v1/towers/TOWER/flights/owl-1", "active"],
+		["closing it", "POST", "/api/v1/machine/towers/TOWER/flights/owl-1/close", "held"],
+	])("%s ends the flight's plan and removes its files between checks: %s %s, plan %s", async (_case, method, route, state) => {
 		const ctx = await setupFlight(({ resultFile, finish }) => {
 			fs.writeFileSync(resultFile, JSON.stringify({ summary: "One fault", items: [{ kind: "blocking", title: "Fault", evidence: "seen" }] }));
 			finish(0);
@@ -83,6 +86,12 @@ describe("a flight plan when its flight is closed or started again", () => {
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan)).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a", item_answers: [] });
+		if (state === "held") {
+			await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, {
+				result: "a", item_answers: [{ id: "B1", disposition: "declined", reason: "as meant" }],
+			});
+		}
+		expect((await api<Plan>(ctx.srv, ctx.pilot, "GET", "/api/v1/plans/by-flight/owl-1")).body.state).toBe(state as Plan["state"]);
 		const checksDir = path.join(ctx.home, "plan-checks");
 		expect(fs.readdirSync(checksDir)).not.toEqual([]);
 
@@ -111,6 +120,34 @@ describe("a flight plan when its flight is closed or started again", () => {
 		expect(ctx.herdr.removed).toContain(ctx.herdr.runs[0]!.address);
 	});
 
+	test("a checker that could not be ended before the server stopped is ended by a later start", async () => {
+		let refusing = true;
+		let refusals = 0;
+		const ctx = await setupFlight(() => {}, { herdrOpts: { refuseEnd: () => refusing, onRefusedEnd: () => { refusals += 1; } } });
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan)).body.id;
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
+		const end = api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a", item_answers: [] })
+			.catch(() => null); // the wait may break when the server stops
+		while (ctx.herdr.runs.length === 0) await Bun.sleep(15); // polling the live server until its checker runs
+		const refusedAgain = async () => {
+			const before = refusals;
+			while (refusals === before) await Bun.sleep(15); // polling the live server's clean-up
+		};
+		await api(ctx.srv, ctx.srv.humanToken, "POST", `/api/v1/plans/${planId}/act`, { by: "person", act: { op: "stop", reason: "enough" } });
+		await refusedAgain();
+		await ctx.srv.stop();
+		await end;
+		const second = await startServer(ctx.home, ctx.env);
+		await refusedAgain();
+		await second.stop();
+
+		refusing = false;
+		await startServer(ctx.home, ctx.env);
+
+		while (ctx.herdr.removed.length === 0) await Bun.sleep(15); // polling the live server's clean-up
+		expect(ctx.herdr.removed).toContain(ctx.herdr.runs[0]!.address);
+	});
+
 	test.each([1, 2])("a plan stopped while the change is being read for try %i keeps no patch file", async attempt => {
 		const ctx = await setupFlight(({ finish }) => {
 			slowRead();
@@ -121,7 +158,7 @@ describe("a flight plan when its flight is closed or started again", () => {
 		// git runs this filter as it reads slow.txt: it says it began and waits to be let go.
 		const [began, go] = [path.join(ctx.home, "began"), path.join(ctx.home, "go")];
 		const slowRead = () => {
-			Bun.spawnSync(["git", "config", "filter.slow.clean", `touch '${began}'; while [ ! -e '${go}' ]; do sleep 0.02; done; cat`], { cwd: ctx.wt });
+			runGit(ctx.wt, "config", "filter.slow.clean", `touch '${began}'; while [ ! -e '${go}' ]; do sleep 0.02; done; cat`);
 			fs.writeFileSync(path.join(ctx.wt, ".gitattributes"), "slow.txt filter=slow\n");
 			fs.writeFileSync(path.join(ctx.wt, "slow.txt"), "x\n");
 		};
@@ -155,6 +192,10 @@ describe("a flight plan when its flight is closed or started again", () => {
 		expect((await api(ctx.srv, ctx.ctrl, "POST", "/api/v1/deliveries", {
 			tower_id: ctx.towerId, terminal_key: "t1", kind: "direct", sender: "controller", payload: "hello", ttl_ms: 60_000,
 		})).status).toBe(201);
+		const db = new Database(path.join(ctx.home, "airport.db"));
+		db.query(`INSERT INTO deliveries (tower_id, terminal_key, kind, sender, nonce, payload_json, state, created_at, expires_at)
+			VALUES (?, 't1', 'plan_check', 'airport', 'aaaaaaaaaaaa', '{}', 'delivered', ?, ?)`).run(ctx.towerId, Date.now(), Date.now() + 60_000);
+		db.close();
 		releaseChecker();
 		const result = await waitPendingDelivery(ctx.srv, ctx.pilot, "t1", "plan_check");
 		if (state === "claimed") {
@@ -172,7 +213,7 @@ describe("a flight plan when its flight is closed or started again", () => {
 		const listed = async (term: string) =>
 			(await api<Deliveries>(ctx.srv, ctx.srv.humanToken, "GET", `/api/v1/deliveries?terminal_key=${term}`)).body.deliveries;
 		expect((await listed(terminal)).map(d => [d.id, d.kind, d.state])).toEqual([[result.id, "plan_check", "pending"]]);
-		expect((await listed("t1")).map(d => d.kind)).toEqual(["direct"]);
+		expect((await listed("t1")).map(d => [d.kind, d.state])).toEqual([["direct", "pending"], ["plan_check", "delivered"]]);
 		expect(await nextDeliveryCreated(events, terminal)).toEqual({ delivery_id: result.id, terminal_key: terminal, kind: "plan_check" });
 	});
 });

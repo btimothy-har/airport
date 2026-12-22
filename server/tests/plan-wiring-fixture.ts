@@ -61,6 +61,8 @@ export interface HerdrHarnessOpts {
 	onFailRun?: () => void;
 	corruptRunRemaining?: () => number;
 	onCorruptRun?: () => void;
+	refuseEnd?: () => boolean;
+	onRefusedEnd?: () => void;
 }
 
 export async function startCheckerHerdr(
@@ -120,6 +122,9 @@ export async function startCheckerHerdr(
 			reply(cur);
 		} else if (req.method === "terminal.read") {
 			reply({ text: "checker stderr\n", complete: true, how: "history", why: null });
+		} else if ((req.method === "terminal.kill" || req.method === "terminal.rm") && opts.refuseEnd?.()) {
+			opts.onRefusedEnd?.();
+			fail("unavailable", "herdr end failed");
 		} else if (req.method === "terminal.kill") {
 			killed.push(addr);
 			const cur = terms.get(addr);

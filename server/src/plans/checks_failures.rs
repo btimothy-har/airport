@@ -112,7 +112,6 @@ pub fn check_start_info(plan: &Plan, step_id: &str) -> Result<CheckStartInfo, St
         kind: step.kind,
         look: cs.look,
         attempt: cs.attempt,
-        whole_change: cs.whole_change,
         base: plan.base.clone(),
         criteria: step.criteria.iter().map(|c| c.0.clone()).collect(),
         existing_items: step.items.clone(),
@@ -131,7 +130,7 @@ pub fn record_check_started(
     let cs = next.steps[idx].check_state.as_mut().expect("checked");
     cs.terminal = Some(terminal);
     cs.result_file = Some(result_file);
-    // Preserve cs.started_at set when this try began so restarts/take-ups never extend the limit.
+    // cs.started_at stays: taking up a running checker again never extends its limit.
     Ok(next)
 }
 

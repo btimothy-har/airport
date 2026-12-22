@@ -189,25 +189,26 @@ impl PlanCheckCoordinator {
         rx
     }
 
-    async fn await_waiter(
+    /// Waits for the look's result; one sent as the server stops is still returned.
+    pub(super) async fn await_waiter(
         &self,
-        rx: oneshot::Receiver<Result<EndPlanStepResponse, StoreError>>,
+        mut rx: oneshot::Receiver<Result<EndPlanStepResponse, StoreError>>,
     ) -> Result<EndPlanStepResponse, StoreError> {
         let mut shutdown_rx = self.shutdown_tx.subscribe();
-        if *shutdown_rx.borrow() {
-            return Err(StoreError::Internal(
-                "server shutting down; check continues in background".into(),
-            ));
+        if !*shutdown_rx.borrow() {
+            tokio::select! {
+                res = &mut rx => return res.unwrap_or_else(|_| {
+                    Err(StoreError::Internal("check ended without a result".into()))
+                }),
+                _ = shutdown_rx.changed() => {}
+            }
         }
-        tokio::select! {
-            res = rx => match res {
-                Ok(inner) => inner,
-                Err(_) => Err(StoreError::Internal("check ended without a result".into())),
-            },
-            _ = shutdown_rx.changed() => Err(StoreError::Internal(
+        rx.close();
+        rx.try_recv().unwrap_or_else(|_| {
+            Err(StoreError::Internal(
                 "server shutting down; check continues in background".into(),
-            )),
-        }
+            ))
+        })
     }
 
     pub(super) fn fail_waiter(&self, key: &CheckKey, err: StoreError) {
@@ -251,10 +252,7 @@ impl PlanCheckCoordinator {
                 &self.events_tx,
                 key.plan_id,
                 |_| Ok(()),
-                |p, _| {
-                    let message = plan_check_delivery(&key.step_id, &resp);
-                    Ok((Some(p.clone()), (), Some(message)))
-                },
+                |_, _| Ok((None, (), Some(plan_check_delivery(&key.step_id, &resp)))),
             );
         }
     }

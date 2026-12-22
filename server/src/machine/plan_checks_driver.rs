@@ -11,7 +11,7 @@ use crate::machine::checker::{
 use crate::machine::plan_checks::{CheckKey, PlanCheckCoordinator};
 use crate::machine::plan_checks_apply::{check_current_key, clean_detail};
 use crate::machine::plan_checks_recovery::{
-    end_if_present, find_disk_result, start_uncertain_grace_ms,
+    StartError, end_if_present, find_disk_result, start_uncertain_grace_ms,
 };
 use crate::plans::checks::{record_check_started, restart_check_clock};
 use crate::plans::contract::{Plan, PlanState};
@@ -227,14 +227,20 @@ impl PlanCheckCoordinator {
                     h
                 }
                 Ok(None) => return,
-                Err((_, _, true)) => {
+                Err(StartError::HerdrUnreachable) => {
                     self.settle_without_herdr(key, &run_dir, false, base_fallback)
                         .await;
                     return;
                 }
-                Err((kind, detail, false)) => {
-                    self.record_failure(key, kind, detail, &run_dir, false)
-                        .await;
+                Err(StartError::Failed(detail)) => {
+                    self.record_failure(
+                        key,
+                        CheckFailureKind::StartFailed,
+                        detail,
+                        &run_dir,
+                        false,
+                    )
+                    .await;
                     return;
                 }
             }
@@ -247,26 +253,30 @@ impl PlanCheckCoordinator {
             }
             match get_plan(&self.store, key.plan_id).ok().flatten() {
                 Some(r) if check_current_key(&r.plan, key).is_err() => {
-                    end_if_present(
+                    if end_if_present(
                         &client,
                         &handle.terminal,
                         &self.shutdown_tx,
                         self.poll_interval,
                     )
-                    .await;
-                    let _ = fs::remove_dir_all(&run_dir);
+                    .await
+                    {
+                        let _ = fs::remove_dir_all(&run_dir);
+                    }
                     self.answer_waiter_if_not_current(key, &r.plan);
                     return;
                 }
                 None => {
-                    end_if_present(
+                    if end_if_present(
                         &client,
                         &handle.terminal,
                         &self.shutdown_tx,
                         self.poll_interval,
                     )
-                    .await;
-                    let _ = fs::remove_dir_all(&run_dir);
+                    .await
+                    {
+                        let _ = fs::remove_dir_all(&run_dir);
+                    }
                     self.fail_waiter(key, StoreError::NotFound("plan not found".into()));
                     return;
                 }
@@ -275,9 +285,18 @@ impl PlanCheckCoordinator {
             // The result first, the limit second: only a checker that still runs is out of time.
             match checker::collect_check(&client, &handle).await {
                 Err(CheckerError::Herdr(_)) if now_ms() >= deadline_ms => {
-                    self.settle_without_herdr(key, &run_dir, false, base_fallback)
-                        .await;
-                    return;
+                    // One refused call is no absence: only a Herdr that stays away settles the try.
+                    if self.wait_herdr_client(key, deadline_ms).await.is_none() {
+                        if !*shutdown_rx.borrow() {
+                            self.settle_without_herdr(key, &run_dir, false, base_fallback)
+                                .await;
+                        }
+                        return;
+                    }
+                    tokio::select! {
+                        _ = tokio::time::sleep(self.poll_interval) => {}
+                        _ = shutdown_rx.changed() => return,
+                    }
                 }
                 Ok(RunnerOutcome::Running) if now_ms() >= deadline_ms => {
                     end_if_present(
@@ -287,6 +306,18 @@ impl PlanCheckCoordinator {
                         self.poll_interval,
                     )
                     .await;
+                    // It may have written its report just before it was ended.
+                    if let Some(report) = parse_result_file(&handle.result_file) {
+                        self.apply_collected_report(
+                            key,
+                            &worktree,
+                            report,
+                            &run_dir,
+                            base_fallback,
+                        )
+                        .await;
+                        return;
+                    }
                     self.record_failure(
                         key,
                         CheckFailureKind::TimedOut,

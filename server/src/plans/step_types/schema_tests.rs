@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 
 use crate::plans::contract::{
     CheckerFirstLookReport, CheckerLaterLookReport, PlanItemKind, PlanItemState, PlanStepKind,
+    PlanStepState,
 };
 use crate::plans::seams::StepTypeProvider;
 use crate::plans::step_types::BuiltinStepTypes;
@@ -227,22 +228,16 @@ fn first_look_schema_enforces_suggestion_cap_design_estimates_and_unknown_proper
         json!("https://json-schema.org/draft/2020-12/schema")
     );
 
-    // 6 blocking + 5 suggestions accepted; 6 suggestions refused.
-    let mut five_plus_six: Vec<Value> = (0..6)
+    // 50 blocking + 5 suggestions accepted; 6 suggestions refused.
+    let mut fullest: Vec<Value> = (0..50)
         .map(|i| json!({ "kind": "blocking", "title": format!("B{i}"), "evidence": "a.rs:1" }))
         .collect();
-    five_plus_six.extend(
+    fullest.extend(
         (0..5).map(
             |i| json!({ "kind": "suggestion", "title": format!("S{i}"), "evidence": "a.rs:2" }),
         ),
     );
-    assert!(
-        validate_schema(
-            &build_schema,
-            &json!({ "summary": "ok", "items": five_plus_six })
-        )
-        .is_ok()
-    );
+    assert!(validate_schema(&build_schema, &json!({ "summary": "ok", "items": fullest })).is_ok());
 
     let six_suggestions: Vec<Value> = (0..6)
         .map(|i| json!({ "kind": "suggestion", "title": format!("S{i}"), "evidence": "a.rs:2" }))
@@ -263,12 +258,17 @@ fn first_look_schema_enforces_suggestion_cap_design_estimates_and_unknown_proper
         json!({ "summary": "ok", "items": [{ "kind": "blocking", "title": " ", "evidence": "a:1" }] }),
         json!({ "summary": "ok", "items": [{ "kind": "blocking", "title": "x", "evidence": "x".repeat(4001) }] }),
         json!({ "summary": "x".repeat(4001), "items": [] }),
-        json!({ "summary": "ok", "items": vec![json!({ "kind": "blocking", "title": "x", "evidence": "a:1" }); 51] }),
+        json!({ "summary": "ok", "items": vec![json!({ "kind": "blocking", "title": "x", "evidence": "a:1" }); 56] }),
     ] {
         assert!(validate_schema(&build_schema, &invalid).is_err());
     }
 
-    // Design requires `estimates`, allows empty `{}` when no build follows, refuses missing/invalid.
+    // Design requires `estimates`, allows empty `{}` when no build follows, refuses missing/invalid and
+    // every build but a following one.
+    let mut dropped = sample_step("dropped", PlanStepKind::Build);
+    dropped.state = PlanStepState::Dropped;
+    let early = sample_step("early", PlanStepKind::Build);
+    let plan = sample_plan(vec![early, design.clone(), build, dropped]);
     let design_schema = provider
         .check_spec(&plan, &design, 1, false, &sample_patches())
         .expect("design schema")
@@ -293,6 +293,8 @@ fn first_look_schema_enforces_suggestion_cap_design_estimates_and_unknown_proper
         json!({ "summary": "ok", "items": [], "estimates": { "build": "350" } }),
         json!({ "summary": "ok", "items": [], "estimates": { "design": 350 } }),
         json!({ "summary": "ok", "items": [], "estimates": { "gone": 350 } }),
+        json!({ "summary": "ok", "items": [], "estimates": { "early": 350 } }),
+        json!({ "summary": "ok", "items": [], "estimates": { "dropped": 350 } }),
     ] {
         assert!(validate_schema(&design_schema, &bad_design).is_err());
     }
@@ -357,6 +359,10 @@ fn later_look_schema_allows_fixed_blocking_ids_only_and_refuses_suggestions_and_
         json!({ "summary": "ok", "statuses": b1, "new_blocking": [], "extra": true }),
         json!({ "summary": "ok", "statuses": b1, "new_blocking": [{ "title": "Bug", "evidence": "a:1", "declared_new": false }] }),
         json!({ "summary": "ok", "statuses": b1, "new_blocking": [{ "title": "Bug", "evidence": "a:1", "declared_new": true, "kind": "suggestion" }] }),
+        json!({ "summary": "x".repeat(4001), "statuses": b1, "new_blocking": [] }),
+        json!({ "summary": "ok", "statuses": [{ "id": "B1", "status": "resolved", "evidence": "x".repeat(4001) }], "new_blocking": [] }),
+        json!({ "summary": "ok", "statuses": b1, "new_blocking": [{ "title": "Bug", "evidence": "x".repeat(4001), "declared_new": true }] }),
+        json!({ "summary": "ok", "statuses": b1, "new_blocking": vec![json!({ "title": "Bug", "evidence": "a:1", "declared_new": true }); 51] }),
     ] {
         assert!(validate_schema(&schema, &invalid).is_err());
     }

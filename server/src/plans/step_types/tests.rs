@@ -86,7 +86,7 @@ fn checked_step_types_table_enforces_start_prompt_first_look_and_later_look_ruli
         let (above1, below1) = first.instructions.split_once(BRIEF_NOTICE).expect("notice");
         assert!(
             above1.contains("- The step's own change: /checks/step.patch\n- The whole change from the plan's base (commit 0a1b2c): /checks/whole.patch\n")
-                && above1.contains("- blocking (uncapped)")
+                && above1.contains("- blocking (at most 50)")
                 && above1.contains("- suggestion (at most 5")
                 && !above1.contains("git worktree add")
                 && above1.contains("counts as a changed file and discards your result")
@@ -114,7 +114,7 @@ fn checked_step_types_table_enforces_start_prompt_first_look_and_later_look_ruli
         assert!(
             !above2.contains("- suggestion")
                 && !above2.contains("overrides")
-                && !above2.contains("at most 5"),
+                && !above2.contains("at most 5 "),
             "{id}: later-look brief must not contain suggestion line or override prose"
         );
         assert!(

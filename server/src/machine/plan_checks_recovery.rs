@@ -44,6 +44,13 @@ pub(super) fn start_uncertain_grace_ms() -> i64 {
         .unwrap_or(DEFAULT_START_UNCERTAIN_GRACE_MS)
 }
 
+/// Why a try got no checker.
+pub(super) enum StartError {
+    /// The limit passed before Herdr answered.
+    HerdrUnreachable,
+    Failed(String),
+}
+
 impl PlanCheckCoordinator {
     /// Takes up every active flight-keyed plan with a `Checking` step on server startup.
     /// Each key is registered in `active_drivers` immediately (before waiting for Herdr) so
@@ -73,6 +80,9 @@ impl PlanCheckCoordinator {
     pub(super) async fn sweep_closed_plans(self: Arc<Self>) {
         let mut shutdown_rx = self.shutdown_tx.subscribe();
         let client = loop {
+            if *shutdown_rx.borrow() {
+                return;
+            }
             if self.herdr.read_table(|t| t.is_connected())
                 && let Ok(client) = self.machine.herdr_client()
             {
@@ -99,6 +109,7 @@ impl PlanCheckCoordinator {
                 let _ = fs::remove_file(path);
                 continue;
             }
+            let mut checkers_gone = true;
             for run in entries(&path) {
                 let Some(check_id) = run
                     .file_name()
@@ -107,19 +118,26 @@ impl PlanCheckCoordinator {
                 else {
                     continue;
                 };
-                let terminal = self.herdr.read_table(|table| {
-                    table
+                let (connected, terminal) = self.herdr.read_table(|table| {
+                    let terminal = table
                         .terminals()
                         .find(|t| {
                             t.labels.get(CHECKER_ID_KEY).map(String::as_str) == Some(check_id)
                         })
-                        .map(|t| t.address.clone())
+                        .map(|t| t.address.clone());
+                    (table.is_connected(), terminal)
                 });
-                if let Some(terminal) = terminal {
-                    end_if_present(&client, &terminal, &self.shutdown_tx, self.poll_interval).await;
-                }
+                checkers_gone &= match terminal {
+                    Some(terminal) => {
+                        end_if_present(&client, &terminal, &self.shutdown_tx, self.poll_interval)
+                            .await
+                    }
+                    None => connected,
+                };
             }
-            let _ = fs::remove_dir_all(path);
+            if checkers_gone {
+                let _ = fs::remove_dir_all(path);
+            }
         }
     }
 
@@ -179,26 +197,17 @@ impl PlanCheckCoordinator {
         run_dir: &Path,
         deadline_ms: i64,
         mut fell_back: bool,
-    ) -> Result<Option<(CheckHandle, bool)>, (CheckFailureKind, String, bool)> {
+    ) -> Result<Option<(CheckHandle, bool)>, StartError> {
         let plan = &rec.plan;
         let step = plan
             .steps
             .iter()
             .find(|s| s.id == key.step_id)
-            .ok_or_else(|| {
-                (
-                    CheckFailureKind::StartFailed,
-                    format!("step {} missing", key.step_id),
-                    false,
-                )
-            })?;
-        let cs = step.check_state.as_ref().ok_or_else(|| {
-            (
-                CheckFailureKind::StartFailed,
-                "missing check state".into(),
-                false,
-            )
-        })?;
+            .ok_or_else(|| StartError::Failed(format!("step {} missing", key.step_id)))?;
+        let cs = step
+            .check_state
+            .as_ref()
+            .ok_or_else(|| StartError::Failed("missing check state".into()))?;
 
         let step_file = key.patch_file(&self.machine.server_home);
         let whole_file = key.whole_patch_file(&self.machine.server_home);
@@ -212,13 +221,7 @@ impl PlanCheckCoordinator {
                     whole_file.clone(),
                 )
                 .await
-                .map_err(|e| {
-                    (
-                        CheckFailureKind::StartFailed,
-                        e.message().to_string(),
-                        false,
-                    )
-                })?;
+                .map_err(|e| StartError::Failed(e.message().to_string()))?;
             fell_back = fell_back || fb;
             let pid = captured_patch.patch_id.clone();
             let (_, notice) = update_flight_plan(
@@ -234,13 +237,7 @@ impl PlanCheckCoordinator {
                     Ok((Some(p), notice))
                 },
             )
-            .map_err(|e| {
-                (
-                    CheckFailureKind::StartFailed,
-                    e.message().to_string(),
-                    false,
-                )
-            })?;
+            .map_err(|e| StartError::Failed(e.message().to_string()))?;
             if let Some(notice) = notice.as_ref() {
                 post_size_notice(&self.store, &self.events_tx, &rec.owner, notice);
             }
@@ -251,7 +248,7 @@ impl PlanCheckCoordinator {
                 .await
                 .map_err(|e| e.to_string())
                 .and_then(|r| r.map_err(|e| e.to_string()))
-                .map_err(|e| (CheckFailureKind::StartFailed, e, false))?
+                .map_err(StartError::Failed)?
         };
         let patches = CheckPatches {
             step_file: step_file.to_string_lossy().into_owned(),
@@ -262,13 +259,7 @@ impl PlanCheckCoordinator {
 
         let spec = BuiltinStepTypes
             .check_spec(plan, step, key.look, cs.whole_change, &patches)
-            .map_err(|e| {
-                (
-                    CheckFailureKind::StartFailed,
-                    e.message().to_string(),
-                    false,
-                )
-            })?;
+            .map_err(|e| StartError::Failed(e.message().to_string()))?;
         let labels = BTreeMap::from([
             (LABEL_PLAN_ID.into(), plan.id.to_string()),
             (LABEL_PLAN_STEP.into(), key.step_id.clone()),
@@ -298,11 +289,7 @@ impl PlanCheckCoordinator {
                 return Ok(None);
             }
             if now_ms() >= deadline_ms {
-                return Err((
-                    CheckFailureKind::StartFailed,
-                    "Herdr unreachable".into(),
-                    true,
-                ));
+                return Err(StartError::HerdrUnreachable);
             }
             match checker::start_check(client, &req).await {
                 Ok(h) => break h,
@@ -351,11 +338,7 @@ impl PlanCheckCoordinator {
                         }
                         let now = now_ms();
                         if now >= deadline_ms {
-                            return Err((
-                                CheckFailureKind::StartFailed,
-                                "Herdr unreachable".into(),
-                                true,
-                            ));
+                            return Err(StartError::HerdrUnreachable);
                         }
                         if self.herdr.read_table(|t| t.is_connected()) {
                             let since = *connected_since.get_or_insert(now);
@@ -373,11 +356,7 @@ impl PlanCheckCoordinator {
                     }
                 }
                 Err(e) => {
-                    return Err((
-                        CheckFailureKind::StartFailed,
-                        clean_detail(&e.to_string()),
-                        false,
-                    ));
+                    return Err(StartError::Failed(clean_detail(&e.to_string())));
                 }
             }
         };
@@ -407,20 +386,20 @@ impl PlanCheckCoordinator {
 }
 
 /// Ends and removes a checker terminal, retrying on transient Herdr errors until confirmed or
-/// the server shuts down so discarded checkers never leak.
+/// the server shuts down so discarded checkers never leak. Returns whether it is confirmed gone.
 pub(crate) async fn end_if_present(
     client: &airport_machine::HerdrClient,
     terminal: &str,
     shutdown_tx: &watch::Sender<bool>,
     retry_interval: Duration,
-) {
+) -> bool {
     if terminal.is_empty() {
-        return;
+        return true;
     }
     let mut shutdown_rx = shutdown_tx.subscribe();
     loop {
         if *shutdown_rx.borrow() {
-            return;
+            return false;
         }
         let end_ok = match client.end_terminal(terminal, Duration::from_secs(5)).await {
             Ok(())
@@ -436,13 +415,13 @@ pub(crate) async fn end_if_present(
                 | Err(HerdrError::Rpc {
                     kind: RpcErrorKind::NotFound,
                     ..
-                }) => return,
+                }) => return true,
                 Err(_) => {}
             }
         }
         tokio::select! {
             _ = tokio::time::sleep(retry_interval) => {}
-            _ = shutdown_rx.changed() => return,
+            _ = shutdown_rx.changed() => return false,
         }
     }
 }

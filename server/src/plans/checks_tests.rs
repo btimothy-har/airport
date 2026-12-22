@@ -161,6 +161,15 @@ fn design_first_look_estimates_are_kept_when_design_passes_on_later_look() {
 }
 
 #[test]
+fn a_recorded_terminal_leaves_the_time_the_check_began() {
+    let plan = start_check(&single_build_plan(None), "build", 120);
+
+    let plan = record_check_started(&plan, "build", "t1".into(), "/tmp/res.json".into()).unwrap();
+
+    assert_eq!(plan.steps[0].check_state.as_ref().unwrap().started_at, 120);
+}
+
+#[test]
 fn mixed_check_failure_retries_once_then_holds_with_truthful_text() {
     let plan = start_check(&single_build_plan(None), "build", 120);
     let plan = record_check_tree(&plan, "build", "p1".into(), "tree-abc".into()).unwrap();
@@ -399,10 +408,11 @@ fn later_look_validation_refuses_missing_extra_unknown_unfixed_and_undeclared_it
 }
 
 #[test]
-fn a_first_look_takes_at_most_fifty_blocking_items() {
+fn a_first_look_takes_at_most_fifty_blocking_items_besides_its_suggestions() {
     let plan = start_check(&single_build_plan(None), "build", 120);
     let look = |count| {
-        let items = vec![item(PlanItemKind::Blocking, "Bug", "ev"); count];
+        let mut items = vec![item(PlanItemKind::Blocking, "Bug", "ev"); count];
+        items.extend(vec![item(PlanItemKind::Suggestion, "Tidy", "ev"); 5]);
         apply_check_report(
             &plan,
             "build",

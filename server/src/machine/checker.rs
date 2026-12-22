@@ -173,7 +173,7 @@ fn create_private_dir(path: &Path) -> Result<(), CheckerError> {
     }
     builder
         .create(path)
-        .map_err(|e| CheckerError::Io(format!("cannot create {}: {e}", path.display())))
+        .map_err(|e| CheckerError::Io(format!("cannot create the check's folder: {e}")))
 }
 
 fn validate_request(req: &CheckRequest) -> Result<PathBuf, CheckerError> {
@@ -221,16 +221,17 @@ fn validate_request(req: &CheckRequest) -> Result<PathBuf, CheckerError> {
 /// parent when called from outside a Herdr terminal, as `airport-server` is).
 ///
 /// Writes `schema.json`, `prompt.txt`, and `result.json` into a private `check-<id>/` folder under
-/// `req.run_dir`; the caller owns removing that folder once finished.
+/// `req.run_dir`; the caller owns removing that folder once finished. Errors never give the folder's
+/// path: their text reaches the pilot.
 pub async fn start_check(
     client: &HerdrClient,
     req: &CheckRequest,
 ) -> Result<CheckHandle, CheckerError> {
     let worktree = validate_request(req)?;
     mkdir_0700(&req.run_dir)
-        .map_err(|e| CheckerError::Io(format!("cannot create {}: {e}", req.run_dir.display())))?;
+        .map_err(|e| CheckerError::Io(format!("cannot create the check's folder: {e}")))?;
     let canon_run_dir = fs::canonicalize(&req.run_dir)
-        .map_err(|e| CheckerError::Io(format!("cannot resolve {}: {e}", req.run_dir.display())))?;
+        .map_err(|e| CheckerError::Io(format!("cannot resolve the check's folder: {e}")))?;
     if canon_run_dir.starts_with(&worktree) {
         return Err(CheckerError::InvalidInput(
             "run_dir must be outside the working copy".into(),
@@ -366,15 +367,18 @@ fn end_reason(terminal: &airport_machine::Terminal, exit_code: Option<i32>) -> S
     }
 }
 
-/// Reads at most `MAX_RESULT_BYTES`: `None` for a larger file, which no report needs.
+/// Reads a report of at most `MAX_RESULT_BYTES`: `None` for a larger file, which no report needs.
 fn read_result_file(path: &Path) -> io::Result<Option<String>> {
-    let mut raw = String::new();
-    let mut file = fs::File::open(path)?;
-    if file.metadata()?.len() > MAX_RESULT_BYTES {
+    let mut raw = Vec::new();
+    fs::File::open(path)?
+        .take(MAX_RESULT_BYTES + 1)
+        .read_to_end(&mut raw)?;
+    if raw.len() as u64 > MAX_RESULT_BYTES {
         return Ok(None);
     }
-    file.read_to_string(&mut raw)?;
-    Ok(Some(raw))
+    String::from_utf8(raw)
+        .map(Some)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
 pub(crate) fn parse_result_file(path: &Path) -> Option<Value> {

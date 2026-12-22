@@ -37,7 +37,7 @@ fn first_look_schema(step_type: EffectiveStepType, plan: &Plan, step: &PlanStep)
         "items".to_string(),
         json!({
             "type": "array",
-            "maxItems": MAX_BLOCKING_ITEMS,
+            "maxItems": MAX_BLOCKING_ITEMS + MAX_FIRST_LOOK_SUGGESTIONS,
             "items": {
                 "type": "object",
                 "required": ["kind", "title", "evidence"],

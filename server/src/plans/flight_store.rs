@@ -58,7 +58,7 @@ pub fn create_flight_plan(
         if let Some((open_id, open_owner)) = existing {
             if same_scope(&open_owner) {
                 return Err(StoreError::Conflict(format!(
-                    "flight plan {open_id} is open: only a person ends a plan (/flightplan stop <reason>)"
+                    "flight plan {open_id} is open: a person ends it with /flightplan stop <reason>, or it ends when the flight is closed"
                 )));
             }
             return Err(StoreError::Conflict(
@@ -182,8 +182,7 @@ pub struct PendingPlanDelivery {
 
 /// Persists a flight-keyed plan mutation and an optional `PlanCheck` delivery in one SQLite transaction.
 /// Looks up the flight's current live terminal inside the transaction so late results follow restarts.
-/// Both events are sent in id order before the store is free for another writer, so no event of
-/// another writer comes between or overtakes them.
+/// Both events are sent in id order while the store is held. With no next plan the message alone is stored.
 pub fn update_flight_plan_with_delivery<R>(
     store: &Store,
     events_tx: &broadcast::Sender<ServerEvent>,
@@ -213,21 +212,6 @@ pub fn update_flight_plan_with_delivery<R>(
         };
         authorize(&record.owner)?;
         let (maybe_next, extra, pending_deliv) = mutate(&record.plan, at)?;
-        let Some(next_plan) = maybe_next else {
-            tx.commit().map_err(internal)?;
-            return Ok((record.plan, extra));
-        };
-        let next_doc = serde_json::to_string(&next_plan).map_err(internal)?;
-        tx.execute(
-            "UPDATE flight_plans SET state = ?1, holds = ?2, doc = ?3 WHERE id = ?4",
-            params![
-                state_to_str(next_plan.state),
-                next_plan.holds,
-                next_doc,
-                next_plan.id
-            ],
-        )
-        .map_err(internal)?;
         let live_terminal = match (
             record.owner.tower_id.as_deref(),
             record.owner.flight_id.as_deref(),
@@ -243,29 +227,43 @@ pub fn update_flight_plan_with_delivery<R>(
                 .or_else(|| record.owner.terminal_key.clone()),
             _ => record.owner.terminal_key.clone(),
         };
-        if record.plan.state == PlanState::Held
-            && next_plan.state != PlanState::Held
-            && let (Some(tid), Some(fid), Some(term)) = (
-                record.owner.tower_id.as_deref(),
-                record.owner.flight_id.as_deref(),
-                live_terminal.as_deref(),
-            )
-        {
-            let ft = format!("{fid}@{term}");
+        let mut events = Vec::new();
+        if let Some(next_plan) = &maybe_next {
+            let next_doc = serde_json::to_string(next_plan).map_err(internal)?;
             tx.execute(
-                "DELETE FROM flight_conditions WHERE tower_id = ?1 AND flight_terminal = ?2 AND condition = 'held'",
-                params![tid, ft],
+                "UPDATE flight_plans SET state = ?1, holds = ?2, doc = ?3 WHERE id = ?4",
+                params![
+                    state_to_str(next_plan.state),
+                    next_plan.holds,
+                    next_doc,
+                    next_plan.id
+                ],
             )
             .map_err(internal)?;
+            if record.plan.state == PlanState::Held
+                && next_plan.state != PlanState::Held
+                && let (Some(tid), Some(fid), Some(term)) = (
+                    record.owner.tower_id.as_deref(),
+                    record.owner.flight_id.as_deref(),
+                    live_terminal.as_deref(),
+                )
+            {
+                let ft = format!("{fid}@{term}");
+                tx.execute(
+                    "DELETE FROM flight_conditions WHERE tower_id = ?1 AND flight_terminal = ?2 AND condition = 'held'",
+                    params![tid, ft],
+                )
+                .map_err(internal)?;
+            }
+            events.push(insert_event_tx(
+                &tx,
+                cfg,
+                EventType::PlanUpdated,
+                record.owner.tower_id.clone(),
+                at,
+                ServerEventData::PlanUpdated(plan_event_data(next_plan)),
+            )?);
         }
-        let mut events = vec![insert_event_tx(
-            &tx,
-            cfg,
-            EventType::PlanUpdated,
-            record.owner.tower_id.clone(),
-            at,
-            ServerEventData::PlanUpdated(plan_event_data(&next_plan)),
-        )?];
         if let (Some(pd), Some(tid), Some(term)) = (
             pending_deliv,
             record.owner.tower_id.as_deref(),
@@ -292,7 +290,7 @@ pub fn update_flight_plan_with_delivery<R>(
         for event in events {
             let _ = events_tx.send(event);
         }
-        Ok((next_plan, extra))
+        Ok((maybe_next.unwrap_or(record.plan), extra))
     })
 }
 
