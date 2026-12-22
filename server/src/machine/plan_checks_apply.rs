@@ -79,17 +79,17 @@ impl PlanCheckCoordinator {
             self.fail_waiter(key, StoreError::NotFound("plan not found".into()));
             return;
         };
-        let Some(cs) = rec
+        if self.answer_waiter_if_not_current(key, &rec.plan) {
+            let _ = fs::remove_dir_all(run_dir);
+            return;
+        }
+        let cs = rec
             .plan
             .steps
             .into_iter()
             .find(|s| s.id == key.step_id)
             .and_then(|s| s.check_state)
-        else {
-            let _ = fs::remove_dir_all(run_dir);
-            self.fail_waiter(key, StoreError::Conflict("check was superseded".into()));
-            return;
-        };
+            .expect("checked above");
 
         let wt = worktree.to_path_buf();
         let tree = cs.tree.expect("recorded before the checker starts");
