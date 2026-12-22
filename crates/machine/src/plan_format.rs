@@ -71,6 +71,21 @@ fn hold_text(plan: &Plan) -> String {
                 .map_or(0, |s| s.fails);
             format!("step {sid} failed {fails} checks")
         }
+        PlanHoldReason::Declined => {
+            format!(
+                "the pilot declined a blocking item on step {sid}: {}",
+                quote(&hold.text)
+            )
+        }
+        PlanHoldReason::BlockingStanding => {
+            format!("step {sid} still has blocking items after 3 or more looks")
+        }
+        PlanHoldReason::CheckerFailed => {
+            format!(
+                "the checker for step {sid} failed twice: {}",
+                quote(&hold.text)
+            )
+        }
         PlanHoldReason::Drop => {
             format!("the pilot asked to drop step {sid}: {}", quote(&hold.text))
         }

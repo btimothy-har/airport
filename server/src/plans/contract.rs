@@ -1,8 +1,13 @@
 pub use airport_protocol::{
-    NewPlanStep, Plan, PlanAct, PlanActRequest, PlanActor, PlanAnswerAction, PlanCheck,
-    PlanCommandResult, PlanEnded, PlanFinding, PlanFindingAnswer, PlanFindingDisposition, PlanHold,
-    PlanHoldReason, PlanLogEntry, PlanLogWhat, PlanPriority, PlanState, PlanStep, PlanStepKind,
-    PlanStepState, PlanText, PlanVerdict,
+    CheckerFirstLookItem, CheckerFirstLookReport, CheckerItemStatus, CheckerLaterLookReport,
+    CheckerLaterStatus, CheckerNewBlocking, CheckerReport, EndPlanStepRequest, EndPlanStepResponse,
+    EndStepOutcome, NewPlanStep, Plan, PlanAct, PlanActRequest, PlanActor, PlanAnswerAction,
+    PlanBlockingItemView, PlanCheck, PlanCommandResult, PlanEnded, PlanFinding, PlanFindingAnswer,
+    PlanFindingDisposition, PlanHold, PlanHoldReason, PlanItem, PlanItemAnswer,
+    PlanItemDisposition, PlanItemEvent, PlanItemHistoryEntry, PlanItemKind, PlanItemState,
+    PlanLogEntry, PlanLogWhat, PlanPriority, PlanState, PlanStep, PlanStepCheckState, PlanStepKind,
+    PlanStepPatch, PlanStepState, PlanSuggestionItemView, PlanText, PlanVerdict,
+    StartPlanStepRequest, StartPlanStepResponse,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
