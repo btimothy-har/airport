@@ -33,15 +33,30 @@ const INITIAL_RETRY_DELAY_MS = 50;
 const MAX_RETRY_DELAY_MS = 250;
 
 /** Pre-connect codes only (`ENOENT` comes from `readUrlFile`); post-connect errors must not retry non-idempotent POSTs. */
-const RETRYABLE_CONNECT_CODES = new Set(["ECONNREFUSED", "ConnectionRefused", "ENOENT"]);
+const RETRYABLE_CONNECT_CODES: Record<string, true> = {
+	ECONNREFUSED: true,
+	ConnectionRefused: true,
+	ENOENT: true,
+};
 
-function isPreConnectFailure(error: unknown): boolean {
-	if (!(error instanceof ClientError) || error.code !== "network_error") return false;
+/** Error codes that determinably fail before any bytes can reach the server. */
+const DEFINITE_PRE_CONNECT_CODES: Record<string, true> = {
+	...RETRYABLE_CONNECT_CODES,
+	ENOTFOUND: true,
+	EAI_AGAIN: true,
+	EHOSTUNREACH: true,
+	ENETUNREACH: true,
+	EADDRNOTAVAIL: true,
+	UnableToConnect: true,
+	FailedToOpenSocket: true,
+};
+
+function hasErrorCode(root: unknown, codes: Record<string, true>): boolean {
 	const seen = new Set<unknown>();
-	let cur: unknown = error.cause;
+	let cur: unknown = root;
 	while (cur && typeof cur === "object" && !seen.has(cur)) {
 		seen.add(cur);
-		if ("code" in cur && typeof cur.code === "string" && RETRYABLE_CONNECT_CODES.has(cur.code)) {
+		if ("code" in cur && typeof cur.code === "string" && Object.hasOwn(codes, cur.code)) {
 			return true;
 		}
 		cur = "cause" in cur ? cur.cause : undefined;
@@ -49,7 +64,13 @@ function isPreConnectFailure(error: unknown): boolean {
 	return false;
 }
 
+function isPreConnectFailure(error: unknown): boolean {
+	if (!(error instanceof ClientError) || error.code !== "network_error") return false;
+	return hasErrorCode(error.cause, RETRYABLE_CONNECT_CODES);
+}
+
 function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+	if (signal?.aborted) return Promise.reject(signal.reason);
 	const { promise, resolve, reject } = Promise.withResolvers<void>();
 	const onAbort = () => {
 		clearTimeout(timer);
@@ -65,6 +86,8 @@ function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
 
 export type QueryValue = string | number | boolean | readonly (string | number)[] | undefined;
 
+export type RequestDelivery = "indeterminate" | "accepted";
+
 export interface RequestOptions {
 	method: string;
 	path: string;
@@ -74,8 +97,10 @@ export interface RequestOptions {
 	auth?: boolean;
 	errorClass?: ClientErrorConstructor;
 	signal?: AbortSignal;
-	/** Optional per-request timeout override in milliseconds for non-SSE requests. */
-	timeoutMs?: number;
+	/** Optional per-request timeout override in milliseconds for non-SSE requests; `null` disables timeout. */
+	timeoutMs?: number | null;
+	/** Called once an attempt is no longer a determinable pre-connect failure: `"accepted"` on a 2xx HTTP response, `"indeterminate"` on a non-2xx response or non-pre-connect error/abort. */
+	onDelivery?: (state: RequestDelivery) => void;
 }
 
 /** Returns a `baseUrl` resolver that reads and trims a server URL file on demand. */
@@ -186,7 +211,7 @@ export class HttpClient {
 	): { signal?: AbortSignal; timeout?: AbortSignal } {
 		const accept = Object.entries(headers).find(([k]) => k.toLowerCase() === "accept")?.[1];
 		const isEventStream = accept !== undefined && accept.toLowerCase().includes("text/event-stream");
-		const timeoutMs = isEventStream ? undefined : (opts.timeoutMs ?? this.timeoutMsOption);
+		const timeoutMs = isEventStream || opts.timeoutMs === null ? undefined : (opts.timeoutMs ?? this.timeoutMsOption);
 		if (timeoutMs === undefined) return { signal: opts.signal };
 		const timeout = AbortSignal.timeout(timeoutMs);
 		const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
@@ -219,10 +244,13 @@ export class HttpClient {
 			body = JSON.stringify(opts.body);
 		}
 		const { signal, timeout } = this.buildAttemptSignal(opts, headers);
+		if (opts.signal?.aborted) throw opts.signal.reason;
 		try {
 			const res = await this.fetchFn(url, { method: opts.method, headers, body, signal });
+			opts.onDelivery?.(res.ok ? "accepted" : "indeterminate");
 			return { res, timeout };
 		} catch (error) {
+			if (!hasErrorCode(error, DEFINITE_PRE_CONNECT_CODES)) opts.onDelivery?.("indeterminate");
 			this.mapTransportError(error, opts.signal, timeout);
 		}
 	}

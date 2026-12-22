@@ -265,6 +265,16 @@ pub fn update_flight_plan_with_delivery<R>(
             )
             .map_err(internal)?;
         }
+        // Insert PlanUpdated before DeliveryCreated so their monotonic event IDs match broadcast
+        // order (PlanUpdated broadcasts here; DeliveryCreated broadcasts later only if detached).
+        let event = insert_event_tx(
+            &tx,
+            cfg,
+            EventType::PlanUpdated,
+            record.owner.tower_id.clone(),
+            at,
+            ServerEventData::PlanUpdated(plan_event_data(&next_plan)),
+        )?;
         let deliv_info = if let (Some(pd), Some(tid), Some(term)) = (
             pending_deliv,
             record.owner.tower_id.as_deref(),
@@ -289,14 +299,6 @@ pub fn update_flight_plan_with_delivery<R>(
         } else {
             None
         };
-        let event = insert_event_tx(
-            &tx,
-            cfg,
-            EventType::PlanUpdated,
-            record.owner.tower_id,
-            at,
-            ServerEventData::PlanUpdated(plan_event_data(&next_plan)),
-        )?;
         tx.commit().map_err(internal)?;
         let _ = events_tx.send(event);
         Ok((next_plan, extra, deliv_info))
