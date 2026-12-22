@@ -18,7 +18,8 @@ impl Repo {
         fs::create_dir(&main).unwrap();
         git_ok(&main, &["init", "-b", "main"]);
         fs::write(main.join(".gitignore"), "*.log\nbuild/\n").unwrap();
-        fs::write(main.join("app.txt"), "line1\nline2\nline3\nline4\n").unwrap();
+        let app: String = (1..=10).map(|i| format!("line{i}\n")).collect();
+        fs::write(main.join("app.txt"), app).unwrap();
         fs::write(main.join("delete-me.txt"), "gone\n").unwrap();
         fs::write(
             main.join("rename-me.txt"),
@@ -119,7 +120,8 @@ fn snapshot_worktree(wt: &Path) -> WorktreeSnapshot {
 }
 
 fn apply_all_change_kinds(wt: &Path) {
-    fs::write(wt.join("app.txt"), "line1\nchanged\nline3\nline4\n").unwrap();
+    let app = "changed1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nchanged10\n";
+    fs::write(wt.join("app.txt"), app).unwrap();
     fs::remove_file(wt.join("delete-me.txt")).unwrap();
     fs::rename(wt.join("rename-me.txt"), wt.join("renamed.txt")).unwrap();
     fs::write(
@@ -182,6 +184,7 @@ fn round_trip_and_immutability_across_checkout_kinds_and_hostile_settings() {
                 ("diff.mnemonicPrefix", "true"),
                 ("diff.context", "1"),
                 ("diff.algorithm", "histogram"),
+                ("diff.interHunkContext", "5"),
                 ("color.ui", "always"),
                 ("diff.renames", "false"),
                 ("diff.fake.textconv", "echo FAKE-TEXTCONV"),
@@ -223,7 +226,7 @@ fn round_trip_and_immutability_across_checkout_kinds_and_hostile_settings() {
         );
         assert!(!wt.join("HOOK_RAN").exists());
         assert_eq!(cap.base, base);
-        assert_eq!((cap.added, cap.deleted), (5, 4));
+        assert_eq!((cap.added, cap.deleted), (6, 5));
         assert!(cap.patch_id.as_deref().is_some_and(|id| id.len() == 40));
         assert!(!String::from_utf8_lossy(&cap.patch).contains("FAKE-TEXTCONV"));
         assert!(String::from_utf8_lossy(&cap.patch).contains("rename from rename-me.txt"));

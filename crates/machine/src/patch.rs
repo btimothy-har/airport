@@ -143,6 +143,7 @@ fn diff_into(
         args.extend_from_slice(BINARY_DIFF_FLAGS);
         args.extend_from_slice(&[
             unified,
+            "--inter-hunk-context=0",
             "--diff-algorithm=myers",
             "--submodule=short",
             "--ignore-submodules=none",
