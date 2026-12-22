@@ -1,4 +1,5 @@
 pub mod assign;
+pub mod checker;
 pub mod close;
 pub mod contract;
 pub mod feed;
