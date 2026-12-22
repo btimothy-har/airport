@@ -168,10 +168,10 @@ describe("plan access, session ownership, and SSE isolation", () => {
 
 			expect(hEv?.event).toBe("plan_updated");
 			expect(hEv?.data?.tower_id).toBe(t1);
-			expect(hEv?.data?.data).toEqual({ plan_id: plan.id, omp_session_id: "", flight_id: "f1", state: "active", holds: 0 });
+			expect(hEv?.data?.data).toEqual({ plan_id: plan.id, flight_id: "f1", state: "active", holds: 0 });
 			expect(c1Ev?.event).toBe("plan_updated");
 			expect(c1Ev?.data?.tower_id).toBe(t1);
-			expect(c1Ev?.data?.data).toEqual({ plan_id: plan.id, omp_session_id: "", flight_id: "f1", state: "active", holds: 0 });
+			expect(c1Ev?.data?.data).toEqual({ plan_id: plan.id, flight_id: "f1", state: "active", holds: 0 });
 			expect(c2Ev).toBeNull();
 		} finally {
 			sseHuman.close();

@@ -39,7 +39,6 @@ pub struct CreateFlightPlanRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PlanEventData {
     pub plan_id: i64,
-    pub omp_session_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flight_id: Option<String>,
     pub state: PlanState,

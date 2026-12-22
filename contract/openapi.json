@@ -7921,7 +7921,6 @@
         "type": "object",
         "required": [
           "id",
-          "omp_session_id",
           "state",
           "base",
           "filed",
@@ -7991,9 +7990,6 @@
             "items": {
               "$ref": "#/components/schemas/PlanText"
             }
-          },
-          "omp_session_id": {
-            "type": "string"
           },
           "state": {
             "$ref": "#/components/schemas/PlanState"
@@ -8281,7 +8277,6 @@
         "type": "object",
         "required": [
           "plan_id",
-          "omp_session_id",
           "state",
           "holds"
         ],
@@ -8295,9 +8290,6 @@
           "holds": {
             "type": "integer",
             "format": "int64"
-          },
-          "omp_session_id": {
-            "type": "string"
           },
           "plan_id": {
             "type": "integer",

@@ -74,7 +74,6 @@ describe("status-format", () => {
 		const rawOmp = "omp-a<hc>";
 		const fullPlan: Plan = {
 			id: 7,
-			session: rawOmp,
 			state: "active",
 			base: "main",
 			filed: 1_000,

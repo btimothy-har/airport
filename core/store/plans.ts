@@ -24,7 +24,7 @@ export interface Step { id: string; kind: StepKind; state: StepState; goal: stri
 export type LogWhat = "filed" | "started" | "checking" | "passed" | "failed" | "held" | "continued" | "asked" | "approved" | "refused" | "added" | "moved" | "dropped" | "changed" | "completed" | "stopped";
 export interface Entry { seq: number; at: number; who: Who; what: LogWhat; step?: string; text: string }
 /** `hold.value` is the new list of a criteria or objective ask. */
-export interface Plan { id: number; session: string; flightId?: string; state: PlanState; base: string; filed: number; closed?: number; ended?: { by: Who; reason: string }; hold?: { reason: HoldReason; step?: string; text: string; value?: string[]; since: number }; holds: number; objectives: string[]; tickets: number[]; steps: Step[]; log: Entry[] }
+export interface Plan { id: number; flightId?: string; state: PlanState; base: string; filed: number; closed?: number; ended?: { by: Who; reason: string }; hold?: { reason: HoldReason; step?: string; text: string; value?: string[]; since: number }; holds: number; objectives: string[]; tickets: number[]; steps: Step[]; log: Entry[] }
 export interface NewStep { id: string; kind: StepKind; goal: string; criteria: string[]; estimateLines?: number }
 export interface FileInput { objectives: string[]; tickets: number[]; steps: NewStep[]; base: string }
 export type Act =

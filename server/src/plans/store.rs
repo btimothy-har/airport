@@ -8,7 +8,6 @@ use rusqlite::{OptionalExtension, params};
 pub const PLANS_DDL: &str = "
 CREATE TABLE IF NOT EXISTS flight_plans (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    omp_session_id TEXT NOT NULL,
     tower_id TEXT,
     flight_id TEXT,
     terminal_key TEXT,
@@ -16,13 +15,9 @@ CREATE TABLE IF NOT EXISTS flight_plans (
     holds INTEGER NOT NULL DEFAULT 0,
     doc TEXT NOT NULL
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_flight_plans_open
-    ON flight_plans (omp_session_id) WHERE omp_session_id != '' AND state IN ('active', 'held');
-CREATE INDEX IF NOT EXISTS idx_flight_plans_session
-    ON flight_plans (omp_session_id) WHERE omp_session_id != '';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_flight_plans_open_flight
     ON flight_plans (tower_id, flight_id)
-    WHERE omp_session_id = '' AND tower_id IS NOT NULL AND flight_id IS NOT NULL AND state IN ('active', 'held');
+    WHERE tower_id IS NOT NULL AND flight_id IS NOT NULL AND state IN ('active', 'held');
 CREATE INDEX IF NOT EXISTS idx_flight_plans_flight
     ON flight_plans (tower_id, flight_id) WHERE flight_id IS NOT NULL;
 ";
@@ -49,24 +44,24 @@ pub(super) fn state_to_str(state: PlanState) -> &'static str {
     }
 }
 
-pub(super) const SELECT_COLS: &str = "id, omp_session_id, tower_id, flight_id, terminal_key, doc";
+pub(super) const SELECT_COLS: &str = "id, tower_id, flight_id, terminal_key, doc";
 
 pub(super) fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<PlanRecord> {
     let id: i64 = row.get(0)?;
-    let omp_session_id: String = row.get(1)?;
     let owner = PlanOwner {
-        tower_id: row.get(2)?,
-        flight_id: row.get(3)?,
-        terminal_key: row.get(4)?,
+        tower_id: row.get(1)?,
+        flight_id: row.get(2)?,
+        terminal_key: row.get(3)?,
     };
-    let doc: String = row.get(5)?;
+    let doc: String = row.get(4)?;
     let plan: Plan = serde_json::from_str(&doc).map_err(|err| {
+        let flight = owner.flight_id.as_deref().unwrap_or("unknown");
         rusqlite::Error::FromSqlConversionFailure(
-            5,
+            4,
             rusqlite::types::Type::Text,
             Box::new(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                format!("flight plan {id} of {omp_session_id} is not JSON: {err}"),
+                format!("flight plan {id} of flight {flight} is not JSON: {err}"),
             )),
         )
     })?;
@@ -76,7 +71,6 @@ pub(super) fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<PlanRec
 pub(super) fn plan_event_data(plan: &Plan) -> PlanEventData {
     PlanEventData {
         plan_id: plan.id,
-        omp_session_id: plan.omp_session_id.clone(),
         flight_id: plan.flight_id.clone(),
         state: plan.state,
         holds: plan.holds,

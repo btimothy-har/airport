@@ -33,7 +33,6 @@ const USAGE = "usage: /flightplan | /flightplan resume [words] | /flightplan sto
 
 const PLAN: Plan = {
 	id: 3,
-	session: "sess-1",
 	flightId: FLIGHT_ID,
 	state: "active",
 	base: "main",
@@ -427,7 +426,6 @@ describe("flightplanEngine", () => {
 			const posts: { path: string; auth: string | null; body: unknown }[] = [];
 			let serverPlan: ServerPlan = {
 				id: 3,
-				omp_session_id: "sess-1",
 				flight_id: FLIGHT_ID,
 				state: "held",
 				base: "main",

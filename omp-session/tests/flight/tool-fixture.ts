@@ -33,7 +33,6 @@ export function makeStep(id: string, kind: "research" | "design" | "spec" | "bui
 export function makePlan(steps: ServerPlan["steps"], over: Partial<ServerPlan> = {}): ServerPlan {
 	return {
 		id: 5,
-		omp_session_id: "sess-1",
 		flight_id: FLIGHT_ID,
 		state: "active",
 		base: "main",

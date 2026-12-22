@@ -39,7 +39,6 @@ const step = (id: string, kind: Step["kind"], over: Partial<Step> = {}): Step =>
 
 const PLAN: Plan = {
 	id: 0,
-	session: "s1",
 	flightId: "flight-a",
 	state: "active",
 	base: "main",

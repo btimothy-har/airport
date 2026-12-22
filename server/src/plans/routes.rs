@@ -71,13 +71,7 @@ async fn act_on_plan(
 ) -> Response {
     let Json(req) = match payload {
         Ok(j) => j,
-        Err(err) => {
-            return api_error(
-                StatusCode::BAD_REQUEST,
-                "bad_request",
-                format!("invalid request body: {err}"),
-            );
-        }
+        Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
     flight_routes::act_on_flight_plan(&state, &auth, plan_id, req)
 }

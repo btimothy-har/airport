@@ -5,7 +5,6 @@ import { actOnFlightPlan, fromItemAnswer, fromPlanAct, toEndStepResult, toPlan, 
 function sampleServerPlan(overrides: Partial<ServerPlan> = {}): ServerPlan {
 	return {
 		id: 7,
-		omp_session_id: "sess-1",
 		flight_id: "flight-a",
 		state: "active",
 		base: "main",

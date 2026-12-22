@@ -1638,7 +1638,6 @@ export interface components {
             id: number;
             log: components["schemas"]["PlanLogEntry"][];
             objectives: components["schemas"]["PlanText"][];
-            omp_session_id: string;
             state: components["schemas"]["PlanState"];
             steps: components["schemas"]["PlanStep"][];
             tickets: number[];
@@ -1704,7 +1703,6 @@ export interface components {
             flight_id?: string | null;
             /** Format: int64 */
             holds: number;
-            omp_session_id: string;
             /** Format: int64 */
             plan_id: number;
             state: components["schemas"]["PlanState"];

@@ -153,7 +153,6 @@ mod tests {
     fn sample_plan(log: Vec<PlanLogEntry>) -> Plan {
         let mut plan: Plan = serde_json::from_value(serde_json::json!({
             "id": 1,
-            "omp_session_id": "",
             "flight_id": "owl-1",
             "base": "main",
             "filed": 1000,

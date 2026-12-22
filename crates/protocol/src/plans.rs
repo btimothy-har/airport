@@ -169,7 +169,6 @@ pub struct PlanEnded {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Plan {
     pub id: i64,
-    pub omp_session_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flight_id: Option<String>,
     pub state: PlanState,

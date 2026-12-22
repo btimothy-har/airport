@@ -12,6 +12,7 @@ export type PlanAct = components["schemas"]["PlanAct"];
 export type PlanActRequest = components["schemas"]["PlanActRequest"];
 export type PlanActor = components["schemas"]["PlanActor"];
 export type PlanAnswerAction = components["schemas"]["PlanAnswerAction"];
+export type PlanEnded = components["schemas"]["PlanEnded"];
 export type PlanHold = components["schemas"]["PlanHold"];
 export type PlanHoldReason = components["schemas"]["PlanHoldReason"];
 export type PlanLogEntry = components["schemas"]["PlanLogEntry"];

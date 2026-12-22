@@ -53,7 +53,6 @@ export function toEndStepResult(res: ServerEndPlanStepResponse): EndStepResult {
 export function toPlan(p: ServerPlan): Plan {
 	return {
 		id: p.id,
-		session: p.omp_session_id,
 		...(p.flight_id !== undefined && p.flight_id !== null ? { flightId: p.flight_id } : {}),
 		state: p.state,
 		objectives: p.objectives,

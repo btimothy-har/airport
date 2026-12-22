@@ -50,7 +50,6 @@ function makeStep(
 function makePlan(steps: ServerPlan["steps"]): ServerPlan {
 	return {
 		id: 7,
-		omp_session_id: "sess-wait",
 		flight_id: FLIGHT_ID,
 		state: "active",
 		base: "main",

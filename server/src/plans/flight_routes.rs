@@ -345,7 +345,42 @@ pub fn act_on_flight_plan(
                     move_flight_step(plan, &id, after, reason, at)?
                 }
                 PlanAct::Drop { id, reason } => drop_flight_step(plan, &id, reason, at)?,
-                _ => apply_act(plan, req.act.clone(), req.by, at)?.plan,
+                PlanAct::Criteria {
+                    id,
+                    criteria,
+                    reason,
+                } => {
+                    apply_act(
+                        plan,
+                        crate::plans::rules::PlanChange::Criteria {
+                            id,
+                            criteria,
+                            reason,
+                        },
+                        req.by,
+                        at,
+                    )?
+                    .plan
+                }
+                PlanAct::Objective { objectives, reason } => {
+                    apply_act(
+                        plan,
+                        crate::plans::rules::PlanChange::Objective { objectives, reason },
+                        req.by,
+                        at,
+                    )?
+                    .plan
+                }
+                PlanAct::Stop { reason } => {
+                    apply_act(
+                        plan,
+                        crate::plans::rules::PlanChange::Stop { reason },
+                        req.by,
+                        at,
+                    )?
+                    .plan
+                }
+                PlanAct::Answer { .. } => unreachable!("handled above"),
             };
             Ok((Some(next), ()))
         },

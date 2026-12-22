@@ -1,4 +1,6 @@
 mod amend;
+#[cfg(test)]
+mod amend_tests;
 mod filing;
 pub(crate) mod holds;
 #[cfg(test)]
@@ -13,12 +15,28 @@ pub use holds::answer_flight_hold;
 pub use steps::{end_flight_step, start_flight_step};
 
 use crate::plans::contract::{
-    NewFlightPlanStep, Plan, PlanAct, PlanActor, PlanLogEntry, PlanLogWhat, PlanState, PlanStep,
+    NewFlightPlanStep, Plan, PlanActor, PlanLogEntry, PlanLogWhat, PlanState, PlanStep,
     PlanStepKind, PlanStepState, PlanText,
 };
 use crate::store::StoreError;
 pub const MAX_TEXT: usize = 4000;
 pub(crate) const HEADLINE_MAX: usize = 200;
+
+#[derive(Debug, Clone)]
+pub enum PlanChange {
+    Criteria {
+        id: String,
+        criteria: Vec<PlanText>,
+        reason: String,
+    },
+    Objective {
+        objectives: Vec<PlanText>,
+        reason: String,
+    },
+    Stop {
+        reason: String,
+    },
+}
 
 #[derive(Debug, Clone)]
 pub struct ApplyOutcome {
@@ -167,32 +185,24 @@ pub(crate) fn complete_step(
 
 pub fn apply_act(
     plan: &Plan,
-    act: PlanAct,
+    change: PlanChange,
     by: PlanActor,
     at: i64,
 ) -> Result<ApplyOutcome, StoreError> {
-    filing::check_plan_state_allows(plan, &act)?;
-    filing::check_act_lengths(&act)?;
+    filing::check_plan_state_allows(plan, &change)?;
+    filing::check_change_lengths(&change)?;
     let mut next = plan.clone();
 
-    match act {
-        PlanAct::Criteria {
+    match change {
+        PlanChange::Criteria {
             id,
             criteria,
             reason,
         } => amend::change_criteria(&mut next, by, at, id, criteria, reason)?,
-        PlanAct::Objective { objectives, reason } => {
+        PlanChange::Objective { objectives, reason } => {
             amend::change_objective(&mut next, by, at, objectives, reason)?
         }
-        PlanAct::Stop { reason } => holds::stop_plan(&mut next, by, at, reason)?,
-        PlanAct::Add { .. }
-        | PlanAct::Move { .. }
-        | PlanAct::Drop { .. }
-        | PlanAct::Answer { .. } => {
-            return Err(StoreError::BadRequest(
-                "action must be routed through flight-keyed handlers".into(),
-            ));
-        }
+        PlanChange::Stop { reason } => holds::stop_plan(&mut next, by, at, reason)?,
     }
     complete_plan_if_done(&mut next, by, at);
 

@@ -562,7 +562,6 @@ pub(crate) fn evaluate_flight_conditions(
               ON fp.id = (
                   SELECT fp2.id FROM flight_plans fp2
                   WHERE fp2.state = 'held'
-                    AND fp2.omp_session_id = ''
                     AND fp2.tower_id = f.tower_id
                     AND fp2.flight_id = f.id
                   ORDER BY fp2.id DESC LIMIT 1
@@ -926,7 +925,6 @@ pub(crate) fn read_tower_status_conn(
                 .query_row(
                     "SELECT id, state, holds, doc FROM flight_plans
                      WHERE tower_id = ?1
-                       AND omp_session_id = ''
                        AND flight_id = ?2
                      ORDER BY state IN ('active', 'held') DESC, id DESC
                      LIMIT 1",

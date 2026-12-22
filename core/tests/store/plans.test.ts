@@ -8,7 +8,7 @@ const STOP_ALL_WORK = "; stop all work: tell the controller with flight send wha
 const HELD = `the plan is held: step build's checker failed: "checker exited 1"${STOP_ALL_WORK}`;
 
 const aStep = (kind: StepKind, state: StepState, over: Partial<Step> = {}): Step => ({ id: kind, kind, state, goal: `the ${kind}`, criteria: kind === "research" ? [] : ["it works"], ...over });
-const aPlan = (steps: Step[], over: Partial<Plan> = {}): Plan => ({ id: 1, session: "s1", state: "active", base: "main", filed: 1000, holds: 0, objectives: ["Ship it"], tickets: [5], steps, log: [{ seq: 1, at: 1000, who: "pilot", what: "filed", text: "Ship it" }], ...over });
+const aPlan = (steps: Step[], over: Partial<Plan> = {}): Plan => ({ id: 1, state: "active", base: "main", filed: 1000, holds: 0, objectives: ["Ship it"], tickets: [5], steps, log: [{ seq: 1, at: 1000, who: "pilot", what: "filed", text: "Ship it" }], ...over });
 
 const CHECKER_FAILED: Hold = { reason: "checker_failed", step: "build", text: "checker exited 1", since: 1000 };
 const DROP: Hold = { reason: "drop", step: "build", text: "wrong approach", since: 1000 };

@@ -609,8 +609,7 @@ mod tests {
                 .replace("{session_key}", "s1")
                 .replace("{plan_id}", "1")
                 .replace("{step_id}", "build")
-                .replace("{item_id}", "B1")
-                .replace("{omp_session_id}", "omp-1");
+                .replace("{item_id}", "B1");
             for method_name in item.as_object().expect("path item").keys() {
                 if implemented.contains(&(method_name.as_str(), template.as_str())) {
                     continue;

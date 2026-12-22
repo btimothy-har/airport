@@ -385,7 +385,6 @@ describe("planShowText", () => {
 	test("renders request holds, bidi scrub, and omits empty criteria header", () => {
 		const basePlan = {
 			id: 1,
-			session: "s1",
 			state: "held" as const,
 			base: "main",
 			filed: 1000,
@@ -393,7 +392,7 @@ describe("planShowText", () => {
 			objectives: ["Ship \u202Eparser\u2066"],
 			tickets: [42],
 			steps: [
-				{ id: "build", kind: "build" as const, state: "open" as const, goal: "Write parser", criteria: [] as string[], fails: 0, holdsAt: 2, checks: [] },
+				{ id: "build", kind: "build" as const, state: "open" as const, goal: "Write parser", criteria: [] as string[] },
 			],
 			log: [] as Array<{ seq: number; what: "continued"; who: "controller"; step: string; text: string; at: number }>,
 		};
@@ -418,7 +417,6 @@ describe("planShowText", () => {
 	test("renders each step's items with history and guidance for declined, blocking_standing, and checker_failed holds", () => {
 		const plan = {
 			id: 7,
-			session: "s1",
 			state: "held" as const,
 			base: "main",
 			filed: 1000,
@@ -432,10 +430,7 @@ describe("planShowText", () => {
 					state: "completed" as const,
 					goal: "Write design",
 					criteria: ["has parts"],
-					fails: 0,
-					holdsAt: 2,
 					looks: 1,
-					checks: [],
 					items: [
 						{
 							id: "S1",
@@ -456,10 +451,7 @@ describe("planShowText", () => {
 					state: "held" as const,
 					goal: "Build checks",
 					criteria: ["tests pass"],
-					fails: 0,
-					holdsAt: 2,
 					looks: 4,
-					checks: [],
 					items: [
 						{
 							id: "B1",
