@@ -1,4 +1,8 @@
+pub mod checks;
+#[cfg(test)]
+mod checks_tests;
 pub mod contract;
+pub mod items;
 pub mod routes;
 pub mod rules;
 pub mod seams;

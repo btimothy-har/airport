@@ -1,9 +1,11 @@
 use crate::plans::contract::{
-    CreatePlanRequest, Plan, PlanAct, PlanActor, PlanLogEntry, PlanLogWhat, PlanState, PlanText,
+    CreateFlightPlanRequest, CreatePlanRequest, Plan, PlanAct, PlanActor, PlanLogEntry,
+    PlanLogWhat, PlanState, PlanStepKind, PlanText,
 };
 use crate::plans::rules::amend::ends_in_review;
 use crate::plans::rules::{
-    HEADLINE_MAX, MAX_TEXT, filled_texts, is_valid_step_id, planned_step, step_name,
+    HEADLINE_MAX, MAX_TEXT, filled_texts, is_valid_step_id, planned_flight_step, planned_step,
+    step_name,
 };
 use crate::store::StoreError;
 use std::collections::HashSet;

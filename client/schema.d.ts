@@ -1172,6 +1172,9 @@ export interface components {
             title: string;
         };
         CheckerFirstLookReport: {
+            estimates?: {
+                [key: string]: number;
+            };
             items?: components["schemas"]["CheckerFirstLookItem"][];
             summary: string;
         };

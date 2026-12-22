@@ -485,6 +485,8 @@ pub struct CheckerFirstLookReport {
     pub summary: String,
     #[serde(default)]
     pub items: Vec<CheckerFirstLookItem>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub estimates: std::collections::BTreeMap<String, i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

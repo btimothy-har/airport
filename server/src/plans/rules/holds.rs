@@ -1,11 +1,14 @@
 use crate::plans::contract::{
-    Plan, PlanActor, PlanAnswerAction, PlanEnded, PlanHold, PlanHoldReason, PlanLogWhat, PlanState,
-    PlanStepState, PlanText,
+    Plan, PlanActor, PlanAnswerAction, PlanEnded, PlanHold, PlanHoldReason, PlanItemEvent,
+    PlanItemHistoryEntry, PlanItemKind, PlanItemState, PlanLogWhat, PlanState, PlanStepState,
+    PlanText,
 };
-use crate::plans::rules::push_log;
+use crate::plans::items::is_item_open;
+use crate::plans::rules::{MAX_TEXT, is_done, opt_non_blank, push_log};
+use crate::plans::seams::HoldAnswerDecision;
 use crate::store::StoreError;
 
-pub(super) fn hold_plan(
+pub(crate) fn hold_plan(
     plan: &mut Plan,
     reason: PlanHoldReason,
     step: Option<String>,

@@ -1,11 +1,15 @@
 use crate::plans::contract::{
-    Plan, PlanActor, PlanCheck, PlanFindingAnswer, PlanFindingDisposition, PlanLogWhat,
-    PlanStepKind, PlanStepState, PlanText, PlanVerdict,
+    Plan, PlanActor, PlanCheck, PlanFindingAnswer, PlanFindingDisposition, PlanHoldReason,
+    PlanItemAnswer, PlanLogWhat, PlanState, PlanStepKind, PlanStepState, PlanText, PlanVerdict,
 };
+use crate::plans::items::{apply_item_answers, is_item_open};
 use crate::plans::rules::amend::waiting_for;
+use crate::plans::rules::holds::hold_plan;
 use crate::plans::rules::{
-    filled_strings, is_checked, is_done, kind_to_str, opt_non_blank, push_log, target_index,
+    ApplyOutcome, MAX_TEXT, filled_strings, is_checked, is_done, kind_to_str, opt_non_blank,
+    push_log, target_index,
 };
+use crate::plans::seams::EndStepDecision;
 use crate::store::StoreError;
 
 fn step_state_to_str(s: PlanStepState) -> &'static str {
