@@ -113,6 +113,71 @@ async fn runs_terminal_with_full_and_minimal_params_and_decodes_terminal() {
 }
 
 #[tokio::test]
+async fn runs_terminal_forwards_non_empty_env() {
+    let (_tmp, l, c) = bind();
+    let with_env = RunTerminal {
+        argv: vec!["echo".into(), "hi".into()],
+        cwd: Some("/tmp/w".into()),
+        env: BTreeMap::from([("FOO".into(), "bar".into())]),
+        ..Default::default()
+    };
+    let srv = tokio::spawn(async move {
+        let j =
+            r#"{"address":"t11","state":"live","labels":{},"argv":["echo","hi"],"cwd":"/tmp/w"}"#;
+        ok(&l, 0, j).await
+    });
+
+    assert_eq!(c.run_terminal(&with_env).await.unwrap().address, "t11");
+    let r = srv.await.unwrap();
+    assert_eq!(
+        r["params"],
+        json!({"argv": ["echo", "hi"], "cwd": "/tmp/w", "env": {"FOO": "bar"}})
+    );
+}
+
+#[tokio::test]
+async fn reads_terminal_output_and_maps_not_found() {
+    let (_tmp, l, c) = bind();
+    let srv = tokio::spawn(async move {
+        let r1 = ok(
+            &l,
+            0,
+            r#"{"text":"Error: schema_violation","complete":true,"how":"history","why":null}"#,
+        )
+        .await;
+        reply(
+            &l,
+            0,
+            r#""error":{"code":-32000,"message":"not_found","data":{"kind":"not_found"}}"#,
+        )
+        .await;
+        r1
+    });
+
+    let out = c.read_terminal("t4", 40).await.unwrap();
+    assert_eq!(
+        out,
+        airport_machine::ReadOutcome {
+            text: "Error: schema_violation".into(),
+            complete: true,
+            how: "history".into(),
+            why: None,
+        }
+    );
+    assert!(matches!(
+        c.read_terminal("t99", 10).await,
+        Err(HerdrError::Rpc {
+            kind: RpcErrorKind::NotFound,
+            ..
+        })
+    ));
+
+    let r1 = srv.await.unwrap();
+    assert_eq!(r1["method"], "terminal.read");
+    assert_eq!(r1["params"], json!({"terminal": "t4", "lines": 40}));
+}
+
+#[tokio::test]
 async fn rejects_invalid_inputs_before_connecting() {
     let ep = HerdrEndpoint::from_socket(PathBuf::from("/tmp/ama-none.sock"));
     let c = HerdrClient::new(ep);
@@ -134,6 +199,7 @@ async fn rejects_invalid_inputs_before_connecting() {
         assert!(is_invalid(c.wait_terminal(bad, ms(1000)).await));
         assert!(is_invalid(c.send_text(bad, "hi").await));
         assert!(is_invalid(c.kill_terminal(bad).await));
+        assert!(is_invalid(c.read_terminal(bad, 10).await));
         assert!(is_invalid(c.remove_terminal(bad).await));
         assert!(is_invalid(c.end_terminal(bad, ms(1000)).await));
     }

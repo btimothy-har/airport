@@ -256,6 +256,13 @@ async fn runs_and_waits_terminals_against_real_scratch_herdr_core() {
         .await
         .unwrap();
     assert!(w1.ended && w1.reason == WaitReason::Exit && w1.exit_code == Some(7));
+    let read = c.read_terminal(&t1.address, 20).await.unwrap();
+    assert!(read.complete && read.text.contains("line1") && read.text.contains("line2"));
+    let got = c.get_terminal(&t1.address).await.unwrap();
+    assert_eq!(got.state, TerminalState::Finished);
+    assert_eq!(got.parent, None);
+    assert_eq!(got.end.as_ref().and_then(|e| e.exit_code), Some(7));
+    assert_eq!(c.remove_terminal(&t1.address).await.unwrap(), t1.address);
 
     let r2 = sh("action-live", "sleep 30", BTreeMap::new());
     let t2 = c.run_terminal(&r2).await.unwrap();
