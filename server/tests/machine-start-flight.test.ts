@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../testing/server.ts";
+import { cleanHostEnv, cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../testing/server.ts";
 import {
 	cleanupStandIns,
 	hdrs,
@@ -305,18 +305,45 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		}
 	}, 15_000);
 
-	test("cleanupTestServers ends every spawned server child process so none survive teardown", async () => {
-		const home = mkHome();
-		const srv = await startServer(home);
-		const pid = srv.proc.pid;
-		expect(srv.proc.exitCode).toBeNull();
-		await cleanupTestServers();
-		expect(srv.proc.exitCode !== null || srv.proc.signalCode !== null).toBe(true);
+	test("ends spawned server child processes even when a test fails without calling cleanupTestServers", () => {
+		const dir = mkHome();
+		const pidFile = path.join(dir, "srv.pid");
+		const probeFile = path.join(dir, "leak-probe.test.ts");
+		const serverHelper = path.resolve(import.meta.dir, "../../testing/server.ts");
+		fs.writeFileSync(
+			probeFile,
+			[
+				'import { expect, test } from "bun:test";',
+				'import * as fs from "node:fs";',
+				`import { mkHome, startServer } from ${JSON.stringify(serverHelper)};`,
+				'test("fails without calling cleanupTestServers", async () => {',
+				"	const srv = await startServer(mkHome());",
+				`	fs.writeFileSync(${JSON.stringify(pidFile)}, String(srv.proc.pid));`,
+				"	expect(false).toBe(true);",
+				"});",
+			].join("\n"),
+		);
+		const res = Bun.spawnSync([process.execPath, "test", probeFile], {
+			env: cleanHostEnv({ TMPDIR: dir }),
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		expect(res.exitCode).not.toBe(0);
+		const pid = Number(fs.readFileSync(pidFile, "utf8").trim());
+		expect(Number.isInteger(pid) && pid > 0).toBe(true);
 		let alive = true;
 		try {
 			process.kill(pid, 0);
 		} catch (error) {
 			alive = (error as NodeJS.ErrnoException).code !== "ESRCH";
+		} finally {
+			if (alive) {
+				try {
+					process.kill(pid, "SIGKILL");
+				} catch {
+					// already exited
+				}
+			}
 		}
 		expect(alive).toBe(false);
 	}, 15_000);

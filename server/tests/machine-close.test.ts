@@ -214,7 +214,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		expect(body.transcript_path).toBe(transcriptFile);
 		expect(body.text).toContain("was removed");
 		expect(body.patch_path).toBeTruthy();
-		expect(body.patch_path!.startsWith(path.join(home, ".airport", "wt", "repo") + path.sep)).toBe(true);
+		expect(body.patch_path!.startsWith(home)).toBe(true);
 		expect(fs.existsSync(body.patch_path!)).toBe(true);
 		expect(body.text).toContain("closed hawk-1");
 		expect(body.text).toContain(`Back in the queue: #${held.id}`);

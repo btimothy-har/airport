@@ -1,3 +1,4 @@
+import { onTestFinished } from "bun:test";
 /** A stand-in for the Anthropic API for a real omp in a test: it answers each request that carries tools from a script and records every request. */
 export type Reply = "text" | { tool: string; input: object };
 type Part = { type: string; text?: string; is_error?: boolean; content?: string | { text?: string }[] };
@@ -40,5 +41,11 @@ export function standInProvider(script: Reply[] | ((request: ProviderRequest) =>
 			return new Response(stream(reply, body, tools ? "ok" : plain), { headers: { "content-type": "text/event-stream" } });
 		},
 	});
-	return { url: `http://127.0.0.1:${server.port}`, requests, stop: () => void server.stop(true) };
+	const stop = () => void server.stop(true);
+	try {
+		onTestFinished(stop);
+	} catch {
+		// Called outside a bun:test case; caller stops directly.
+	}
+	return { url: `http://127.0.0.1:${server.port}`, requests, stop };
 }

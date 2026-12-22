@@ -1,3 +1,4 @@
+import { onTestFinished } from "bun:test";
 import * as net from "node:net";
 import * as path from "node:path";
 
@@ -78,6 +79,20 @@ export async function startHerdrStandIn(
 	server.once("error", listening.reject);
 	server.listen(sockPath, listening.resolve);
 	await listening.promise;
+	let closed = false;
+	const close = async () => {
+		if (closed) return;
+		closed = true;
+		while (sockets.length) sockets.pop()!.destroy();
+		const { promise, resolve } = Promise.withResolvers<void>();
+		server.close(() => resolve());
+		await promise;
+	};
+	try {
+		onTestFinished(close);
+	} catch {
+		// Called outside a bun:test case; caller closes directly.
+	}
 	return {
 		sockPath,
 		async waitConnected(attempt = 1, timeoutMs = 4000) {
@@ -91,6 +106,6 @@ export async function startHerdrStandIn(
 		sendFinished: (terminal, reason = "exited", exitCode = 0) => send(active!, { jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "finished", data: { reason, exit_code: exitCode } } }),
 		setNextSnapshot: terms => { nextTerms = terms; },
 		dropClient: () => { active?.destroy(); active = null; },
-		async close() { while (sockets.length) sockets.pop()!.destroy(); await new Promise<void>(r => server.close(() => r())); },
+		close,
 	};
 }

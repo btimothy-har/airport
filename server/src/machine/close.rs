@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use airport_machine::copies::{CopyContext, RandomUuid, Repo, WorkingCopy, remove_copy};
 use airport_machine::flight_state::{flight_session_key, flight_session_prefix};
-use airport_machine::host::{ProcessEnv, SystemClock};
+use airport_machine::host::{ProcessEnv, SystemClock, user_home_from_env};
 use airport_machine::run::SystemRunner;
 use airport_machine::transcripts::{omp_sessions_folder, session_files};
 use airport_protocol::{CloseFlightResponse, WorkingCopyRecord};
@@ -167,11 +167,10 @@ pub async fn close_flight(
         };
         let wc = working_copy_of(&flight.copy);
         let copy_path_display = flight.copy.path.clone();
-        let user_home = state.machine.user_home.clone();
         let removed = tokio::task::spawn_blocking(move || {
             let _tower_guard = tower_guard;
             let env = ProcessEnv;
-            let Some(user_home) = user_home else {
+            let Some(user_home) = user_home_from_env(&env) else {
                 return (
                     format!(
                         "Its working copy stays at {copy_path_display}: cannot locate user home directory"

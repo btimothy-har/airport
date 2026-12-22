@@ -1,3 +1,4 @@
+import { onTestFinished } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -6,16 +7,6 @@ import { createClient, type FetchLike, type MintTokenRequest } from "../client/i
 const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../target/debug/airport-server");
 const temps: string[] = [];
 const procs: Bun.Subprocess[] = [];
-
-process.on("exit", () => {
-	while (procs.length) {
-		try {
-			procs.pop()!.kill("SIGKILL");
-		} catch {
-			// already exited
-		}
-	}
-});
 
 /** Kills every spawned test server and removes temp homes; each test file registers `afterEach(cleanupTestServers)`. */
 export async function cleanupTestServers(): Promise<void> {
@@ -111,6 +102,18 @@ export async function startServer(home: string, extraEnv: Record<string, string>
 		stderr: "pipe",
 	});
 	procs.push(proc);
+	try {
+		onTestFinished(async () => {
+			try {
+				proc.kill("SIGKILL");
+				await proc.exited;
+			} catch {
+				// already exited
+			}
+		});
+	} catch {
+		// Called outside a bun:test case (e.g. beforeAll); caller cleans up via cleanupTestServers.
+	}
 	const deadline = Date.now() + 5000;
 	while (Date.now() < deadline) {
 		if (fs.existsSync(urlFile)) {
