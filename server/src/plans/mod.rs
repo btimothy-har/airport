@@ -3,6 +3,8 @@ pub mod checks;
 mod checks_tests;
 pub mod contract;
 pub mod flight_store;
+#[cfg(test)]
+mod flight_store_tests;
 pub mod items;
 #[cfg(test)]
 mod items_tests;

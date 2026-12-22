@@ -1,6 +1,8 @@
 mod amend;
 mod filing;
 pub(crate) mod holds;
+#[cfg(test)]
+mod holds_tests;
 mod steps;
 #[cfg(test)]
 mod tests;
