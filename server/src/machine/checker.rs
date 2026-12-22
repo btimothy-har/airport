@@ -3,13 +3,12 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
-use airport_machine::claims::lexical_abs;
 use airport_machine::copies::mkdir_0700;
 use airport_machine::host::{ProcessEnv, user_shell, write_file_0600};
 use airport_machine::launch::new_run_id;
-use airport_machine::patch::{PatchError, capture_patch};
+use airport_machine::patch::{PatchError, capture_tree};
 use airport_machine::run::CommandRunner;
 use airport_machine::text::prompt_line;
 use airport_machine::{HerdrClient, HerdrError, RpcErrorKind, RunTerminal, TerminalState};
@@ -21,7 +20,9 @@ const CHECKER_ROLE_VAL: &str = "checker";
 const CHECKER_ID_KEY: &str = "airport.check";
 const MAX_REASON_TAIL_CHARS: usize = 300;
 
-const CHECKER_SHELL_SCRIPT: &str = r#"unset AIRPORT_ADMIN_TOKEN_FILE;
+// A checker has no airport identity and never talks to Herdr or airport-server, so strip every
+// airport session/server variable that flight_shell_line sets plus Herdr's own terminal/socket vars.
+const CHECKER_SHELL_SCRIPT: &str = r#"unset AIRPORT_ADMIN_TOKEN_FILE AIRPORT_TOKEN_FILE AIRPORT_SERVER_URL AIRPORT_SERVER_URL_FILE AIRPORT_ROLE AIRPORT_RUN_ID AIRPORT_HOME AIRPORT_SPACE AIRPORT_FLIGHT AIRPORT_REPO AIRPORT_REPO_LABEL AIRPORT_MAIN AIRPORT_FLIGHT_TITLE AIRPORT_PID HC_SOCKET HC_SESSION HC_TERMINAL_ID HERDR_APP_HOME HERDR_SOCKET;
 schema="$1"; prompt="$2"; out="$3"; explicit_model="$4"; tools="$5"
 set -- -p --no-extensions --no-skills --no-rules --no-context-files --no-title --no-session --no-tools
 if [ -n "$tools" ]; then set -- "$@" "--tools=$tools"; fi
@@ -71,6 +72,13 @@ pub enum CheckerError {
     InvalidInput(String),
     Io(String),
     Herdr(HerdrError),
+    /// Herdr may have started the terminal before the error occurred (timeout or protocol error);
+    /// `per_run_dir` is kept on disk and `check_id` matches the `airport.check` terminal label.
+    StartUncertain {
+        check_id: String,
+        per_run_dir: PathBuf,
+        source: HerdrError,
+    },
 }
 
 impl fmt::Display for CheckerError {
@@ -79,6 +87,15 @@ impl fmt::Display for CheckerError {
             Self::InvalidInput(msg) => write!(f, "invalid checker request: {msg}"),
             Self::Io(msg) => write!(f, "checker I/O error: {msg}"),
             Self::Herdr(err) => write!(f, "Herdr error: {err}"),
+            Self::StartUncertain {
+                check_id,
+                per_run_dir,
+                source,
+            } => write!(
+                f,
+                "checker {check_id} may still be running (dir {}): {source}",
+                per_run_dir.display()
+            ),
         }
     }
 }
@@ -87,34 +104,31 @@ impl std::error::Error for CheckerError {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorktreeSnapshot {
-    pub base_ref: String,
     pub tree: String,
 }
 
-/// Captures an exact working-copy tree snapshot against the merge base of `HEAD` and `base_ref`.
+/// Captures an exact working-copy tree snapshot without running `git diff`.
 pub fn snapshot_worktree(
     worktree: &Path,
-    base_ref: &str,
     runner: &dyn CommandRunner,
 ) -> Result<WorktreeSnapshot, PatchError> {
-    let cap = capture_patch(worktree, base_ref, runner)?;
     Ok(WorktreeSnapshot {
-        base_ref: base_ref.to_string(),
-        tree: cap.tree,
+        tree: capture_tree(worktree, runner)?,
     })
 }
 
-/// Returns `true` when the working copy's exact tree OID against `before.base_ref` is unchanged
+/// Returns `true` when the working copy's exact tree OID matches `before.tree`
 /// (detecting whitespace-only edits as well as content, mode, and untracked-file edits).
 pub fn files_unchanged(
     worktree: &Path,
     before: &WorktreeSnapshot,
     runner: &dyn CommandRunner,
 ) -> Result<bool, PatchError> {
-    let after = capture_patch(worktree, &before.base_ref, runner)?;
-    Ok(after.tree == before.tree)
+    Ok(capture_tree(worktree, runner)? == before.tree)
 }
 
+/// Resolves symlinks on each existing prefix BEFORE applying `..`, so `<outside>/link/../x`
+/// (with `link -> worktree/sub`) resolves to `worktree/x` rather than `<outside>/x`.
 fn resolve_for_containment(path: &Path) -> Result<PathBuf, CheckerError> {
     let abs = if path.is_absolute() {
         path.to_path_buf()
@@ -123,22 +137,25 @@ fn resolve_for_containment(path: &Path) -> Result<PathBuf, CheckerError> {
             .map_err(|e| CheckerError::Io(format!("cannot read current directory: {e}")))?
             .join(path)
     };
-    let norm = lexical_abs(&abs);
-    let mut cur = norm.as_path();
-    let mut tail = Vec::new();
-    loop {
-        if let Ok(canon) = fs::canonicalize(cur) {
-            return Ok(tail.into_iter().rev().fold(canon, |mut p, part| {
-                p.push(part);
-                p
-            }));
+    let mut cur = PathBuf::new();
+    for comp in abs.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if let Ok(canon) = fs::canonicalize(&cur) {
+                    cur = canon;
+                }
+                cur.pop();
+            }
+            other => {
+                cur.push(other.as_os_str());
+                if let Ok(canon) = fs::canonicalize(&cur) {
+                    cur = canon;
+                }
+            }
         }
-        let (Some(name), Some(parent)) = (cur.file_name(), cur.parent()) else {
-            return Ok(norm);
-        };
-        tail.push(name.to_os_string());
-        cur = parent;
     }
+    Ok(cur)
 }
 
 fn create_private_dir(path: &Path) -> Result<(), CheckerError> {
@@ -261,7 +278,6 @@ pub async fn start_check(
     let terminal = match client.run_terminal(&run_req).await {
         Ok(term) => term,
         Err(err) => {
-            // Only remove per_run_dir when Herdr definitely did not start the terminal.
             if matches!(
                 err,
                 HerdrError::Rpc { .. }
@@ -270,8 +286,13 @@ pub async fn start_check(
                     | HerdrError::Connect { .. }
             ) {
                 let _ = fs::remove_dir_all(&per_run_dir);
+                return Err(CheckerError::Herdr(err));
             }
-            return Err(CheckerError::Herdr(err));
+            return Err(CheckerError::StartUncertain {
+                check_id,
+                per_run_dir,
+                source: err,
+            });
         }
     };
 
@@ -339,11 +360,18 @@ fn end_reason(terminal: &airport_machine::Terminal, exit_code: Option<i32>) -> S
     }
 }
 
+fn parse_result_file(path: &Path) -> Option<Value> {
+    let raw = fs::read_to_string(path).ok()?;
+    (!raw.trim().is_empty())
+        .then(|| serde_json::from_str::<Value>(&raw).ok())
+        .flatten()
+}
+
 /// Collects the outcome of a started check run, removing the finished Herdr terminal once read.
 ///
-/// Collection is single-shot: once a finished terminal is removed, a repeat call sees `NotFound`
-/// and returns `CheckOutcome::Failed`. The per-run folder containing `result_file` stays on disk
-/// for the caller to clean up.
+/// When the terminal is already gone (`NotFound` — e.g. on a repeat collect or after a Herdr core
+/// restart), falls back to `handle.result_file` and returns `CheckOutcome::Report` if it holds
+/// valid JSON. The per-run folder stays on disk for the caller to clean up.
 pub async fn collect_check(
     client: &HerdrClient,
     handle: &CheckHandle,
@@ -354,6 +382,9 @@ pub async fn collect_check(
             kind: RpcErrorKind::NotFound,
             ..
         }) => {
+            if let Some(value) = parse_result_file(&handle.result_file) {
+                return Ok(CheckOutcome::Report(value));
+            }
             return Ok(CheckOutcome::Failed {
                 exit_code: None,
                 reason: format!("checker terminal {} not found", handle.terminal),

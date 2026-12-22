@@ -6,6 +6,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use super::collect_tests::{SandboxRunner, run_sandbox_git};
+use super::tests::sample_schema;
+use super::{
+    CheckOutcome, CheckRequest, collect_check, files_unchanged, snapshot_worktree, start_check,
+};
+use crate::machine::test_support::unique_temp_dir;
 use airport_machine::{
     HerdrClient, HerdrEndpoint, HerdrError, RpcErrorKind, RunTerminal, TerminalState,
 };
@@ -19,12 +25,6 @@ use axum::{
 };
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-
-use super::tests::{SandboxRunner, run_sandbox_git, sample_schema};
-use super::{
-    CheckOutcome, CheckRequest, collect_check, files_unchanged, snapshot_worktree, start_check,
-};
-use crate::machine::test_support::unique_temp_dir;
 
 #[derive(Clone)]
 enum ScriptReply {
@@ -292,7 +292,7 @@ async fn live_checker_reads_file_runs_command_and_collects_valid_report() {
             ),
             tool(
                 "bash",
-                json!({"command": "echo $((6*7))_ran", "i": "Running check command"}),
+                json!({"command": "echo $((6*7))_ran; env | grep -E '^(AIRPORT_|HC_|HERDR_)' || echo ENV_CLEAN", "i": "Running check command"}),
             ),
             tool(
                 "yield",
@@ -307,7 +307,11 @@ async fn live_checker_reads_file_runs_command_and_collects_valid_report() {
         CheckOutcome::Report(json!({"verdict": "pass", "summary": "read and ran"}))
     );
     let final_req = requests.lock().unwrap().last().unwrap().to_string();
-    assert!(final_req.contains("world") && final_req.contains("42_ran"));
+    assert!(
+        final_req.contains("world")
+            && final_req.contains("42_ran")
+            && final_req.contains("ENV_CLEAN")
+    );
 }
 
 #[tokio::test]
@@ -421,8 +425,8 @@ async fn live_checker_collects_unattended_finish_removes_terminal_and_touches_no
 #[tokio::test]
 async fn live_checker_reports_clean_run_unchanged_and_tracked_edit_as_changed() {
     let Some(rig) = LiveRig::start() else { return };
-    let (repo, head) = rig.init_repo();
-    let before = snapshot_worktree(&repo, &head, &SandboxRunner).unwrap();
+    let (repo, _) = rig.init_repo();
+    let before = snapshot_worktree(&repo, &SandboxRunner).unwrap();
 
     let (clean, _) = run_to_outcome(
         &rig,
