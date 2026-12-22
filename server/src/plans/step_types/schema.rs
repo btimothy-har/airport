@@ -92,13 +92,7 @@ fn later_look_schema(step: &PlanStep) -> Value {
     let fixed_ids: Vec<Value> = step
         .items
         .iter()
-        .filter(|item| {
-            item.kind == PlanItemKind::Blocking
-                && matches!(
-                    item.state,
-                    PlanItemState::Fixed | PlanItemState::Open | PlanItemState::StillStanding
-                )
-        })
+        .filter(|item| item.kind == PlanItemKind::Blocking && item.state == PlanItemState::Fixed)
         .map(|item| Value::String(item.id.clone()))
         .collect();
 

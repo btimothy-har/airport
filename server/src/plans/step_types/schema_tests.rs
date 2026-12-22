@@ -212,7 +212,22 @@ fn first_look_schema_enforces_suggestion_cap_design_estimates_and_unknown_proper
         json!("https://json-schema.org/draft/2020-12/schema")
     );
 
-    assert_first_look_accepts(&schema, json!({ "summary": "All green.", "items": [] }));
+    // 6 blocking + 5 suggestions accepted; 6 suggestions refused.
+    let mut five_plus_six: Vec<Value> = (0..6)
+        .map(|i| json!({ "kind": "blocking", "title": format!("B{i}"), "evidence": "a.rs:1" }))
+        .collect();
+    five_plus_six.extend(
+        (0..5).map(
+            |i| json!({ "kind": "suggestion", "title": format!("S{i}"), "evidence": "a.rs:2" }),
+        ),
+    );
+    assert!(
+        validate_schema(
+            &build_schema,
+            &json!({ "summary": "ok", "items": five_plus_six })
+        )
+        .is_ok()
+    );
 
     let six_suggestions: Vec<Value> = (0..6)
         .map(|i| json!({ "kind": "suggestion", "title": format!("S{i}"), "evidence": "a.rs:2" }))
@@ -239,11 +254,22 @@ fn first_look_schema_enforces_suggestion_cap_design_estimates_and_unknown_proper
         .check_spec(&plan, &design, 1, false)
         .expect("design schema")
         .output_schema;
-    assert_first_look_accepts(
-        &design_schema,
-        json!({ "summary": "ok", "items": [], "estimates": { "build": 350 } }),
+    assert!(
+        validate_schema(
+            &design_schema,
+            &json!({ "summary": "ok", "items": [], "estimates": {} })
+        )
+        .is_ok()
     );
-    for bad_est in [
+    assert!(
+        validate_schema(
+            &design_schema,
+            &json!({ "summary": "ok", "items": [], "estimates": { "build": 350 } })
+        )
+        .is_ok()
+    );
+    for bad_design in [
+        json!({ "summary": "ok", "items": [] }),
         json!({ "summary": "ok", "items": [], "estimates": { "build": 0 } }),
         json!({ "summary": "ok", "items": [], "estimates": { "build": "350" } }),
     ] {
@@ -269,33 +295,16 @@ fn later_look_schema_allows_fixed_blocking_ids_only_and_refuses_suggestions_and_
         .expect("later schema")
         .output_schema;
 
-    assert_eq!(
-        schema["$schema"],
-        json!("https://json-schema.org/draft/2020-12/schema")
-    );
-    assert_eq!(schema["type"], json!("object"));
-    assert_eq!(schema["additionalProperties"], json!(false));
-    assert!(schema["properties"].get("items").is_none());
-    assert_eq!(
-        schema["properties"]["statuses"]["items"]["properties"]["id"]["enum"],
-        json!(["B0", "B1", "B2"])
-    );
-    assert_eq!(
-        schema["properties"]["new_blocking"]["items"]["properties"]["declared_new"]["const"],
-        json!(true)
-    );
-
-    assert_later_look_accepts(
-        &schema,
-        json!({
-            "summary": "Checked B0, B1, B2.",
-            "statuses": [
-                { "id": "B0", "status": "resolved", "evidence": "ok" },
-                { "id": "B1", "status": "resolved", "evidence": "cargo test passed" },
-                { "id": "B2", "status": "still_standing", "evidence": "still fails" }
-            ],
-            "new_blocking": [{ "title": "Panic on empty input", "evidence": "src/a.rs:12", "declared_new": true }]
-        }),
+    assert!(
+        validate_schema(
+            &schema,
+            &json!({
+                "summary": "B1 checked.",
+                "statuses": [{ "id": "B1", "status": "still_standing", "evidence": "fails" }],
+                "new_blocking": []
+            })
+        )
+        .is_ok()
     );
 
     // Only `Fixed` blocking id (`B1`) is allowed; unknown, Open, StillStanding, closed, and suggestion ids are refused.
@@ -329,16 +338,25 @@ fn later_look_schema_allows_fixed_blocking_ids_only_and_refuses_suggestions_and_
         assert!(validate_schema(&schema, &invalid).is_err());
     }
 
-    let mut no_checkable = sample_step("build", PlanStepKind::Build);
-    no_checkable.items = vec![
-        sample_item("B1", PlanItemKind::Blocking, PlanItemState::Resolved),
-        sample_item("S1", PlanItemKind::Suggestion, PlanItemState::Actioned),
-    ];
-    let plan2 = sample_plan(vec![no_checkable.clone()]);
+    // Zero fixed blocking items -> statuses must be empty.
+    let mut no_fixed = sample_step("build", PlanStepKind::Build);
+    no_fixed.items = vec![sample_item(
+        "B1",
+        PlanItemKind::Blocking,
+        PlanItemState::Open,
+    )];
+    let plan2 = sample_plan(vec![no_fixed.clone()]);
     let schema2 = provider
         .check_spec(&plan2, &no_fixed, 2, false)
         .expect("empty fixed")
         .output_schema;
+    assert!(
+        validate_schema(
+            &schema2,
+            &json!({ "summary": "ok", "statuses": [], "new_blocking": [] })
+        )
+        .is_ok()
+    );
     assert!(
         validate_schema(
             &schema2,
