@@ -33,15 +33,30 @@ const INITIAL_RETRY_DELAY_MS = 50;
 const MAX_RETRY_DELAY_MS = 250;
 
 /** Pre-connect codes only (`ENOENT` comes from `readUrlFile`); post-connect errors must not retry non-idempotent POSTs. */
-const RETRYABLE_CONNECT_CODES = new Set(["ECONNREFUSED", "ConnectionRefused", "ENOENT"]);
+const RETRYABLE_CONNECT_CODES: Record<string, true> = {
+	ECONNREFUSED: true,
+	ConnectionRefused: true,
+	ENOENT: true,
+};
 
-function isPreConnectFailure(error: unknown): boolean {
-	if (!(error instanceof ClientError) || error.code !== "network_error") return false;
+/** Error codes that determinably fail before any bytes can reach the server. */
+const DEFINITE_PRE_CONNECT_CODES: Record<string, true> = {
+	...RETRYABLE_CONNECT_CODES,
+	ENOTFOUND: true,
+	EAI_AGAIN: true,
+	EHOSTUNREACH: true,
+	ENETUNREACH: true,
+	EADDRNOTAVAIL: true,
+	UnableToConnect: true,
+	FailedToOpenSocket: true,
+};
+
+function hasErrorCode(root: unknown, codes: Record<string, true>): boolean {
 	const seen = new Set<unknown>();
-	let cur: unknown = error.cause;
+	let cur: unknown = root;
 	while (cur && typeof cur === "object" && !seen.has(cur)) {
 		seen.add(cur);
-		if ("code" in cur && typeof cur.code === "string" && RETRYABLE_CONNECT_CODES.has(cur.code)) {
+		if ("code" in cur && typeof cur.code === "string" && Object.hasOwn(codes, cur.code)) {
 			return true;
 		}
 		cur = "cause" in cur ? cur.cause : undefined;
@@ -49,7 +64,13 @@ function isPreConnectFailure(error: unknown): boolean {
 	return false;
 }
 
+function isPreConnectFailure(error: unknown): boolean {
+	if (!(error instanceof ClientError) || error.code !== "network_error") return false;
+	return hasErrorCode(error.cause, RETRYABLE_CONNECT_CODES);
+}
+
 function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+	if (signal?.aborted) return Promise.reject(signal.reason);
 	const { promise, resolve, reject } = Promise.withResolvers<void>();
 	const onAbort = () => {
 		clearTimeout(timer);
@@ -76,6 +97,8 @@ export interface RequestOptions {
 	signal?: AbortSignal;
 	/** Optional per-request timeout override in milliseconds for non-SSE requests; `null` disables timeout. */
 	timeoutMs?: number | null;
+	/** Called once an attempt is no longer a determinable pre-connect failure (response received, or non-pre-connect error/abort after fetch began). */
+	onSent?: () => void;
 }
 
 /** Returns a `baseUrl` resolver that reads and trims a server URL file on demand. */
@@ -207,6 +230,7 @@ export class HttpClient {
 	}
 
 	private async sendAttempt(opts: RequestOptions): Promise<{ res: Response; timeout?: AbortSignal }> {
+		if (opts.signal?.aborted) throw opts.signal.reason;
 		const url = `${this.resolveBaseUrl()}${opts.path}${buildQuery(opts.query)}`;
 		const headers: Record<string, string> = { ...opts.headers };
 		if (opts.auth !== false) {
@@ -219,10 +243,13 @@ export class HttpClient {
 			body = JSON.stringify(opts.body);
 		}
 		const { signal, timeout } = this.buildAttemptSignal(opts, headers);
+		if (opts.signal?.aborted) throw opts.signal.reason;
 		try {
 			const res = await this.fetchFn(url, { method: opts.method, headers, body, signal });
+			opts.onSent?.();
 			return { res, timeout };
 		} catch (error) {
+			if (!hasErrorCode(error, DEFINITE_PRE_CONNECT_CODES)) opts.onSent?.();
 			this.mapTransportError(error, opts.signal, timeout);
 		}
 	}

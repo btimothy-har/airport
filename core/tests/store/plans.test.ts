@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CHECKED, type Check, declinedFindings, duration, headline, holdText, nextText, parseStep, type Plan, planLine, type Step, type StepKind, type StepState } from "../../store/plans.ts";
+import { type Check, duration, headline, holdText, nextText, parseStep, type Plan, planLine, type Step, type StepKind, type StepState } from "../../store/plans.ts";
 
 type Hold = NonNullable<Plan["hold"]>;
 
@@ -7,7 +7,7 @@ const NOW = 301000; // 300 s after the holds below were taken
 const STOP_ALL_WORK = "; stop all work: tell the controller with flight send what you ask and why, and wait for its answer; a person at this terminal can lift it with /flightplan resume";
 const HELD = `the plan is held: step build failed 2 checks${STOP_ALL_WORK}`;
 
-const aStep = (kind: StepKind, state: StepState, over: Partial<Step> = {}): Step => ({ id: kind, kind, state, goal: `the ${kind}`, criteria: CHECKED[kind] ? ["it works"] : [], fails: 0, holdsAt: 2, checks: [], ...over });
+const aStep = (kind: StepKind, state: StepState, over: Partial<Step> = {}): Step => ({ id: kind, kind, state, goal: `the ${kind}`, criteria: kind === "research" ? [] : ["it works"], fails: 0, holdsAt: 2, checks: [], ...over });
 const aCheck = (n: number, over: Partial<Check> = {}): Check => ({ n, started: 1000, commits: [], findings: [], corrections: [], ...over });
 const aPlan = (steps: Step[], over: Partial<Plan> = {}): Plan => ({ id: 1, session: "s1", state: "active", base: "main", filed: 1000, holds: 0, objectives: ["Ship it"], tickets: [5], steps, log: [{ seq: 1, at: 1000, who: "pilot", what: "filed", text: "Ship it" }], ...over });
 
@@ -87,43 +87,6 @@ describe("texts", () => {
 	});
 });
 
-describe("declinedFindings", () => {
-	test("declinedFindings includes each declined finding's step, check number, priority, title, and reason", () => {
-		const check = aCheck(1, {
-			verdict: "fail",
-			findings: [
-				{ priority: "P1", title: "edge crash", evidence: "a:1", answer: { disposition: "declined", reason: "handled upstream" } },
-				{ priority: "P2", title: "style", evidence: "a:2", answer: { disposition: "fixed" } },
-				{ priority: "P3", title: "nit", evidence: "a:3", answer: { disposition: "declined", reason: "out of scope" } },
-			],
-		});
-		const plan = aPlan([aStep("build", "checking", { checks: [check, aCheck(2)] })]);
-		expect(declinedFindings(plan)).toEqual(["- build#1 P1 edge crash — handled upstream", "- build#1 P3 nit — out of scope"]);
-	});
-
-	test("declinedFindings includes declined plan items with their reason", () => {
-		const plan = aPlan([
-			aStep("build", "completed", {
-				items: [
-					{
-						id: "B1",
-						kind: "blocking",
-						title: "Null deref",
-						evidence: "src/a.ts:12",
-						state: "accepted",
-						history: [
-							{ at: 1000, by: "checker", event: "raised", look: 1 },
-							{ at: 2000, by: "pilot", event: "declined", text: "guarded by caller" },
-							{ at: 3000, by: "controller", event: "accepted", text: "ok" },
-						],
-					},
-					{ id: "S1", kind: "suggestion", title: "Rename var", evidence: "src/a.ts:20", state: "ignored", history: [] },
-				],
-			}),
-		]);
-		expect(declinedFindings(plan)).toEqual(["- build B1 Null deref — guarded by caller"]);
-	});
-});
 
 test("headline shortens the first line at a word boundary", () => {
 	const opening = "words ".repeat(32).trimEnd();

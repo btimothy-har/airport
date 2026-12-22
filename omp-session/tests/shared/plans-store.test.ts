@@ -5,7 +5,7 @@ import { serverPlans } from "../../shared/server/plans.ts";
 const PLAN = {
 	id: 9,
 	omp_session_id: "sess-1",
-	flight_id: "sparrow-82",
+	flight_id: "flight-a",
 	state: "active",
 	base: "main",
 	filed: 1000,
@@ -61,7 +61,7 @@ describe("serverPlans flight-keyed store", () => {
 				if (url.pathname === "/api/v1/plans/flight") {
 					return new Response(JSON.stringify(fileBody), { status: fileStatus, headers: { "content-type": "application/json" } });
 				}
-				if (url.pathname === "/api/v1/plans/by-flight/sparrow-82") {
+				if (url.pathname === "/api/v1/plans/by-flight/flight-a") {
 					return new Response(JSON.stringify(PLAN), { status: 200, headers: { "content-type": "application/json" } });
 				}
 				if (url.pathname === "/api/v1/plans/9/steps/build/start") {
@@ -76,13 +76,13 @@ describe("serverPlans flight-keyed store", () => {
 				if (url.pathname === "/api/v1/plans/9/act" && init?.method === "POST") {
 					return new Response(JSON.stringify(PLAN), { status: 200, headers: { "content-type": "application/json" } });
 				}
-				return new Response(JSON.stringify({ code: "not_found", message: "missing" }), { status: 404, headers: { "content-type": "application/json" } });
+				return new Response(JSON.stringify({ error: "not_found", message: "missing" }), { status: 404, headers: { "content-type": "application/json" } });
 			},
 		});
 
 		const plans = serverPlans(client);
-		const found = await plans.planByFlight("sp", "sparrow-82");
-		expect(found?.flightId).toBe("sparrow-82");
+		const found = await plans.planByFlight("sp", "flight-a");
+		expect(found?.flightId).toBe("flight-a");
 		expect(found?.steps[0].items).toEqual([
 			{
 				id: "S1",
@@ -94,31 +94,31 @@ describe("serverPlans flight-keyed store", () => {
 			},
 		]);
 
-		const started = await plans.planStartStep("sp", "sparrow-82", "build", "local://s.md");
+		const started = await plans.planStartStep("sp", "flight-a", "build", "local://s.md");
 		expect("prompt" in started && started.prompt).toBe("Start build prompt");
 
-		const ended = await plans.planEndStep("sp", "sparrow-82", "build", "Done.");
+		const ended = await plans.planEndStep("sp", "flight-a", "build", "Done.");
 		expect(ended).toMatchObject({
 			outcome: "await_pilot_answers",
 			suggestions: [{ id: "S1", title: "Extract helper" }],
 			sizeNotice: "build patch is 450 lines",
 		});
 
-		const item = await plans.planItem("sp", "sparrow-82", "build", "S1");
+		const item = await plans.planItem("sp", "flight-a", "build", "S1");
 		expect("item" in item && item.item.evidence).toBe("src/a.ts:10");
 
-		const acted = await plans.planActFlight("sp", "sparrow-82", { do: "drop", id: "build", reason: "done" }, "pilot");
+		const acted = await plans.planActFlight("sp", "flight-a", { do: "drop", id: "build", reason: "done" }, "pilot");
 		expect("plan" in acted && acted.plan.id).toBe(9);
 
 		// Verbatim scrubbed 400/404/409 refusals.
 		endStatus = 400;
-		endBody = { code: "invalid", message: "item S1 has no answer\u001b[31m" };
-		expect(await plans.planEndStep("sp", "sparrow-82", "build", "Done.")).toEqual({ why: "item S1 has no answer\ufffd[31m" });
+		endBody = { error: "invalid", message: "item S1 has no answer\u001b[31m" };
+		expect(await plans.planEndStep("sp", "flight-a", "build", "Done.")).toEqual({ why: "item S1 has no answer\ufffd[31m" });
 
 		fileStatus = 409;
-		fileBody = { code: "conflict", message: "flight already has an open plan" };
+		fileBody = { error: "conflict", message: "flight already has an open plan" };
 		expect(
-			await plans.planFileFlight("sp", "sparrow-82", {
+			await plans.planFileFlight("sp", "flight-a", {
 				objectives: ["Ship"],
 				tickets: [],
 				base: "main",
@@ -127,7 +127,7 @@ describe("serverPlans flight-keyed store", () => {
 		).toEqual({ why: "flight already has an open plan" });
 
 		itemStatus = 404;
-		itemBody = { code: "not_found", message: "item S1 not found" };
-		expect(await plans.planItem("sp", "sparrow-82", "build", "S1")).toEqual({ why: "item S1 not found" });
+		itemBody = { error: "not_found", message: "item S1 not found" };
+		expect(await plans.planItem("sp", "flight-a", "build", "S1")).toEqual({ why: "item S1 not found" });
 	});
 });

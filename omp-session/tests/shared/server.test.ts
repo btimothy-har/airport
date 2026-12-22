@@ -7,12 +7,11 @@ import * as fs from "node:fs";
 import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { ClientError, createClient } from "../../../client/index.ts";
-import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
+import { createClient } from "../../../client/index.ts";
+import { SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
 import { AirportError } from "../../../core/store/store.ts";
 import { startHerdrStandIn } from "../../../testing/herdr-standin.ts";
-import { cleanHostEnv, cleanupTestServers, mkHome, startServer } from "../../../testing/server.ts";
+import { cleanupTestServers, mkHome, startServer } from "../../../testing/server.ts";
 import type { Rig } from "../../../testing/extension-rig.ts";
 import { git, gitSandbox } from "../../../testing/world.ts";
 import { openSessionStore } from "../../shared/store.ts";
@@ -24,7 +23,6 @@ mock.module("@oh-my-pi/pi-coding-agent/config/keybindings/keybindings", () => ({
 mock.module("@oh-my-pi/pi-tui/driver/input/decoder", () => ({
 	decodeInput: () => [],
 }));
-const { default: flightplanEntry } = await import("../../flight/index.ts");
 
 const {
 	ALPHA,
@@ -36,7 +34,6 @@ const {
 	CREATED,
 	SERVER_FLIGHT_ENV,
 	makeRepo,
-	OPAQUE_ZOD,
 	PULL,
 	refused,
 	REPORT,
@@ -324,291 +321,6 @@ describe("omp-session against the server", () => {
 			"scratchpad: the airport server could not be reached",
 			"warning",
 		]);
-	}, 15_000);
-
-	test("flightplanEntry runs full pilot plan lifecycle, checker verdicts, refusals, and cached plan view against a real server", async () => {
-		const flight = await boot(SERVER_FLIGHT_ENV, { server: true });
-		flight.sessionId = "omp-plan-1";
-		await flight.fire("session_start");
-
-		const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "airport-fp-srv-"));
-		const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "airport-fp-repo-"));
-		// Minimal git repo so `flightplan file` and `end` resolve base/commits cleanly.
-		const gitEnv = cleanHostEnv({ GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" });
-		Bun.spawnSync(["git", "init", "-b", "main"], { cwd: repoDir, env: gitEnv });
-		Bun.spawnSync(["git", "config", "user.email", "test@example.com"], { cwd: repoDir, env: gitEnv });
-		Bun.spawnSync(["git", "config", "user.name", "Test"], { cwd: repoDir, env: gitEnv });
-		fs.writeFileSync(path.join(repoDir, "a.txt"), "v1\n");
-		Bun.spawnSync(["git", "add", "a.txt"], { cwd: repoDir, env: gitEnv });
-		Bun.spawnSync(["git", "commit", "-m", "init"], { cwd: repoDir, env: gitEnv });
-		Bun.spawnSync(["git", "switch", "-c", "feat/test"], { cwd: repoDir, env: gitEnv });
-		fs.writeFileSync(path.join(repoDir, "a.txt"), "v2\n");
-		Bun.spawnSync(["git", "add", "a.txt"], { cwd: repoDir, env: gitEnv });
-		Bun.spawnSync(["git", "commit", "-m", "change"], { cwd: repoDir, env: gitEnv });
-		const headSha = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: repoDir, env: gitEnv }).stdout.toString().trim();
-
-		// Dynamic import so module loading runs after the top-level mock.module stubs for @oh-my-pi/* view packages.
-		const { default: flightplanEntry } = await import("../../flight/index.ts");
-
-		const saved = new Map<string, string | undefined>();
-		const env: Record<string, string | undefined> = {
-			AIRPORT_ROLE: "flight",
-			AIRPORT_HOME: tempHome,
-			AIRPORT_SPACE: flight.space,
-			AIRPORT_FLIGHT: "a",
-			HC_TERMINAL_ID: "t7",
-			AIRPORT_PID: undefined,
-			[SERVER_URL_ENV]: undefined,
-			[SERVER_URL_FILE_ENV]: flight.server!.running.urlFile,
-			[TOKEN_FILE_ENV]: flight.server!.tokenFile,
-			[ADMIN_TOKEN_FILE_ENV]: flight.server!.running.humanTokenFile,
-		};
-		for (const [k, v] of Object.entries(env)) {
-			saved.set(k, process.env[k]);
-			if (v === undefined) delete process.env[k];
-			else process.env[k] = v;
-		}
-		try {
-			const tools: { name: string; execute: (id: string, params: unknown, sig: unknown, upd: unknown, ctx: ExtensionContext) => Promise<{ content: { text: string }[]; isError?: boolean }> }[] = [];
-			const hooks = new Map<string, ((event: unknown, ctx: ExtensionContext) => unknown)[]>();
-			const commands = new Map<string, { handler: (args: string, ctx: ExtensionContext) => Promise<void> | void }>();
-			const notifications: [string, string][] = [];
-			const sent: string[] = [];
-			const overlays: { component: { render(w: number): string[]; handleInput(d: string): void; dispose?(): void }; done: () => void }[] = [];
-			const timers: { run: () => unknown; ms: number; cleared: boolean }[] = [];
-			let onRender: (() => void) | undefined;
-			const pi = {
-				zod: OPAQUE_ZOD,
-				on: (name: string, fn: (event: unknown, ctx: ExtensionContext) => unknown) => hooks.set(name, [...(hooks.get(name) ?? []), fn]),
-				registerTool: (t: (typeof tools)[number]) => tools.push(t),
-				registerCommand: (name: string, cmd: { handler: (args: string, ctx: ExtensionContext) => Promise<void> | void }) => commands.set(name, cmd),
-				sendMessage: (msg: { content: string }) => { sent.push(msg.content); },
-				sendUserMessage: async (text: string) => { sent.push(text); },
-				getAllTools: () => [{ name: "task", description: "- `flight-validator` (read-only): checks steps" }],
-			} as unknown as ExtensionAPI;
-
-			flightplanEntry(pi);
-			const mounted = Promise.withResolvers<void>();
-			const ctx = {
-				agent: { kind: "main", name: "main", id: "Main", depth: 0 },
-				mode: "tui",
-				cwd: repoDir,
-				hasUI: true,
-				ui: {
-					notify: (msg: string, level: string) => notifications.push([msg, level]),
-					setWidget: () => {},
-					custom: (factory: (tui: object, theme: object, keybindings: object, done: () => void) => { render(w: number): string[]; handleInput(d: string): void; dispose?(): void }) => {
-						const closed = Promise.withResolvers<void>();
-						const done = () => closed.resolve();
-						const theme = { fg: (_c: string, t: string) => t, bold: (t: string) => t };
-						const component = factory({ requestRender: () => onRender?.() }, theme, { matches: () => false }, done);
-						overlays.push({ component, done });
-						mounted.resolve();
-						return closed.promise.finally(() => component.dispose?.());
-					},
-				},
-				setInterval: (run: () => unknown, ms: number) => {
-					const timer = { run, ms, cleared: false };
-					timers.push(timer);
-					return timer;
-				},
-				clearTimer: (timer: { cleared: boolean }) => { timer.cleared = true; },
-				sessionManager: { getSessionId: () => "omp-plan-1" },
-			} as unknown as ExtensionContext;
-			const fpTool = tools.find(t => t.name === "flightplan")!;
-			const runFp = (params: unknown) => fpTool.execute("call", params, undefined, undefined, ctx);
-			const fireHook = async (name: string, event: unknown, hookCtx = ctx) => {
-				let last: unknown;
-				for (const fn of hooks.get(name) ?? []) last = await fn(event, hookCtx);
-				return last;
-			};
-
-			// File, start, and end a build step on the server with zero local tickets.db.
-			const filed = await runFp({
-				op: "file",
-				objectives: ["Ship server plans"],
-				base: "main",
-				steps: [
-					{ step: "build", goal: "Build it", criteria: ["Passes tests"] },
-					{ step: "review", goal: "Review it" },
-				],
-			});
-			expect(filed.isError).toBeUndefined();
-			expect(filed.content[0].text).toContain("filed");
-			expect(fs.existsSync(path.join(tempHome, "airport.db"))).toBe(false);
-
-			// Control characters in a server 400/409 refusal are scrubbed before reaching the model.
-			const ctrlRefusal = await runFp({ op: "start", id: "bad\x1b[31mid" });
-			expect(ctrlRefusal.isError).toBe(true);
-			expect(ctrlRefusal.content[0].text).not.toContain("\x1b");
-			expect(ctrlRefusal.content[0].text).toContain("bad");
-
-			// Server act mappings for add (with after), move (with after), criteria, and drop round-trip through the server.
-			expect((await runFp({ op: "add", step: "research:extra", goal: "Check edge", after: "build", reason: "need check" })).isError).toBeUndefined();
-			expect((await runFp({ op: "criteria", id: "build", criteria: ["Passes tests", "No leaks"], reason: "tighten" })).isError).toBeUndefined();
-			expect((await runFp({ op: "move", id: "extra", after: "build", reason: "keep after build" })).isError).toBeUndefined();
-			expect((await runFp({ op: "drop", id: "extra", reason: "no longer needed" })).isError).toBeUndefined();
-			const afterEdits = (await runFp({ op: "status" })).content[0].text;
-			expect(afterEdits).toContain("No leaks");
-			expect(afterEdits).toContain("dropped: no longer needed");
-
-			// Scrubbed server 400/409 refusal passes through as `{ why }`.
-			const badEnd = await runFp({ op: "end", id: "build", result: "too early", commits: [headSha] });
-			expect(badEnd.isError).toBe(true);
-			expect(badEnd.content[0].text).toBe("step build is not started");
-
-			expect((await runFp({ op: "start", id: "build" })).isError).toBeUndefined();
-			expect((await runFp({ op: "end", id: "build", result: "done", commits: [headSha] })).content[0].text).toContain("build#1");
-			// Retrying `end` when the step is already `checking` answers with the dispatch line instead of failing.
-			const retriedEnd = await runFp({ op: "end", id: "build", result: "done", commits: [headSha] });
-			expect(retriedEnd.isError).toBeUndefined();
-			expect(retriedEnd.content[0].text).toContain("build is being checked (build#2");
-			expect(retriedEnd.content[0].text).toContain('Check build#2');
-
-			// `tool_result` widget refresh does not await the server (returns synchronously).
-			const toolResultHandlers = hooks.get("tool_result") ?? [];
-			const widgetHandler = toolResultHandlers[1];
-			expect(widgetHandler({ toolName: "read", isError: false }, ctx)).toBeUndefined();
-
-			// Checker tool_call rewrites brief; yield verdict records fail #1 and fail #2 -> held.
-			const checkerCtx = { ...ctx, agent: { kind: "sub", name: "flight-validator", id: "Chk", depth: 1 } } as unknown as ExtensionContext;
-			const dispatchCheck = async (label: string, verdict: "pass" | "fail") => {
-				const taskInput = { context: "check", tasks: [{ agent: "flight-validator", task: `Check ${label}`, solutionSpace: "check" }] };
-				const rewritten = (await fireHook("tool_call", { toolName: "task", input: taskInput })) as {
-					input: { tasks: { task: string }[] };
-				};
-				expect(rewritten.input.tasks[0].task).toContain("Ship server plans");
-				await fireHook(
-					"tool_result",
-					{
-						toolName: "yield",
-						isError: false,
-						details: {
-							status: "success",
-							data: {
-								step: label,
-								verdict,
-								explanation: verdict === "pass" ? "looks good" : "missing check",
-								findings: verdict === "fail" ? [{ priority: "P1", title: "Bug", evidence: "x" }] : [],
-								corrections: [],
-							},
-						},
-					},
-					checkerCtx,
-				);
-			};
-			await dispatchCheck("build#2", "fail");
-			expect((await runFp({ op: "end", id: "build", result: "try 2", commits: [headSha], answers: [{ disposition: "fixed" }] })).content[0].text).toContain("build#3");
-			await dispatchCheck("build#3", "fail");
-			expect((await runFp({ op: "status" })).content[0].text).toContain("(held)");
-
-			// Pilot token is rejected with 403 by the server when attempting `by: "person"`.
-			const pilotClient = createClient({ baseUrl: flight.server!.running.url, tokenFile: flight.server!.tokenFile });
-			const heldPlan = (await pilotClient.plans.getBySession("omp-plan-1"))!;
-			let personErr: unknown;
-			try {
-				await pilotClient.plans.act(heldPlan.id, { by: "person", act: { op: "stop", reason: "nope" } });
-			} catch (error) {
-				personErr = error;
-			}
-			expect(personErr).toBeInstanceOf(ClientError);
-			expect((personErr as ClientError).status).toBe(403);
-
-			// Controller answer on the server lifts hold #1 (`by: "controller"`).
-			const ctrlToken = await flight.server!.admin.http.mintToken({
-				role: "controller",
-				tower_id: flight.space,
-				flight_id: null,
-				terminal_key: `controller:${flight.space}`,
-			});
-			const ctrlClient = createClient({ baseUrl: flight.server!.running.url, tokenFile: ctrlToken.token_file });
-			const continued = await ctrlClient.plans.act(heldPlan.id, {
-				by: "controller",
-				act: { op: "answer", action: "continue", words: "try again", holds: 1 },
-			});
-			expect(continued.state).toBe("active");
-			expect((await runFp({ op: "status" })).content[0].text).toContain("(active)");
-
-			// A third failed check opens hold #2, which the person lifts via `/flightplan resume`.
-			expect((await runFp({ op: "end", id: "build", result: "try 3", commits: [headSha], answers: [{ disposition: "fixed" }] })).content[0].text).toContain("build#4");
-			await dispatchCheck("build#4", "fail");
-			expect((await runFp({ op: "status" })).content[0].text).toContain("(held)");
-			// Person `/flightplan resume` slash command calls the server directly using the person token.
-			await commands.get("flightplan")!.handler("resume carry on", ctx);
-			expect(notifications).toContainEqual(["continued the plan", "info"]);
-			expect(sent.some(line => line.includes('continued the plan: "carry on"'))).toBe(true);
-			expect((await runFp({ op: "status" })).content[0].text).toContain("(active)");
-
-			// Cached /flightplan plan screen renders from server and refreshes asynchronously on the 1 s tick.
-			const viewClosed = commands.get("flightplan")!.handler("", ctx);
-			await mounted.promise;
-			expect(overlays).toHaveLength(1);
-			expect(overlays[0].component.render(120).join("\n")).toContain("Ship server plans");
-
-			// Person `/flightplan stop` slash command calls the server directly using the person token while the screen is open, then tick refresh updates the view.
-			await commands.get("flightplan")!.handler("stop user halted", ctx);
-			expect(sent.some(line => line.includes('ended the plan: "user halted"'))).toBe(true);
-			const refreshed = Promise.withResolvers<void>();
-			let seen = 0;
-			onRender = () => {
-				seen++;
-				if (seen >= 2) refreshed.resolve();
-			};
-			timers[0].run();
-			await refreshed.promise;
-			expect(overlays[0].component.render(120).join("\n")).toContain("ended");
-			// Calling `/flightplan stop` on an already-ended plan surfaces the server's refusal as a warning without prompting the pilot again.
-			const sentBefore = sent.length;
-			await commands.get("flightplan")!.handler("stop again", ctx);
-			expect(sent).toHaveLength(sentBefore);
-			expect(notifications.some(([msg, lvl]) => lvl === "warning" && msg.includes("ended"))).toBe(true);
-
-			// When the server goes down while the plan screen is open, the next tick marks the screen stale with the last good read time.
-			await flight.server!.running.stop();
-			const staleRendered = Promise.withResolvers<void>();
-			let staleSeen = 0;
-			onRender = () => {
-				staleSeen++;
-				if (staleSeen >= 2) staleRendered.resolve();
-			};
-			timers[0].run();
-			await staleRendered.promise;
-			expect(overlays[0].component.render(120).join("\n")).toContain("Stale: could not re-read plan (last read ");
-			overlays[0].done();
-			await viewClosed;
-			expect(timers[0].cleared).toBe(true);
-
-			// Server down gives fixed network-error words on the tool, and a checker yield prompts the pilot to re-dispatch instead of leaving it waiting.
-			const downOut = await runFp({ op: "status" });
-			expect(downOut.isError).toBe(true);
-			expect(downOut.content[0].text).toBe("the plan store could not be used: the airport server could not be reached");
-
-			const sentBeforeVerdictFail = sent.length;
-			await fireHook(
-				"tool_result",
-				{
-					toolName: "yield",
-					isError: false,
-					details: {
-						status: "success",
-						data: { step: "build#3", verdict: "pass", explanation: "ok", findings: [], corrections: [] },
-					},
-				},
-				checkerCtx,
-			);
-			expect(sent.length).toBeGreaterThan(sentBeforeVerdictFail);
-			expect(sent.at(-1)).toContain("could not be recorded");
-			expect(sent.at(-1)).toContain('Dispatch the checker again with the task "Check build#3"');
-
-			await fireHook("session_shutdown", {});
-		} finally {
-			for (const [k, v] of saved) {
-				if (v === undefined) delete process.env[k];
-				else process.env[k] = v;
-			}
-			fs.rmSync(tempHome, { recursive: true, force: true });
-			fs.rmSync(repoDir, { recursive: true, force: true });
-		}
 	}, 15_000);
 
 	test("a stalled server that accepts and never responds hits the request deadline and maps to network_error", async () => {

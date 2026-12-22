@@ -48,9 +48,9 @@ export interface PlansClient {
 	createFlight(req: CreateFlightPlanRequest): Promise<Plan>;
 	get(planId: number): Promise<Plan>;
 	getBySession(ompSessionId: string): Promise<Plan | undefined>;
-	getByFlight(flightId: string): Promise<Plan | undefined>;
+	getByFlight(flightId: string, opts?: { signal?: AbortSignal }): Promise<Plan | undefined>;
 	startStep(planId: number, stepId: string, req?: StartPlanStepRequest): Promise<StartPlanStepResponse>;
-	endStep(planId: number, stepId: string, req: EndPlanStepRequest, opts?: { signal?: AbortSignal }): Promise<EndPlanStepResponse>;
+	endStep(planId: number, stepId: string, req: EndPlanStepRequest, opts?: { signal?: AbortSignal; onSent?: () => void }): Promise<EndPlanStepResponse>;
 	getItem(planId: number, stepId: string, itemId: string): Promise<PlanItem>;
 	act(planId: number, req: PlanActRequest): Promise<Plan>;
 }
@@ -94,12 +94,13 @@ export function createPlansClient(http: HttpClient): PlansClient {
 			}
 		},
 
-		async getByFlight(flightId) {
+		async getByFlight(flightId, opts) {
 			try {
 				return await http.request<Plan>({
 					method: "GET",
 					path: `/api/v1/plans/by-flight/${encodeSegment(flightId)}`,
 					errorClass: PlanError,
+					signal: opts?.signal,
 				});
 			} catch (error) {
 				if (error instanceof PlanError && error.status === 404 && error.code === "not_found") return undefined;
@@ -124,6 +125,7 @@ export function createPlansClient(http: HttpClient): PlansClient {
 				errorClass: PlanError,
 				timeoutMs: null,
 				signal: opts?.signal,
+				onSent: opts?.onSent,
 			});
 		},
 

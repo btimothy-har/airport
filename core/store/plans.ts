@@ -1,14 +1,12 @@
 /** Shared flight plan types and text for the tower, pilot and controller. */
 
 export const STEP_KINDS = ["research", "design", "spec", "build"] as const;
-export type StepKind = (typeof STEP_KINDS)[number] | "review";
-export const CHECKED: Record<StepKind, boolean> = { research: false, design: true, spec: true, build: true, review: false };
+export type StepKind = (typeof STEP_KINDS)[number];
 export type StepState = "planned" | "open" | "checking" | "held" | "completed" | "dropped";
 export type PlanState = "active" | "held" | "complete" | "ended";
 export type HoldReason = "failed" | "declined" | "blocking_standing" | "checker_failed" | "drop" | "criteria" | "objective";
 export type Who = "pilot" | "checker" | "controller" | "person";
-export const PRIORITIES = ["P0", "P1", "P2", "P3"] as const;
-export type Priority = (typeof PRIORITIES)[number];
+export type Priority = "P0" | "P1" | "P2" | "P3";
 export type FindingDisposition = "fixed" | "declined";
 export interface FindingAnswer { disposition: FindingDisposition; reason?: string }
 export interface Finding { priority: Priority; title: string; evidence: string; answer?: FindingAnswer }
@@ -35,15 +33,11 @@ export interface Plan { id: number; session: string; flightId?: string; state: P
 export interface NewStep { id: string; kind: StepKind; goal: string; criteria: string[]; estimateLines?: number }
 export interface FileInput { objectives: string[]; tickets: number[]; steps: NewStep[]; base: string }
 export type Act =
-	| { do: "file" }
-	| { do: "start"; id: string; spec?: string }
-	| { do: "end"; id: string; result: string; commits: string[]; answers?: FindingAnswer[] }
 	| { do: "add"; step: NewStep; after?: string; reason: string }
 	| { do: "move"; id: string; after?: string; reason: string }
 	| { do: "drop"; id: string; reason: string }
 	| { do: "criteria"; id: string; criteria: string[]; reason: string }
 	| { do: "objective"; objectives: string[]; reason: string }
-	| { do: "verdict"; id: string; n: number; verdict: "pass" | "fail"; explanation: string; findings: Finding[]; corrections: string[]; checker: string }
 	| { do: "answer"; action: "continue" | "approve" | "refuse"; words: string; holds: number }
 	| { do: "stop"; reason: string };
 
@@ -90,10 +84,10 @@ const stateWhy = (plan: Plan): string | undefined =>
 export function holdText(plan: Plan): string {
 	const hold = plan.hold!;
 	const words: Record<HoldReason, string> = {
+		declined: `step ${hold.step} has a declined blocking item: ${quote(hold.text)}`,
+		blocking_standing: `step ${hold.step} still has blocking items after look ${stepOf(plan, hold.step)?.looks ?? 3}: ${quote(hold.text)}`,
+		checker_failed: `step ${hold.step}'s checker failed: ${quote(hold.text)}`,
 		failed: `step ${hold.step} failed ${stepOf(plan, hold.step)?.fails} checks`,
-		declined: `the pilot declined a blocking item on step ${hold.step}: ${quote(hold.text)}`,
-		blocking_standing: `step ${hold.step} still has blocking items after 3 or more looks`,
-		checker_failed: `the checker for step ${hold.step} failed twice: ${quote(hold.text)}`,
 		drop: `the pilot asked to drop step ${hold.step}: ${quote(hold.text)}`,
 		criteria: `the pilot asked to change the criteria of step ${hold.step}: ${quote(hold.text)}`,
 		objective: `the pilot asked to change the objective: ${quote(hold.text)}`,
@@ -158,26 +152,3 @@ export const headline = (text: string): string => {
 	const longWord = (wordEnd < 0 ? chars.length : wordEnd) - (space + 1) > HEADLINE_MAX;
 	return `${kept.slice(0, space > 0 && !longWord ? space : kept.length).join("")}…`;
 };
-
-/** Every declined finding or item across the plan. */
-export function declinedFindings(plan: Plan): string[] {
-	return plan.steps.flatMap(step => [
-		...step.checks.flatMap(check =>
-			check.findings
-				.filter(f => f.answer?.disposition === "declined")
-				.map(f => `- ${step.id}#${check.n} ${f.priority} ${f.title} — ${f.answer!.reason ?? ""}`),
-		),
-		...(step.items ?? [])
-			.filter(item => item.state === "declined" || item.history.some(entry => entry.event === "declined"))
-			.map(item => {
-				const reason = item.history.findLast(entry => entry.event === "declined")?.text ?? "";
-				return `- ${step.id} ${item.id} ${item.title} — ${reason}`;
-			}),
-	]);
-}
-
-/** The `\nDeclined findings ...` block appended to completion notices when the plan has declined findings, else `""`. */
-export function declinedSection(plan: Plan): string {
-	const declined = declinedFindings(plan);
-	return declined.length === 0 ? "" : `\nDeclined findings (include in your done report):\n${declined.join("\n")}`;
-}

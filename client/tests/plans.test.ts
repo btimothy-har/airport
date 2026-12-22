@@ -101,7 +101,7 @@ describe("plans client", () => {
 		const samplePlan = {
 			id: 7,
 			omp_session_id: "sess-1",
-			flight_id: "sparrow-82",
+			flight_id: "flight-a",
 			state: "active",
 			base: "main",
 			filed: 1000,
@@ -130,7 +130,7 @@ describe("plans client", () => {
 				if (url.pathname === "/api/v1/plans/flight") {
 					return new Response(JSON.stringify(samplePlan), { status: 200, headers: { "content-type": "application/json" } });
 				}
-				if (url.pathname === "/api/v1/plans/by-flight/sparrow-82") {
+				if (url.pathname === "/api/v1/plans/by-flight/flight-a") {
 					return new Response(JSON.stringify(samplePlan), { status: 200, headers: { "content-type": "application/json" } });
 				}
 				if (url.pathname === "/api/v1/plans/by-flight/missing") {
@@ -156,14 +156,14 @@ describe("plans client", () => {
 		});
 
 		const created = await client.plans.createFlight({
-			flight_id: "sparrow-82",
+			flight_id: "flight-a",
 			base: "main",
 			objectives: ["Ship checks"],
 			tickets: [12],
 			steps: [{ id: "build", kind: "build", goal: "Build it", criteria: ["passes"], estimate_lines: 120 }],
 		});
-		expect(created.flight_id).toBe("sparrow-82");
-		expect(await client.plans.getByFlight("sparrow-82")).toMatchObject({ id: 7, flight_id: "sparrow-82" });
+		expect(created.flight_id).toBe("flight-a");
+		expect(await client.plans.getByFlight("flight-a")).toMatchObject({ id: 7, flight_id: "flight-a" });
 		expect(await client.plans.getByFlight("missing")).toBeUndefined();
 		missingMode = "http_error";
 		await expect(client.plans.getByFlight("missing")).rejects.toMatchObject({ status: 404, code: "http_error" });
@@ -172,7 +172,7 @@ describe("plans client", () => {
 		expect(await client.plans.getItem(7, "build", "S1")).toMatchObject({ id: "S1", evidence: "src/a.ts:10" });
 		expect(seen.map(call => `${call.method} ${call.path}`)).toEqual([
 			"POST /api/v1/plans/flight",
-			"GET /api/v1/plans/by-flight/sparrow-82",
+			"GET /api/v1/plans/by-flight/flight-a",
 			"GET /api/v1/plans/by-flight/missing",
 			"GET /api/v1/plans/by-flight/missing",
 			"POST /api/v1/plans/7/steps/build/start",

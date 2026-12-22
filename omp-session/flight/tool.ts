@@ -1,24 +1,12 @@
 /** The pilot's `flightplan` tool: wires pilot ops to the server-owned plan rules, awaits checks without a timeout, and formats reports and status. */
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import {
-	type Act,
-	current,
-	declinedSection,
-	duration,
-	type EndStepResult,
-	holdText,
-	type Item,
-	type ItemAnswer,
-	nextText,
-	type NewStep,
-	type Plan,
-	parseStep,
-	type Step,
-	stepName,
-} from "../../core/store/plans.ts";
+import { type Act, current, type ItemAnswer, type NewStep, type Plan, parseStep, type Step, stepName } from "../../core/store/plans.ts";
+import { PlanEndInterruptedError } from "../shared/store.ts";
 import type { AsyncPlans } from "./index.ts";
-import { fail, oneLine, planBase, textOut, type ToolOut } from "./util.ts";
+import { formatEndResult, formatHeldRequest, formatItemDetail, renderStatus } from "./plan-report.ts";
+import { fail, planBase, textOut, type ToolOut } from "./util.ts";
 
+export { renderStatus };
 export interface ToolDeps {
 	flightId: string;
 	plans: () => AsyncPlans;
@@ -46,66 +34,6 @@ const NEEDS: Record<(typeof OPS)[number], string[]> = {
 
 const stepLabel = (step: Step): string => stepName(step.kind, step.id);
 
-const formatBlockingLines = (blocking: EndStepResult["blocking"]): string[] =>
-	blocking.flatMap(item => [`- ${item.id} ${item.title}`, ...item.evidence.split("\n").map(line => `  ${line}`)]);
-
-const formatSuggestionLines = (suggestions: EndStepResult["suggestions"]): string[] =>
-	suggestions.map(item => `- ${item.id} ${oneLine(item.title, 200)}`);
-
-function formatEndResult(step: Step, ended: EndStepResult): string {
-	const label = stepLabel(step);
-	const lines: string[] = [];
-	switch (ended.outcome) {
-		case "completed":
-			lines.push(
-				ended.plan.state === "complete"
-					? `${label} completed. The flight plan is complete: report it as your assignment says.${declinedSection(ended.plan)}`
-					: `${label} completed. Next: ${nextText(ended.plan)}`,
-			);
-			break;
-		case "await_pilot_answers":
-			lines.push(`${label} has open suggestions (no blocking items):`);
-			if (ended.summary) lines.push(ended.summary);
-			lines.push(...formatSuggestionLines(ended.suggestions));
-			lines.push("Use flightplan item to read an item's evidence. Call flightplan end again with one answer per open suggestion (actioned, ignored, or duplicate).");
-			break;
-		case "held_for_pilot":
-			lines.push(`${label} has blocking items to address:`);
-			if (ended.summary) lines.push(ended.summary);
-			lines.push(...formatBlockingLines(ended.blocking));
-			if (ended.suggestions.length > 0) {
-				lines.push("Suggestions:", ...formatSuggestionLines(ended.suggestions));
-			}
-			lines.push("Call flightplan end again with one answer per open item (fixed, declined with reason, actioned, ignored, or duplicate).");
-			break;
-		case "held_for_controller":
-			lines.push(`${label} is held for the controller: ${ended.plan.hold ? holdText(ended.plan) : "awaiting controller decision"}.`);
-			if (ended.summary) lines.push(ended.summary);
-			if (ended.blocking.length > 0) lines.push(...formatBlockingLines(ended.blocking));
-			lines.push("Wait for the controller's answer.");
-			break;
-	}
-	if (ended.sizeNotice) lines.push(ended.sizeNotice);
-	return lines.join("\n");
-}
-
-function formatItemDetail(item: Item): string {
-	const lines = [`${item.id} [${item.kind}, ${item.state}] ${item.title}`];
-	if (item.duplicateOf) lines.push(`duplicate of: ${item.duplicateOf}`);
-	lines.push("evidence:", item.evidence);
-	if (item.history.length > 0) {
-		lines.push(
-			"history:",
-			...item.history.map(entry => {
-				const look = entry.look !== undefined ? ` (look ${entry.look})` : "";
-				const text = entry.text ? `: ${entry.text}` : "";
-				return `- ${entry.event} by ${entry.by}${look}${text}`;
-			}),
-		);
-	}
-	return lines.join("\n");
-}
-
 function resolveItemStep(plan: Plan, itemId: string, explicitStepId?: string): { stepId: string } | { why: string } {
 	if (explicitStepId !== undefined) return { stepId: explicitStepId };
 	const working = current(plan);
@@ -116,37 +44,8 @@ function resolveItemStep(plan: Plan, itemId: string, explicitStepId?: string): {
 	return { stepId: matches[0].id };
 }
 
-/** The plan as the pilot reads it: where it stands, every step with its items, and what to do next. */
-export function renderStatus(plan: Plan, now: number): string {
-	const working = current(plan);
-	const lines = [`Flight plan ${plan.id} (${plan.state})`, "objectives:", ...plan.objectives.map(objective => `- ${objective}`)];
-	lines.push(plan.tickets.length === 0 ? "no tickets" : `tickets: ${plan.tickets.join(", ")}`, `base: ${plan.base}`);
-	for (const step of plan.steps) {
-		lines.push(`- ${stepLabel(step)} ${step.state}: ${step.goal}${step.dropped === undefined ? "" : ` — dropped: ${step.dropped}`}`);
-		if (step === working && step.criteria.length > 0) {
-			lines.push("  criteria:", ...step.criteria.map(criterion => `  - ${criterion}`));
-		}
-		const items = step.items ?? [];
-		if (items.length > 0) {
-			lines.push(
-				"  items:",
-				...items.map(item => {
-					const dup = item.duplicateOf ? ` -> ${item.duplicateOf}` : "";
-					return `  - ${item.id} [${item.kind}, ${item.state}] ${oneLine(item.title, 200)}${dup}`;
-				}),
-			);
-		}
-	}
-	if (plan.hold !== undefined) lines.push(`Held: ${holdText(plan)} (held for ${duration(now - plan.hold.since)})`);
-	if (plan.ended !== undefined) lines.push(`Ended by ${plan.ended.by}: ${plan.ended.reason}`);
-	lines.push(`next: ${nextText(plan)}`);
-	return lines.join("\n");
-}
-
 /** What the pilot is told when its edit became a request: the controller decides. */
-const asked = (plan: Plan): ToolOut =>
-	textOut(`the plan is held until the controller decides: ${plan.hold!.text}. Tell the controller with flight send what you ask and why, and wait.`);
-
+const asked = (plan: Plan): ToolOut => textOut(formatHeldRequest(plan));
 /** Registers the pilot's `flightplan` tool. */
 export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 	const z = pi.zod;
@@ -242,6 +141,7 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 					}
 
 					case "end": {
+						if (signal?.aborted) return fail(`ending ${id} was cancelled before the request was sent`);
 						const answers: ItemAnswer[] | undefined = params.answers?.map(answer => ({
 							id: answer.id,
 							disposition: answer.disposition,
@@ -251,10 +151,24 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 						try {
 							const ended = await plans.end(deps.flightId, id, params.result!, answers, signal);
 							if ("why" in ended) return fail(ended.why);
-							return textOut(formatEndResult(stepIn(ended.plan, id), ended));
+							const formatted = formatEndResult(ended.plan.steps.find(step => step.id === id) ?? id, ended);
+							return formatted.ok ? textOut(formatted.text) : fail(formatted.why);
 						} catch (error) {
-							if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
-								return textOut(`The check for ${id} is still running on the server; its report will arrive as a message when it finishes.`);
+							if (error instanceof PlanEndInterruptedError) {
+								const lead =
+									error.kind === "aborted"
+										? `The check for ${id} is still running on the server;`
+										: error.kind === "lost_connection"
+											? `Lost connection while waiting for ${id}; the check may still be running on the server.`
+											: `The server returned an error while waiting for ${id}; the check may still be running on the server.`;
+								const tail =
+									error.kind === "aborted"
+										? "run flightplan status to check its state, and its report will arrive as a message when it finishes."
+										: "Run flightplan status to check its state — its report will arrive as a message when it finishes.";
+								return textOut(`${lead} ${tail}`);
+							}
+							if (signal?.aborted || ((error instanceof Error || error instanceof DOMException) && error.name === "AbortError")) {
+								return fail(`ending ${id} was cancelled; run flightplan status to check the plan state`);
 							}
 							throw error;
 						}

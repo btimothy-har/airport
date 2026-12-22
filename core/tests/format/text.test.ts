@@ -417,7 +417,7 @@ describe("planShowText", () => {
 							},
 						],
 					},
-					{ id: "review", kind: "review", state: "planned", goal: "Review", criteria: [], fails: 0, holdsAt: 2, checks: [] },
+					{ id: "docs", kind: "research", state: "planned", goal: "Document", criteria: [], fails: 0, holdsAt: 2, checks: [] },
 				],
 				log: [],
 			},
@@ -439,7 +439,7 @@ describe("planShowText", () => {
 			tickets: [42],
 			steps: [
 				{ id: "build", kind: "build" as const, state: "open" as const, goal: "Write parser", criteria: [] as string[], fails: 2, holdsAt: 2, checks: [] },
-				{ id: "review", kind: "review" as const, state: "planned" as const, goal: "Review", criteria: [] as string[], fails: 0, holdsAt: 2, checks: [] },
+				{ id: "docs", kind: "research" as const, state: "planned" as const, goal: "Document", criteria: [] as string[], fails: 0, holdsAt: 2, checks: [] },
 			],
 			log: [] as Array<{ seq: number; what: "continued"; who: "controller"; step: string; text: string; at: number }>,
 		};
