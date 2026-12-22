@@ -164,3 +164,201 @@ pub(super) fn end_step(
     }
     Ok(())
 }
+
+/// Starts a step on a flight-keyed plan (idempotent when already `Open`).
+pub fn start_flight_step(
+    plan: &Plan,
+    step_id: &str,
+    spec: Option<String>,
+    at: i64,
+) -> Result<ApplyOutcome, StoreError> {
+    if plan.state != PlanState::Active {
+        return Err(StoreError::Conflict(
+            "the plan is not active and cannot start a step".into(),
+        ));
+    }
+    if let Some(s) = &spec
+        && s.chars().count() > MAX_TEXT
+    {
+        return Err(StoreError::BadRequest(format!(
+            "spec is {} characters; keep it to {MAX_TEXT} or fewer",
+            s.chars().count()
+        )));
+    }
+    let mut next = plan.clone();
+    let mutated = start_step(&mut next, PlanActor::Pilot, at, step_id.into(), spec, None)?;
+    Ok(ApplyOutcome {
+        plan: next,
+        mutated,
+    })
+}
+
+/// Ends a step on a flight-keyed plan: no commits required; validates answers to all open items.
+pub fn end_flight_step(
+    plan: &Plan,
+    step_id: &str,
+    result: String,
+    item_answers: Vec<PlanItemAnswer>,
+    at: i64,
+) -> Result<EndStepDecision, StoreError> {
+    if plan.state != PlanState::Active {
+        return Err(StoreError::Conflict(
+            "the plan is held or closed: cannot end a step".into(),
+        ));
+    }
+    if result.trim().is_empty() {
+        return Err(StoreError::BadRequest("end needs result".into()));
+    }
+    if result.chars().count() > MAX_TEXT {
+        return Err(StoreError::BadRequest(format!(
+            "result is {} characters; keep it to {MAX_TEXT} or fewer",
+            result.chars().count()
+        )));
+    }
+    for ans in &item_answers {
+        if let Some(r) = &ans.reason
+            && r.chars().count() > MAX_TEXT
+        {
+            return Err(StoreError::BadRequest(format!(
+                "reason is {} characters; keep it to {MAX_TEXT} or fewer",
+                r.chars().count()
+            )));
+        }
+    }
+
+    let mut next = plan.clone();
+    let idx = target_index(&next, step_id)?;
+    match next.steps[idx].state {
+        PlanStepState::Planned => {
+            return Err(StoreError::Conflict(format!(
+                "step {step_id} is not started"
+            )));
+        }
+        PlanStepState::Checking => {
+            return Err(StoreError::Conflict(format!(
+                "step {step_id} is already being checked"
+            )));
+        }
+        PlanStepState::Open | PlanStepState::Held => {}
+        PlanStepState::Completed | PlanStepState::Dropped => unreachable!("target_index guards"),
+    }
+
+    let kind = next.steps[idx].kind;
+    if !is_checked(kind) {
+        if !item_answers.is_empty() {
+            return Err(StoreError::BadRequest(
+                "item_answers are only given on checked steps with open items".into(),
+            ));
+        }
+        next.steps[idx].result = Some(result.clone());
+        next.steps[idx].state = PlanStepState::Completed;
+        next.steps[idx].finished = Some(at);
+        push_log(
+            &mut next,
+            at,
+            PlanActor::Pilot,
+            PlanLogWhat::Completed,
+            Some(step_id.to_string()),
+            result,
+        );
+        if next.steps.iter().all(is_done) {
+            next.state = PlanState::Complete;
+            next.closed = Some(at);
+            push_log(
+                &mut next,
+                at,
+                PlanActor::Pilot,
+                PlanLogWhat::Completed,
+                None,
+                String::new(),
+            );
+        }
+        return Ok(EndStepDecision::Completed { plan: next });
+    }
+
+    let has_open_items = next.steps[idx].items.iter().any(is_item_open);
+    if !has_open_items && !item_answers.is_empty() {
+        return Err(StoreError::BadRequest(
+            "item_answers are only given when the step has open items".into(),
+        ));
+    }
+
+    next.steps[idx].result = Some(result.clone());
+    if has_open_items {
+        let summary = apply_item_answers(&mut next.steps[idx], item_answers, at)?;
+        if summary.any_declined {
+            next.steps[idx].state = PlanStepState::Held;
+            let text = format!(
+                "declined blocking item(s): {}",
+                summary.declined_ids.join(", ")
+            );
+            hold_plan(
+                &mut next,
+                PlanHoldReason::Declined,
+                Some(step_id.to_string()),
+                text.clone(),
+                None,
+                at,
+            );
+            push_log(
+                &mut next,
+                at,
+                PlanActor::Pilot,
+                PlanLogWhat::Held,
+                Some(step_id.to_string()),
+                text,
+            );
+            return Ok(EndStepDecision::HeldForController {
+                plan: next,
+                reason: PlanHoldReason::Declined,
+            });
+        }
+        if summary.any_fixed {
+            let info = begin_check_state(&mut next, idx, at);
+            push_log(
+                &mut next,
+                at,
+                PlanActor::Pilot,
+                PlanLogWhat::Checking,
+                Some(step_id.to_string()),
+                result,
+            );
+            return Ok(EndStepDecision::StartCheck { plan: next, info });
+        }
+        // Only suggestions or duplicates were answered: close with no second look.
+        next.steps[idx].state = PlanStepState::Completed;
+        next.steps[idx].finished = Some(at);
+        push_log(
+            &mut next,
+            at,
+            PlanActor::Pilot,
+            PlanLogWhat::Completed,
+            Some(step_id.to_string()),
+            result,
+        );
+        if next.steps.iter().all(is_done) {
+            next.state = PlanState::Complete;
+            next.closed = Some(at);
+            push_log(
+                &mut next,
+                at,
+                PlanActor::Pilot,
+                PlanLogWhat::Completed,
+                None,
+                String::new(),
+            );
+        }
+        return Ok(EndStepDecision::Completed { plan: next });
+    }
+
+    let info = begin_check_state(&mut next, idx, at);
+    push_log(
+        &mut next,
+        at,
+        PlanActor::Pilot,
+        PlanLogWhat::Checking,
+        Some(step_id.to_string()),
+        result,
+    );
+    Ok(EndStepDecision::StartCheck { plan: next, info })
+}

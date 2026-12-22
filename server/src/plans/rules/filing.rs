@@ -149,6 +149,91 @@ pub fn new_plan(req: CreatePlanRequest, at: i64) -> Result<Plan, StoreError> {
     })
 }
 
+/// Files a flight-keyed plan: 1+ steps (single `build` allowed), no `review` step, no 2-step minimum.
+pub fn new_flight_plan(req: CreateFlightPlanRequest, at: i64) -> Result<Plan, StoreError> {
+    let flight_id = req.flight_id.trim().to_string();
+    if flight_id.is_empty() {
+        return Err(StoreError::BadRequest("flight_id must be non-empty".into()));
+    }
+    check_len(&flight_id, "flight_id")?;
+    check_len(&req.base, "base")?;
+    check_texts_len(&req.objectives, "objectives")?;
+    let objectives = filled_texts(req.objectives);
+    if objectives.is_empty() {
+        return Err(StoreError::BadRequest(
+            "file needs objectives: the work you were given, one or more".into(),
+        ));
+    }
+    if req.steps.is_empty() {
+        return Err(StoreError::BadRequest(
+            "a plan needs at least one step".into(),
+        ));
+    }
+    let mut seen = HashSet::new();
+    let mut steps = Vec::with_capacity(req.steps.len());
+    for step in req.steps {
+        if step.kind == PlanStepKind::Review {
+            return Err(StoreError::BadRequest(
+                "review steps are not part of flight plans; checks cover build steps".into(),
+            ));
+        }
+        if !is_valid_step_id(&step.id) {
+            return Err(StoreError::BadRequest(format!(
+                "step id {:?} is invalid; use lowercase letters, digits and hyphens",
+                step.id
+            )));
+        }
+        check_len(&step.id, "id")?;
+        if !seen.insert(step.id.clone()) {
+            return Err(StoreError::BadRequest(format!(
+                "step id \"{}\" repeats; give each step its own id",
+                step.id
+            )));
+        }
+        check_len(&step.goal, "goal")?;
+        if step.goal.trim().is_empty() {
+            return Err(StoreError::BadRequest(format!(
+                "step {} needs a goal",
+                step_name(step.kind, &step.id)
+            )));
+        }
+        check_texts_len(&step.criteria, "criteria")?;
+        if let Some(est) = step.estimate_lines
+            && est < 1
+        {
+            return Err(StoreError::BadRequest(format!(
+                "estimate_lines for step {} must be positive",
+                step.id
+            )));
+        }
+        steps.push(planned_flight_step(step));
+    }
+    let log = vec![PlanLogEntry {
+        seq: 1,
+        at,
+        who: PlanActor::Pilot,
+        what: PlanLogWhat::Filed,
+        step: None,
+        text: headline(&objectives[0].0),
+    }];
+    Ok(Plan {
+        id: 0,
+        omp_session_id: String::new(),
+        flight_id: Some(flight_id),
+        state: PlanState::Active,
+        base: req.base,
+        filed: at,
+        closed: None,
+        ended: None,
+        hold: None,
+        holds: 0,
+        objectives,
+        tickets: req.tickets,
+        steps,
+        log,
+    })
+}
+
 pub(super) fn check_act_lengths(act: &PlanAct) -> Result<(), StoreError> {
     match act {
         PlanAct::Start {
