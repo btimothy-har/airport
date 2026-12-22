@@ -80,9 +80,18 @@ describe("flightplan: the controller's tool", () => {
 								evidence: "src/parser.ts:12",
 								state: "declined",
 								history: [
-									{ at: 1_200, by: "checker", event: "raised", look: 1 },
-									{ at: 1_500, by: "pilot", event: "declined", text: "intentional" },
+									{ at: 1_200, by: "checker", event: "raised", look: 1, text: null },
+									{ at: 1_500, by: "pilot", event: "declined", look: null, text: "intentional" },
 								],
+							},
+							{
+								id: "B2",
+								kind: "blocking",
+								title: "same guard",
+								evidence: "src/parser.ts:20",
+								state: "duplicate",
+								duplicate_of: "B1",
+								history: [],
 							},
 						],
 					},
@@ -98,8 +107,9 @@ describe("flightplan: the controller's tool", () => {
 			expect(shown.text).toContain('  - B1 (blocking, declined) "missing guard": "src/parser.ts:12"');
 			expect(shown.text).toContain("    - checker raised (look 1)");
 			expect(shown.text).toContain('    - pilot declined: "intentional"');
+			expect(shown.text).not.toContain("(look null)");
+			expect(shown.text).toContain('  - B2 (blocking, duplicate) "same guard": "src/parser.ts:20" (duplicate of "B1")');
 			expect(shown.text).toContain('criteria of build:\n- "handles tabs"');
-			expect(shown.text).toContain("approve: the decline stands and the item is closed; refuse (with words): the pilot must fix it.");
 		} finally {
 			globalThis.fetch = realFetch;
 		}
@@ -165,6 +175,7 @@ describe("flightplan: the controller's tool", () => {
 		expect(description).toContain("on a blocking item the pilot declined, the pilot must fix it");
 		expect(description).toContain("on a third or later look that leaves blocking items");
 		expect(description).toContain("the step ends as it is and your `words` are recorded on the items you accepted");
+		expect(description).toContain("give a concrete direction or bring it to the user");
 		expect(description).toContain("Do not let a step try again and again.");
 	});
 });

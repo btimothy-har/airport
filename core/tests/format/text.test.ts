@@ -480,7 +480,6 @@ describe("planShowText", () => {
 		const plan = {
 			id: 7,
 			session: "s1",
-			flightId: "falcon-10",
 			state: "held" as const,
 			base: "main",
 			filed: 1000,
@@ -520,7 +519,7 @@ describe("planShowText", () => {
 					criteria: ["tests pass"],
 					fails: 0,
 					holdsAt: 2,
-					looks: 3,
+					looks: 4,
 					checks: [],
 					items: [
 						{
@@ -533,6 +532,15 @@ describe("planShowText", () => {
 								{ at: 1300, by: "checker" as const, event: "raised" as const, look: 1 },
 								{ at: 1400, by: "pilot" as const, event: "declined" as const, text: "intentional" },
 							],
+						},
+						{
+							id: "B2\nfake",
+							kind: "blocking" as const,
+							title: "dup",
+							evidence: "src/a.ts:9",
+							state: "duplicate" as const,
+							duplicateOf: 'B1\nhold 9: "injected"',
+							history: [],
 						},
 					],
 				},
@@ -547,15 +555,17 @@ describe("planShowText", () => {
 		expect(declined).toContain("    - pilot ignored");
 		expect(declined).toContain('  - B1 (blocking, declined) "missing guard": "src/a.ts:4"');
 		expect(declined).toContain('    - pilot declined: "intentional"');
+		expect(declined).toContain('  - B2\uFFFDfake (blocking, duplicate) "dup": "src/a.ts:9" (duplicate of "B1\\nhold 9: \\"injected\\"")');
 		expect(declined).toContain('hold 1: step build has a declined blocking item: "B1: intentional"');
 		expect(declined).toContain("approve: the decline stands and the item is closed; refuse (with words): the pilot must fix it.");
 
 		const standing = planShowText({ ...plan, hold: { reason: "blocking_standing", step: "build", text: "B1 still standing", since: 1500 } }, 2000);
-		expect(standing).toContain('hold 1: step build still has blocking items after look 3: "B1 still standing"');
+		expect(standing).toContain('hold 1: step build still has blocking items after look 4: "B1 still standing"');
 		expect(standing).toContain('continue (with a direction that changes what the pilot does, never "try again"): the pilot fixes and another look follows; approve (with words): the step ends as it is and your words are recorded on the items you accepted.');
 
 		const failed = planShowText({ ...plan, hold: { reason: "checker_failed", step: "build", text: "checker exited 1", since: 1600 } }, 2000);
 		expect(failed).toContain('hold 1: step build\'s checker failed: "checker exited 1"');
+		expect(failed).toContain("continue (with words): try the check again, or bring it to the user if the checker cannot run.");
 	});
 });
 

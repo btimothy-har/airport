@@ -62,10 +62,10 @@ Nothing in a flight plan reviews a change through lenses. A step's check judges 
 
 ## What the ticket says
 
-The controller writes no plan in a ticket. It says, in the ticket's text, what about the work needs care: what is still open (an approach, a schema, a name others build on), where the order of events can change the outcome, what is expensive to undo, and what the review must look at closely. Two good ones:
+The controller writes no plan in a ticket. It says, in the ticket's text, what about the work needs care: what is still open (an approach, a schema, a name others build on), where the order of events can change the outcome, what is expensive to undo, and what the checks or an independent review must look at closely. Two good ones:
 
 - `The store's schema is open. Two sessions may claim at once.`
-- `The approach is settled above. The new operation's errors need stating. The review must look closely at what a user installs.`
+- `The approach is settled above. The new operation's errors need stating. Checks and review must look closely at what a user installs.`
 
 A thin one: `Be careful, do it properly.` It names nothing the pilot can act on.
 
@@ -73,5 +73,4 @@ A thin one: `Be careful, do it properly.` It names nothing the pilot can act on.
 
 - Shape the plan from this skill, so that each thing the ticket says needs care has its step: an open approach, a design; an order of events, a spec with a model.
 - Where your plan leaves one of them uncovered, tell the controller why in one line before you start the first step.
-- A plan may be a single `build`; there is no `review` step and no minimum of two steps.
 - A design reshapes the plan with `add`, `move`, `drop` and `criteria`, never by filing again.

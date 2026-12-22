@@ -195,7 +195,6 @@ export function toPlan(p: ServerPlan): Plan {
 	return {
 		id: p.id,
 		session: p.omp_session_id,
-		...(p.flight_id ? { flightId: p.flight_id } : {}),
 		state: p.state,
 		objectives: p.objectives,
 		tickets: p.tickets,
