@@ -259,7 +259,6 @@ async fn stale_try_one_report_is_rejected_once_try_two_is_active() {
     let _ = fs::remove_dir_all(&home);
 }
 
-
 #[test]
 fn find_herdr_checker_matches_finished_terminal_so_unrecorded_checkers_are_collected_and_removed() {
     let home = std::env::temp_dir().join(format!(
