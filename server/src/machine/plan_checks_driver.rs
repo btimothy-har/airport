@@ -1,0 +1,467 @@
+//! Background checker driver loop, report application, and retry/failure transitions.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Instant;
+
+use airport_machine::patch::capture_tree;
+use airport_machine::run::SystemRunner;
+
+use crate::machine::checker::{
+    self, CheckHandle, CheckOutcome as RunnerOutcome, CheckRequest, CheckerError, WorktreeSnapshot,
+};
+use crate::machine::plan_checks::{
+    CHECKER_TOOLS, LABEL_PLAN_ATTEMPT, LABEL_PLAN_ID, LABEL_PLAN_LOOK, LABEL_PLAN_STEP,
+    PlanCheckCoordinator,
+};
+use crate::machine::plan_checks_recovery::end_if_present;
+use crate::machine::plan_notices::build_end_response;
+use crate::plans::checks::{
+    apply_check_failure, apply_check_report, record_check_started, record_check_tree,
+};
+use crate::plans::contract::{
+    CheckerFirstLookReport, CheckerLaterLookReport, CheckerReport, EndStepOutcome, Plan,
+};
+use crate::plans::flight_store::update_flight_plan;
+use crate::plans::seams::{CheckFailureKind, CheckNextAction, StepTypeProvider};
+use crate::plans::step_types::BuiltinStepTypes;
+use crate::plans::store::{PlanOwner, get_plan};
+use crate::store::StoreError;
+
+impl PlanCheckCoordinator {
+    pub(super) async fn run_driver(
+        self: &Arc<Self>,
+        plan_id: i64,
+        step_id: &str,
+        look: i64,
+        attempt: i64,
+        initial_handle: Option<CheckHandle>,
+        clean_dir_first: bool,
+    ) {
+        let run_dir = self.run_dir_for(plan_id, step_id, look, attempt);
+        let client = match self.machine.herdr_client() {
+            Ok(c) => c,
+            Err(e) => {
+                self.record_failure(
+                    plan_id,
+                    step_id,
+                    look,
+                    attempt,
+                    CheckFailureKind::Crashed,
+                    format!("{e:?}"),
+                    &run_dir,
+                )
+                .await;
+                return;
+            }
+        };
+
+        let Some(record) = get_plan(&self.store, plan_id).ok().flatten() else {
+            let _ = fs::remove_dir_all(&run_dir);
+            return;
+        };
+        let owner = record.owner.clone();
+        let Ok(worktree) = self.flight_worktree(&owner) else {
+            self.record_failure(
+                plan_id,
+                step_id,
+                look,
+                attempt,
+                CheckFailureKind::Crashed,
+                "flight worktree not found".into(),
+                &run_dir,
+            )
+            .await;
+            return;
+        };
+
+        let handle = match initial_handle {
+            Some(h) => h,
+            None => {
+                if clean_dir_first {
+                    let _ = fs::remove_dir_all(&run_dir);
+                }
+                match self
+                    .start_checker(
+                        &client,
+                        &record.plan,
+                        &worktree,
+                        step_id,
+                        look,
+                        attempt,
+                        &run_dir,
+                    )
+                    .await
+                {
+                    Ok(h) => h,
+                    Err(reason) => {
+                        self.record_failure(
+                            plan_id,
+                            step_id,
+                            look,
+                            attempt,
+                            CheckFailureKind::Crashed,
+                            reason,
+                            &run_dir,
+                        )
+                        .await;
+                        return;
+                    }
+                }
+            }
+        };
+
+        let deadline = Instant::now() + self.timeout;
+        let mut shutdown_rx = self.shutdown_tx.subscribe();
+        let outcome = loop {
+            if *shutdown_rx.borrow() {
+                return;
+            }
+            match checker::collect_check(&client, &handle).await {
+                Ok(RunnerOutcome::Running) => {
+                    if Instant::now() >= deadline {
+                        end_if_present(&client, &handle.terminal).await;
+                        self.record_failure(
+                            plan_id,
+                            step_id,
+                            look,
+                            attempt,
+                            CheckFailureKind::Crashed,
+                            "checker timed out".into(),
+                            &run_dir,
+                        )
+                        .await;
+                        return;
+                    }
+                    tokio::select! {
+                        _ = tokio::time::sleep(self.poll_interval) => {}
+                        _ = shutdown_rx.changed() => return,
+                    }
+                }
+                Ok(done) => break done,
+                Err(e) => {
+                    end_if_present(&client, &handle.terminal).await;
+                    self.record_failure(
+                        plan_id,
+                        step_id,
+                        look,
+                        attempt,
+                        CheckFailureKind::Crashed,
+                        e.to_string(),
+                        &run_dir,
+                    )
+                    .await;
+                    return;
+                }
+            }
+        };
+
+        match outcome {
+            RunnerOutcome::Running => {}
+            RunnerOutcome::Failed { reason, .. } => {
+                self.record_failure(
+                    plan_id,
+                    step_id,
+                    look,
+                    attempt,
+                    CheckFailureKind::Crashed,
+                    reason,
+                    &run_dir,
+                )
+                .await;
+            }
+            RunnerOutcome::Report(val) => {
+                self.apply_collected_report(
+                    plan_id, &owner, &worktree, step_id, look, attempt, val, &run_dir,
+                )
+                .await;
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn start_checker(
+        &self,
+        client: &airport_machine::HerdrClient,
+        plan: &Plan,
+        worktree: &Path,
+        step_id: &str,
+        look: i64,
+        attempt: i64,
+        run_dir: &Path,
+    ) -> Result<CheckHandle, String> {
+        let step = plan
+            .steps
+            .iter()
+            .find(|s| s.id == step_id)
+            .ok_or_else(|| format!("step {step_id} missing"))?;
+        let cs = step
+            .check_state
+            .as_ref()
+            .ok_or_else(|| format!("step {step_id} has no check_state"))?;
+
+        let tree = match cs.tree.clone() {
+            Some(t) => t,
+            None => {
+                let wt = worktree.to_path_buf();
+                let t = tokio::task::spawn_blocking(move || capture_tree(&wt, &SystemRunner))
+                    .await
+                    .map_err(|e| format!("snapshot join: {e}"))?
+                    .map_err(|e| format!("snapshot tree: {e}"))?;
+                let pid = cs.patch_id.clone().unwrap_or_default();
+                let t_tx = t.clone();
+                let _ = update_flight_plan(
+                    &self.store,
+                    &self.events_tx,
+                    plan.id,
+                    |_| Ok(()),
+                    |p, _| {
+                        Ok((
+                            Some(record_check_tree(p, step_id, pid.clone(), t_tx.clone())?),
+                            (),
+                        ))
+                    },
+                );
+                t
+            }
+        };
+
+        let spec = BuiltinStepTypes
+            .check_spec(plan, step, look, cs.whole_change)
+            .map_err(|e| format!("check_spec: {e:?}"))?;
+        let mut instructions = spec.instructions;
+        if let Some(patch) = step.patch.as_ref() {
+            instructions.push_str(&format!("\n\nCaptured step patch file: {}\n", patch.file));
+        }
+        let mut labels = BTreeMap::new();
+        labels.insert(LABEL_PLAN_ID.into(), plan.id.to_string());
+        labels.insert(LABEL_PLAN_STEP.into(), step_id.to_string());
+        labels.insert(LABEL_PLAN_LOOK.into(), look.to_string());
+        labels.insert(LABEL_PLAN_ATTEMPT.into(), attempt.to_string());
+
+        let req = CheckRequest {
+            worktree: worktree.to_path_buf(),
+            run_dir: run_dir.to_path_buf(),
+            instructions,
+            schema: spec.output_schema,
+            tools: CHECKER_TOOLS.iter().map(|s| (*s).to_string()).collect(),
+            model: None,
+            labels,
+            env: BTreeMap::new(),
+        };
+
+        let handle = match checker::start_check(client, &req).await {
+            Ok(h) => h,
+            Err(CheckerError::StartUncertain {
+                check_id,
+                per_run_dir,
+                ..
+            }) => CheckHandle {
+                terminal: String::new(),
+                result_file: per_run_dir.join("result.json"),
+                check_id,
+            },
+            Err(e) => return Err(e.to_string()),
+        };
+
+        let h_term = handle.terminal.clone();
+        let h_file = handle.result_file.to_string_lossy().into_owned();
+        let pid = cs.patch_id.clone().unwrap_or_default();
+        let _ = update_flight_plan(
+            &self.store,
+            &self.events_tx,
+            plan.id,
+            |_| Ok(()),
+            |p, at| {
+                Ok((
+                    Some(record_check_started(
+                        p,
+                        step_id,
+                        h_term.clone(),
+                        h_file.clone(),
+                        pid.clone(),
+                        tree.clone(),
+                        at,
+                    )?),
+                    (),
+                ))
+            },
+        );
+        Ok(handle)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn apply_collected_report(
+        self: &Arc<Self>,
+        plan_id: i64,
+        owner: &PlanOwner,
+        worktree: &Path,
+        step_id: &str,
+        look: i64,
+        attempt: i64,
+        val: serde_json::Value,
+        run_dir: &Path,
+    ) {
+        let Some(current) = get_plan(&self.store, plan_id).ok().flatten() else {
+            let _ = fs::remove_dir_all(run_dir);
+            return;
+        };
+        let expected_tree = current
+            .plan
+            .steps
+            .iter()
+            .find(|s| s.id == step_id)
+            .and_then(|s| s.check_state.as_ref())
+            .and_then(|cs| cs.tree.clone());
+
+        if let Some(tree) = expected_tree {
+            let wt = worktree.to_path_buf();
+            let unchanged = tokio::task::spawn_blocking(move || {
+                checker::files_unchanged(&wt, &WorktreeSnapshot { tree }, &SystemRunner)
+            })
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or(false);
+            if !unchanged {
+                self.record_failure(
+                    plan_id,
+                    step_id,
+                    look,
+                    attempt,
+                    CheckFailureKind::PatchChanged,
+                    "working copy changed during check".into(),
+                    run_dir,
+                )
+                .await;
+                return;
+            }
+        }
+
+        let report = if look == 1 {
+            serde_json::from_value::<CheckerFirstLookReport>(val).map(CheckerReport::FirstLook)
+        } else {
+            serde_json::from_value::<CheckerLaterLookReport>(val).map(CheckerReport::LaterLook)
+        };
+        let report = match report {
+            Ok(r) => r,
+            Err(e) => {
+                self.record_failure(
+                    plan_id,
+                    step_id,
+                    look,
+                    attempt,
+                    CheckFailureKind::BadReport,
+                    e.to_string(),
+                    run_dir,
+                )
+                .await;
+                return;
+            }
+        };
+
+        let summary = match &report {
+            CheckerReport::FirstLook(f) => Some(f.summary.clone()),
+            CheckerReport::LaterLook(l) => Some(l.summary.clone()),
+        };
+
+        let applied = update_flight_plan(
+            &self.store,
+            &self.events_tx,
+            plan_id,
+            |_| Ok(()),
+            |p, at| {
+                let out = apply_check_report(p, step_id, attempt, report.clone(), at)?;
+                Ok((Some(out.plan), out.next_action))
+            },
+        );
+
+        match applied {
+            Ok((next_plan, next_action)) => {
+                let _ = fs::remove_dir_all(run_dir);
+                let outcome = match next_action {
+                    CheckNextAction::Completed => EndStepOutcome::Completed,
+                    CheckNextAction::AwaitPilotAnswers => EndStepOutcome::AwaitPilotAnswers,
+                    CheckNextAction::HoldForPilot => EndStepOutcome::HeldForPilot,
+                    CheckNextAction::HoldForController { .. } => EndStepOutcome::HeldForController,
+                    CheckNextAction::RetryCheck { .. } => return,
+                };
+                let resp = build_end_response(next_plan, step_id, outcome, summary, None);
+                self.deliver_or_enqueue(owner, plan_id, step_id, look, resp);
+            }
+            Err(StoreError::BadRequest(msg)) => {
+                self.record_failure(
+                    plan_id,
+                    step_id,
+                    look,
+                    attempt,
+                    CheckFailureKind::BadReport,
+                    msg,
+                    run_dir,
+                )
+                .await;
+            }
+            Err(StoreError::Conflict(_)) => {
+                let _ = fs::remove_dir_all(run_dir);
+            }
+            Err(_) => {}
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn record_failure(
+        self: &Arc<Self>,
+        plan_id: i64,
+        step_id: &str,
+        look: i64,
+        attempt: i64,
+        kind: CheckFailureKind,
+        detail: String,
+        run_dir: &Path,
+    ) {
+        let Some(rec) = get_plan(&self.store, plan_id).ok().flatten() else {
+            let _ = fs::remove_dir_all(run_dir);
+            return;
+        };
+        let owner = rec.owner;
+        let res = update_flight_plan(
+            &self.store,
+            &self.events_tx,
+            plan_id,
+            |_| Ok(()),
+            |p, at| {
+                let out = apply_check_failure(p, step_id, attempt, kind, detail.clone(), at)?;
+                Ok((Some(out.plan), out.next_action))
+            },
+        );
+        match res {
+            Ok((
+                _,
+                CheckNextAction::RetryCheck {
+                    attempt: next_attempt,
+                },
+            )) => {
+                let _ = fs::remove_dir_all(run_dir);
+                self.spawn_driver(plan_id, step_id.to_string(), look, next_attempt, None, true);
+            }
+            Ok((next_plan, CheckNextAction::HoldForController { .. })) => {
+                let _ = fs::remove_dir_all(run_dir);
+                let summary = next_plan.hold.as_ref().map(|h| h.text.clone());
+                let resp = build_end_response(
+                    next_plan,
+                    step_id,
+                    EndStepOutcome::HeldForController,
+                    summary,
+                    None,
+                );
+                self.deliver_or_enqueue(&owner, plan_id, step_id, look, resp);
+            }
+            Ok(_) | Err(StoreError::Conflict(_)) => {
+                let _ = fs::remove_dir_all(run_dir);
+            }
+            Err(_) => {}
+        }
+    }
+}

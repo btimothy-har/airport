@@ -470,9 +470,9 @@ mod tests {
             crate::machine::HerdrFeed::new(),
         ));
         let router = crate::routes::build_router(crate::routes::AppState {
-            store,
-            events_tx,
-            shutdown_tx,
+            store: std::sync::Arc::clone(&store),
+            events_tx: events_tx.clone(),
+            shutdown_tx: shutdown_tx.clone(),
             on_delivery_acked: None,
             request_log: crate::log::RequestLog::noop(),
             in_flight: crate::restart::InFlightTracker::new(),
@@ -481,6 +481,13 @@ mod tests {
             clock: crate::agents::towers::store::ClockConfig::default(),
             herdr: crate::machine::HerdrFeed::new(),
             machine: std::sync::Arc::new(crate::machine::MachineRuntime::for_tests()),
+            plan_checks: crate::machine::plan_checks::PlanCheckCoordinator::new(
+                std::sync::Arc::clone(&store),
+                events_tx.clone(),
+                shutdown_tx.clone(),
+                crate::machine::HerdrFeed::new(),
+                std::sync::Arc::new(crate::machine::MachineRuntime::for_tests()),
+            ),
         });
         let implemented: &[(&str, &str)] = &[
             ("get", "/api/v1/health"),

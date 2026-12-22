@@ -6771,7 +6771,8 @@
           "direct",
           "board",
           "workspace_send_now",
-          "plan_hold"
+          "plan_hold",
+          "plan_check"
         ]
       },
       "DeliveryListResponse": {

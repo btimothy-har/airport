@@ -67,20 +67,27 @@ pub(crate) fn build_test_app_state(
     AppState {
         store: Arc::clone(&store),
         events_tx: events_tx.clone(),
-        shutdown_tx,
+        shutdown_tx: shutdown_tx.clone(),
         on_delivery_acked: None,
         request_log: RequestLog::noop(),
         in_flight: InFlightTracker::new(),
         connections: ConnectionRegistry::new(),
         inbox_notifier: Arc::new(crate::agents::towers::InboxNotifier::new(
-            store,
-            events_tx,
+            Arc::clone(&store),
+            events_tx.clone(),
             crate::agents::towers::store::ClockConfig::default(),
             HerdrFeed::new(),
         )),
         clock: crate::agents::towers::store::ClockConfig::default(),
         herdr: HerdrFeed::new(),
-        machine,
+        machine: Arc::clone(&machine),
+        plan_checks: crate::machine::plan_checks::PlanCheckCoordinator::new(
+            store,
+            events_tx,
+            shutdown_tx,
+            HerdrFeed::new(),
+            machine,
+        ),
     }
 }
 

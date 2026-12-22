@@ -232,3 +232,29 @@ pub fn update_flight_plan<R>(
         Ok((next_plan, extra))
     })
 }
+
+/// Lists all active flight-keyed plans that currently have a step in `Checking` state.
+pub fn list_checking_flight_plans(store: &Store) -> Result<Vec<PlanRecord>, StoreError> {
+    store.with_conn(|conn| {
+        let sql = format!(
+            "SELECT {SELECT_COLS} FROM flight_plans
+             WHERE omp_session_id = '' AND state = 'active'
+             ORDER BY id ASC"
+        );
+        let mut stmt = conn.prepare(&sql).map_err(internal)?;
+        let rows = stmt.query_map([], row_to_record).map_err(internal)?;
+        let mut out = Vec::new();
+        for row in rows {
+            let rec = row.map_err(internal)?;
+            if rec
+                .plan
+                .steps
+                .iter()
+                .any(|s| s.state == crate::plans::contract::PlanStepState::Checking)
+            {
+                out.push(rec);
+            }
+        }
+        Ok(out)
+    })
+}

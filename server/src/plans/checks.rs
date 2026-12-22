@@ -376,6 +376,7 @@ pub fn apply_check_failure(
         cs.attempt = next_attempt;
         cs.terminal = None;
         cs.result_file = None;
+        cs.tree = None;
         cs.started_at = at;
         Ok(CheckOutcome {
             plan: next,
@@ -454,6 +455,21 @@ pub fn record_check_started(
     cs.patch_id = Some(patch_id);
     cs.tree = Some(tree);
     cs.started_at = at;
+    Ok(next)
+}
+
+/// Records the pre-check worktree tree and patch id before launching a checker terminal.
+pub fn record_check_tree(
+    plan: &Plan,
+    step_id: &str,
+    patch_id: String,
+    tree: String,
+) -> Result<Plan, StoreError> {
+    let idx = checking_step_index(plan, step_id)?;
+    let mut next = plan.clone();
+    let cs = next.steps[idx].check_state.as_mut().expect("checked");
+    cs.patch_id = Some(patch_id);
+    cs.tree = Some(tree);
     Ok(next)
 }
 

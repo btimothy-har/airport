@@ -1363,7 +1363,7 @@ export interface components {
             terminal_key: string;
         };
         /** @enum {string} */
-        DeliveryKind: "assignment" | "direct" | "board" | "workspace_send_now" | "plan_hold";
+        DeliveryKind: "assignment" | "direct" | "board" | "workspace_send_now" | "plan_hold" | "plan_check";
         DeliveryListResponse: {
             deliveries: components["schemas"]["Delivery"][];
         };

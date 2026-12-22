@@ -10,6 +10,7 @@ pub enum DeliveryKind {
     Board,
     WorkspaceSendNow,
     PlanHold,
+    PlanCheck,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
