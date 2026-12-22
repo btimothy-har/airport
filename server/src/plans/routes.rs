@@ -1,7 +1,10 @@
 use crate::auth::{AuthIdentity, AuthUser, TokenRole};
 use crate::contract::api_error;
 use crate::plans::contract::{CreatePlanRequest, PlanAct, PlanActRequest, PlanActor};
-use crate::plans::store::{self, PlanOwner};
+use crate::plans::{
+    flight_routes,
+    store::{self, PlanOwner},
+};
 use crate::routes::{AppState, map_err};
 use crate::store::StoreError;
 use axum::{
@@ -12,14 +15,13 @@ use axum::{
     routing::{get, post},
 };
 
-async fn plans_not_implemented(_auth: AuthUser) -> Response {
-    crate::contract::not_implemented().await
-}
-
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/plans", post(create_plan))
-        .route("/api/v1/plans/flight", post(plans_not_implemented))
+        .route(
+            "/api/v1/plans/flight",
+            post(flight_routes::create_flight_plan),
+        )
         .route("/api/v1/plans/{plan_id}", get(get_plan))
         .route(
             "/api/v1/plans/by-session/{omp_session_id}",
@@ -27,24 +29,24 @@ pub fn routes() -> Router<AppState> {
         )
         .route(
             "/api/v1/plans/by-flight/{flight_id}",
-            get(plans_not_implemented),
+            get(flight_routes::get_plan_by_flight),
         )
         .route("/api/v1/plans/{plan_id}/act", post(act_on_plan))
         .route(
             "/api/v1/plans/{plan_id}/steps/{step_id}/items/{item_id}",
-            get(plans_not_implemented),
+            get(flight_routes::get_plan_item),
         )
         .route(
             "/api/v1/plans/{plan_id}/steps/{step_id}/start",
-            post(plans_not_implemented),
+            post(flight_routes::start_plan_step),
         )
         .route(
             "/api/v1/plans/{plan_id}/steps/{step_id}/end",
-            post(plans_not_implemented),
+            post(flight_routes::end_plan_step),
         )
 }
 
-fn owner_from_identity(id: &AuthIdentity) -> PlanOwner {
+pub(super) fn owner_from_identity(id: &AuthIdentity) -> PlanOwner {
     PlanOwner {
         tower_id: id.tower_id.clone(),
         flight_id: id.flight_id.clone(),
@@ -52,7 +54,7 @@ fn owner_from_identity(id: &AuthIdentity) -> PlanOwner {
     }
 }
 
-fn in_plan_scope(owner: &PlanOwner, id: &AuthIdentity) -> bool {
+pub(super) fn in_plan_scope(owner: &PlanOwner, id: &AuthIdentity) -> bool {
     match id.role {
         TokenRole::Human => true,
         TokenRole::Controller => owner.tower_id.is_some() && owner.tower_id == id.tower_id,
@@ -211,6 +213,11 @@ async fn act_on_plan(
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
+    if let Ok(Some(rec)) = store::get_plan(&state.store, plan_id)
+        && rec.plan.flight_id.is_some()
+    {
+        return flight_routes::act_on_flight_plan(&state, &auth, plan_id, req);
+    }
     let identity = auth.identity;
     match store::act_on_plan(&state.store, &state.events_tx, plan_id, req, |owner, r| {
         authorize_act(owner, &identity, r)

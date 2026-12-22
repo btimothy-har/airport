@@ -5,7 +5,10 @@ use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
 use crate::deliveries::routes::create_delivery_op;
 use crate::machine::live::{conflict, flight_of, load_active_tower};
+use crate::plans::flight_store::{get_plan_by_flight, update_flight_plan};
 use crate::plans::routes::authorize_act;
+use crate::plans::rules::answer_flight_hold;
+use crate::plans::seams::HoldAnswerDecision;
 use crate::plans::store as plans_store;
 use crate::routes::{AppState, map_err};
 use crate::store::StoreError;
@@ -74,29 +77,39 @@ pub async fn answer_plan(
         Ok(f) => f,
         Err(resp) => return resp,
     };
-    let key = flight_session_key(&tower_id, &flight.id, &flight.terminal);
-    let sessions = match sessions_store::list_sessions(&state.store, &tower_id, Some(&key)) {
-        Ok(s) => s,
+    let flight_plan_rec = match get_plan_by_flight(&state.store, Some(&tower_id), &flight_id) {
+        Ok(r) => r,
         Err(e) => return map_err(e),
     };
-    let omp = sessions
-        .into_iter()
-        .find(|s| s.key == key)
-        .and_then(|s| s.omp_session_id);
-    let record = match omp
-        .as_deref()
-        .map(|id| plans_store::get_plan_by_session(&state.store, id))
-        .transpose()
-    {
-        Ok(r) => r.flatten(),
-        Err(e) => return map_err(e),
-    };
-    let Some(record) = record else {
-        return api_error(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            format!("flight {flight_id} has no flight plan"),
-        );
+    let is_flight_keyed = flight_plan_rec.is_some();
+    let record = if let Some(rec) = flight_plan_rec {
+        rec
+    } else {
+        let key = flight_session_key(&tower_id, &flight.id, &flight.terminal);
+        let sessions = match sessions_store::list_sessions(&state.store, &tower_id, Some(&key)) {
+            Ok(s) => s,
+            Err(e) => return map_err(e),
+        };
+        let omp = sessions
+            .into_iter()
+            .find(|s| s.key == key)
+            .and_then(|s| s.omp_session_id);
+        let rec = match omp
+            .as_deref()
+            .map(|id| plans_store::get_plan_by_session(&state.store, id))
+            .transpose()
+        {
+            Ok(r) => r.flatten(),
+            Err(e) => return map_err(e),
+        };
+        let Some(rec) = rec else {
+            return api_error(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                format!("flight {flight_id} has no flight plan"),
+            );
+        };
+        rec
     };
     if !matches!(record.plan.state, PlanState::Active | PlanState::Held) {
         return conflict(next_text(&record.plan));
@@ -134,29 +147,62 @@ pub async fn answer_plan(
         TokenRole::Human => PlanActor::Person,
         _ => PlanActor::Controller,
     };
-    let act_req = PlanActRequest {
-        by,
-        act: PlanAct::Answer {
-            action: req.action,
-            words: words.clone(),
-            holds: req.holds,
-        },
-    };
-    let answered = match plans_store::act_on_plan(
-        &state.store,
-        &state.events_tx,
-        record.plan.id,
-        act_req,
-        |owner, r| authorize_act(owner, &auth.identity, r),
-    ) {
-        Ok(p) => p,
-        Err(StoreError::BadRequest(m)) => {
-            return api_error(StatusCode::BAD_REQUEST, "bad_request", scrub(&m));
+    let (answered, pending_check) = if is_flight_keyed {
+        let res = update_flight_plan(
+            &state.store,
+            &state.events_tx,
+            record.plan.id,
+            |_| Ok(()),
+            |plan, at| {
+                let decision =
+                    answer_flight_hold(plan, by, req.action, words.clone(), req.holds, at)?;
+                match decision {
+                    HoldAnswerDecision::StartCheck { plan, info } => {
+                        Ok((Some(plan), Some((info.step_id, info.look, info.attempt))))
+                    }
+                    HoldAnswerDecision::Active { plan }
+                    | HoldAnswerDecision::ReturnToPilot { plan }
+                    | HoldAnswerDecision::Completed { plan } => Ok((Some(plan), None)),
+                }
+            },
+        );
+        match res {
+            Ok(pair) => pair,
+            Err(StoreError::BadRequest(m)) => {
+                return api_error(StatusCode::BAD_REQUEST, "bad_request", scrub(&m));
+            }
+            Err(StoreError::Conflict(m)) => return conflict(scrub(&m)),
+            Err(e) => return map_err(e),
         }
-        Err(StoreError::Conflict(m)) => return conflict(scrub(&m)),
-        Err(e) => return map_err(e),
+    } else {
+        let act_req = PlanActRequest {
+            by,
+            act: PlanAct::Answer {
+                action: req.action,
+                words: words.clone(),
+                holds: req.holds,
+            },
+        };
+        match plans_store::act_on_plan(
+            &state.store,
+            &state.events_tx,
+            record.plan.id,
+            act_req,
+            |owner, r| authorize_act(owner, &auth.identity, r),
+        ) {
+            Ok(p) => (p, None),
+            Err(StoreError::BadRequest(m)) => {
+                return api_error(StatusCode::BAD_REQUEST, "bad_request", scrub(&m));
+            }
+            Err(StoreError::Conflict(m)) => return conflict(scrub(&m)),
+            Err(e) => return map_err(e),
+        }
     };
-
+    if let Some((step_id, look, attempt)) = pending_check {
+        state
+            .plan_checks
+            .start_after_hold_answer(answered.id, step_id, look, attempt);
+    }
     let suffix = if words.is_empty() {
         String::new()
     } else {
