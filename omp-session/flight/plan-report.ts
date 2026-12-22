@@ -59,10 +59,6 @@ function holdHeader(plan: Plan): string {
 		}
 		case "checker_failed":
 			return `step ${step}'s checker failed`;
-		case "failed": {
-			const fails = plan.steps.find(candidate => candidate.id === hold.step)?.fails ?? 0;
-			return `step ${step} failed ${fails} checks`;
-		}
 		case "drop":
 			return `the pilot asked to drop step ${step}`;
 		case "criteria":

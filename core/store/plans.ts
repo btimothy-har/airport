@@ -4,12 +4,8 @@ export const STEP_KINDS = ["research", "design", "spec", "build"] as const;
 export type StepKind = (typeof STEP_KINDS)[number];
 export type StepState = "planned" | "open" | "checking" | "held" | "completed" | "dropped";
 export type PlanState = "active" | "held" | "complete" | "ended";
-export type HoldReason = "failed" | "declined" | "blocking_standing" | "checker_failed" | "drop" | "criteria" | "objective";
+export type HoldReason = "declined" | "blocking_standing" | "checker_failed" | "drop" | "criteria" | "objective";
 export type Who = "pilot" | "checker" | "controller" | "person";
-export type Priority = "P0" | "P1" | "P2" | "P3";
-export type FindingDisposition = "fixed" | "declined";
-export interface FindingAnswer { disposition: FindingDisposition; reason?: string }
-export interface Finding { priority: Priority; title: string; evidence: string; answer?: FindingAnswer }
 export type ItemKind = "blocking" | "suggestion";
 export type ItemState = "open" | "fixed" | "declined" | "accepted" | "resolved" | "still_standing" | "actioned" | "ignored" | "duplicate";
 export type ItemEvent = "raised" | "fixed" | "declined" | "accepted" | "reopened" | "resolved" | "still_standing" | "actioned" | "ignored" | "duplicate";
@@ -24,8 +20,7 @@ export interface BlockingItemView { id: string; title: string; evidence: string 
 export interface SuggestionItemView { id: string; title: string }
 export interface EndStepResult { plan: Plan; outcome: EndOutcome; summary?: string; blocking: BlockingItemView[]; suggestions: SuggestionItemView[]; sizeNotice?: string }
 export interface StartStepResult { plan: Plan; prompt: string }
-export interface Check { n: number; started: number; commits: string[]; verdict?: "pass" | "fail"; at?: number; explanation?: string; findings: Finding[]; corrections: string[]; checker?: string }
-export interface Step { id: string; kind: StepKind; state: StepState; goal: string; criteria: string[]; spec?: string; result?: string; dropped?: string; fails: number; holdsAt: number; started?: number; finished?: number; checks: Check[]; items?: Item[]; checkState?: StepCheckState; patch?: StepPatch; estimateLines?: number; looks?: number }
+export interface Step { id: string; kind: StepKind; state: StepState; goal: string; criteria: string[]; spec?: string; result?: string; dropped?: string; started?: number; finished?: number; items?: Item[]; checkState?: StepCheckState; patch?: StepPatch; estimateLines?: number; looks?: number }
 export type LogWhat = "filed" | "started" | "checking" | "passed" | "failed" | "held" | "continued" | "asked" | "approved" | "refused" | "added" | "moved" | "dropped" | "changed" | "completed" | "stopped";
 export interface Entry { seq: number; at: number; who: Who; what: LogWhat; step?: string; text: string }
 /** `hold.value` is the new list of a criteria or objective ask. */
@@ -87,7 +82,6 @@ export function holdText(plan: Plan): string {
 		declined: `step ${hold.step} has a declined blocking item: ${quote(hold.text)}`,
 		blocking_standing: `step ${hold.step} still has blocking items after look ${stepOf(plan, hold.step)?.looks ?? 3}: ${quote(hold.text)}`,
 		checker_failed: `step ${hold.step}'s checker failed: ${quote(hold.text)}`,
-		failed: `step ${hold.step} failed ${stepOf(plan, hold.step)?.fails} checks`,
 		drop: `the pilot asked to drop step ${hold.step}: ${quote(hold.text)}`,
 		criteria: `the pilot asked to change the criteria of step ${hold.step}: ${quote(hold.text)}`,
 		objective: `the pilot asked to change the objective: ${quote(hold.text)}`,
@@ -110,20 +104,14 @@ export function nextText(plan: Plan): string {
 				: `wait for the verdict on ${name}`;
 }
 
-const TRIES = 2;
-
 /** The tower's line for a plan: where it stands, held or not, and what it cost. */
 export function planLine(plan: Plan, now: number): string {
 	const { ended, hold } = plan;
 	const working = current(plan);
 	const where = ended !== undefined ? `ended by ${ended.by}: ${quote(ended.reason)}` : working === undefined ? "complete" : `${stepName(working.kind, working.id)} ${working.state}`;
 	const parts = [`plan ${plan.id} ${quote(headline(plan.objectives[0]))} (${plan.tickets.length === 0 ? "no tickets" : plan.tickets.join(", ")})`, where];
-	if (hold !== undefined) {
-		// The server raises the initial hold threshold of two after a continue.
-		const again = hold.reason === "failed" && (stepOf(plan, hold.step)?.holdsAt ?? TRIES) > TRIES ? "; held again after a continue: it may be going in circles" : "";
-		parts.push(`held: ${hold.reason} ${duration(now - hold.since)}${again}`);
-	}
-	parts.push(`failed checks ${plan.steps.reduce((sum, step) => sum + step.fails, 0)}`, `holds ${plan.holds}`);
+	if (hold !== undefined) parts.push(`held: ${hold.reason} ${duration(now - hold.since)}`);
+	parts.push(`holds ${plan.holds}`);
 	const dropped = plan.steps.filter(step => step.state === "dropped");
 	if (plan.state === "complete" && dropped.length > 0) parts.push(`dropped: ${dropped.map(step => `${stepName(step.kind, step.id)} ${quote(step.dropped!)}`).join("; ")}`);
 	return parts.join(" · ");

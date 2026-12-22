@@ -24,16 +24,12 @@ function sampleServerPlan(overrides: Partial<ServerPlan> = {}): ServerPlan {
 				goal: "Build it",
 				criteria: ["tests pass"],
 				spec: null,
-				base_commit_at_start: null,
 				result: null,
 				dropped: null,
-				fails: 0,
-				holds_at: 2,
 				started: 1_100,
 				finished: null,
 				looks: 2,
 				estimate_lines: 180,
-				checks: [],
 				items: [
 					{
 						id: "B1",
