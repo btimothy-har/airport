@@ -12,7 +12,7 @@ use tokio::sync::broadcast;
 pub const PLANS_DDL: &str = "
 CREATE TABLE IF NOT EXISTS flight_plans (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    omp_session_id TEXT NOT NULL DEFAULT '',
+    omp_session_id TEXT NOT NULL,
     tower_id TEXT,
     flight_id TEXT,
     terminal_key TEXT,

@@ -7,8 +7,8 @@ use crate::plans::items::{apply_item_answers, is_item_open};
 use crate::plans::rules::amend::waiting_for;
 use crate::plans::rules::holds::hold_plan;
 use crate::plans::rules::{
-    ApplyOutcome, MAX_TEXT, filled_strings, is_checked, is_done, kind_to_str, opt_non_blank,
-    push_log, target_index,
+    ApplyOutcome, MAX_TEXT, complete_step, filled_strings, is_checked, is_done, kind_to_str,
+    opt_non_blank, push_log, target_index,
 };
 use crate::plans::seams::EndStepDecision;
 use crate::store::StoreError;
@@ -252,28 +252,14 @@ pub fn end_flight_step(
             ));
         }
         next.steps[idx].result = Some(result.clone());
-        next.steps[idx].state = PlanStepState::Completed;
-        next.steps[idx].finished = Some(at);
-        push_log(
+        complete_step(
             &mut next,
-            at,
+            idx,
             PlanActor::Pilot,
             PlanLogWhat::Completed,
-            Some(step_id.to_string()),
             result,
+            at,
         );
-        if next.steps.iter().all(is_done) {
-            next.state = PlanState::Complete;
-            next.closed = Some(at);
-            push_log(
-                &mut next,
-                at,
-                PlanActor::Pilot,
-                PlanLogWhat::Completed,
-                None,
-                String::new(),
-            );
-        }
         return Ok(EndStepDecision::Completed { plan: next });
     }
 
@@ -327,28 +313,14 @@ pub fn end_flight_step(
             return Ok(EndStepDecision::StartCheck { plan: next, info });
         }
         // Only suggestions or duplicates were answered: close with no second look.
-        next.steps[idx].state = PlanStepState::Completed;
-        next.steps[idx].finished = Some(at);
-        push_log(
+        complete_step(
             &mut next,
-            at,
+            idx,
             PlanActor::Pilot,
             PlanLogWhat::Completed,
-            Some(step_id.to_string()),
             result,
+            at,
         );
-        if next.steps.iter().all(is_done) {
-            next.state = PlanState::Complete;
-            next.closed = Some(at);
-            push_log(
-                &mut next,
-                at,
-                PlanActor::Pilot,
-                PlanLogWhat::Completed,
-                None,
-                String::new(),
-            );
-        }
         return Ok(EndStepDecision::Completed { plan: next });
     }
 

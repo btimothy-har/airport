@@ -3,43 +3,18 @@
 use crate::plans::contract::{
     CheckerFirstLookReport, CheckerItemStatus, CheckerLaterLookReport, CheckerReport, Plan,
     PlanActor, PlanHoldReason, PlanItem, PlanItemEvent, PlanItemHistoryEntry, PlanItemKind,
-    PlanItemState, PlanLogWhat, PlanState, PlanStepCheckState, PlanStepKind, PlanStepState,
+    PlanItemState, PlanLogWhat, PlanStepCheckState, PlanStepKind, PlanStepState,
 };
 use crate::plans::items::{is_item_open, is_last_build, next_item_id};
 use crate::plans::rules::holds::hold_plan;
-use crate::plans::rules::{is_done, opt_non_blank, push_log};
+use crate::plans::rules::{complete_step, opt_non_blank, push_log};
 use crate::plans::seams::{CheckFailureKind, CheckNextAction, CheckOutcome, CheckStartInfo};
 use crate::store::StoreError;
 use std::collections::HashSet;
 
 pub const MAX_FIRST_LOOK_SUGGESTIONS: usize = 5;
 
-fn complete_step(
-    plan: &mut Plan,
-    idx: usize,
-    by: PlanActor,
-    what: PlanLogWhat,
-    text: String,
-    at: i64,
-) {
-    let step_id = plan.steps[idx].id.clone();
-    plan.steps[idx].state = PlanStepState::Completed;
-    plan.steps[idx].finished = Some(at);
-    plan.steps[idx].check_state = None;
-    push_log(plan, at, by, what, Some(step_id), text);
-    if plan.state == PlanState::Active && plan.steps.iter().all(is_done) {
-        plan.state = PlanState::Complete;
-        plan.closed = Some(at);
-        push_log(plan, at, by, PlanLogWhat::Completed, None, String::new());
-    }
-}
-
-pub fn apply_check_report(
-    plan: &Plan,
-    step_id: &str,
-    report: CheckerReport,
-    at: i64,
-) -> Result<CheckOutcome, StoreError> {
+fn checking_step_index(plan: &Plan, step_id: &str) -> Result<usize, StoreError> {
     let idx = plan
         .steps
         .iter()
@@ -50,11 +25,22 @@ pub fn apply_check_report(
             "step {step_id} is not being checked"
         )));
     }
-    let look = plan.steps[idx]
-        .check_state
-        .as_ref()
-        .ok_or_else(|| StoreError::Conflict(format!("step {step_id} has no active check state")))?
-        .look;
+    if plan.steps[idx].check_state.is_none() {
+        return Err(StoreError::Conflict(format!(
+            "step {step_id} has no active check state"
+        )));
+    }
+    Ok(idx)
+}
+
+pub fn apply_check_report(
+    plan: &Plan,
+    step_id: &str,
+    report: CheckerReport,
+    at: i64,
+) -> Result<CheckOutcome, StoreError> {
+    let idx = checking_step_index(plan, step_id)?;
+    let look = plan.steps[idx].check_state.as_ref().expect("checked").look;
 
     let mut next = plan.clone();
     match report {
@@ -409,20 +395,9 @@ pub fn apply_check_failure(
 }
 
 pub fn check_start_info(plan: &Plan, step_id: &str) -> Result<CheckStartInfo, StoreError> {
-    let step = plan
-        .steps
-        .iter()
-        .find(|s| s.id == step_id)
-        .ok_or_else(|| StoreError::BadRequest(format!("step {step_id} is not in the plan")))?;
-    if step.state != PlanStepState::Checking {
-        return Err(StoreError::Conflict(format!(
-            "step {step_id} is not being checked"
-        )));
-    }
-    let cs = step
-        .check_state
-        .as_ref()
-        .ok_or_else(|| StoreError::Conflict(format!("step {step_id} has no active check state")))?;
+    let idx = checking_step_index(plan, step_id)?;
+    let step = &plan.steps[idx];
+    let cs = step.check_state.as_ref().expect("checked");
     Ok(CheckStartInfo {
         plan_id: plan.id,
         step_id: step.id.clone(),
@@ -445,21 +420,9 @@ pub fn record_check_started(
     patch_id: String,
     at: i64,
 ) -> Result<Plan, StoreError> {
+    let idx = checking_step_index(plan, step_id)?;
     let mut next = plan.clone();
-    let step = next
-        .steps
-        .iter_mut()
-        .find(|s| s.id == step_id)
-        .ok_or_else(|| StoreError::BadRequest(format!("step {step_id} is not in the plan")))?;
-    if step.state != PlanStepState::Checking {
-        return Err(StoreError::Conflict(format!(
-            "step {step_id} is not being checked"
-        )));
-    }
-    let cs = step
-        .check_state
-        .as_mut()
-        .ok_or_else(|| StoreError::Conflict(format!("step {step_id} has no active check state")))?;
+    let cs = next.steps[idx].check_state.as_mut().expect("checked");
     cs.terminal = Some(terminal);
     cs.result_file = Some(result_file);
     cs.patch_id = Some(patch_id);
@@ -483,16 +446,5 @@ pub(crate) fn begin_check_state(plan: &mut Plan, idx: usize, at: i64) -> CheckSt
         whole_change,
         started_at: at,
     });
-    CheckStartInfo {
-        plan_id: plan.id,
-        step_id,
-        kind: step.kind,
-        look: next_look,
-        attempt: 1,
-        whole_change,
-        base: plan.base.clone(),
-        criteria: step.criteria.iter().map(|c| c.0.clone()).collect(),
-        existing_items: step.items.clone(),
-        spec: step.spec.clone(),
-    }
+    check_start_info(plan, &step_id).expect("step just entered checking")
 }

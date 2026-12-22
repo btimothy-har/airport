@@ -83,26 +83,6 @@ fn single_build_plan_is_allowed_and_review_step_is_refused() {
 }
 
 #[test]
-fn first_look_caps_suggestions_at_five() {
-    let p = start_check(&single_build_plan(None), "build", 120);
-    let items = (1..=6)
-        .map(|i| CheckerFirstLookItem {
-            kind: PlanItemKind::Suggestion,
-            title: format!("S{i}"),
-            evidence: "ev".into(),
-        })
-        .collect();
-    let report = CheckerReport::FirstLook(CheckerFirstLookReport {
-        summary: "six".into(),
-        items,
-        estimates: BTreeMap::new(),
-    });
-    assert!(
-        matches!(apply_check_report(&p, "build", report, 130), Err(StoreError::BadRequest(m)) if m.contains("at most 5"))
-    );
-}
-
-#[test]
 fn unanswered_item_refuses_step_end_and_names_it() {
     let p = start_check(&single_build_plan(None), "build", 120);
     let report = CheckerReport::FirstLook(CheckerFirstLookReport {

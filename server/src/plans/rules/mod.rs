@@ -176,6 +176,32 @@ pub(crate) fn push_log(
     });
 }
 
+pub(crate) fn complete_plan_if_done(plan: &mut Plan, by: PlanActor, at: i64) -> bool {
+    if plan.state == PlanState::Active && plan.steps.iter().all(is_done) {
+        plan.state = PlanState::Complete;
+        plan.closed = Some(at);
+        push_log(plan, at, by, PlanLogWhat::Completed, None, String::new());
+        return true;
+    }
+    false
+}
+
+pub(crate) fn complete_step(
+    plan: &mut Plan,
+    idx: usize,
+    by: PlanActor,
+    what: PlanLogWhat,
+    text: String,
+    at: i64,
+) {
+    let step_id = plan.steps[idx].id.clone();
+    plan.steps[idx].state = PlanStepState::Completed;
+    plan.steps[idx].finished = Some(at);
+    plan.steps[idx].check_state = None;
+    push_log(plan, at, by, what, Some(step_id), text);
+    complete_plan_if_done(plan, by, at);
+}
+
 pub fn apply_act(
     plan: &Plan,
     act: PlanAct,

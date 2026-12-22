@@ -1,11 +1,11 @@
 use crate::plans::contract::{
-    CheckerFirstLookReport, CheckerReport, CreateFlightPlanRequest, NewFlightPlanStep, Plan,
-    PlanActor, PlanAnswerAction, PlanHoldReason, PlanState, PlanStepKind, PlanStepPatch,
-    PlanStepState, PlanText,
+    CheckerFirstLookItem, CheckerFirstLookReport, CheckerReport, CreateFlightPlanRequest,
+    NewFlightPlanStep, Plan, PlanActor, PlanAnswerAction, PlanHoldReason, PlanItemKind, PlanState,
+    PlanStepKind, PlanStepPatch, PlanStepState, PlanText,
 };
 use crate::plans::rules::{
-    add_flight_step, answer_flight_hold, drop_flight_step, end_flight_step, new_flight_plan,
-    start_flight_step,
+    add_flight_step, answer_flight_hold, drop_flight_step, end_flight_step, move_flight_step,
+    new_flight_plan, start_flight_step,
 };
 use crate::plans::seams::{
     CheckFailureKind, CheckNextAction, EndStepDecision, HoldAnswerDecision, SizeNotice,
@@ -301,4 +301,83 @@ fn flight_plan_store_keys_by_tower_and_flight_and_fetches_item_by_id() {
     );
 
     let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn first_look_caps_suggestions_at_five() {
+    let req = CreateFlightPlanRequest {
+        flight_id: "lark-4".into(),
+        base: "main".into(),
+        objectives: vec![PlanText("Ship".into())],
+        tickets: vec![],
+        steps: vec![build_step("build", None)],
+    };
+    let p = start_flight_step(&new_flight_plan(req, 100).unwrap(), "build", None, 110)
+        .unwrap()
+        .plan;
+    let p = start_check(&p, "build", 120);
+    let items = (1..=6)
+        .map(|i| CheckerFirstLookItem {
+            kind: PlanItemKind::Suggestion,
+            title: format!("S{i}"),
+            evidence: "ev".into(),
+        })
+        .collect();
+    let report = CheckerReport::FirstLook(CheckerFirstLookReport {
+        summary: "six".into(),
+        items,
+        estimates: BTreeMap::new(),
+    });
+    assert!(
+        matches!(apply_check_report(&p, "build", report, 130), Err(StoreError::BadRequest(m)) if m.contains("at most 5"))
+    );
+}
+
+#[test]
+fn start_is_idempotent_and_amend_handles_move_review_refusal_and_open_drop_hold() {
+    let req = CreateFlightPlanRequest {
+        flight_id: "lark-5".into(),
+        base: "main".into(),
+        objectives: vec![PlanText("Ship".into())],
+        tickets: vec![],
+        steps: vec![
+            build_step("b1", None),
+            build_step("b2", None),
+            build_step("b3", None),
+        ],
+    };
+    let p = new_flight_plan(req, 100).unwrap();
+    let o1 = start_flight_step(&p, "b1", None, 110).unwrap();
+    assert!(o1.mutated);
+    let o2 = start_flight_step(&o1.plan, "b1", None, 115).unwrap();
+    assert!(!o2.mutated);
+
+    // add_flight_step refuses Review kind.
+    let rev = NewFlightPlanStep {
+        id: "review".into(),
+        kind: PlanStepKind::Review,
+        goal: "Review".into(),
+        criteria: vec![],
+        estimate_lines: None,
+    };
+    assert!(
+        matches!(add_flight_step(&o1.plan, rev, None, "why".into(), 120), Err(StoreError::BadRequest(m)) if m.contains("review"))
+    );
+
+    // move_flight_step reorders planned steps without any trailing-review requirement.
+    let moved = move_flight_step(
+        &o1.plan,
+        "b3",
+        Some("b1".into()),
+        "do b3 before b2".into(),
+        125,
+    )
+    .unwrap();
+    let ids: Vec<&str> = moved.steps.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, vec!["b1", "b3", "b2"]);
+
+    // drop_flight_step on an open step holds the plan for the controller.
+    let held = drop_flight_step(&moved, "b1", "no longer needed".into(), 130).unwrap();
+    assert_eq!(held.state, PlanState::Held);
+    assert_eq!(held.hold.as_ref().unwrap().reason, PlanHoldReason::Drop);
 }

@@ -5,7 +5,7 @@ use crate::plans::contract::{
     PlanText,
 };
 use crate::plans::items::is_item_open;
-use crate::plans::rules::{MAX_TEXT, is_done, opt_non_blank, push_log};
+use crate::plans::rules::{MAX_TEXT, complete_plan_if_done, opt_non_blank, push_log};
 use crate::plans::seams::HoldAnswerDecision;
 use crate::store::StoreError;
 
@@ -197,18 +197,7 @@ pub fn answer_flight_hold(
                     }
                     next.steps[idx].state = PlanStepState::Completed;
                     next.steps[idx].finished = Some(at);
-                    if next.steps.iter().all(is_done) {
-                        next.state = PlanState::Complete;
-                        next.closed = Some(at);
-                        push_log(
-                            &mut next,
-                            at,
-                            by,
-                            PlanLogWhat::Completed,
-                            None,
-                            String::new(),
-                        );
-                    }
+                    complete_plan_if_done(&mut next, by, at);
                     Ok(HoldAnswerDecision::Completed { plan: next })
                 }
                 PlanAnswerAction::Refuse => {
@@ -266,18 +255,7 @@ pub fn answer_flight_hold(
                     next.state = PlanState::Active;
                     next.hold = None;
                     push_log(&mut next, at, by, what, asked.step, words);
-                    if next.steps.iter().all(is_done) {
-                        next.state = PlanState::Complete;
-                        next.closed = Some(at);
-                        push_log(
-                            &mut next,
-                            at,
-                            by,
-                            PlanLogWhat::Completed,
-                            None,
-                            String::new(),
-                        );
-                    }
+                    complete_plan_if_done(&mut next, by, at);
                     Ok(HoldAnswerDecision::Completed { plan: next })
                 }
                 PlanAnswerAction::Refuse => Err(StoreError::Conflict(
@@ -306,17 +284,7 @@ pub fn answer_flight_hold(
         | PlanHoldReason::Criteria
         | PlanHoldReason::Objective => {
             answer_hold(&mut next, by, at, action, words, holds)?;
-            if next.state == PlanState::Active && next.steps.iter().all(is_done) {
-                next.state = PlanState::Complete;
-                next.closed = Some(at);
-                push_log(
-                    &mut next,
-                    at,
-                    by,
-                    PlanLogWhat::Completed,
-                    None,
-                    String::new(),
-                );
+            if complete_plan_if_done(&mut next, by, at) {
                 return Ok(HoldAnswerDecision::Completed { plan: next });
             }
             Ok(HoldAnswerDecision::Active { plan: next })
