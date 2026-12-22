@@ -376,7 +376,7 @@ describe("flight-keyed plan wiring", () => {
 	});
 
 	test("dead + bad checker retries once, holds checker_failed, and continue restarts cleanly", async () => {
-		let staleSeenAtStart: boolean | null = null;
+		const staleSeenAtStart: boolean[] = [];
 		let staleMarker = "";
 		const ctx = await setupFlight(({ runIndex, resultFile, finish }) => {
 			if (runIndex === 1) {
@@ -385,7 +385,7 @@ describe("flight-keyed plan wiring", () => {
 				fs.writeFileSync(resultFile, JSON.stringify({ invalid: true }));
 				finish(0);
 			} else {
-				staleSeenAtStart = fs.existsSync(staleMarker);
+				staleSeenAtStart.push(fs.existsSync(staleMarker));
 				fs.writeFileSync(resultFile, JSON.stringify({ summary: "Clean pass", items: [] }));
 				finish(0);
 			}
@@ -418,7 +418,7 @@ describe("flight-keyed plan wiring", () => {
 		expect(passed.body.plan.state).toBe("complete");
 		expect(ctx.herdr.runs[2]!.labels["airport.plan_look"]).toBe("1");
 		expect(ctx.herdr.runs[2]!.labels["airport.plan_attempt"]).toBe("1");
-		expect(staleSeenAtStart).toBe(false);
+		expect(staleSeenAtStart).toEqual([false]);
 		expect(ctx.herdr.runs.length).toBe(3);
 	});
 
