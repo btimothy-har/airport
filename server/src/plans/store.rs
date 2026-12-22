@@ -259,6 +259,7 @@ pub fn create_flight_plan(
     events_tx: &broadcast::Sender<ServerEvent>,
     req: CreateFlightPlanRequest,
     owner: PlanOwner,
+    require_pilot_flight: bool,
     same_scope: impl FnOnce(&PlanOwner) -> bool,
 ) -> Result<Plan, StoreError> {
     let at = now_ms();
@@ -267,6 +268,11 @@ pub fn create_flight_plan(
         .flight_id
         .clone()
         .ok_or_else(|| StoreError::BadRequest("flight_id must be non-empty".into()))?;
+    if require_pilot_flight && owner.flight_id.as_deref() != Some(flight_id.as_str()) {
+        return Err(StoreError::Forbidden(
+            "pilots can only file a plan for their own flight".into(),
+        ));
+    }
     let tower_id = owner.tower_id.clone();
     let cfg = store.cfg();
 
@@ -278,7 +284,7 @@ pub fn create_flight_plan(
         let existing: Option<(i64, PlanOwner)> = tx
             .query_row(
                 "SELECT id, tower_id, flight_id, terminal_key FROM flight_plans
-                 WHERE tower_id IS ?1 AND flight_id = ?2 AND state IN ('active', 'held')",
+                 WHERE omp_session_id = '' AND tower_id IS ?1 AND flight_id = ?2 AND state IN ('active', 'held')",
                 params![&tower_id, &flight_id],
                 |r| {
                     Ok((
@@ -359,12 +365,14 @@ pub fn get_plan_by_flight(
     store.with_conn(|conn| {
         let sql = if tower_id.is_some() {
             format!(
-                "SELECT {SELECT_COLS} FROM flight_plans WHERE tower_id = ?1 AND flight_id = ?2
+                "SELECT {SELECT_COLS} FROM flight_plans
+                 WHERE omp_session_id = '' AND tower_id = ?1 AND flight_id = ?2
                  ORDER BY state IN ('active', 'held') DESC, id DESC LIMIT 1"
             )
         } else {
             format!(
-                "SELECT {SELECT_COLS} FROM flight_plans WHERE flight_id = ?1
+                "SELECT {SELECT_COLS} FROM flight_plans
+                 WHERE omp_session_id = '' AND flight_id = ?1
                  ORDER BY state IN ('active', 'held') DESC, id DESC LIMIT 1"
             )
         };
@@ -394,6 +402,73 @@ pub fn get_plan_item(
         .find(|s| s.id == step_id)
         .and_then(|s| s.items.into_iter().find(|i| i.id == item_id));
     Ok(item.map(|i| (record.owner, i)))
+}
+
+/// Persists a flight-keyed plan mutation atomically, clears `held` conditions on unhold, and emits `PlanUpdated`.
+pub fn update_flight_plan<R>(
+    store: &Store,
+    events_tx: &broadcast::Sender<ServerEvent>,
+    plan_id: i64,
+    authorize: impl FnOnce(&PlanOwner) -> Result<(), StoreError>,
+    mutate: impl FnOnce(&Plan, i64) -> Result<(Plan, R), StoreError>,
+) -> Result<(Plan, R), StoreError> {
+    let at = now_ms();
+    let cfg = store.cfg();
+    store.with_conn(|conn| {
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(internal)?;
+        let Some(record) = tx
+            .query_row(
+                &format!("SELECT {SELECT_COLS} FROM flight_plans WHERE id = ?1 AND omp_session_id = ''"),
+                params![plan_id],
+                row_to_record,
+            )
+            .optional()
+            .map_err(internal)?
+        else {
+            return Err(StoreError::NotFound(format!("plan {plan_id} not found")));
+        };
+        authorize(&record.owner)?;
+        let (next_plan, extra) = mutate(&record.plan, at)?;
+        let next_doc = serde_json::to_string(&next_plan).map_err(internal)?;
+        tx.execute(
+            "UPDATE flight_plans SET state = ?1, holds = ?2, doc = ?3 WHERE id = ?4",
+            params![
+                state_to_str(next_plan.state),
+                next_plan.holds,
+                next_doc,
+                next_plan.id
+            ],
+        )
+        .map_err(internal)?;
+        if record.plan.state == PlanState::Held
+            && next_plan.state != PlanState::Held
+            && let (Some(tid), Some(fid), Some(term)) = (
+                record.owner.tower_id.as_deref(),
+                record.owner.flight_id.as_deref(),
+                record.owner.terminal_key.as_deref(),
+            )
+        {
+            let ft = format!("{fid}@{term}");
+            tx.execute(
+                "DELETE FROM flight_conditions WHERE tower_id = ?1 AND flight_terminal = ?2 AND condition = 'held'",
+                params![tid, ft],
+            )
+            .map_err(internal)?;
+        }
+        let event = insert_event_tx(
+            &tx,
+            cfg,
+            EventType::PlanUpdated,
+            record.owner.tower_id,
+            at,
+            ServerEventData::PlanUpdated(plan_event_data(&next_plan)),
+        )?;
+        tx.commit().map_err(internal)?;
+        let _ = events_tx.send(event);
+        Ok((next_plan, extra))
+    })
 }
 
 pub fn act_on_plan(

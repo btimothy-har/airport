@@ -1,7 +1,8 @@
 use crate::plans::checks::begin_check_state;
 use crate::plans::contract::{
     Plan, PlanActor, PlanCheck, PlanFindingAnswer, PlanFindingDisposition, PlanHoldReason,
-    PlanItemAnswer, PlanLogWhat, PlanState, PlanStepKind, PlanStepState, PlanText, PlanVerdict,
+    PlanItemAnswer, PlanItemKind, PlanItemState, PlanLogWhat, PlanState, PlanStepKind,
+    PlanStepState, PlanText, PlanVerdict,
 };
 use crate::plans::items::{apply_item_answers, is_item_open};
 use crate::plans::rules::amend::waiting_for;
@@ -300,7 +301,11 @@ pub fn end_flight_step(
                 reason: PlanHoldReason::Declined,
             });
         }
-        if summary.any_fixed {
+        let has_fixed = next.steps[idx]
+            .items
+            .iter()
+            .any(|i| i.kind == PlanItemKind::Blocking && i.state == PlanItemState::Fixed);
+        if has_fixed {
             let info = begin_check_state(&mut next, idx, at);
             push_log(
                 &mut next,

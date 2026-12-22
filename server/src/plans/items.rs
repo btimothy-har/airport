@@ -15,7 +15,6 @@ pub const SIZE_NOTICE_FLOOR: i64 = 200;
 #[derive(Debug, Clone)]
 pub(crate) struct ItemAnswerSummary {
     pub any_declined: bool,
-    pub any_fixed: bool,
     pub declined_ids: Vec<String>,
 }
 
@@ -104,7 +103,6 @@ pub(crate) fn apply_item_answers(
     }
 
     let mut any_declined = false;
-    let mut any_fixed = false;
     let mut declined_ids = Vec::new();
     for item in &mut step.items {
         let Some(ans) = by_id.get(&item.id) else {
@@ -113,10 +111,7 @@ pub(crate) fn apply_item_answers(
         let reason = opt_non_blank(ans.reason.clone());
         let dup_target = opt_non_blank(ans.duplicate_of.clone());
         let (next_state, event, text) = match ans.disposition {
-            PlanItemDisposition::Fixed => {
-                any_fixed = true;
-                (PlanItemState::Fixed, PlanItemEvent::Fixed, reason)
-            }
+            PlanItemDisposition::Fixed => (PlanItemState::Fixed, PlanItemEvent::Fixed, reason),
             PlanItemDisposition::Declined => {
                 any_declined = true;
                 declined_ids.push(item.id.clone());
@@ -147,7 +142,6 @@ pub(crate) fn apply_item_answers(
 
     Ok(ItemAnswerSummary {
         any_declined,
-        any_fixed,
         declined_ids,
     })
 }
@@ -227,6 +221,17 @@ fn validate_answer(
                 return Err(StoreError::BadRequest(format!(
                     "duplicate target {target} cannot be declined or ignored"
                 )));
+            }
+            if kind == PlanItemKind::Blocking {
+                let target_is_fixed = target_state == PlanItemState::Fixed
+                    || by_id
+                        .get(&target)
+                        .is_some_and(|a| a.disposition == PlanItemDisposition::Fixed);
+                if !target_is_fixed {
+                    return Err(StoreError::BadRequest(format!(
+                        "blocking duplicate target {target} must be fixed and pending verification"
+                    )));
+                }
             }
             Ok(())
         }

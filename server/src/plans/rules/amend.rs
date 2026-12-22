@@ -43,7 +43,9 @@ pub(super) fn waiting_for(plan: &Plan, then: &str) -> Option<StoreError> {
 }
 
 fn placement(steps: &[PlanStep], after: Option<&str>, subject: &str) -> Result<usize, StoreError> {
-    let open = steps.iter().position(|s| s.state == PlanStepState::Open);
+    let open = steps
+        .iter()
+        .position(|s| matches!(s.state, PlanStepState::Open | PlanStepState::Held));
     let Some(after_id) = after else {
         return Ok(match open {
             Some(i) => i + 1,
@@ -325,6 +327,14 @@ pub fn add_flight_step(
         return Err(StoreError::BadRequest(format!(
             "step {} needs a goal",
             step_name(step.kind, &step.id)
+        )));
+    }
+    if let Some(est) = step.estimate_lines
+        && est < 1
+    {
+        return Err(StoreError::BadRequest(format!(
+            "estimate_lines for step {} must be positive",
+            step.id
         )));
     }
     let after = opt_non_blank(after);

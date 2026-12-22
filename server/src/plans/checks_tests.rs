@@ -12,7 +12,9 @@ use crate::plans::seams::{
     apply_check_failure, apply_check_report, check_start_info, record_check_started,
     record_step_patch,
 };
-use crate::plans::store::{PlanOwner, create_flight_plan, get_plan_by_flight, get_plan_item};
+use crate::plans::store::{
+    PlanOwner, create_flight_plan, get_plan_by_flight, get_plan_item, update_flight_plan,
+};
 use crate::store::{Store, StoreConfig, StoreError};
 use std::collections::BTreeMap;
 
@@ -96,9 +98,15 @@ fn check_failure_and_patch_change_retry_once_then_hold_for_controller() {
         150,
     )
     .unwrap();
-    assert!(
-        matches!(resumed, HoldAnswerDecision::Active { ref plan } if plan.steps[0].state == PlanStepState::Open)
-    );
+    let HoldAnswerDecision::Active { plan: resumed } = resumed else {
+        panic!("expected Active on CheckerFailed Continue");
+    };
+    assert_eq!(resumed.state, PlanState::Active);
+    assert!(resumed.hold.is_none());
+    assert_eq!(resumed.steps[0].state, PlanStepState::Open);
+    assert_eq!(resumed.steps[0].looks, None);
+    let retried = start_check(&resumed, "build", 160);
+    assert_eq!(check_start_info(&retried, "build").unwrap().look, 1);
 }
 
 #[test]
@@ -121,6 +129,7 @@ fn last_build_marks_whole_change_and_size_notice_respects_ratio_and_floor() {
         "b1",
         PlanStepPatch {
             patch_id: "p1".into(),
+            tree: None,
             added: 150,
             deleted: 49,
             file: "b1.patch".into(),
@@ -134,6 +143,7 @@ fn last_build_marks_whole_change_and_size_notice_respects_ratio_and_floor() {
         "b1",
         PlanStepPatch {
             patch_id: "p1".into(),
+            tree: Some("t1".into()),
             added: 150,
             deleted: 50,
             file: "b1.patch".into(),
@@ -154,6 +164,7 @@ fn last_build_marks_whole_change_and_size_notice_respects_ratio_and_floor() {
         "b2",
         PlanStepPatch {
             patch_id: "p2".into(),
+            tree: None,
             added: 200,
             deleted: 100,
             file: "b2.patch".into(),
@@ -167,6 +178,7 @@ fn last_build_marks_whole_change_and_size_notice_respects_ratio_and_floor() {
         "b2",
         PlanStepPatch {
             patch_id: "p2".into(),
+            tree: None,
             added: 201,
             deleted: 100,
             file: "b2.patch".into(),
@@ -282,23 +294,71 @@ fn flight_plan_store_keys_by_tower_and_flight_and_fetches_item_by_id() {
         steps: vec![build_step("build", None)],
     };
 
-    let p1 = create_flight_plan(&store, &tx, req(), owner_t1.clone(), |_| true).unwrap();
-    let p2 = create_flight_plan(&store, &tx, req(), owner_t2.clone(), |_| true).unwrap();
+    let wrong_owner = PlanOwner {
+        tower_id: Some("t1".into()),
+        flight_id: Some("other-9".into()),
+        terminal_key: Some("p9".into()),
+    };
+    assert!(matches!(
+        create_flight_plan(&store, &tx, req(), wrong_owner, true, |_| true),
+        Err(StoreError::Forbidden(_))
+    ));
+
+    let p1 = create_flight_plan(&store, &tx, req(), owner_t1.clone(), true, |_| true).unwrap();
+    let p2 = create_flight_plan(&store, &tx, req(), owner_t2.clone(), true, |_| true).unwrap();
     assert_ne!(p1.id, p2.id);
 
     assert!(matches!(
-        create_flight_plan(&store, &tx, req(), owner_t1, |_| true),
+        create_flight_plan(&store, &tx, req(), owner_t1, true, |_| true),
         Err(StoreError::Conflict(_))
     ));
     let fetched = get_plan_by_flight(&store, Some("t1"), "lark-1")
         .unwrap()
         .unwrap();
     assert_eq!(fetched.plan.id, p1.id);
-    assert!(
-        get_plan_item(&store, p1.id, "build", "B1")
-            .unwrap()
-            .is_none()
-    );
+
+    let (started, _) = update_flight_plan(
+        &store,
+        &tx,
+        p1.id,
+        |_| Ok(()),
+        |p, at| Ok((start_flight_step(p, "build", None, at)?.plan, ())),
+    )
+    .unwrap();
+    let (_, _) = update_flight_plan(
+        &store,
+        &tx,
+        started.id,
+        |_| Ok(()),
+        |p, at| {
+            let EndStepDecision::StartCheck { plan, .. } =
+                end_flight_step(p, "build", "done".into(), vec![], at)?
+            else {
+                panic!("expected StartCheck");
+            };
+            let out = apply_check_report(
+                &plan,
+                "build",
+                CheckerReport::FirstLook(CheckerFirstLookReport {
+                    summary: "blocker".into(),
+                    items: vec![CheckerFirstLookItem {
+                        kind: PlanItemKind::Blocking,
+                        title: "Bug".into(),
+                        evidence: "ev".into(),
+                    }],
+                    estimates: BTreeMap::new(),
+                }),
+                at + 1,
+            )?;
+            Ok((out.plan, ()))
+        },
+    )
+    .unwrap();
+    let (_, item) = get_plan_item(&store, p1.id, "build", "B1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(item.id, "B1");
+    assert_eq!(item.evidence, "ev");
 
     let _ = std::fs::remove_dir_all(&home);
 }

@@ -278,18 +278,7 @@ pub fn apply_act(
         PlanAct::Stop { reason } => holds::stop_plan(&mut next, by, at, reason)?,
     }
 
-    if next.state == PlanState::Active && next.steps.iter().all(is_done) {
-        next.state = PlanState::Complete;
-        next.closed = Some(at);
-        push_log(
-            &mut next,
-            at,
-            by,
-            PlanLogWhat::Completed,
-            None,
-            String::new(),
-        );
-    }
+    complete_plan_if_done(&mut next, by, at);
 
     Ok(ApplyOutcome {
         plan: next,

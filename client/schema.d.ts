@@ -1919,6 +1919,7 @@ export interface components {
             /** Format: int64 */
             started_at: number;
             terminal?: string | null;
+            tree?: string | null;
             whole_change: boolean;
         };
         /** @enum {string} */
@@ -1930,6 +1931,7 @@ export interface components {
             deleted: number;
             file: string;
             patch_id: string;
+            tree?: string | null;
         };
         /** @enum {string} */
         PlanStepState: "planned" | "open" | "held" | "checking" | "completed" | "dropped";

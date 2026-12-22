@@ -458,6 +458,8 @@ pub struct PlanStepCheckState {
     pub attempt: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub patch_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<String>,
     pub whole_change: bool,
     pub started_at: i64,
 }
@@ -466,6 +468,8 @@ pub struct PlanStepCheckState {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct PlanStepPatch {
     pub patch_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<String>,
     pub added: i64,
     pub deleted: i64,
     pub file: String,

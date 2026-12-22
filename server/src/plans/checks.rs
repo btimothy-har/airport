@@ -3,7 +3,7 @@
 use crate::plans::contract::{
     CheckerFirstLookReport, CheckerItemStatus, CheckerLaterLookReport, CheckerReport, Plan,
     PlanActor, PlanHoldReason, PlanItem, PlanItemEvent, PlanItemHistoryEntry, PlanItemKind,
-    PlanItemState, PlanLogWhat, PlanStepCheckState, PlanStepKind, PlanStepState,
+    PlanItemState, PlanLogWhat, PlanState, PlanStepCheckState, PlanStepKind, PlanStepState,
 };
 use crate::plans::items::{is_item_open, is_last_build, next_item_id};
 use crate::plans::rules::holds::hold_plan;
@@ -15,6 +15,11 @@ use std::collections::HashSet;
 pub const MAX_FIRST_LOOK_SUGGESTIONS: usize = 5;
 
 fn checking_step_index(plan: &Plan, step_id: &str) -> Result<usize, StoreError> {
+    if plan.state != PlanState::Active {
+        return Err(StoreError::Conflict(
+            "the plan is not active and cannot accept a check result".into(),
+        ));
+    }
     let idx = plan
         .steps
         .iter()
@@ -326,22 +331,12 @@ pub fn apply_check_failure(
     detail: String,
     at: i64,
 ) -> Result<CheckOutcome, StoreError> {
-    let idx = plan
-        .steps
-        .iter()
-        .position(|s| s.id == step_id)
-        .ok_or_else(|| StoreError::BadRequest(format!("step {step_id} is not in the plan")))?;
-    if plan.steps[idx].state != PlanStepState::Checking {
-        return Err(StoreError::Conflict(format!(
-            "step {step_id} is not being checked"
-        )));
-    }
+    let idx = checking_step_index(plan, step_id)?;
     let attempt = plan.steps[idx]
         .check_state
         .as_ref()
-        .ok_or_else(|| StoreError::Conflict(format!("step {step_id} has no active check state")))?
+        .expect("checked")
         .attempt;
-
     let mut next = plan.clone();
     if attempt < 2 {
         let next_attempt = attempt + 1;
@@ -443,6 +438,7 @@ pub(crate) fn begin_check_state(plan: &mut Plan, idx: usize, at: i64) -> CheckSt
         result_file: None,
         attempt: 1,
         patch_id: None,
+        tree: None,
         whole_change,
         started_at: at,
     });

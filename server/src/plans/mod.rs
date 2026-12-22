@@ -3,6 +3,8 @@ pub mod checks;
 mod checks_tests;
 pub mod contract;
 pub mod items;
+#[cfg(test)]
+mod items_tests;
 pub mod routes;
 pub mod rules;
 pub mod seams;

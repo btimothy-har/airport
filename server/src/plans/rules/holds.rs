@@ -273,6 +273,10 @@ pub fn answer_flight_hold(
                 ));
             }
             next.steps[idx].check_state = None;
+            next.steps[idx].looks = next.steps[idx]
+                .looks
+                .map(|l| l.saturating_sub(1))
+                .filter(|&l| l > 0);
             next.steps[idx].state = PlanStepState::Open;
             next.state = PlanState::Active;
             next.hold = None;

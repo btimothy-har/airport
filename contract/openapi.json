@@ -9219,6 +9219,12 @@
               "null"
             ]
           },
+          "tree": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "whole_change": {
             "type": "boolean"
           }
@@ -9256,6 +9262,12 @@
           },
           "patch_id": {
             "type": "string"
+          },
+          "tree": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

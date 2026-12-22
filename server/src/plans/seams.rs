@@ -1,10 +1,13 @@
 //! Server-internal seams for program-run flight plan checks.
 
-use crate::plans::contract::{
-    CheckerReport, Plan, PlanHoldReason, PlanItem, PlanStep, PlanStepKind, PlanStepPatch,
-};
+use crate::plans::contract::{Plan, PlanHoldReason, PlanItem, PlanStep, PlanStepKind};
 use crate::store::StoreError;
 use serde_json::Value;
+
+pub use crate::plans::checks::{
+    apply_check_failure, apply_check_report, check_start_info, record_check_started,
+};
+pub use crate::plans::items::record_step_patch;
 
 /// Check instructions and `--output-schema` JSON for a single checker run.
 #[derive(Debug, Clone)]
@@ -97,52 +100,4 @@ pub enum HoldAnswerDecision {
     StartCheck { plan: Plan, info: CheckStartInfo },
     ReturnToPilot { plan: Plan },
     Active { plan: Plan },
-}
-
-/// Applies a collected first-look or later-look checker report to a checking step.
-pub fn apply_check_report(
-    plan: &Plan,
-    step_id: &str,
-    report: CheckerReport,
-    at: i64,
-) -> Result<CheckOutcome, StoreError> {
-    crate::plans::checks::apply_check_report(plan, step_id, report, at)
-}
-
-/// Applies a failed or discarded checker run (crash, bad JSON, or patch changed during check).
-///
-/// Retries once (`attempt` 1 -> 2), then holds the plan for the controller (`checker_failed`).
-pub fn apply_check_failure(
-    plan: &Plan,
-    step_id: &str,
-    kind: CheckFailureKind,
-    detail: String,
-    at: i64,
-) -> Result<CheckOutcome, StoreError> {
-    crate::plans::checks::apply_check_failure(plan, step_id, kind, detail, at)
-}
-
-/// Extracts the check-start context for a checking step so the machine area can launch a checker terminal.
-pub fn check_start_info(plan: &Plan, step_id: &str) -> Result<CheckStartInfo, StoreError> {
-    crate::plans::checks::check_start_info(plan, step_id)
-}
-
-/// Records the live terminal id, result-file path, and pre-check `patch_id` on a checking step.
-pub fn record_check_started(
-    plan: &Plan,
-    step_id: &str,
-    terminal: String,
-    result_file: String,
-    patch_id: String,
-    at: i64,
-) -> Result<Plan, StoreError> {
-    crate::plans::checks::record_check_started(plan, step_id, terminal, result_file, patch_id, at)
-}
-/// Records a step's closing patch metadata and returns a `SizeNotice` if changed lines exceed 1.5x estimate (min 200).
-pub fn record_step_patch(
-    plan: &Plan,
-    step_id: &str,
-    patch: PlanStepPatch,
-) -> Result<(Plan, Option<SizeNotice>), StoreError> {
-    crate::plans::items::record_step_patch(plan, step_id, patch)
 }
