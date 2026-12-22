@@ -20,9 +20,9 @@ const CHECKER_ROLE_VAL: &str = "checker";
 const CHECKER_ID_KEY: &str = "airport.check";
 const MAX_REASON_TAIL_CHARS: usize = 300;
 
-// A checker has no airport identity and never talks to Herdr or airport-server, so strip every
-// airport session/server variable that flight_shell_line sets plus Herdr's own terminal/socket vars.
-const CHECKER_SHELL_SCRIPT: &str = r#"unset AIRPORT_ADMIN_TOKEN_FILE AIRPORT_TOKEN_FILE AIRPORT_SERVER_URL AIRPORT_SERVER_URL_FILE AIRPORT_ROLE AIRPORT_RUN_ID AIRPORT_HOME AIRPORT_SPACE AIRPORT_FLIGHT AIRPORT_REPO AIRPORT_REPO_LABEL AIRPORT_MAIN AIRPORT_FLIGHT_TITLE AIRPORT_PID HC_SOCKET HC_SESSION HC_TERMINAL_ID HERDR_APP_HOME HERDR_SOCKET;
+// A checker has no airport identity and never talks to Herdr or airport-server, so unset every
+// variable whose name starts with AIRPORT_, HC_, or HERDR_ before starting omp.
+const CHECKER_SHELL_SCRIPT: &str = r#"eval "$(env | awk -F= '/^(AIRPORT_|HC_|HERDR_)[A-Za-z0-9_]*=/{print "unset " $1}')"
 schema="$1"; prompt="$2"; out="$3"; explicit_model="$4"; tools="$5"
 set -- -p --no-extensions --no-skills --no-rules --no-context-files --no-title --no-session --no-tools
 if [ -n "$tools" ]; then set -- "$@" "--tools=$tools"; fi

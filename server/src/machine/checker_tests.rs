@@ -440,11 +440,16 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
         "AIRPORT_MAIN",
         "AIRPORT_FLIGHT_TITLE",
         "AIRPORT_PID",
+        "AIRPORT_FUTURE_FLAG",
         "HC_SOCKET",
         "HC_SESSION",
         "HC_TERMINAL_ID",
+        "HC_TERMINAL_SOCKET",
+        "HC_SCOPE",
+        "HC_FUTURE_FLAG",
         "HERDR_APP_HOME",
         "HERDR_SOCKET",
+        "HERDR_FUTURE_FLAG",
     ];
     let env_out = dir.join("env.txt");
     let mut cmd = Command::new("sh");
