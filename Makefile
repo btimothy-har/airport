@@ -7,9 +7,10 @@ SERVER ?=
 SERVER_ON := $(filter-out 0,$(SERVER))
 # These omp-session tests do not need a server; the rest run in server-check.
 OMP_OFFLINE_TESTS := omp-session/tests/controller/scratchpad-show.test.ts \
-	omp-session/tests/flight/commits.test.ts omp-session/tests/flight/kinds.test.ts \
+	omp-session/tests/flight/tool.test.ts omp-session/tests/flight/index.test.ts \
 	omp-session/tests/flight/plan-view-model.test.ts omp-session/tests/flight/plan-view.test.ts \
-	omp-session/tests/reporter/publish.test.ts omp-session/tests/shared/omp-commands.test.ts
+	omp-session/tests/reporter/publish.test.ts omp-session/tests/shared/omp-commands.test.ts \
+	omp-session/tests/shared/plans-store.test.ts
 OMP_SERVER_TESTS := $(filter-out $(OMP_OFFLINE_TESTS),$(shell find omp-session/tests -name '*.test.ts' | sort))
 # Server-backed tests partitioned into four disjoint shards; server-rest catches any remainder.
 ALL_SERVER_TESTS := $(sort $(shell find server/tests client/tests cli/tests -name '*.test.ts') $(OMP_SERVER_TESTS) extras/tests/extras-omp.test.ts)

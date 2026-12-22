@@ -1,26 +1,41 @@
-/** The pilot's `flightplan` tool: each op checks the pilot's input, asks the outside world what it must, makes one change through the store and words the reply from the plan it returns. */
+/** The pilot's `flightplan` tool: wires pilot ops to the server-owned plan rules, awaits checks without a timeout, and formats reports and status. */
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { type Act, current, declinedSection, duration, holdText, nextText, type NewStep, type Plan, parseStep, type Step, stepName } from "../../core/store/plans.ts";
-import { CHECKER, dispatchCall, listsAgent } from "./checker.ts";
-import { planBase, resolveCommits } from "./commits.ts";
+import {
+	type Act,
+	current,
+	declinedSection,
+	duration,
+	type EndStepResult,
+	holdText,
+	type Item,
+	type ItemAnswer,
+	nextText,
+	type NewStep,
+	type Plan,
+	parseStep,
+	type Step,
+	stepName,
+} from "../../core/store/plans.ts";
 import type { AsyncPlans } from "./index.ts";
-import { type KindDef, kindDef, type KindName, renderPrompt } from "./kinds.ts";
-import { fail, textOut, type ToolOut } from "./util.ts";
+import { fail, oneLine, planBase, textOut, type ToolOut } from "./util.ts";
 
 export interface ToolDeps {
+	flightId: string;
 	plans: () => AsyncPlans;
-	kinds: ReadonlyMap<KindName, KindDef>;
 	now: () => number;
 	/** Sends the pilot a step's instructions as a user message. */
 	send: (text: string) => void;
 }
 
-const OPS = ["file", "start", "end", "status", "add", "move", "drop", "criteria", "objective"] as const;
+const OPS = ["file", "start", "end", "item", "status", "add", "move", "drop", "criteria", "objective"] as const;
+const DISPOSITIONS = ["fixed", "declined", "actioned", "ignored", "duplicate"] as const;
+
 /** What each op cannot run without; the others are optional. */
 const NEEDS: Record<(typeof OPS)[number], string[]> = {
 	file: ["objectives", "steps"],
 	start: ["id"],
 	end: ["id", "result"],
+	item: ["item"],
 	status: [],
 	add: ["step", "goal", "reason"],
 	move: ["id", "reason"],
@@ -31,22 +46,93 @@ const NEEDS: Record<(typeof OPS)[number], string[]> = {
 
 const stepLabel = (step: Step): string => stepName(step.kind, step.id);
 
-/** The plan as the pilot reads it: where it stands, what each step is, and what to do next. */
+const formatBlockingLines = (blocking: EndStepResult["blocking"]): string[] =>
+	blocking.flatMap(item => [`- ${item.id} ${item.title}`, ...item.evidence.split("\n").map(line => `  ${line}`)]);
+
+const formatSuggestionLines = (suggestions: EndStepResult["suggestions"]): string[] =>
+	suggestions.map(item => `- ${item.id} ${oneLine(item.title, 200)}`);
+
+function formatEndResult(step: Step, ended: EndStepResult): string {
+	const label = stepLabel(step);
+	const lines: string[] = [];
+	switch (ended.outcome) {
+		case "completed":
+			lines.push(
+				ended.plan.state === "complete"
+					? `${label} completed. The flight plan is complete: report it as your assignment says.${declinedSection(ended.plan)}`
+					: `${label} completed. Next: ${nextText(ended.plan)}`,
+			);
+			break;
+		case "await_pilot_answers":
+			lines.push(`${label} has open suggestions (no blocking items):`);
+			if (ended.summary) lines.push(ended.summary);
+			lines.push(...formatSuggestionLines(ended.suggestions));
+			lines.push("Use flightplan item to read an item's evidence. Call flightplan end again with one answer per open suggestion (actioned, ignored, or duplicate).");
+			break;
+		case "held_for_pilot":
+			lines.push(`${label} has blocking items to address:`);
+			if (ended.summary) lines.push(ended.summary);
+			lines.push(...formatBlockingLines(ended.blocking));
+			if (ended.suggestions.length > 0) {
+				lines.push("Suggestions:", ...formatSuggestionLines(ended.suggestions));
+			}
+			lines.push("Call flightplan end again with one answer per open item (fixed, declined with reason, actioned, ignored, or duplicate).");
+			break;
+		case "held_for_controller":
+			lines.push(`${label} is held for the controller: ${ended.plan.hold ? holdText(ended.plan) : "awaiting controller decision"}.`);
+			if (ended.summary) lines.push(ended.summary);
+			if (ended.blocking.length > 0) lines.push(...formatBlockingLines(ended.blocking));
+			lines.push("Wait for the controller's answer.");
+			break;
+	}
+	if (ended.sizeNotice) lines.push(ended.sizeNotice);
+	return lines.join("\n");
+}
+
+function formatItemDetail(item: Item): string {
+	const lines = [`${item.id} [${item.kind}, ${item.state}] ${item.title}`];
+	if (item.duplicateOf) lines.push(`duplicate of: ${item.duplicateOf}`);
+	lines.push("evidence:", item.evidence);
+	if (item.history.length > 0) {
+		lines.push(
+			"history:",
+			...item.history.map(entry => {
+				const look = entry.look !== undefined ? ` (look ${entry.look})` : "";
+				const text = entry.text ? `: ${entry.text}` : "";
+				return `- ${entry.event} by ${entry.by}${look}${text}`;
+			}),
+		);
+	}
+	return lines.join("\n");
+}
+
+function resolveItemStep(plan: Plan, itemId: string, explicitStepId?: string): { stepId: string } | { why: string } {
+	if (explicitStepId !== undefined) return { stepId: explicitStepId };
+	const working = current(plan);
+	if (working?.items?.some(item => item.id === itemId)) return { stepId: working.id };
+	const matches = plan.steps.filter(step => step.items?.some(item => item.id === itemId));
+	if (matches.length === 0) return { why: `item ${itemId} not found in plan` };
+	if (matches.length > 1) return { why: `item ${itemId} appears in multiple steps (${matches.map(step => step.id).join(", ")}): pass id` };
+	return { stepId: matches[0].id };
+}
+
+/** The plan as the pilot reads it: where it stands, every step with its items, and what to do next. */
 export function renderStatus(plan: Plan, now: number): string {
 	const working = current(plan);
 	const lines = [`Flight plan ${plan.id} (${plan.state})`, "objectives:", ...plan.objectives.map(objective => `- ${objective}`)];
 	lines.push(plan.tickets.length === 0 ? "no tickets" : `tickets: ${plan.tickets.join(", ")}`, `base: ${plan.base}`);
 	for (const step of plan.steps) {
 		lines.push(`- ${stepLabel(step)} ${step.state}: ${step.goal}${step.dropped === undefined ? "" : ` — dropped: ${step.dropped}`}`);
-		if (step !== working) continue;
-		lines.push("  criteria:", ...step.criteria.map(criterion => `  - ${criterion}`));
-		for (const check of step.checks) {
+		if (step === working && step.criteria.length > 0) {
+			lines.push("  criteria:", ...step.criteria.map(criterion => `  - ${criterion}`));
+		}
+		const items = step.items ?? [];
+		if (items.length > 0) {
 			lines.push(
-				`  check ${check.n}: ${check.verdict ?? "running"}`,
-				...check.findings.map(finding => {
-					const ans = finding.answer;
-					const tag = ans === undefined ? "" : ans.reason === undefined ? ` [${ans.disposition}]` : ` [${ans.disposition}: ${ans.reason}]`;
-					return `    ${finding.priority} ${finding.title}${tag}`;
+				"  items:",
+				...items.map(item => {
+					const dup = item.duplicateOf ? ` -> ${item.duplicateOf}` : "";
+					return `  - ${item.id} [${item.kind}, ${item.state}] ${oneLine(item.title, 200)}${dup}`;
 				}),
 			);
 		}
@@ -70,18 +156,32 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 		objectives: strings.optional().describe("file, objective: the work you were given, one or more lines; objective replaces the plan's"),
 		tickets: z.array(z.number().int()).optional().describe("file: the tickets the plan is for; none when omitted"),
 		steps: z
-			.array(z.object({ step: z.string(), goal: z.string(), criteria: strings.optional() }))
+			.array(
+				z.object({
+					step: z.string(),
+					goal: z.string(),
+					criteria: strings.optional(),
+					estimate_lines: z.number().int().min(1).optional(),
+				}),
+			)
 			.optional()
-			.describe("file: the steps in order, each `step` a `kind` or `kind:id`, with its goal and the criteria it is judged on"),
+			.describe("file: the steps in order, each `step` a `kind` or `kind:id`, with its goal, criteria, and optional line estimate"),
 		base: z.string().optional().describe("file: the branch the work is measured from; origin's default branch when omitted"),
-		id: z.string().optional().describe("start, end, move, drop, criteria: the step's id (the kind's name when the step has no id of its own)"),
+		id: z.string().optional().describe("start, end, item, move, drop, criteria: the step's id (the kind's name when the step has no id of its own)"),
+		item: z.string().optional().describe("item: the item id whose evidence and history to read (e.g. S1, B1)"),
 		spec: z.string().optional().describe("start: the spec sheet a build is held to"),
 		result: z.string().optional().describe("end: the step's result in your own words; the step's instructions say what to cover"),
-		commits: strings.optional().describe("end: the commits you made for the step, by name; a build names them, a review may"),
 		answers: z
-			.array(z.object({ disposition: z.enum(["fixed", "declined"]), reason: z.string().optional() }))
+			.array(
+				z.object({
+					id: z.string(),
+					disposition: z.enum(DISPOSITIONS),
+					reason: z.string().optional(),
+					duplicate_of: z.string().optional(),
+				}),
+			)
 			.optional()
-			.describe("end: after a failed check with findings, one answer per finding in order (F1, F2, …): fixed, or declined with a reason"),
+			.describe("end: one answer per open item by id (fixed; declined with reason; actioned; ignored; duplicate with duplicate_of)"),
 		step: z.string().optional().describe("add: the new step, a `kind` or `kind:id`"),
 		goal: z.string().optional().describe("add: the new step's goal"),
 		criteria: strings.optional().describe("add: the new step's criteria; criteria: the step's new criteria in full"),
@@ -94,84 +194,84 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 		name: "flightplan",
 		label: "Flight plan",
 		description:
-			"File the flight plan for the work you were given and fly it step by step: the program sends each step's instructions, and you dispatch a fresh checker for each checked step. Read skill://flightplan before the first call. Ops: file, start, end, status, add, move, drop, criteria, objective.",
+			"File the flight plan for the work you were given and fly it step by step: the server supplies each step's instructions and runs every check when you end a step. Read skill://flightplan before the first call. Ops: file, start, end, item, status, add, move, drop, criteria, objective.",
 		loadMode: "essential",
 		parameters,
-		execute: async (_toolCallId, rawParams, _signal, _onUpdate, ctx) => {
+		execute: async (_toolCallId, rawParams, signal, _onUpdate, ctx) => {
 			if (ctx.agent.kind === "sub") return fail("flightplan ops run in the main session");
-			// The tool's `parameters` schema already validated the value; the cast names its type at the boundary.
 			const params = rawParams as Params;
 			const missing = NEEDS[params.op].find(field => params[field as keyof Params] === undefined);
 			if (missing !== undefined) return fail(`${params.op} needs ${missing}`);
 
-			const session = ctx.sessionManager.getSessionId();
-
 			try {
 				const plans = deps.plans();
-				const act = (change: Act) => plans.act(session, change, "pilot");
-				// An op's `why` is the rules' refusal; `act` and `file` return it, and the reply is worded from the plan otherwise.
-				const replyFrom = (result: { plan: Plan } | { why: string }, reply: (plan: Plan) => ToolOut): ToolOut => ("why" in result ? fail(result.why) : reply(result.plan));
-				const stepIn = (plan: Plan, id: string): Step => plan.steps.find(step => step.id === id)!;
+				const act = (change: Act) => plans.act(deps.flightId, change, "pilot");
+				const replyFrom = (result: { plan: Plan } | { why: string }, reply: (plan: Plan) => ToolOut): ToolOut =>
+					"why" in result ? fail(result.why) : reply(result.plan);
+				const stepIn = (plan: Plan, stepId: string): Step => plan.steps.find(step => step.id === stepId)!;
 				const id = params.id!;
 				const reason = params.reason!;
 				switch (params.op) {
 					case "file": {
 						const steps: NewStep[] = [];
-						for (const { step, goal, criteria } of params.steps!) {
+						for (const { step, goal, criteria, estimate_lines } of params.steps!) {
 							const parsed = parseStep(step);
 							if (typeof parsed === "string") return fail(parsed);
-							steps.push({ ...parsed, goal, criteria: criteria ?? [] });
+							steps.push({
+								...parsed,
+								goal,
+								criteria: criteria ?? [],
+								...(estimate_lines !== undefined ? { estimateLines: estimate_lines } : {}),
+							});
 						}
 						const tickets = params.tickets ?? [];
 						const base = planBase(ctx.cwd, params.base);
 						if ("why" in base) return fail(base.why);
-						const described = pi.getAllTools().find(tool => tool.name === "task")?.description ?? "";
-						if (!listsAgent(described, CHECKER)) return fail(`this plan needs what this session lacks: the agent ${CHECKER}. Say so on your ticket: the person installs them.`);
-						return replyFrom(await plans.file(session, { objectives: params.objectives!, tickets, steps, base: base.base }), plan => textOut(`plan ${plan.id} filed.\n${renderStatus(plan, deps.now())}`));
+						return replyFrom(await plans.file(deps.flightId, { objectives: params.objectives!, tickets, steps, base: base.base }), plan =>
+							textOut(`plan ${plan.id} filed.\n${renderStatus(plan, deps.now())}`),
+						);
 					}
 
 					case "start": {
-						const wasOpen = (await plans.current(session))?.steps.find(step => step.id === id)?.state === "open";
-						return replyFrom(await act({ do: "start", id, spec: params.spec }), plan => {
-							const step = stepIn(plan, id);
-							const def = kindDef(deps.kinds, step.kind, step.spec)!;
-							const text = renderPrompt(def.start, { id, objectives: plan.objectives, goal: step.goal, criteria: step.criteria, spec: step.spec });
-							deps.send(
-								`${text.trimEnd()}\nWhen this work is done, call flightplan end {id: "${id}", result: "<…>"}. On a checked step, the answer of end gives the call with which you dispatch its checker yourself. Result: ${def.result.trim()}`,
-							);
-							return textOut(wasOpen ? `${stepLabel(step)} is open: its instructions are sent again, as it was started` : `${stepLabel(step)} open`);
-						});
+						const wasOpen = (await plans.current(deps.flightId))?.steps.find(step => step.id === id)?.state === "open";
+						const started = await plans.start(deps.flightId, id, params.spec);
+						if ("why" in started) return fail(started.why);
+						const step = stepIn(started.plan, id);
+						deps.send(started.prompt);
+						return textOut(wasOpen ? `${stepLabel(step)} is open: its instructions are sent again, as it was started` : `${stepLabel(step)} open`);
 					}
 
 					case "end": {
-						const checkingReply = (step: Step): ToolOut => {
-							const check = step.checks[step.checks.length - 1];
-							return textOut(
-								`${stepLabel(step)} is being checked (${id}#${check.n}; failed check ${step.holdsAt} holds the plan). No check runs until you dispatch the checker yourself: ${dispatchCall(`${id}#${check.n}`)} with no other task beside it. The program then writes its brief and the call's context in place of yours, and its yield is the verdict. When a checker ends without a verdict, you dispatch it again with the same task.`,
-							);
-						};
-						// The rules refuse a non-active plan before they look at commits, so only an active plan has its commit names resolved.
-						const open = await plans.current(session);
-						const resolved = open?.state === "active" ? resolveCommits(ctx.cwd, open.base, params.commits ?? []) : { hashes: [] };
-						if ("why" in resolved) return fail(resolved.why);
-						const ended = await act({ do: "end", id, result: params.result!, commits: resolved.hashes, answers: params.answers });
-						if ("why" in ended && ended.why.includes("being checked")) {
-							const latest = await plans.current(session);
-							const step = latest?.steps.find(found => found.id === id);
-							if (step?.state === "checking" && step.checks.length > 0) return checkingReply(step);
-						}
-						return replyFrom(ended, plan => {
-							const step = stepIn(plan, id);
-							if (step.state === "checking") return checkingReply(step);
-							if (plan.state === "complete") {
-								return textOut(`${stepLabel(step)} completed. The flight plan is complete: report it as your assignment says.${declinedSection(plan)}`);
+						const answers: ItemAnswer[] | undefined = params.answers?.map(answer => ({
+							id: answer.id,
+							disposition: answer.disposition,
+							...(answer.reason !== undefined ? { reason: answer.reason } : {}),
+							...(answer.duplicate_of !== undefined ? { duplicateOf: answer.duplicate_of } : {}),
+						}));
+						try {
+							const ended = await plans.end(deps.flightId, id, params.result!, answers, signal);
+							if ("why" in ended) return fail(ended.why);
+							return textOut(formatEndResult(stepIn(ended.plan, id), ended));
+						} catch (error) {
+							if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
+								return textOut(`The check for ${id} is still running on the server; its report will arrive as a message when it finishes.`);
 							}
-							return textOut(`${stepLabel(step)} completed. Next: ${nextText(plan)}`);
-						});
+							throw error;
+						}
+					}
+
+					case "item": {
+						const plan = await plans.current(deps.flightId);
+						if (!plan) return fail("no open flight plan; file one");
+						const target = resolveItemStep(plan, params.item!, params.id);
+						if ("why" in target) return fail(target.why);
+						const found = await plans.item(deps.flightId, target.stepId, params.item!);
+						if ("why" in found) return fail(found.why);
+						return textOut(formatItemDetail(found.item));
 					}
 
 					case "status": {
-						const plan = await plans.current(session);
+						const plan = await plans.current(deps.flightId);
 						return textOut(plan === undefined ? "no flight plan; file one" : renderStatus(plan, deps.now()));
 					}
 
