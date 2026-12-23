@@ -27,7 +27,7 @@ describe("the /scratchpad command", () => {
 	/** The rows of the `at`th view mounted, wide enough for no wrapping, as one text. */
 	const shown = (rig: Rig, at = 0): string => rig.overlays[at].component.render(200).join("\n");
 	const padFor = async (rig: Rig) => {
-		const { token } = await mintTokenFile(rig.server!.running, { role: "controller", tower_id: rig.space, terminal_key: "t1" });
+		const { token } = await mintTokenFile(rig.server!.running, { role: "controller", tower_id: rig.space });
 		return createClient({ baseUrl: rig.server!.running.url, token }).scratchpad;
 	};
 	const openView = async (rig: Rig, args = "", baseCtx = rig.ctx()): Promise<{ closed: Promise<void> }> => {

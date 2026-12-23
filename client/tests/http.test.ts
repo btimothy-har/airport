@@ -20,6 +20,21 @@ import { cleanupTestServers, mkHome, recordFetch, startServer } from "./helpers.
 
 afterEach(cleanupTestServers);
 
+async function seedTowerAndFlight(human: AirportClient) {
+	const tower = await human.agents.createTower({ place_key: "/work/t1", folder: "/work/t1" });
+	const flight = await human.agents.upsertFlight(tower.id, "f1", {
+		callsign: "f1",
+		title: "f1",
+		charter: "work",
+		repo: { key: "/work/t1", label: "t1", main: "/work/t1", folder: null },
+		effort: "med",
+		terminal: "p1",
+		launched: Date.now(),
+		copy: { kind: "full", path: "/work/wt-f1", branch: "wt/f1", base: "main" },
+	});
+	return { tower, flight };
+}
+
 describe("http client", () => {
 	test("health, authMe, token mint/list/revoke, and tokenFile reading work against the real server", async () => {
 		const home = mkHome();
@@ -34,11 +49,11 @@ describe("http client", () => {
 		const me = await human.http.authMe();
 		expect(me.role).toBe("human");
 
+		const { tower, flight } = await seedTowerAndFlight(human);
 		const minted = await human.http.mintToken({
 			role: "pilot",
-			tower_id: "t1",
+			tower_id: tower.id,
 			flight_id: "f1",
-			terminal_key: "p1",
 		});
 		const pilotToken = fs.readFileSync(minted.token_file, "utf8").trim();
 		const pilot = createClient({ baseUrl: srv.url, tokenFile: minted.token_file });
@@ -46,8 +61,10 @@ describe("http client", () => {
 		const pilotMe = await pilot.http.authMe();
 		expect(pilotMe).toEqual({
 			role: "pilot",
-			tower_id: "t1",
-			flight_id: "f1",
+			agent_id: minted.agent_id,
+			tower_id: tower.id,
+			flight_id: flight.id,
+			flight_callsign: "f1",
 			terminal_key: "p1",
 		});
 
@@ -62,8 +79,9 @@ describe("http client", () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, token: srv.humanToken });
-		const ctrl = await human.http.mintToken({ role: "controller", tower_id: "t1", flight_id: null, terminal_key: "controller:t1" });
-		const pilot = await human.http.mintToken({ role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "p1" });
+		const { tower } = await seedTowerAndFlight(human);
+		const ctrl = await human.http.mintToken({ role: "controller", tower_id: tower.id, flight_id: null });
+		const pilot = await human.http.mintToken({ role: "pilot", tower_id: tower.id, flight_id: "f1" });
 
 		const client = createClient({
 			baseUrl: srv.url,
@@ -78,8 +96,9 @@ describe("http client", () => {
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, token: srv.humanToken });
 
-		const first = await human.http.mintToken({ role: "controller", tower_id: "t1", flight_id: null, terminal_key: "controller:t1" });
-		const second = await human.http.mintToken({ role: "pilot", tower_id: "t1", flight_id: "f1", terminal_key: "p1" });
+		const { tower } = await seedTowerAndFlight(human);
+		const first = await human.http.mintToken({ role: "controller", tower_id: tower.id, flight_id: null });
+		const second = await human.http.mintToken({ role: "pilot", tower_id: tower.id, flight_id: "f1" });
 
 		const sharedTokenFile = path.join(home, "rotating-token");
 		fs.writeFileSync(sharedTokenFile, fs.readFileSync(first.token_file, "utf8"));

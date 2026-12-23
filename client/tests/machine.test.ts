@@ -7,17 +7,27 @@ afterEach(cleanupTestServers);
 describe("machine client", () => {
 	test("all machine calls send exact paths, queries, and JSON bodies to the real server and map 501/403 errors", async () => {
 		const srv = await startServer(mkHome());
+		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
+		const tower = await admin.agents.createTower({ place_key: "/work/t1", folder: "/work/t1" });
+		await admin.agents.upsertFlight(tower.id, "falcon-10", {
+			callsign: "falcon-10",
+			title: "falcon-10",
+			charter: "work",
+			repo: { key: "/work/t1", label: "t1", main: "/work/t1", folder: null },
+			effort: "med",
+			terminal: "term-1",
+			launched: Date.now(),
+			copy: { kind: "full", path: "/work/wt-falcon-10", branch: "wt/falcon-10", base: "main" },
+		});
 		const ownCtrl = await mintTokenFile(srv, {
 			role: "controller",
-			tower_id: "t1",
+			tower_id: tower.id,
 			flight_id: null,
-			terminal_key: "controller:t1",
 		});
 		const ownPilot = await mintTokenFile(srv, {
 			role: "pilot",
-			tower_id: "t1",
+			tower_id: tower.id,
 			flight_id: "falcon-10",
-			terminal_key: "term-1",
 		});
 		const rec = recordFetch();
 		const humanClient = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile, fetch: rec.fetch });

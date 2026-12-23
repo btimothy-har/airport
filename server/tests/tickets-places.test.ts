@@ -99,9 +99,18 @@ async function mkTower(url: string, humanToken: string, place_key: string): Prom
 async function mintToken(
 	url: string,
 	humanToken: string,
-	body: { role: "controller" | "pilot"; tower_id: string; flight_id?: string; terminal_key: string },
+	body: { role: "controller" | "pilot"; tower_id: string; flight_id?: string; terminal_key?: string },
 ): Promise<string> {
-	const r = await api<{ token_file: string }>(url, "/api/v1/tokens", "POST", bearer(humanToken), body);
+	const { terminal_key, ...reqBody } = body;
+	if (reqBody.role === "pilot" && reqBody.flight_id) {
+		const fl = await api(url, `/api/v1/towers/${reqBody.tower_id}/flights/${reqBody.flight_id}`, "PUT", bearer(humanToken), {
+			callsign: reqBody.flight_id, title: reqBody.flight_id, charter: "c", terminal: terminal_key ?? "p1", launched: Date.now(),
+			repo: { key: `/work/repo-${reqBody.tower_id}`, label: "repo", main: `/work/repo-${reqBody.tower_id}` },
+			copy: { kind: "full", path: `/tmp/wt-${reqBody.flight_id}`, branch: `wt/${reqBody.flight_id}`, base: "main" },
+		});
+		expect(fl.status).toBe(200);
+	}
+	const r = await api<{ token_file: string }>(url, "/api/v1/tokens", "POST", bearer(humanToken), reqBody);
 	expect(r.status).toBe(201);
 	return fs.readFileSync(r.body.token_file, "utf8").trim();
 }

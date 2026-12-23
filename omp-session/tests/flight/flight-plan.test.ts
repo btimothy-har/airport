@@ -142,7 +142,7 @@ async function rig(withChecker = false) {
 		launched: Date.now(),
 		copy: { kind: "full", path: worktree, branch: "side", base: "main" },
 	});
-	const pilotTokenFile = (await mintTokenFile(server, { role: "pilot", tower_id: towerId, flight_id: "a", terminal_key: "t1" })).tokenFile;
+	const pilotTokenFile = (await mintTokenFile(server, { role: "pilot", tower_id: towerId, flight_id: "a" })).tokenFile;
 
 	const baseEnv: Record<string, string> = cleanHostEnv({
 		GIT_CONFIG_NOSYSTEM: "1",

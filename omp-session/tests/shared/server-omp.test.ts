@@ -149,8 +149,8 @@ async function startWorld(opts: { withFlight?: boolean } = {}): Promise<TestWorl
 			copy: { path: worktree, branch: "wt/a", base: "main" },
 		});
 	}
-	const controllerMint = await mintTokenFile(server, { role: "controller", tower_id: towerId, terminal_key: `controller:${towerId}` });
-	const pilotMint = await mintTokenFile(server, { role: "pilot", tower_id: towerId, flight_id: FLIGHT_ID, terminal_key: TERMINAL });
+	const controllerMint = await mintTokenFile(server, { role: "controller", tower_id: towerId });
+	const pilotMint = await mintTokenFile(server, { role: "pilot", tower_id: towerId, flight_id: FLIGHT_ID });
 	const controller = createClient({ baseUrl: readUrlFile(server.urlFile), tokenFile: controllerMint.tokenFile });
 	const pilot = createClient({ baseUrl: readUrlFile(server.urlFile), tokenFile: pilotMint.tokenFile });
 
@@ -317,7 +317,7 @@ describe("a real omp against the real Rust server", () => {
 	}, 120_000);
 
 	test("the controller's SSE stream receives pushed unread counts from the server and flight updates shows them and moves the cursors", async () => {
-		const world = await startWorld({ withFlight: false });
+		const world = await startWorld();
 		const provider = standInProvider([
 			{ tool: "flight", input: { op: "updates" } },
 			"text",

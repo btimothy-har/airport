@@ -138,8 +138,14 @@ describe("flight-keyed plan filing, routes, and step kinds", () => {
 
 	test("act amendments, role/scope refusals, unknown act op refusal, 409 on end while checking, and plain Stop answer", async () => {
 		const ctx = await setupFlight(() => {});
+		expect((await api(ctx.srv, ctx.ctrl, "PUT", `/api/v1/towers/${ctx.towerId}/flights/jay-2`, {
+			callsign: "jay-2", title: "jay-2", charter: "work",
+			repo: { key: ctx.repo, label: "repo", main: ctx.repo, folder: null },
+			effort: "med", terminal: "t2", launched: Date.now(),
+			copy: { kind: "full", path: `${ctx.wt}-jay`, branch: "wt/jay-2", base: "main" },
+		})).status).toBe(200);
 		const otherPilot = (await mintTokenFile(ctx.srv, {
-			role: "pilot", tower_id: ctx.towerId, flight_id: "jay-2", terminal_key: "t2",
+			role: "pilot", tower_id: ctx.towerId, flight_id: "jay-2",
 		})).token;
 		expect((await api(ctx.srv, ctx.ctrl, "POST", "/api/v1/plans/flight", {
 			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
@@ -247,8 +253,17 @@ describe("flight-keyed plan filing, routes, and step kinds", () => {
 			body: JSON.stringify({ by: "pilot", act: { op: "drop", id: "b", reason: "nope" } }),
 		});
 		expect(unauth.status).toBe(401);
+		const otherTower = (await api<{ id: string }>(ctx.srv, ctx.srv.humanToken, "POST", "/api/v1/towers", {
+			place_key: `${ctx.repo}-other`, folder: `${ctx.repo}-other`,
+		})).body.id;
+		expect((await api(ctx.srv, ctx.srv.humanToken, "PUT", `/api/v1/towers/${otherTower}/flights/owl-1`, {
+			callsign: "owl-1", title: "owl-1", charter: "work",
+			repo: { key: `${ctx.repo}-other`, label: "repo", main: `${ctx.repo}-other`, folder: null },
+			effort: "med", terminal: "t9", launched: Date.now(),
+			copy: { kind: "full", path: `${ctx.wt}-other`, branch: "wt/owl-1", base: "main" },
+		})).status).toBe(200);
 		const otherTowerPilot = (await mintTokenFile(ctx.srv, {
-			role: "pilot", tower_id: "tw_other", flight_id: "owl-1", terminal_key: "t9",
+			role: "pilot", tower_id: otherTower, flight_id: "owl-1",
 		})).token;
 		expect((await api(ctx.srv, otherTowerPilot, "POST", `/api/v1/plans/${planId}/act`, {
 			by: "pilot", act: { op: "drop", id: "b", reason: "cross-tower" },
@@ -315,11 +330,20 @@ describe("flight-keyed plan filing, routes, and step kinds", () => {
 				finish(0);
 			};
 		});
+		expect((await api(ctx.srv, ctx.ctrl, "PUT", `/api/v1/towers/${ctx.towerId}/flights/jay-2`, {
+			callsign: "jay-2", title: "jay-2", charter: "work",
+			repo: { key: ctx.repo, label: "repo", main: ctx.repo, folder: null },
+			effort: "med", terminal: "t2", launched: Date.now(),
+			copy: { kind: "full", path: `${ctx.wt}-jay`, branch: "wt/jay-2", base: "main" },
+		})).status).toBe(200);
+		const otherTower = (await api<{ id: string }>(ctx.srv, ctx.srv.humanToken, "POST", "/api/v1/towers", {
+			place_key: `${ctx.repo}-other`, folder: `${ctx.repo}-other`,
+		})).body.id;
 		const otherPilot = (await mintTokenFile(ctx.srv, {
-			role: "pilot", tower_id: ctx.towerId, flight_id: "jay-2", terminal_key: "t2",
+			role: "pilot", tower_id: ctx.towerId, flight_id: "jay-2",
 		})).token;
 		const otherCtrl = (await mintTokenFile(ctx.srv, {
-			role: "controller", tower_id: "tw_other", flight_id: null, terminal_key: "controller:tw_other",
+			role: "controller", tower_id: otherTower, flight_id: null,
 		})).token;
 
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {

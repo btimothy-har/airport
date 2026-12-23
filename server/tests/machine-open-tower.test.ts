@@ -24,17 +24,28 @@ describe("POST /api/v1/machine/towers/open — auth, validation, plain omp, and 
 	test("enforces human-only auth, fails closed with 503 when disconnected, and rejects bad workspaces or missing folders", async () => {
 		const home = mkHome();
 		const srvOff = await startServer(home, { AIRPORT_HERDR_SOCKET: path.join(home, "missing.sock") });
+		const twRes = await postJson(`${srvOff.url}/api/v1/towers`, srvOff.humanToken, { place_key: "/work/off", folder: "/work/off" });
+		expect(twRes.status).toBe(201);
+		const twId = (await readJson<{ id: string }>(twRes)).id;
+		const putFl = await fetch(`${srvOff.url}/api/v1/towers/${twId}/flights/f1`, {
+			method: "PUT",
+			headers: { authorization: `Bearer ${srvOff.humanToken}`, "content-type": "application/json" },
+			body: JSON.stringify({
+				callsign: "f1", title: "f1", charter: "c", terminal: "term-1", launched: 1000,
+				repo: { key: "/work/off", label: "off", main: "/work/off" },
+				copy: { kind: "full", path: "/work/off/wt", branch: "wt/f1", base: "main" },
+			}),
+		});
+		expect(putFl.status).toBe(200);
 		const ctrl = await mintTokenFile(srvOff, {
 			role: "controller",
-			tower_id: "t1",
+			tower_id: twId,
 			flight_id: null,
-			terminal_key: "controller:t1",
 		});
 		const pilot = await mintTokenFile(srvOff, {
 			role: "pilot",
-			tower_id: "t1",
+			tower_id: twId,
 			flight_id: "f1",
-			terminal_key: "term-1",
 		});
 
 		const unauth = await fetch(`${srvOff.url}/api/v1/machine/towers/open`, { method: "POST" });

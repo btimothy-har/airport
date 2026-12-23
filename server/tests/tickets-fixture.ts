@@ -30,7 +30,16 @@ export async function api<T>(
 }
 
 export async function mintToken(url: string, adminTok: string, body: Record<string, unknown>): Promise<string> {
-	const r = await api<MintResp>(url, "/api/v1/tokens", "POST", bearer(adminTok), body);
+	const { terminal_key, ...reqBody } = body;
+	if (reqBody.role === "pilot" && typeof reqBody.tower_id === "string" && typeof reqBody.flight_id === "string") {
+		const fl = await api(url, `/api/v1/towers/${reqBody.tower_id}/flights/${reqBody.flight_id}`, "PUT", bearer(adminTok), {
+			callsign: reqBody.flight_id, title: reqBody.flight_id, charter: "c", terminal: typeof terminal_key === "string" ? terminal_key : "p1", launched: Date.now(),
+			repo: { key: `/work/repo-${reqBody.tower_id}`, label: "repo", main: `/work/repo-${reqBody.tower_id}` },
+			copy: { kind: "full", path: `/tmp/wt-${reqBody.flight_id}`, branch: `wt/${reqBody.flight_id}`, base: "main" },
+		});
+		expect(fl.status).toBe(200);
+	}
+	const r = await api<MintResp>(url, "/api/v1/tokens", "POST", bearer(adminTok), reqBody);
 	expect(r.status).toBe(201);
 	return fs.readFileSync(r.body.token_file, "utf8").trim();
 }
@@ -124,17 +133,17 @@ export function createTicketHarness(prefix: string) {
 			tower_id: t1,
 			terminal_key: "ctrl1",
 		});
-		const pilot1a = await mintToken(s.url, s.humanToken, {
-			role: "pilot",
-			tower_id: t1,
-			flight_id: "f1",
-			terminal_key: "term1",
-		});
 		const pilot1a2 = await mintToken(s.url, s.humanToken, {
 			role: "pilot",
 			tower_id: t1,
 			flight_id: "f1",
 			terminal_key: "term1b",
+		});
+		const pilot1a = await mintToken(s.url, s.humanToken, {
+			role: "pilot",
+			tower_id: t1,
+			flight_id: "f1",
+			terminal_key: "term1",
 		});
 		const pilot1b = await mintToken(s.url, s.humanToken, {
 			role: "pilot",

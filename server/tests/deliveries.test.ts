@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -82,29 +83,44 @@ async function mintRole(url: string, human: string, body: Record<string, unknown
 async function setupWorld() {
 	const home = mkHome();
 	const srv = await startServer(home);
+	const db = new Database(path.join(home, "airport.db"));
+	try {
+		db.exec(
+			`INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('t1', '/work/t1', '/work/t1', 't1', 1), ('t2', '/work/t2', '/work/t2', 't2', 1);
+			 INSERT INTO tower_state (tower_id, ended_at) VALUES ('t1', NULL), ('t2', NULL);
+			 INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES ('ag_ctrl_t1', 't1', NULL, 'controller', 1), ('ag_ctrl_t2', 't2', NULL, 'controller', 1);
+			 INSERT INTO agent_state (agent_id, present, since, terminal) VALUES ('ag_ctrl_t1', 0, 1, 'controller:t1'), ('ag_ctrl_t2', 0, 1, 'controller:t2');
+			 INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, effort, created_at) VALUES
+			   ('fl_f1', 't1', 'f1', 'f1', 'c', '{"key":"/work/t1","label":"t1","main":"/work/t1"}', 'med', 1),
+			   ('fl_f2', 't1', 'f2', 'f2', 'c', '{"key":"/work/t1","label":"t1","main":"/work/t1"}', 'med', 1);
+			 INSERT INTO flight_state (flight_id, status, copy_json, launched, closed_at) VALUES
+			   ('fl_f1', 'open', '{"kind":"full","path":"/work/t1/wt-f1","branch":"wt/f1","base":"main"}', 1, NULL),
+			   ('fl_f2', 'open', '{"kind":"full","path":"/work/t1/wt-f2","branch":"wt/f2","base":"main"}', 1, NULL);
+			 INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES ('ag_p1', 't1', 'fl_f1', 'pilot', 1), ('ag_p2', 't1', 'fl_f2', 'pilot', 1);
+			 INSERT INTO agent_state (agent_id, present, since, terminal) VALUES ('ag_p1', 0, 1, 'p1'), ('ag_p2', 0, 1, 'p2');`,
+		);
+	} finally {
+		db.close();
+	}
 	const ctrl1 = await mintRole(srv.url, srv.human, {
 		role: "controller",
 		tower_id: "t1",
 		flight_id: null,
-		terminal_key: "controller:t1",
 	});
 	const ctrl2 = await mintRole(srv.url, srv.human, {
 		role: "controller",
 		tower_id: "t2",
 		flight_id: null,
-		terminal_key: "controller:t2",
 	});
 	const pilot1 = await mintRole(srv.url, srv.human, {
 		role: "pilot",
 		tower_id: "t1",
 		flight_id: "f1",
-		terminal_key: "p1",
 	});
 	const pilot2 = await mintRole(srv.url, srv.human, {
 		role: "pilot",
 		tower_id: "t1",
 		flight_id: "f2",
-		terminal_key: "p2",
 	});
 	return { home, ...srv, ctrl1, ctrl2, pilot1, pilot2 };
 }
@@ -661,11 +677,20 @@ describe("deliveries queue and CAS protocol", () => {
 		expect((await fetch(`${url}/api/v1/deliveries/${pSent.data.delivery.id}/withdraw`, { method: "POST", headers: bearer(pilot1) })).status).toBe(200);
 
 		// Cross-tower recipient isolation: a t1 sender addressing t2's terminal_key cannot be read/claimed/acked by a t2 pilot.
+		const putF9 = await fetch(`${url}/api/v1/towers/t2/flights/f9`, {
+			method: "PUT",
+			headers: { ...bearer(human), "content-type": "application/json" },
+			body: JSON.stringify({
+				callsign: "f9", title: "f9", charter: "c", terminal: "p9", launched: 1000,
+				repo: { key: "/work/t2", label: "t2", main: "/work/t2" },
+				copy: { kind: "full", path: "/work/t2/wt-f9", branch: "wt/f9", base: "main" },
+			}),
+		});
+		expect(putF9.status).toBe(200);
 		const pilotT2 = await mintRole(url, human, {
 			role: "pilot",
 			tower_id: "t2",
 			flight_id: "f9",
-			terminal_key: "p9",
 		});
 		const crossTower = (
 			await postDelivery(url, ctrl1, {

@@ -86,6 +86,18 @@ function readLogLines(home: string): string[] {
 		.filter((line) => line.length > 0);
 }
 async function mintToken(url: string, auth: Record<string, string>, payload: Record<string, unknown>): Promise<string> {
+	if (payload.role === "pilot" && typeof payload.tower_id === "string" && typeof payload.flight_id === "string") {
+		const fl = await fetch(`${url}/api/v1/towers/${payload.tower_id}/flights/${payload.flight_id}`, {
+			method: "PUT",
+			headers: { ...auth, "content-type": "application/json" },
+			body: JSON.stringify({
+				callsign: payload.flight_id, title: payload.flight_id, charter: "c", terminal: `flight:${payload.flight_id}`, launched: 1000,
+				repo: { key: "/work/repo", label: "repo", main: "/work/repo" },
+				copy: { kind: "full", path: `/tmp/wt/${payload.flight_id}`, branch: `wt/${payload.flight_id}`, base: "main" },
+			}),
+		});
+		expect(fl.status).toBe(200);
+	}
 	const res = await fetch(`${url}/api/v1/tokens`, {
 		method: "POST",
 		headers: { ...auth, "content-type": "application/json" },
@@ -145,12 +157,11 @@ describe("airport-server request log", () => {
 		expect(towerRes.status).toBe(201);
 		const { id: towerId } = (await towerRes.json()) as { id: string };
 
-		const ctrlTok = await mintToken(url, auth, { role: "controller", tower_id: towerId, terminal_key: `controller:${towerId}` });
+		const ctrlTok = await mintToken(url, auth, { role: "controller", tower_id: towerId });
 		const pilotTok = await mintToken(url, auth, {
 			role: "pilot",
 			tower_id: towerId,
 			flight_id: "avocet-24",
-			terminal_key: "flight:avocet-24",
 		});
 
 		const ctrlRes = await fetch(`${url}/api/v1/tickets`, {
@@ -191,7 +202,6 @@ describe("airport-server request log", () => {
 			role: "pilot",
 			tower_id: towerId,
 			flight_id: "avocet-24",
-			terminal_key: "flight:avocet-24",
 		});
 
 		const forbiddenRes = await fetch(`${url}/api/v1/tokens`, {

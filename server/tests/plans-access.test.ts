@@ -71,14 +71,11 @@ async function setupWorld() {
 	const t1 = await mkTower("/repo/one");
 	const t2 = await mkTower("/repo/two");
 
-	const mint = (opts: { role: "controller" | "pilot"; tower_id: string; flight_id?: string | null; terminal_key: string }) =>
-		mintTokenFile(srv, { role: opts.role, tower_id: opts.tower_id, flight_id: opts.flight_id ?? null, terminal_key: opts.terminal_key }).then(r => r.token);
+	const mint = (opts: { role: "controller" | "pilot"; tower_id: string; flight_id?: string | null; terminal_key?: string }) =>
+		mintTokenFile(srv, { role: opts.role, tower_id: opts.tower_id, flight_id: opts.flight_id ?? null }).then(r => r.token);
 
-	const ctrl1 = await mint({ role: "controller", tower_id: t1, terminal_key: "ctrl:t1" });
-	const ctrl2 = await mint({ role: "controller", tower_id: t2, terminal_key: "ctrl:t2" });
-	const pilot1 = await mint({ role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term-f1" });
-	const pilot2 = await mint({ role: "pilot", tower_id: t1, flight_id: "f2", terminal_key: "term-f2" });
-	const pilotOtherTower = await mint({ role: "pilot", tower_id: t2, flight_id: "f1", terminal_key: "term-t2-f1" });
+	const ctrl1 = await mint({ role: "controller", tower_id: t1 });
+	const ctrl2 = await mint({ role: "controller", tower_id: t2 });
 
 	const putFlight = async (tower: string, tok: string, id: string, terminal: string, wt: string) => {
 		const res = await fetch(`${url}/api/v1/towers/${tower}/flights/${id}`, {
@@ -95,7 +92,10 @@ async function setupWorld() {
 	};
 	await putFlight(t1, ctrl1, "f1", "term-f1", "/wt/f1");
 	await putFlight(t1, ctrl1, "f2", "term-f2", "/wt/f2");
-
+	await putFlight(t2, ctrl2, "f1", "term-t2-f1", "/wt/t2-f1");
+	const pilot1 = await mint({ role: "pilot", tower_id: t1, flight_id: "f1" });
+	const pilot2 = await mint({ role: "pilot", tower_id: t1, flight_id: "f2" });
+	const pilotOtherTower = await mint({ role: "pilot", tower_id: t2, flight_id: "f1" });
 	const regSess = async (tok: string, tower: string, key: string, terminal: string, omp_session_id: string, worktree: string) => {
 		const res = await fetch(`${url}/api/v1/towers/${tower}/sessions`, {
 			method: "POST",

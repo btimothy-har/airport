@@ -87,11 +87,24 @@ export async function mintPilot(
 	ompSessionId: string | null = null,
 ): Promise<{ token: string; key: string }> {
 	const key = `${towerId}/${flightId}@${terminalKey}`;
+	const putFlight = await fetch(`${srv.url}/api/v1/towers/${towerId}/flights/${encodeURIComponent(flightId)}`, {
+		method: "PUT",
+		headers: { ...bearer(srv.humanToken), "content-type": "application/json" },
+		body: JSON.stringify({
+			callsign: flightId,
+			title: `Flight ${flightId}`,
+			charter: "Work",
+			terminal: terminalKey,
+			launched: 1000,
+			repo: { key: `/work/${towerId}`, label: "repo", main: `/work/${towerId}` },
+			copy: { kind: "full", path: `/work/${towerId}`, branch: `wt/${flightId}`, base: "main" },
+		}),
+	});
+	expect(putFlight.status).toBe(200);
 	const minted = await mintTokenFile(srv, {
 		role: "pilot",
 		tower_id: towerId,
 		flight_id: flightId,
-		terminal_key: terminalKey,
 	});
 	if (register) {
 		await registerSession(srv, towerId, minted.token, key, terminalKey, ompSessionId);
@@ -122,7 +135,6 @@ export async function setupTower(placeKey = "/work/project-a") {
 		role: "controller",
 		tower_id: towerId,
 		flight_id: null,
-		terminal_key: ctrlKey,
 	});
 	await registerSession(srv, towerId, ctrl.token, ctrlKey, ctrlKey, "omp-row-initial");
 	return { home, srv, towerId, ctrlKey, ctrl: ctrl.token };

@@ -51,12 +51,9 @@ async function setupWithHeldPlan(holdKind: "request" | "failed") {
 	const towerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: place, folder: place });
 	expect(towerRes.status).toBe(201);
 	const towerId = towerRes.body.id;
-	const mint = (role: "controller" | "pilot", tower_id: string, flight_id: string | null, terminal_key: string) =>
-		mintTokenFile(srv, { role, tower_id, flight_id, terminal_key }).then(r => r.token);
-	const [ctrl, pilot] = await Promise.all([
-		mint("controller", towerId, null, `controller:${towerId}`),
-		mint("pilot", towerId, "owl-1", "t1"),
-	]);
+	const mint = (role: "controller" | "pilot", tower_id: string, flight_id: string | null) =>
+		mintTokenFile(srv, { role, tower_id, flight_id }).then(r => r.token);
+	const ctrl = await mint("controller", towerId, null);
 	const wt = path.join(place, "wt-owl-1");
 	fs.mkdirSync(wt, { recursive: true });
 	expect((await api(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/owl-1`, {
@@ -64,6 +61,7 @@ async function setupWithHeldPlan(holdKind: "request" | "failed") {
 		effort: "med", terminal: "t1", launched: Date.now(),
 		copy: { kind: "full", path: wt, branch: "wt/owl-1", base: "origin/main" },
 	})).status).toBe(200);
+	const pilot = await mint("pilot", towerId, "owl-1");
 	expect((await api(srv, pilot, "POST", `/api/v1/towers/${towerId}/sessions`, {
 		key: `${towerId}/owl-1@t1`, terminal: "t1", worktree: wt, omp_session_id: "omp-owl-1",
 	})).status).toBe(201);
@@ -163,10 +161,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/plans/{plan_id}/answer", () => 
 		});
 		expect(otherTowerRes.status).toBe(201);
 		const otherTowerId = otherTowerRes.body.id;
-		const [otherCtrl, otherPilot] = await Promise.all([
-			mint("controller", otherTowerId, null, `controller:${otherTowerId}`),
-			mint("pilot", otherTowerId, "jay-2", "t2"),
-		]);
+		const otherCtrl = await mint("controller", otherTowerId, null);
 		const otherWt = path.join(otherPlace, "wt-jay-2");
 		fs.mkdirSync(otherWt, { recursive: true });
 		expect((await api(srv, otherCtrl, "PUT", `/api/v1/towers/${otherTowerId}/flights/jay-2`, {
@@ -174,6 +169,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/plans/{plan_id}/answer", () => 
 			effort: "med", terminal: "t2", launched: Date.now(),
 			copy: { kind: "full", path: otherWt, branch: "wt/jay-2", base: "origin/main" },
 		})).status).toBe(200);
+		const otherPilot = await mint("pilot", otherTowerId, "jay-2");
 		const otherPlanRes = await api<Plan>(srv, otherPilot, "POST", "/api/v1/plans/flight", {
 			flight_id: "jay-2",
 			base: "main",

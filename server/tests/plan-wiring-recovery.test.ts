@@ -38,15 +38,15 @@ describe("flight-keyed plan broken waits, live terminal delivery, and restart re
 		await abortedEnd;
 
 		// Move flight owl-1 to a new terminal t2 before the checker finishes (Point 7).
-		const pilot2 = (await mintTokenFile(ctx.srv, {
-			role: "pilot", tower_id: ctx.towerId, flight_id: "owl-1", terminal_key: "t2",
-		})).token;
 		expect((await api(ctx.srv, ctx.ctrl, "PUT", `/api/v1/towers/${ctx.towerId}/flights/owl-1`, {
 			callsign: "owl-1", title: "owl-1", charter: "work",
 			repo: { key: ctx.repo, label: "repo", main: ctx.repo, folder: null },
 			effort: "med", terminal: "t2", launched: Date.now(),
 			copy: { kind: "full", path: ctx.wt, branch: "wt/owl-1", base: "main" },
 		})).status).toBe(200);
+		const pilot2 = (await mintTokenFile(ctx.srv, {
+			role: "pilot", tower_id: ctx.towerId, flight_id: "owl-1",
+		})).token;
 
 		releaseChecker();
 		const deliv = await waitPendingDelivery(ctx.srv, pilot2, "t2", "plan_check");
@@ -54,7 +54,7 @@ describe("flight-keyed plan broken waits, live terminal delivery, and restart re
 		expect((deliv.payload as Record<string, unknown>).step_id).toBe("a");
 		expect((deliv.payload as Record<string, unknown>).outcome).toBe("completed");
 
-		const t1List = (await api<Deliveries>(ctx.srv, ctx.pilot, "GET", "/api/v1/deliveries?terminal_key=t1&state=pending")).body.deliveries ?? [];
+		const t1List = (await api<Deliveries>(ctx.srv, ctx.ctrl, "GET", "/api/v1/deliveries?terminal_key=t1&state=pending")).body.deliveries ?? [];
 		expect(t1List.some(d => d.kind === "plan_check")).toBe(false);
 		const t2List = (await api<Deliveries>(ctx.srv, pilot2, "GET", "/api/v1/deliveries?terminal_key=t2&state=pending")).body.deliveries ?? [];
 		expect(t2List.filter(d => d.kind === "plan_check").length).toBe(1);

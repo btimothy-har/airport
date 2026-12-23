@@ -109,9 +109,9 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/park", () =
 		const shim = writeShim(home, `printf '%s\\n' "$*" >> "${home}/herdr-app.log"\nprintf '{}'\n`);
 		const srv = await startServer(home, { PATH: `${shim.binDir}:${process.env.PATH ?? ""}` });
 		const human = srv.humanToken;
-		const tw1 = await setupTower(srv, [["hawk-1", "t1"]]);
-		const ctrlTok = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null, terminal_key: `controller:${tw1}` })).token;
-		const otherTok = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "owl-2", terminal_key: "t2" })).token;
+		const tw1 = await setupTower(srv, [["hawk-1", "t1"], ["owl-2", "t2"]]);
+		const ctrlTok = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null })).token;
+		const otherTok = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "owl-2" })).token;
 		const url = `${srv.url}/api/v1/machine/towers/${tw1}/flights/hawk-1/park`;
 		expect((await fetch(url, { method: "POST" })).status).toBe(401);
 		expect((await post(url, ctrlTok)).status).toBe(403);
@@ -182,7 +182,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/park", () =
 		const human = srv.humanToken;
 		const tw1 = await setupTower(srv, [["hawk-1", "t1"]]);
 		standIn.sendLabels("t1", { "herdr.tab": "tab-1", "airport.tower": tw1, "airport.flight": "hawk-1" });
-		const pilotTok = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "hawk-1", terminal_key: "t1" })).token;
+		const pilotTok = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "hawk-1" })).token;
 
 		const url = `${srv.url}/api/v1/machine/towers/${tw1}/flights/hawk-1/park`;
 		const [r1, r2] = await Promise.all([post(url, human), post(url, pilotTok)]);

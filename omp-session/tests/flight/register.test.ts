@@ -226,7 +226,7 @@ describe("the flight's session", () => {
 			expect(afterRecover!.run_id).not.toBe(run1);
 			const run2 = afterRecover!.run_id;
 
-			const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space, terminal_key: controllerKeyOf(flight) });
+			const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space });
 			const ctrl = createClient({ baseUrl: flight.server!.running.url, token: ctrlMint.token });
 			await ctrl.deliveries.create({ tower_id: flight.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "after recovery" });
 			for (let i = 0; i < 80 && flight.sent.length === 0; i++) await Bun.sleep(25); // Poll real server delivery drain.
@@ -246,7 +246,7 @@ describe("the flight's session", () => {
 	test("a 409 worktree conflict at session_start keeps omp_session_id, blocks deliveries, tells the model each turn without blocking tools, and recovers once cleared", async () => {
 		const flight = await boot(FLIGHT_ENV);
 		await upsertAlphaFlight(flight);
-		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space, terminal_key: controllerKeyOf(flight) });
+		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space });
 		const ctrl = createClient({ baseUrl: flight.server!.running.url, token: ctrlMint.token });
 		const pending = (await ctrl.deliveries.create({ tower_id: flight.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "hold while refused" })).delivery;
 
@@ -301,7 +301,7 @@ describe("the flight's session", () => {
 
 	test("a 409 on identifySession or registerSession blocks deliveries, closes an open mailbox on mid-session conflict, sanitizes tags/controls, and handles shutdown cleanly", async () => {
 		const flight = await boot(FLIGHT_ENV);
-		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space, terminal_key: controllerKeyOf(flight) });
+		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space });
 		const ctrl = createClient({ baseUrl: flight.server!.running.url, token: ctrlMint.token });
 		const realFetch = globalThis.fetch;
 
@@ -337,7 +337,7 @@ describe("the flight's session", () => {
 
 		// 409 on POST /sessions itself: zero deliveries, shutdown does not fail or create a row.
 		const refusedAtPost = await boot(FLIGHT_ENV);
-		const ctrl2Mint = await mintTokenFile(refusedAtPost.server!.running, { role: "controller", tower_id: refusedAtPost.space, terminal_key: controllerKeyOf(refusedAtPost) });
+		const ctrl2Mint = await mintTokenFile(refusedAtPost.server!.running, { role: "controller", tower_id: refusedAtPost.space });
 		const ctrl2 = createClient({ baseUrl: refusedAtPost.server!.running.url, token: ctrl2Mint.token });
 		const waiting2 = (await ctrl2.deliveries.create({ tower_id: refusedAtPost.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "blocked at post" })).delivery;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -369,7 +369,7 @@ describe("the flight's session", () => {
 
 	test("a non-409 transient placement error does not inject the refusal block or lock out deliveries", async () => {
 		const flight = await boot(FLIGHT_ENV);
-		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space, terminal_key: controllerKeyOf(flight) });
+		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space });
 		const ctrl = createClient({ baseUrl: flight.server!.running.url, token: ctrlMint.token });
 		const waiting = (await ctrl.deliveries.create({ tower_id: flight.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "ok on 500" })).delivery;
 		const realFetch = globalThis.fetch;
@@ -393,7 +393,7 @@ describe("the flight's session", () => {
 
 	test("a mid-session 409 on before_agent_start closes the mailbox, session_switch recovers when cleared, and a standing refusal survives a transient 500 across restart", async () => {
 		const flight = await boot(FLIGHT_ENV);
-		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space, terminal_key: controllerKeyOf(flight) });
+		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space });
 		const ctrl = createClient({ baseUrl: flight.server!.running.url, token: ctrlMint.token });
 		const realFetch = globalThis.fetch;
 		const otherDir = path.join(flight.dir, "other");

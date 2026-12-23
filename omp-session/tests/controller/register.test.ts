@@ -171,7 +171,7 @@ describe("the controller's standing rules", () => {
 	const heads = (entry: { id: number; at: number }): string => `S${entry.id} · ${stamp(entry.at)}`;
 	const ONE_PLAIN = "1 other entry stands: read it with `scratchpad search` before you act on what you remember.";
 	const padFor = async (rig: Rig, towerId = rig.space) => {
-		const { token } = await mintTokenFile(rig.server!.running, { role: "controller", tower_id: towerId, terminal_key: "t1" });
+		const { token } = await mintTokenFile(rig.server!.running, { role: "controller", tower_id: towerId });
 		return createClient({ baseUrl: rig.server!.running.url, token }).scratchpad;
 	};
 

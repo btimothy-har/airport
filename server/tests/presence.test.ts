@@ -102,11 +102,24 @@ async function mkTower(url: string, tok: string, place = "t1") {
 	return (await res.json()) as { id: string };
 }
 
-async function mint(url: string, tok: string, body: Record<string, unknown>) {
+async function mint(url: string, tok: string, body: Record<string, unknown>, seedFlight = true) {
+	const { terminal_key, ...reqBody } = body;
+	if (seedFlight && reqBody.role === "pilot" && typeof reqBody.tower_id === "string" && typeof reqBody.flight_id === "string") {
+		const fl = await fetch(`${url}/api/v1/towers/${reqBody.tower_id}/flights/${reqBody.flight_id}`, {
+			method: "PUT",
+			headers: jsonBearer(tok),
+			body: JSON.stringify({
+				callsign: reqBody.flight_id, title: reqBody.flight_id, charter: "c", terminal: typeof terminal_key === "string" ? terminal_key : "p1", launched: 1000,
+				repo: { key: `/work/r-${reqBody.tower_id}`, label: "r", main: `/work/p-${reqBody.tower_id}` },
+				copy: { kind: "full", path: `/work/wt-${reqBody.flight_id}`, branch: `wt/${reqBody.flight_id}`, base: "main" },
+			}),
+		});
+		expect(fl.status).toBe(200);
+	}
 	const res = await fetch(`${url}/api/v1/tokens`, {
 		method: "POST",
 		headers: jsonBearer(tok),
-		body: JSON.stringify(body),
+		body: JSON.stringify(reqBody),
 	});
 	expect(res.status).toBe(201);
 	const data = (await res.json()) as MintResp;
@@ -295,13 +308,6 @@ describe("server session presence", () => {
 			flight_id: null,
 			terminal_key: `controller:${towerId}`,
 		});
-		const pilot = await mint(url, humanToken, {
-			role: "pilot",
-			tower_id: towerId,
-			flight_id: "falcon-10",
-			terminal_key: "p1",
-		});
-
 		const putRes = await fetch(`${url}/api/v1/towers/${towerId}/flights/falcon-10`, {
 			method: "PUT",
 			headers: jsonBearer(ctrl.raw),
@@ -317,11 +323,15 @@ describe("server session presence", () => {
 			}),
 		});
 		expect(putRes.status).toBe(200);
+		const pilot = await mint(url, humanToken, {
+			role: "pilot",
+			tower_id: towerId,
+			flight_id: "falcon-10",
+		}, false);
 		const flightBefore = (await putRes.json()) as Record<string, unknown>;
 		expect("presence" in flightBefore).toBe(false);
 		const towerBefore = (await (await fetch(`${url}/api/v1/towers/${towerId}`, { headers: bearer(humanToken) })).json()) as Record<string, unknown>;
 		expect("controller_presence" in towerBefore).toBe(false);
-
 		expect((await registerSession(url, pilot.raw, towerId, { key: `${towerId}/falcon-10@p1`, terminal: "p1", run_id: "r1" })).status).toBe(201);
 		const flightsAfter = (await (await fetch(`${url}/api/v1/towers/${towerId}/flights`, { headers: bearer(ctrl.raw) })).json()) as {
 			flights: Array<{ presence?: string; run_id?: string }>;
@@ -344,7 +354,6 @@ describe("server session presence", () => {
 		const { id: towerId } = await mkTower(url, humanToken);
 		const { id: otherTowerId } = await mkTower(url, humanToken, "t2");
 		const p1 = await mint(url, humanToken, { role: "pilot", tower_id: towerId, flight_id: "falcon-10", terminal_key: "p1" });
-		const p1New = await mint(url, humanToken, { role: "pilot", tower_id: towerId, flight_id: "falcon-10", terminal_key: "p1b" });
 		const p2 = await mint(url, humanToken, { role: "pilot", tower_id: otherTowerId, flight_id: "heron-20", terminal_key: "p2" });
 
 		expect(
@@ -388,6 +397,7 @@ describe("server session presence", () => {
 		expect(((await conflictPatchOmp.json()) as { message: string }).message).toBe("omp session id already held by flight falcon-10");
 
 		// Same flight registering a new terminal in its own working copy and continuing its omp_session_id is allowed.
+		const p1New = await mint(url, humanToken, { role: "pilot", tower_id: towerId, flight_id: "falcon-10", terminal_key: "p1b" });
 		expect(
 			(
 				await registerSession(url, p1New.raw, towerId, {

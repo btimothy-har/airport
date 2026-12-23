@@ -12,8 +12,18 @@ describe("tickets client", () => {
 		const t1 = await human.agents.createTower({ place_key: "/work/repo-a", folder: "/tmp/t1" });
 		await human.agents.createTower({ place_key: "/work/repo-b", folder: "/tmp/t2" });
 
-		const ctrlTok = await mintTokenFile(srv, { role: "controller", tower_id: t1.id, flight_id: null, terminal_key: "ctrl1" });
-		const pilotTok = await mintTokenFile(srv, { role: "pilot", tower_id: t1.id, flight_id: "f1", terminal_key: "p1" });
+		await human.agents.upsertFlight(t1.id, "f1", {
+			callsign: "f1",
+			title: "f1",
+			charter: "work",
+			repo: { key: "/work/repo-a", label: "Repo A", main: "/work/repo-a", folder: null },
+			effort: "med",
+			terminal: "p1",
+			launched: Date.now(),
+			copy: { kind: "full", path: "/work/wt-f1", branch: "wt/f1", base: "main" },
+		});
+		const ctrlTok = await mintTokenFile(srv, { role: "controller", tower_id: t1.id, flight_id: null });
+		const pilotTok = await mintTokenFile(srv, { role: "pilot", tower_id: t1.id, flight_id: "f1" });
 		const ctrl = createClient({ baseUrl: srv.url, tokenFile: ctrlTok.tokenFile });
 		const pilot = createClient({ baseUrl: srv.url, tokenFile: pilotTok.tokenFile });
 
@@ -91,7 +101,17 @@ describe("tickets client", () => {
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 		const t1 = await human.agents.createTower({ place_key: "/work/repo-a", folder: "/tmp/t1" });
-		const pilotTok = await mintTokenFile(srv, { role: "pilot", tower_id: t1.id, flight_id: "f1", terminal_key: "p1" });
+		await human.agents.upsertFlight(t1.id, "f1", {
+			callsign: "f1",
+			title: "f1",
+			charter: "work",
+			repo: { key: "/work/repo-a", label: "Repo A", main: "/work/repo-a", folder: null },
+			effort: "med",
+			terminal: "p1",
+			launched: Date.now(),
+			copy: { kind: "full", path: "/work/wt-f1", branch: "wt/f1", base: "main" },
+		});
+		const pilotTok = await mintTokenFile(srv, { role: "pilot", tower_id: t1.id, flight_id: "f1" });
 		const pilot = createClient({ baseUrl: srv.url, tokenFile: pilotTok.tokenFile });
 
 		await expect(pilot.tickets.get(99999)).rejects.toThrow(TicketError);

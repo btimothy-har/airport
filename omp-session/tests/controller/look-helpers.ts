@@ -26,7 +26,7 @@ export const pilotClient = async (rig: Rig, flightId = "a", terminal = "t7") => 
 		launched: Date.now(),
 		copy: { kind: "full", path: `/work/wt/${flightId}`, branch: `feat/${flightId}`, base: "refs/remotes/origin/main" },
 	});
-	const mint = await srv.admin.http.mintToken({ role: "pilot", tower_id: rig.space, flight_id: flightId, terminal_key: terminal });
+	const mint = await srv.admin.http.mintToken({ role: "pilot", tower_id: rig.space, flight_id: flightId });
 	return createClient({ baseUrl: srv.running.url, tokenFile: mint.token_file });
 };
 

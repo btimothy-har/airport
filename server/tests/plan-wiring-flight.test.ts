@@ -70,7 +70,7 @@ describe("a flight plan when its flight is closed or started again", () => {
 			effort: "med", terminal: "t2", launched: Date.now(),
 			copy: { kind: "full", path: ctx.wt, branch: "wt/owl-1", base: "main" },
 		})).status).toBe(200);
-		const nextPilot = (await mintTokenFile(ctx.srv, { role: "pilot", tower_id: ctx.towerId, flight_id: "owl-1", terminal_key: "t2" })).token;
+		const nextPilot = (await mintTokenFile(ctx.srv, { role: "pilot", tower_id: ctx.towerId, flight_id: "owl-1" })).token;
 		expect((await api(ctx.srv, nextPilot, "POST", "/api/v1/plans/flight", onePlan)).status).toBe(201);
 	});
 

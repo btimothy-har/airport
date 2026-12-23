@@ -10,9 +10,7 @@ describe("plans client", () => {
 		const srv = await startServer(home);
 		const humanClient = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 		const tower = await humanClient.agents.createTower({ place_key: "/work/r-t1", folder: "/work/r-t1" });
-		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "f1", terminal_key: "p1" });
-		const ctrl = await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null, terminal_key: `controller:${tower.id}` });
-		const pilotClient = createClient({ baseUrl: srv.url, tokenFile: pilot.tokenFile });
+		const ctrl = await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null });
 		const ctrlClient = createClient({ baseUrl: srv.url, tokenFile: ctrl.tokenFile });
 		await ctrlClient.agents.upsertFlight(tower.id, "f1", {
 			callsign: "f1", title: "f1", charter: "work",
@@ -20,6 +18,8 @@ describe("plans client", () => {
 			effort: "med", terminal: "p1", launched: Date.now(),
 			copy: { kind: "full", path: "/work/r-t1", branch: "wt/f1", base: "main" },
 		});
+		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "f1" });
+		const pilotClient = createClient({ baseUrl: srv.url, tokenFile: pilot.tokenFile });
 		expect(await pilotClient.plans.getByFlight("f1")).toBeUndefined();
 		const created = await pilotClient.plans.createFlight({
 			flight_id: "f1",

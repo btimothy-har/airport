@@ -128,7 +128,7 @@ async function startOmpServer(reportsEnabled = true): Promise<{
 		repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
 		reports_enabled: reportsEnabled,
 	});
-	const ctrlMint = await mintTokenFile(running, { role: "controller", tower_id: towerId, terminal_key: "t1" });
+	const ctrlMint = await mintTokenFile(running, { role: "controller", tower_id: towerId });
 	const controller = createClient({ baseUrl: running.url, token: ctrlMint.token });
 	return {
 		running,
@@ -144,7 +144,17 @@ async function startOmpServer(reportsEnabled = true): Promise<{
 			[TOKEN_FILE_ENV]: ctrlMint.tokenFile,
 		}),
 		flightEnv: async (home: string, main: string = ALPHA.main) => {
-			const minted = await mintTokenFile(running, { role: "pilot", tower_id: towerId, flight_id: "a", terminal_key: "t7" });
+			await admin.agents.upsertFlight(towerId, "a", {
+				callsign: "a",
+				title: "Flight a",
+				charter: "Work",
+				repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+				effort: "med",
+				terminal: "t7",
+				launched: Date.now(),
+				copy: { kind: "full", path: path.join(home, "wt-a"), branch: "wt/a", base: "main" },
+			});
+			const minted = await mintTokenFile(running, { role: "pilot", tower_id: towerId, flight_id: "a" });
 			return { ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId, AIRPORT_HOME: home, AIRPORT_MAIN: main, [SERVER_URL_FILE_ENV]: running.urlFile, [TOKEN_FILE_ENV]: minted.tokenFile };
 		},
 	};

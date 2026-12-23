@@ -201,6 +201,8 @@ export interface BootServerOptions {
 	reportsEnabled?: boolean;
 	/** Override the place (key, path, label, repo) of the created tower; defaults to `ALPHA`. Pass `repo: null` for a plain-folder tower. */
 	place?: { key: string; path: string; label: string; repo?: { key: string; label: string; main: string } | null };
+	/** Optional title for the flight seeded when `AIRPORT_ROLE === "flight"`. */
+	flightTitle?: string;
 }
 
 export interface Rig {
@@ -346,6 +348,7 @@ export async function boot(
 		try {
 			const running = opts.running ?? (ownServer = await startServer(path.join(dir, "server")));
 			const admin = createClient({ baseUrl: running.url, token: running.humanToken });
+			let mintTowerId = effectiveSpace;
 			if (ownServer && tower) {
 				const place = opts.place;
 				const created = await admin.agents.createTower({
@@ -354,15 +357,39 @@ export async function boot(
 					label: TOWER.label,
 				});
 				effectiveSpace = created.id;
+				mintTowerId = effectiveSpace;
 				await admin.agents.updateTower(effectiveSpace, {
 					space_folder: place?.path ?? ALPHA.main,
 					...(place?.repo === null ? {} : { repo: place?.repo ?? { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main } }),
 					reports_enabled: opts.reportsEnabled ?? true,
 				});
+			} else if (!tower) {
+				const throwaway = await admin.agents.createTower({
+					place_key: path.join(dir, "mint-tower"),
+					folder: path.join(dir, "mint-tower"),
+					label: "mint-only",
+				});
+				mintTowerId = throwaway.id;
+			}
+			if (env.AIRPORT_ROLE === "flight") {
+				const callsign = env.AIRPORT_FLIGHT ?? "a";
+				const existing = (await admin.agents.listFlights(mintTowerId)).find(f => f.callsign === callsign);
+				if (!existing) {
+					await admin.agents.upsertFlight(mintTowerId, callsign, {
+						callsign,
+						title: opts.flightTitle ?? `Flight ${callsign}`,
+						charter: "Work",
+						repo: opts.place?.repo ?? { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+						effort: "med",
+						terminal: env.HC_TERMINAL_ID ?? "t7",
+						launched: NOW,
+						copy: { kind: "full", path: path.join(dir, `wt-${callsign}`), branch: `wt/${callsign}`, base: "main" },
+					});
+				}
 			}
 			const { tokenFile } = await mintTokenFile(running, env.AIRPORT_ROLE === "flight"
-				? { role: "pilot", tower_id: effectiveSpace, flight_id: env.AIRPORT_FLIGHT ?? "a", terminal_key: env.HC_TERMINAL_ID ?? "t7" }
-				: { role: "controller", tower_id: effectiveSpace, terminal_key: `controller:${effectiveSpace}` });
+				? { role: "pilot", tower_id: mintTowerId, flight_id: env.AIRPORT_FLIGHT ?? "a" }
+				: { role: "controller", tower_id: mintTowerId });
 			if (opts.directUrl) serverVars[SERVER_URL_ENV] = running.url;
 			else serverVars[SERVER_URL_FILE_ENV] = running.urlFile;
 			serverVars[TOKEN_FILE_ENV] = tokenFile;

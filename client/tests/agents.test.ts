@@ -117,8 +117,8 @@ describe("agents client", () => {
 		const srv = await startServer(mkHome());
 		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
 		const tower = await admin.agents.createTower({ place_key: "/tmp/shared", folder: "/tmp/shared" });
-		const m1 = await admin.http.mintToken({ role: "controller", tower_id: tower.id, flight_id: null, terminal_key: `controller:${tower.id}` });
-		const m2 = await admin.http.mintToken({ role: "controller", tower_id: tower.id, flight_id: null, terminal_key: `controller:${tower.id}` });
+		const m1 = await admin.http.mintToken({ role: "controller", tower_id: tower.id, flight_id: null });
+		const m2 = await admin.http.mintToken({ role: "controller", tower_id: tower.id, flight_id: null });
 		const c1 = createClient({ baseUrl: srv.url, tokenFile: m1.token_file });
 		const c2 = createClient({ baseUrl: srv.url, tokenFile: m2.token_file });
 
@@ -146,7 +146,16 @@ describe("agents client", () => {
 		const srv = await startServer(mkHome());
 		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
 		const tower = await admin.agents.createTower({ place_key: "/tmp/t1", folder: "/tmp/t1" });
-		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: tower.id, flight_id: "a", terminal_key: "t7" });
+		await admin.agents.upsertFlight(tower.id, "a", {
+			callsign: "a",
+			title: "Inbox",
+			charter: "work",
+			repo: { key: "/tmp/t1", label: "t1", main: "/tmp/t1" },
+			terminal: "t7",
+			launched: 1_000,
+			copy: { path: "/tmp/wt-a", branch: "wt/a", base: "main" },
+		});
+		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: tower.id, flight_id: "a" });
 		const pilot = createClient({ baseUrl: srv.url, tokenFile: pilotMint.token_file });
 		const ticket = await pilot.tickets.create({ place_key: "/tmp/t1", place_label: "t1", title: "inbox item", body: "b" });
 		const plain = await admin.agents.getControllerInbox(tower.id);
@@ -156,7 +165,7 @@ describe("agents client", () => {
 		expect(plain.updates[0].ticket_id).toBe(ticket.id);
 
 		const withStatus = await admin.agents.getControllerInbox(tower.id, { includeStatus: true });
-		expect(withStatus.status).toMatchObject({ tower_id: tower.id, flights: [] });
+		expect(withStatus.status).toMatchObject({ tower_id: tower.id, flights: [expect.objectContaining({ callsign: "a" })] });
 
 		const remaining = await admin.agents.markInboxRead(tower.id, {
 			cursor: plain.cursor,
@@ -185,7 +194,7 @@ describe("agents client", () => {
 			launched: 1_000,
 			copy: { path: "/tmp/wt-a", branch: "wt/a", base: "main" },
 		});
-		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: t1, flight_id: "a", terminal_key: "t7" });
+		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: t1, flight_id: "a" });
 		const pilot = createClient({ baseUrl: srv.url, tokenFile: pilotMint.token_file });
 		await pilot.agents.registerSession(t1, { key: `${t1}/a@t7`, terminal: "t7" });
 		await pilot.agents.updateSession(t1, `${t1}/a@t7`, { terminal: "t7", omp_session_id: "omp-status-1" });
