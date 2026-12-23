@@ -67,7 +67,6 @@ fn role_to_str(role: TokenRole) -> &'static str {
     }
 }
 
-
 fn internal(e: impl std::fmt::Display) -> StoreError {
     StoreError::Internal(e.to_string())
 }
@@ -261,14 +260,8 @@ pub fn list_tokens(store: &Store) -> Result<Vec<TokenRecord>, StoreError> {
         let rows = stmt
             .query_map([], |r| {
                 let role = str_to_role(&r.get::<_, String>(1)?)?;
-                let id = identity_from_cols(
-                    role,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                    r.get(6)?,
-                );
+                let id =
+                    identity_from_cols(role, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?);
                 Ok(TokenRecord {
                     token_id: r.get(0)?,
                     role: id.role,
@@ -316,7 +309,10 @@ pub fn mint_token_for_caller(
                 token_id,
                 sha256_hex(&raw),
                 role_to_str(req.role),
-                target.agent_id.as_ref().map(airport_protocol::AgentId::as_str),
+                target
+                    .agent_id
+                    .as_ref()
+                    .map(airport_protocol::AgentId::as_str),
                 file_str,
                 now_ms()
             ],
@@ -413,7 +409,9 @@ pub(crate) fn revoke_flight_tokens_tx(
         )
         .map_err(internal)?;
     let rows = stmt
-        .query_map(params![now, flight_id.as_str()], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_map(params![now, flight_id.as_str()], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
         .map_err(internal)?
         .collect::<Result<Vec<(String, Option<String>)>, _>>()
         .map_err(internal)?;
