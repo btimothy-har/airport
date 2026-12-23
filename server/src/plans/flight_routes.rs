@@ -29,7 +29,7 @@ use crate::plans::rules::{
 };
 use crate::plans::seams::StepTypeProvider;
 use crate::plans::step_types::BuiltinStepTypes;
-use crate::plans::store::{PlanOwner, get_plan};
+use crate::plans::store::{PlanOwner, get_plan, get_plan_step as store_get_plan_step};
 use crate::routes::{AppState, map_err};
 use crate::store::StoreError;
 
@@ -176,16 +176,16 @@ pub async fn get_plan_step(
     auth: AuthUser,
     Path((plan_id, step_id)): Path<(i64, String)>,
 ) -> Response {
-    match get_plan(&state.store, plan_id) {
-        Ok(Some(rec)) => {
-            if !in_plan_scope(&rec.owner, &auth.identity) {
+    match store_get_plan_step(&state.store, plan_id, &step_id) {
+        Ok(Some((owner, maybe_step))) => {
+            if !in_plan_scope(&owner, &auth.identity) {
                 return api_error(
                     StatusCode::FORBIDDEN,
                     "forbidden",
                     "cannot read a plan step outside your scope",
                 );
             }
-            let Some(mut step) = rec.plan.steps.into_iter().find(|s| s.id == step_id) else {
+            let Some(mut step) = maybe_step else {
                 return api_error(
                     StatusCode::NOT_FOUND,
                     "not_found",

@@ -1,25 +1,109 @@
 use crate::contract::{EventType, ServerEvent, ServerEventData};
-use crate::plans::contract::{Plan, PlanActor, PlanEventData, PlanState};
+use crate::plans::contract::{Plan, PlanActor, PlanEventData, PlanState, PlanStep};
 pub use crate::plans::flight_store::{create_flight_plan, get_plan_by_flight, update_flight_plan};
+pub(super) use crate::plans::persistence::{
+    insert_plan_tx, load_plan_conn, load_plan_step_conn, save_plan_tx,
+};
 use crate::plans::rules::{PlanChange, apply_act};
 use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, internal};
 use rusqlite::{OptionalExtension, Transaction, params};
 
 pub const PLANS_DDL: &str = "
-CREATE TABLE IF NOT EXISTS flight_plans (
+CREATE TABLE plans (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    tower_id TEXT,
-    flight_id TEXT,
+    tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE RESTRICT,
+    flight_id TEXT NOT NULL,
     terminal_key TEXT,
     state TEXT NOT NULL CHECK (state IN ('active', 'held', 'complete', 'ended')),
+    base TEXT NOT NULL,
+    objectives_json TEXT NOT NULL,
     holds INTEGER NOT NULL DEFAULT 0,
-    doc TEXT NOT NULL
+    hold_reason TEXT CHECK (hold_reason IS NULL OR hold_reason IN ('declined', 'blocking_standing', 'checker_failed', 'drop', 'criteria', 'objective')),
+    hold_step_id TEXT,
+    hold_text TEXT,
+    hold_value_json TEXT,
+    hold_since INTEGER,
+    ended_by TEXT CHECK (ended_by IS NULL OR ended_by IN ('pilot', 'checker', 'controller', 'person', 'program')),
+    ended_reason TEXT,
+    filed_at INTEGER NOT NULL,
+    closed_at INTEGER
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_flight_plans_open_flight
-    ON flight_plans (tower_id, flight_id)
-    WHERE tower_id IS NOT NULL AND flight_id IS NOT NULL AND state IN ('active', 'held');
-CREATE INDEX IF NOT EXISTS idx_flight_plans_flight
-    ON flight_plans (tower_id, flight_id) WHERE flight_id IS NOT NULL;
+CREATE UNIQUE INDEX idx_plans_open_flight ON plans (tower_id, flight_id) WHERE state IN ('active', 'held');
+CREATE INDEX idx_plans_flight ON plans (tower_id, flight_id);
+
+CREATE TABLE plan_tickets (
+    plan_id INTEGER NOT NULL REFERENCES plans(id) ON DELETE RESTRICT,
+    ticket_id INTEGER NOT NULL REFERENCES tickets(id),
+    position INTEGER NOT NULL,
+    PRIMARY KEY (plan_id, ticket_id)
+);
+
+CREATE TABLE steps (
+    plan_id INTEGER NOT NULL REFERENCES plans(id) ON DELETE RESTRICT,
+    id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('research', 'design', 'spec', 'build')),
+    state TEXT NOT NULL CHECK (state IN ('planned', 'open', 'held', 'checking', 'completed', 'dropped')),
+    goal TEXT NOT NULL,
+    criteria_json TEXT NOT NULL,
+    spec TEXT,
+    result TEXT,
+    dropped_reason TEXT,
+    start_tree TEXT,
+    estimate_lines INTEGER,
+    size_noticed INTEGER NOT NULL DEFAULT 0,
+    looks INTEGER,
+    patch_json TEXT,
+    check_state_json TEXT,
+    started_at INTEGER,
+    finished_at INTEGER,
+    PRIMARY KEY (plan_id, id)
+);
+CREATE INDEX idx_steps_plan_position ON steps (plan_id, position);
+
+CREATE TABLE check_items (
+    plan_id INTEGER NOT NULL,
+    step_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('blocking', 'suggestion')),
+    title TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('open', 'fixed', 'declined', 'accepted', 'resolved', 'still_standing', 'actioned', 'ignored', 'duplicate')),
+    duplicate_of TEXT,
+    PRIMARY KEY (plan_id, step_id, id),
+    FOREIGN KEY (plan_id, step_id) REFERENCES steps(plan_id, id) ON DELETE RESTRICT
+);
+CREATE INDEX idx_check_items_step_seq ON check_items (plan_id, step_id, seq);
+
+CREATE TABLE check_item_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    plan_id INTEGER NOT NULL,
+    step_id TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    by TEXT NOT NULL CHECK (by IN ('pilot', 'checker', 'controller', 'person', 'program')),
+    event TEXT NOT NULL CHECK (event IN ('raised', 'fixed', 'declined', 'accepted', 'reopened', 'resolved', 'still_standing', 'actioned', 'ignored', 'duplicate')),
+    places_json TEXT,
+    reason TEXT,
+    duplicate_of TEXT,
+    look INTEGER,
+    FOREIGN KEY (plan_id, step_id, item_id) REFERENCES check_items(plan_id, step_id, id) ON DELETE RESTRICT
+);
+CREATE INDEX idx_check_item_events_item ON check_item_events (plan_id, step_id, item_id, id);
+
+CREATE TABLE plan_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    plan_id INTEGER NOT NULL REFERENCES plans(id) ON DELETE RESTRICT,
+    seq INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    who TEXT NOT NULL CHECK (who IN ('pilot', 'checker', 'controller', 'person', 'program')),
+    what TEXT NOT NULL CHECK (what IN ('filed', 'started', 'checking', 'passed', 'failed', 'held', 'continued', 'asked', 'approved', 'refused', 'added', 'moved', 'dropped', 'changed', 'completed', 'stopped')),
+    step_id TEXT,
+    look INTEGER,
+    text TEXT NOT NULL,
+    UNIQUE (plan_id, seq)
+);
 ";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,30 +128,6 @@ pub(super) fn state_to_str(state: PlanState) -> &'static str {
     }
 }
 
-pub(super) const SELECT_COLS: &str = "id, tower_id, flight_id, terminal_key, doc";
-
-pub(super) fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<PlanRecord> {
-    let id: i64 = row.get(0)?;
-    let owner = PlanOwner {
-        tower_id: row.get(1)?,
-        flight_id: row.get(2)?,
-        terminal_key: row.get(3)?,
-    };
-    let doc: String = row.get(4)?;
-    let plan: Plan = serde_json::from_str(&doc).map_err(|err| {
-        let flight = owner.flight_id.as_deref().unwrap_or("unknown");
-        rusqlite::Error::FromSqlConversionFailure(
-            4,
-            rusqlite::types::Type::Text,
-            Box::new(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!("flight plan {id} of flight {flight} is not JSON: {err}"),
-            )),
-        )
-    })?;
-    Ok(PlanRecord { plan, owner })
-}
-
 pub(super) fn plan_event_data(plan: &Plan) -> PlanEventData {
     PlanEventData {
         plan_id: plan.id,
@@ -78,15 +138,15 @@ pub(super) fn plan_event_data(plan: &Plan) -> PlanEventData {
 }
 
 pub fn get_plan(store: &Store, plan_id: i64) -> Result<Option<PlanRecord>, StoreError> {
-    store.with_conn(|conn| {
-        conn.query_row(
-            &format!("SELECT {SELECT_COLS} FROM flight_plans WHERE id = ?1"),
-            params![plan_id],
-            row_to_record,
-        )
-        .optional()
-        .map_err(internal)
-    })
+    store.with_conn(|conn| load_plan_conn(conn, plan_id))
+}
+
+pub fn get_plan_step(
+    store: &Store,
+    plan_id: i64,
+    step_id: &str,
+) -> Result<Option<(PlanOwner, Option<PlanStep>)>, StoreError> {
+    store.with_conn(|conn| load_plan_step_conn(conn, plan_id, step_id))
 }
 
 /// Ends the open plan of a flight whose row is deleted in `tx`. Returns the plan's id and its event,
@@ -98,30 +158,26 @@ pub(crate) fn end_plan_of_closed_flight_tx(
     flight_id: &str,
     at: i64,
 ) -> Result<Option<(i64, ServerEvent)>, StoreError> {
-    let Some(record) = tx
+    let Some(plan_id): Option<i64> = tx
         .query_row(
-            &format!(
-                "SELECT {SELECT_COLS} FROM flight_plans
-                 WHERE tower_id = ?1 AND flight_id = ?2 AND state IN ('active', 'held')"
-            ),
+            "SELECT id FROM plans
+             WHERE tower_id = ?1 AND flight_id = ?2 AND state IN ('active', 'held')",
             params![tower_id, flight_id],
-            row_to_record,
+            |r| r.get(0),
         )
         .optional()
         .map_err(internal)?
     else {
         return Ok(None);
     };
+    let Some(record) = load_plan_conn(tx, plan_id)? else {
+        return Ok(None);
+    };
     let stop = PlanChange::Stop {
         reason: "the flight was closed".into(),
     };
     let plan = apply_act(&record.plan, stop, PlanActor::Program, at)?.plan;
-    let doc = serde_json::to_string(&plan).map_err(internal)?;
-    tx.execute(
-        "UPDATE flight_plans SET state = ?1, doc = ?2 WHERE id = ?3",
-        params![state_to_str(plan.state), doc, plan.id],
-    )
-    .map_err(internal)?;
+    save_plan_tx(tx, &record.plan, &plan)?;
     let event = insert_event_tx(
         tx,
         cfg,
@@ -132,7 +188,6 @@ pub(crate) fn end_plan_of_closed_flight_tx(
     )?;
     Ok(Some((plan.id, event)))
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,12 +198,12 @@ mod tests {
     use crate::store::now_ms;
     use tokio::sync::broadcast;
 
-    fn sample_flight_req(flight_id: &str) -> CreateFlightPlanRequest {
+    fn sample_flight_req(flight_id: &str, tickets: Vec<i64>) -> CreateFlightPlanRequest {
         CreateFlightPlanRequest {
             flight_id: flight_id.into(),
             base: "main".into(),
             objectives: vec![PlanText("Ship it".into())],
-            tickets: vec![5],
+            tickets,
             steps: vec![NewFlightPlanStep {
                 id: "build".into(),
                 kind: PlanStepKind::Build,
@@ -214,10 +269,25 @@ mod tests {
         }
     }
 
+    fn seed_tower(store: &Store, tower_id: &str) {
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO towers (id, place_key, folder, label, created_at)
+                     VALUES (?1, 'pk', '/tmp/test', 'test', 1)",
+                    params![tower_id],
+                )
+                .map_err(internal)?;
+                Ok(())
+            })
+            .expect("seed tower");
+    }
+
     #[test]
     fn corrupt_plan_json_fails_without_affecting_other_flights() {
         let home = TempHome::new("corrupt-json");
         let store = home.open_store();
+        seed_tower(&store, "t1");
         let (events_tx, _) = broadcast::channel(16);
         let good_owner = PlanOwner {
             tower_id: Some("t1".into()),
@@ -233,7 +303,7 @@ mod tests {
         let good = create_flight_plan(
             &store,
             &events_tx,
-            sample_flight_req("f-good"),
+            sample_flight_req("f-good", vec![]),
             good_owner,
             false,
             |_| true,
@@ -242,7 +312,7 @@ mod tests {
         let bad = create_flight_plan(
             &store,
             &events_tx,
-            sample_flight_req("f-bad"),
+            sample_flight_req("f-bad", vec![]),
             bad_owner,
             false,
             |_| true,
@@ -252,15 +322,15 @@ mod tests {
         store
             .with_conn(|conn| {
                 conn.execute(
-                    "UPDATE flight_plans SET doc = '{corrupt-json' WHERE id = ?1",
+                    "UPDATE plans SET objectives_json = '{corrupt-json' WHERE id = ?1",
                     params![bad.id],
                 )
                 .map_err(internal)
             })
-            .expect("corrupt doc column");
+            .expect("corrupt objectives_json column");
 
         let err = get_plan_by_flight(&store, Some("t1"), "f-bad").unwrap_err();
-        assert!(matches!(err, StoreError::Internal(msg) if msg.contains("not JSON")));
+        assert!(matches!(err, StoreError::Internal(msg) if msg.contains("JSON")));
         assert!(get_plan(&store, bad.id).is_err());
 
         let read_good = get_plan_by_flight(&store, Some("t1"), "f-good")
