@@ -4,38 +4,13 @@
  * total-0 cancellation, and `flight watch` mute/unmute.
  */
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
-import { createClient } from "../../../client/index.ts";
 import { unreadLine } from "../../controller/updates.ts";
 import { AFTER_TURN_MS } from "../../shared/turns.ts";
-import { ALPHA, CONTROLLER_ENV, boot, closeRigs, type Rig } from "../../../testing/extension-rig.ts";
+import { ALPHA, CONTROLLER_ENV, boot, closeRigs } from "../../../testing/extension-rig.ts";
+import { pilotClient, waitFor, waitForLive } from "./look-helpers.ts";
 
 afterEach(closeRigs);
 afterAll(closeRigs);
-const pilotClient = async (rig: Rig, flightId = "a", terminal = "t7") => {
-	const srv = rig.server!;
-	const mint = await srv.admin.http.mintToken({ role: "pilot", tower_id: rig.space, flight_id: flightId, terminal_key: terminal });
-	return createClient({ baseUrl: srv.running.url, tokenFile: mint.token_file });
-};
-
-const waitFor = async (predicate: () => boolean, timeoutMs = 4000): Promise<void> => {
-	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		if (predicate()) return;
-		await Bun.sleep(20);
-	}
-	throw new Error("timed out waiting for controller inbox push");
-};
-
-const waitForLive = async (rig: Rig): Promise<void> => {
-	const admin = rig.server!.admin.agents;
-	const deadline = Date.now() + 4000;
-	while (Date.now() < deadline) {
-		const row = (await admin.listSessions(rig.space, `controller:${rig.space}`)).find(r => r.key === `controller:${rig.space}`);
-		if (row?.presence === "live") return;
-		await Bun.sleep(20);
-	}
-	throw new Error("controller SSE stream did not become live");
-};
 
 describe("the controller's pushed inbox notifier", () => {
 	test("starts zero polling timers at session_start and after flight watch, and delivers a compact count-only line on server inbox_unread_updated with zero item text", async () => {
@@ -96,7 +71,7 @@ describe("the controller's pushed inbox notifier", () => {
 		await controller.delayed.at(-1)!.run();
 		expect(controller.sent).toEqual([[unreadLine(2), { attribution: "agent" }]]);
 
-		// Full flight updates read clears the armed timer directly via clearPending (even with the SSE stream closed / no zero push).
+		// Full flight updates read clears the armed timer directly via onRead (even with the SSE stream closed / no zero push).
 		controller.idle = () => false;
 		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Third", body: "b" });
 		await Bun.sleep(150); // Let SSE inbox_unread_updated(3) arrive while busy.
@@ -113,7 +88,7 @@ describe("the controller's pushed inbox notifier", () => {
 			return realFetch(input, init);
 		}) as typeof fetch;
 		try {
-			// Close the stream via a non-tui session_start? Simpler: shutdown closes stream, or verify clearPending ran synchronously on /inbox/read.
+			// Verify onRead cleared the armed timer synchronously on /inbox/read.
 			await controller.run("flight", { op: "updates" });
 			clearedBeforeReturn = armed2.cleared;
 		} finally {
@@ -145,7 +120,11 @@ describe("the controller's pushed inbox notifier", () => {
 		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Muted", body: "b" });
 		await Bun.sleep(150); // Confirm no push while muted.
 		expect(controller.sent).toEqual([]);
-
+		// Running flight updates and ending a turn while muted arms zero afterTurn timers.
+		await controller.run("flight", { op: "updates" });
+		await controller.fire("agent_end", { willContinue: false });
+		expect(controller.delayed.filter(t => !t.cleared)).toEqual([]);
+		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Muted 2", body: "b" });
 		// Re-enable with watch 5; unmuting immediately surfaces the already-unread item without waiting for another change.
 		expect(await controller.run("flight", { op: "watch", seconds: 5 })).toEqual({ text: "pushed notices are on" });
 		await waitFor(() => controller.sent.length === 1);
@@ -192,6 +171,7 @@ describe("the controller's pushed inbox notifier", () => {
 		controller.idle = () => true;
 		const sentBefore = controller.sent.length;
 		await controller.delayed.at(-1)!.run();
+		await waitFor(() => controller.sent.length > sentBefore);
 		expect(controller.sent[sentBefore]).toEqual([unreadLine(6), { attribution: "agent" }]);
 
 		// Reconnect: (a) unchanged 3-count tuple does not duplicate, (b) foreign tower_id sends nothing,
@@ -244,28 +224,42 @@ describe("the controller's pushed inbox notifier", () => {
 		expect(controller.sent).toEqual([]);
 	});
 
-	test("a rejected or thrown pi.sendUserMessage keeps pendingCount for retry on afterTurn without crashing", async () => {
+	test.each([
+		["throws synchronously", true],
+		["rejects asynchronously", false],
+	] as const)("a pi.sendUserMessage that %s keeps pendingCount for retry on afterTurn without crashing", async (_mode, syncThrow) => {
 		let failOnce = true;
 		const controller = await boot(CONTROLLER_ENV);
-		const origPush = controller.sent.push.bind(controller.sent);
-		controller.sent.push = ((...items: Parameters<typeof origPush>) => {
-			if (failOnce) {
-				failOnce = false;
-				throw new Error("omp busy");
-			}
-			return origPush(...items);
-		}) as typeof controller.sent.push;
+		if (syncThrow) {
+			const origPush = controller.sent.push.bind(controller.sent);
+			controller.sent.push = ((...items: Parameters<typeof origPush>) => {
+				if (failOnce) {
+					failOnce = false;
+					throw new Error("omp busy");
+				}
+				return origPush(...items);
+			}) as typeof controller.sent.push;
+		} else {
+			controller.deliver = () => {
+				if (failOnce) {
+					failOnce = false;
+					return Promise.reject(new Error("omp busy"));
+				}
+				return undefined;
+			};
+		}
 		await controller.fire("session_start");
 		await waitForLive(controller);
 		const pilot = await pilotClient(controller);
 		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Retry me", body: "b" });
 		await Bun.sleep(150);
-		expect(controller.sent).toEqual([]);
+		expect(controller.sent).toHaveLength(syncThrow ? 0 : 1);
 
 		const before = controller.delayed.length;
 		await controller.fire("agent_end", { willContinue: false });
 		expect(controller.delayed).toHaveLength(before + 1);
 		await controller.delayed.at(-1)!.run();
-		expect(controller.sent).toEqual([[unreadLine(1), { attribution: "agent" }]]);
+		expect(controller.sent.at(-1)).toEqual([unreadLine(1), { attribution: "agent" }]);
+		expect(controller.sent).toHaveLength(syncThrow ? 1 : 2);
 	});
 });
