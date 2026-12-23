@@ -111,6 +111,18 @@ impl Store {
     }
 }
 
+fn payload_uses_header_tower(event_type: EventType) -> bool {
+    matches!(
+        event_type,
+        EventType::MessageCreated
+            | EventType::ScratchpadUpdated
+            | EventType::FlightUpdated
+            | EventType::SessionPresenceUpdated
+            | EventType::InboxUnreadUpdated
+            | EventType::WorkspaceUnread
+    )
+}
+
 fn row_to_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<ServerEvent> {
     let id: i64 = r.get(0)?;
     let event_type_raw: String = r.get(1)?;
@@ -123,7 +135,21 @@ fn row_to_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<ServerEvent> {
     })?;
     let tower_id: Option<String> = r.get(2)?;
     let at: i64 = r.get(3)?;
-    let data_json: String = r.get(4)?;
+    let mut data_json: String = r.get(4)?;
+    if let Some(tower_id) = tower_id.as_deref()
+        && payload_uses_header_tower(event_type)
+    {
+        let mut data: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&data_json)
+            .map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    4,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?;
+        data.insert("tower_id".into(), tower_id.into());
+        data_json = serde_json::Value::Object(data).to_string();
+    }
     let data = parse_server_event_data(event_type, &data_json).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, Box::new(e))
     })?;
@@ -158,8 +184,15 @@ pub(crate) fn insert_event_tx(
 ) -> Result<ServerEvent, StoreError> {
     let data_json = serde_json::to_string(&data).map_err(internal)?;
     tx.execute(
-        "INSERT INTO events (event_type, tower_id, at, data_json) VALUES (?1, ?2, ?3, ?4)",
-        params![event_type.as_str(), tower_id, at, data_json],
+        "INSERT INTO events (event_type, tower_id, at, data_json)
+         VALUES (?1, ?2, ?3, CASE WHEN ?5 THEN json_remove(?4, '$.tower_id') ELSE ?4 END)",
+        params![
+            event_type.as_str(),
+            tower_id,
+            at,
+            data_json,
+            payload_uses_header_tower(event_type)
+        ],
     )
     .map_err(internal)?;
     let id = tx.last_insert_rowid();

@@ -103,7 +103,9 @@ describe("events lifecycle replay parity", () => {
 				"flight_updated",
 			]);
 			expect(replayed.map(e => e.tower_id)).toEqual([tower.id, tower.id, tower.id, null, tower.id, tower.id, tower.id, tower.id, tower.id]);
+			expect(replayed[1]!.data).toMatchObject({ tower_id: tower.id, flight_id: flight.id });
 			expect(replayed[6]!.data as SessionPresenceEventData).toMatchObject({
+				tower_id: tower.id,
 				agent_id: flight.pilot_agent_id,
 				session_id: session.id,
 				flight_id: flight.id,
