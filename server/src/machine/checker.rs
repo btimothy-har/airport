@@ -491,3 +491,7 @@ mod collect_tests;
 #[cfg(test)]
 #[path = "checker_live_tests.rs"]
 mod live_tests;
+
+#[cfg(test)]
+#[path = "checker_path_tests.rs"]
+mod path_tests;
