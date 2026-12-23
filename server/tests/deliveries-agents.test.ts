@@ -30,8 +30,8 @@ async function api<T>(srv: RunningServer, token: string, method: string, urlPath
 	return { status: res.status, body: (text ? JSON.parse(text) : undefined) as T };
 }
 
-async function setupTower(label: string) {
-	const home = mkHome(label);
+async function setupTower() {
+	const home = mkHome();
 	const repo = path.join(home, "repo");
 	fs.mkdirSync(repo, { recursive: true });
 	const srv = await startServer(home);
@@ -85,7 +85,7 @@ async function setupTower(label: string) {
 
 describe("deliveries and messages bound to agent IDs", () => {
 	test("delivery posted while an agent has no session is received by the session that agent starts next", async () => {
-		const { srv, towerId, ctrlAgentId, putFlight, postDirect } = await setupTower("deliv-no-session");
+		const { srv, towerId, ctrlAgentId, putFlight, postDirect } = await setupTower();
 		const flight = await putFlight("owl-1", "t1");
 		const pilotToken = (
 			await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: "owl-1", terminal_key: "t1" })
@@ -126,7 +126,7 @@ describe("deliveries and messages bound to agent IDs", () => {
 	});
 
 	test("a closed flight whose callsign a new flight reuses receives nothing meant for the new flight", async () => {
-		const { srv, towerId, ctrlToken, putFlight, postDirect } = await setupTower("deliv-reuse-callsign");
+		const { srv, towerId, ctrlToken, putFlight, postDirect } = await setupTower();
 		const oldFlight = await putFlight("owl-1", "t1");
 		const oldToken = (
 			await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: "owl-1", terminal_key: "t1" })
@@ -176,7 +176,7 @@ describe("deliveries and messages bound to agent IDs", () => {
 	});
 
 	test("controller long message (>2000 chars) is delivered whole and pilot-to-controller inbox carries agent IDs and display sender", async () => {
-		const { srv, towerId, ctrlAgentId, ctrlToken, putFlight, postDirect } = await setupTower("deliv-long-and-inbox");
+		const { srv, towerId, ctrlAgentId, ctrlToken, putFlight, postDirect } = await setupTower();
 		const flight = await putFlight("owl-1", "t1");
 		const pilotToken = (
 			await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: "owl-1", terminal_key: "t1" })
@@ -208,7 +208,7 @@ describe("deliveries and messages bound to agent IDs", () => {
 	});
 
 	test("unknown request fields (terminal_key, sender) and cross-tower recipient_agent_id are refused", async () => {
-		const { srv, ctrlToken, putFlight, postDirect } = await setupTower("deliv-strict");
+		const { srv, ctrlToken, putFlight, postDirect } = await setupTower();
 		const flight = await putFlight("owl-1", "t1");
 
 		expect((await postDirect(flight.pilot_agent_id, "hi", { terminal_key: "t1" })).status).toBe(400);
@@ -218,7 +218,7 @@ describe("deliveries and messages bound to agent IDs", () => {
 			(await api(srv, ctrlToken, "GET", `/api/v1/deliveries?recipient_agent_id=${flight.pilot_agent_id}&terminal_key=t1`)).status,
 		).toBe(400);
 
-		const otherRepo = path.join(mkHome("deliv-other-repo"), "repo2");
+		const otherRepo = path.join(mkHome(), "repo2");
 		fs.mkdirSync(otherRepo, { recursive: true });
 		const t2 = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", {
 			place_key: otherRepo,
@@ -242,7 +242,7 @@ describe("deliveries and messages bound to agent IDs", () => {
 	});
 
 	test("assigning a ticket to a terminal with a token but no open flight returns 404 without recording or emitting ticket_assigned", async () => {
-		const { home, srv, towerId, ctrlToken, putFlight } = await setupTower("deliv-assign-404");
+		const { home, srv, towerId, ctrlToken, putFlight } = await setupTower();
 		const repo = path.join(home, "repo");
 		await putFlight("owl-1", "t1");
 		const owlTok = (await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: "owl-1", terminal_key: "t1" })).token;
