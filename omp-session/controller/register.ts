@@ -129,6 +129,7 @@ export function registerController(s: AirportSession): void {
 	registerScratchpadTool(s);
 	pi.on("before_agent_start", async (event, ctx) => {
 		if (ctx.agent.kind !== "main") return undefined;
+		look.onTurnStart(ctx);
 		if (runEnded) {
 			s.runId = newRunId();
 			registered = false;
