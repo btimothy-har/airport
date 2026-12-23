@@ -2,10 +2,14 @@
 
 use std::sync::Arc;
 
-use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use airport_protocol::{AgentId, AgentKind};
+use rusqlite::{Transaction, TransactionBehavior, params};
 use tokio::sync::broadcast;
 
-use crate::agents::sessions::store::{SESSION_COLS, insert_presence_event, row_to_session};
+use crate::agents::sessions::store::{
+    find_live_session_by_key_tx, insert_presence_event, mark_terminal_sessions_ended,
+    project_session_key,
+};
 use crate::agents::towers::store::require_active_tower;
 use crate::connections::ConnectionRegistry;
 use crate::contract::ServerEvent;
@@ -62,7 +66,7 @@ struct SessionCandidate {
     key: String,
     terminal: String,
     run_id: String,
-    presence_changed_at: Option<i64>,
+    started_at: i64,
 }
 
 /// Reconciles every non-ended session and orphaned ticket holder on `terminal` across all active
@@ -96,17 +100,38 @@ fn reconcile_matching(
         let candidates = deps.store.with_conn(|conn| {
             let mut stmt = conn
                 .prepare(
-                    "SELECT key, terminal, run_id, presence_changed_at
-                     FROM sessions WHERE tower_id = ?1 AND presence != 'ended'
-                     ORDER BY key ASC",
+                    "SELECT s.agent_id, a.kind, f.callsign, s.terminal, s.run_id, s.started_at
+                     FROM sessions s
+                     JOIN agents a ON a.id = s.agent_id
+                     LEFT JOIN flights f ON f.id = a.flight_id
+                     WHERE a.tower_id = ?1 AND s.ended_at IS NULL AND s.terminal IS NOT NULL
+                     ORDER BY s.started_at ASC, s.id ASC",
                 )
                 .map_err(internal)?;
             stmt.query_map(params![&tower_id], |r| {
+                let agent_id = AgentId::new(r.get::<_, String>(0)?);
+                let kind_s: String = r.get(1)?;
+                let kind = AgentKind::parse(&kind_s).ok_or_else(|| {
+                    rusqlite::Error::InvalidColumnType(
+                        1,
+                        "kind".into(),
+                        rusqlite::types::Type::Text,
+                    )
+                })?;
+                let callsign: Option<String> = r.get(2)?;
+                let terminal: String = r.get(3)?;
+                let key = project_session_key(
+                    &tower_id,
+                    kind,
+                    callsign.as_deref(),
+                    &agent_id,
+                    Some(&terminal),
+                );
                 Ok(SessionCandidate {
-                    key: r.get(0)?,
-                    terminal: r.get(1)?,
-                    run_id: r.get(2)?,
-                    presence_changed_at: r.get(3)?,
+                    key,
+                    terminal,
+                    run_id: r.get(4)?,
+                    started_at: r.get(5)?,
                 })
             })
             .map_err(internal)?
@@ -114,9 +139,7 @@ fn reconcile_matching(
             .map_err(internal)
         })?;
         for c in candidates {
-            if !matches_term(&tower_id, &c.key, &c.terminal)
-                || c.presence_changed_at.is_some_and(|t| t > cutoff_ms)
-            {
+            if !matches_term(&tower_id, &c.key, &c.terminal) || c.started_at > cutoff_ms {
                 continue;
             }
             if let Err(e) = end_session_and_release(deps, &tower_id, &c.key, &c.terminal, &c.run_id)
@@ -201,21 +224,8 @@ pub(crate) fn end_session_and_release(
         {
             return Ok(None);
         }
-        let updated = tx
-            .query_row(
-                &format!(
-                    "UPDATE sessions
-                     SET presence = 'ended', ended_reason = 'process_gone',
-                         presence_changed_at = ?5
-                     WHERE tower_id = ?1 AND key = ?2 AND terminal = ?3
-                       AND run_id = ?4 AND presence != 'ended'
-                     RETURNING {SESSION_COLS}"
-                ),
-                params![tower_id, session_key, terminal, run_id, now],
-                row_to_session,
-            )
-            .optional()
-            .map_err(internal)?;
+        let updated =
+            mark_terminal_sessions_ended(&tx, tower_id, session_key, terminal, run_id, now)?;
         let Some(updated) = updated else {
             return Ok(None);
         };
@@ -270,20 +280,12 @@ pub(crate) fn release_orphan_holder(
         {
             return Ok(None);
         }
-        let non_ended: Option<(String, Option<i64>)> = tx
-            .query_row(
-                "SELECT terminal, presence_changed_at FROM sessions
-                 WHERE tower_id = ?1 AND key = ?2 AND presence != 'ended'",
-                params![tower_id, holder],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()
-            .map_err(internal)?;
-        if let Some((active_term, changed_at)) = non_ended
+        let live = find_live_session_by_key_tx(&tx, tower_id, holder)?;
+        if let Some((Some(active_term), started_at)) = live
             && (!deps
                 .feed
                 .is_session_terminal_gone(tower_id, holder, &active_term)
-                || snapshot_at.is_some_and(|snap| changed_at.is_some_and(|t| t > snap)))
+                || snapshot_at.is_some_and(|snap| started_at > snap))
         {
             return Ok(None);
         }

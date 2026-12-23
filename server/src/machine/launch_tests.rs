@@ -187,10 +187,12 @@ async fn continued_restart_rejects_sibling_worktree() {
         &h.state.events_tx,
         "tw_1",
         RegisterSessionRequest {
-            key: "tw_1/osprey-2@t_sib".into(),
-            terminal: "t_sib".into(),
+            agent_id: None,
+            key: Some("tw_1/osprey-2@t_sib".into()),
+            terminal: Some("t_sib".into()),
             worktree: Some(shared_wt_s.clone()),
             omp_session_id: None,
+            transcript_path: None,
             run_id: None,
         },
     )

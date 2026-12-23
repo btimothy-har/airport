@@ -12,8 +12,6 @@ pub enum FlightCondition {
     Ended,
     Blocked,
     Error,
-    Unplaced,
-    Shared,
     Unregistered,
     Held,
     Idle,

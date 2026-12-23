@@ -50,9 +50,13 @@ fn terminal_belongs_to_tower(
         .query_row(
             "SELECT 1 FROM tokens WHERE tower_id = ?1 AND terminal_key = ?2 AND revoked_at IS NULL
              UNION ALL
-             SELECT 1 FROM sessions WHERE tower_id = ?1 AND terminal = ?2
+             SELECT 1 FROM sessions s JOIN agents a ON a.id = s.agent_id WHERE a.tower_id = ?1 AND s.terminal = ?2
              UNION ALL
-             SELECT 1 FROM flights f JOIN flight_state fs ON fs.flight_id = f.id WHERE f.tower_id = ?1 AND fs.terminal = ?2 AND fs.status = 'open'
+             SELECT 1 FROM flights f
+             JOIN flight_state fs ON fs.flight_id = f.id
+             JOIN agents a ON a.flight_id = f.id AND a.kind = 'pilot'
+             JOIN agent_state ast ON ast.agent_id = a.id
+             WHERE f.tower_id = ?1 AND ast.terminal = ?2 AND fs.status = 'open'
              LIMIT 1",
             params![tower_id, terminal_key],
             |r| r.get(0),
@@ -90,7 +94,11 @@ fn derive_sent_back(
     }
     let same_flight: Option<i64> = tx
         .query_row(
-            "SELECT 1 FROM flights f JOIN flight_state fs ON fs.flight_id = f.id WHERE f.tower_id = ?1 AND f.callsign = ?2 AND fs.terminal = ?3 AND fs.status = 'open'
+            "SELECT 1 FROM flights f
+             JOIN flight_state fs ON fs.flight_id = f.id
+             JOIN agents a ON a.flight_id = f.id AND a.kind = 'pilot'
+             JOIN agent_state ast ON ast.agent_id = a.id
+             WHERE f.tower_id = ?1 AND f.callsign = ?2 AND ast.terminal = ?3 AND fs.status = 'open'
              UNION ALL
              SELECT 1 FROM tokens WHERE tower_id = ?1 AND flight_id = ?2 AND terminal_key = ?3 AND revoked_at IS NULL
              LIMIT 1",
@@ -104,7 +112,11 @@ fn derive_sent_back(
     }
     let other_owner: Option<i64> = tx
         .query_row(
-            "SELECT 1 FROM flights f JOIN flight_state fs ON fs.flight_id = f.id WHERE fs.terminal = ?1 AND fs.status = 'open'
+            "SELECT 1 FROM flights f
+             JOIN flight_state fs ON fs.flight_id = f.id
+             JOIN agents a ON a.flight_id = f.id AND a.kind = 'pilot'
+             JOIN agent_state ast ON ast.agent_id = a.id
+             WHERE ast.terminal = ?1 AND fs.status = 'open'
              UNION ALL
              SELECT 1 FROM tokens WHERE flight_id IS NOT NULL AND terminal_key = ?1 AND revoked_at IS NULL
              LIMIT 1",

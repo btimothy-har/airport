@@ -150,6 +150,9 @@ fn build_sessions(
             }
         }
         for row in rows {
+            if !row.key.contains('@') {
+                continue;
+            }
             let name = flight_of_session(&row.key).to_string();
             let stored = flights.iter().find(|f| f.callsign.as_str() == name);
             let current = stored
@@ -173,7 +176,7 @@ fn build_sessions(
                     kind,
                     title: current.map(|f| title_of(&f.title)),
                     tower_id: listed.id.clone(),
-                    terminal: Some(row.terminal),
+                    terminal: row.terminal,
                     worktree: row.worktree.filter(|s| !s.is_empty()),
                     started_at: times.map(|t| t.0),
                     updated_at: times.map(|t| t.1),

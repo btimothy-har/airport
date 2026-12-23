@@ -174,6 +174,9 @@ pub(crate) fn others_in_worktree(
     let mut out = Vec::new();
     for t in &state.store.list_towers(None, None).map_err(map_err)? {
         for row in sessions_store::list_sessions(&state.store, &t.id, None).map_err(map_err)? {
+            let Some(term) = row.terminal.as_deref().filter(|t| !t.is_empty()) else {
+                continue;
+            };
             let Some(wt) = row.worktree.as_deref().filter(|w| !w.is_empty()) else {
                 continue;
             };
@@ -181,20 +184,19 @@ pub(crate) fn others_in_worktree(
             if row.key.starts_with(&own_prefix)
                 || airport_machine::flight_state::normalize_worktree_for_repo(repo, Path::new(wt))
                     != target
-                || !flight_terminal(live, &t.id, &who, &row.terminal)
+                || !flight_terminal(live, &t.id, &who, term)
                     .is_some_and(|i| i.state == TerminalState::Live)
             {
                 continue;
             }
             out.push(if row.key.starts_with(&own_space) {
-                format!("{who} ({})", row.terminal)
+                format!("{who} ({term})")
             } else if !reveal_other_towers {
                 "a flight of another tower".into()
             } else {
                 format!(
-                    "{who} of the {} tower ({})",
+                    "{who} of the {} tower ({term})",
                     prompt_line(tower_label(t)),
-                    row.terminal
                 )
             });
         }

@@ -130,6 +130,7 @@ mod tests {
             space_folder: None,
             repo: None,
             controller: Some(ControllerRecord {
+                agent_id: None,
                 terminal: term.into(),
                 tab: "tb1".into(),
                 since: launched,

@@ -54,6 +54,12 @@ fn term(
 fn flight(flight_id: &str, id: &str, terminal: &str, main: &Path, launched: i64) -> FlightRecord {
     FlightRecord {
         id: FlightId::new(flight_id),
+        pilot_agent_id: AgentId::new(format!(
+            "ag_{:016x}",
+            flight_id.bytes().fold(1u64, |acc, byte| acc
+                .wrapping_mul(31)
+                .wrapping_add(u64::from(byte)))
+        )),
         callsign: Callsign::new(id),
         status: FlightStatus::Open,
         closed_at: None,
@@ -204,10 +210,12 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         &state.events_tx,
         &tower.id,
         RegisterSessionRequest {
-            key: format!("{}/owl-1@t1", tower.id),
-            terminal: "t1".into(),
+            agent_id: None,
+            key: Some(format!("{}/owl-1@t1", tower.id)),
+            terminal: Some("t1".into()),
             worktree: Some(shared_wt.to_string_lossy().into()),
             omp_session_id: None,
+            transcript_path: None,
             run_id: None,
         },
     )
@@ -217,10 +225,12 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         &state.events_tx,
         &tower.id,
         RegisterSessionRequest {
-            key: format!("{}/hawk-4@t4", tower.id),
-            terminal: "t4".into(),
+            agent_id: None,
+            key: Some(format!("{}/hawk-4@t4", tower.id)),
+            terminal: Some("t4".into()),
             worktree: Some(shared_sub.to_string_lossy().into()),
             omp_session_id: None,
+            transcript_path: None,
             run_id: None,
         },
     )
@@ -266,10 +276,12 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         &state.events_tx,
         &other_tower.id,
         RegisterSessionRequest {
-            key: format!("{}/stale-9@t4", other_tower.id),
-            terminal: "t4".into(),
+            agent_id: None,
+            key: Some(format!("{}/stale-9@t4", other_tower.id)),
+            terminal: Some("t4".into()),
             worktree: Some(shared_sub3.to_string_lossy().into()),
             omp_session_id: None,
+            transcript_path: None,
             run_id: None,
         },
     )
@@ -325,10 +337,12 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         &state.events_tx,
         &other_tower.id,
         RegisterSessionRequest {
-            key: format!("{}/crow-5@t5", other_tower.id),
-            terminal: "t5".into(),
+            agent_id: None,
+            key: Some(format!("{}/crow-5@t5", other_tower.id)),
+            terminal: Some("t5".into()),
             worktree: Some(shared_sub2.to_string_lossy().into()),
             omp_session_id: None,
+            transcript_path: None,
             run_id: None,
         },
     )

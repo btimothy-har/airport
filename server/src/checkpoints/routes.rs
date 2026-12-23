@@ -1,8 +1,11 @@
 use crate::auth::{AuthUser, TokenRole};
 use crate::checkpoints::contract::CreateCompactionCheckpointRequest;
-use crate::checkpoints::store::{self, DEFAULT_LIMIT, MAX_LIMIT};
+use crate::checkpoints::store::{
+    self, CheckpointCaller, DEFAULT_LIMIT, ListCheckpointsFilter, MAX_LIMIT,
+};
 use crate::contract::api_error;
 use crate::routes::{AppState, map_err};
+use airport_protocol::{AgentId, SessionId};
 use axum::{
     Json, Router,
     extract::{
@@ -27,11 +30,6 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
-enum CreateCaller<'a> {
-    Controller,
-    Pilot(&'a str),
-}
-
 enum ReadCaller<'a> {
     TowerWide,
     Pilot(&'a str),
@@ -40,11 +38,12 @@ enum ReadCaller<'a> {
 fn require_create_caller<'a>(
     auth: &'a AuthUser,
     tower_id: &str,
-) -> Result<CreateCaller<'a>, Response> {
+) -> Result<CheckpointCaller<'a>, Response> {
     match auth.identity.role {
+        TokenRole::Human => Ok(CheckpointCaller::Human),
         TokenRole::Controller => {
             if auth.identity.tower_id.as_deref() == Some(tower_id) {
-                Ok(CreateCaller::Controller)
+                Ok(CheckpointCaller::Controller)
             } else {
                 Err(api_error(
                     StatusCode::FORBIDDEN,
@@ -62,7 +61,7 @@ fn require_create_caller<'a>(
                 ));
             }
             match auth.identity.flight_id.as_deref().filter(|s| !s.is_empty()) {
-                Some(flight_id) => Ok(CreateCaller::Pilot(flight_id)),
+                Some(flight_id) => Ok(CheckpointCaller::Pilot(flight_id)),
                 None => Err(api_error(
                     StatusCode::FORBIDDEN,
                     "forbidden",
@@ -70,11 +69,6 @@ fn require_create_caller<'a>(
                 )),
             }
         }
-        TokenRole::Human => Err(api_error(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "humans cannot create compaction checkpoints",
-        )),
     }
 }
 
@@ -114,8 +108,32 @@ fn require_read_caller<'a>(auth: &'a AuthUser, tower_id: &str) -> Result<ReadCal
 
 #[derive(Debug, Deserialize)]
 struct ListCheckpointsQuery {
+    session_id: Option<String>,
+    agent_id: Option<String>,
+    flight_id: Option<String>,
     flight: Option<String>,
     limit: Option<i64>,
+}
+
+fn parse_non_empty_param<'a>(
+    field: &str,
+    raw: Option<&'a str>,
+) -> Result<Option<&'a str>, Response> {
+    match raw {
+        Some(v) => {
+            let trimmed = v.trim();
+            if trimmed.is_empty() {
+                Err(api_error(
+                    StatusCode::BAD_REQUEST,
+                    "bad_request",
+                    format!("{field} must not be empty"),
+                ))
+            } else {
+                Ok(Some(trimmed))
+            }
+        }
+        None => Ok(None),
+    }
 }
 
 async fn create_checkpoint(
@@ -132,49 +150,12 @@ async fn create_checkpoint(
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
-    let is_controller = matches!(caller, CreateCaller::Controller);
-    let validated = match store::validate_create_request(&req, is_controller) {
+    let validated = match store::validate_create_request(&req, caller) {
         Ok(v) => v,
         Err(e) => return map_err(e),
     };
 
-    let stored_flight_id = match caller {
-        CreateCaller::Controller => {
-            let expected_key = format!("controller:{tower_id}");
-            if validated.session_key != expected_key {
-                return api_error(
-                    StatusCode::FORBIDDEN,
-                    "forbidden",
-                    "controller checkpoints must use this tower's controller session_key",
-                );
-            }
-            None
-        }
-        CreateCaller::Pilot(own_flight) => {
-            if req.flight_id.as_deref().is_some_and(|f| f != own_flight) {
-                return api_error(
-                    StatusCode::FORBIDDEN,
-                    "forbidden",
-                    "pilots may only create checkpoints for their own flight",
-                );
-            }
-            let prefix = format!("{tower_id}/{own_flight}@");
-            let owns_key = validated
-                .session_key
-                .strip_prefix(&prefix)
-                .is_some_and(|rest| !rest.is_empty());
-            if !owns_key {
-                return api_error(
-                    StatusCode::FORBIDDEN,
-                    "forbidden",
-                    "pilot checkpoints must use their own flight session_key",
-                );
-            }
-            Some(own_flight)
-        }
-    };
-
-    match store::create_checkpoint(&state.store, &tower_id, stored_flight_id, validated) {
+    match store::create_checkpoint(&state.store, &tower_id, caller, validated) {
         Ok(cp) => (StatusCode::CREATED, Json(cp)).into_response(),
         Err(e) => map_err(e),
     }
@@ -202,36 +183,44 @@ async fn list_checkpoints(
             format!("limit must be between 1 and {MAX_LIMIT}"),
         );
     }
-    let requested_flight = match q.flight.as_deref() {
-        Some(raw) => {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                return api_error(
-                    StatusCode::BAD_REQUEST,
-                    "bad_request",
-                    "flight must not be empty",
-                );
-            }
-            Some(trimmed)
-        }
-        None => None,
+    let session_id = match parse_non_empty_param("session_id", q.session_id.as_deref()) {
+        Ok(v) => v.map(|s| SessionId::new(s.to_string())),
+        Err(resp) => return resp,
     };
-    let flight_filter = match caller {
-        ReadCaller::TowerWide => requested_flight,
-        ReadCaller::Pilot(own_flight) => match requested_flight {
-            None => Some(own_flight),
-            Some(f) if f == own_flight => Some(own_flight),
-            Some(_) => {
-                return api_error(
-                    StatusCode::FORBIDDEN,
-                    "forbidden",
-                    "pilots may only read checkpoints for their own flight",
-                );
-            }
-        },
+    let agent_id = match parse_non_empty_param("agent_id", q.agent_id.as_deref()) {
+        Ok(v) => v.map(|s| AgentId::new(s.to_string())),
+        Err(resp) => return resp,
+    };
+    let req_flight_id = match parse_non_empty_param("flight_id", q.flight_id.as_deref()) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let req_flight = match parse_non_empty_param("flight", q.flight.as_deref()) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if let (Some(a), Some(b)) = (req_flight_id, req_flight)
+        && a != b
+    {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            "conflicting flight and flight_id parameters",
+        );
+    }
+    let requested_flight = req_flight_id.or(req_flight);
+    let pilot_callsign = match caller {
+        ReadCaller::TowerWide => None,
+        ReadCaller::Pilot(own_flight) => Some(own_flight),
     };
 
-    match store::list_checkpoints(&state.store, &tower_id, flight_filter, limit) {
+    let filter = ListCheckpointsFilter {
+        session_id: session_id.as_ref(),
+        agent_id: agent_id.as_ref(),
+        flight_id: requested_flight,
+        pilot_callsign,
+    };
+    match store::list_checkpoints(&state.store, &tower_id, filter, limit) {
         Ok(resp) => (StatusCode::OK, Json(resp)).into_response(),
         Err(e) => map_err(e),
     }

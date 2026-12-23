@@ -71,10 +71,12 @@ fn setup() -> (PathBuf, ReconcileDeps, broadcast::Receiver<ServerEvent>) {
 
 fn reg(deps: &ReconcileDeps, key: &str, terminal: &str, run_id: &str) {
     let req = RegisterSessionRequest {
-        key: key.into(),
-        terminal: terminal.into(),
+        agent_id: None,
+        key: Some(key.into()),
+        terminal: Some(terminal.into()),
         worktree: None,
         omp_session_id: None,
+        transcript_path: None,
         run_id: Some(run_id.into()),
     };
     register_session(&deps.store, &deps.events_tx, "t1", req).unwrap();
@@ -400,11 +402,13 @@ fn reconcile_snapshot_spares_newer_sessions_spans_towers_and_continues_past_faul
         &deps.events_tx,
         "t2",
         RegisterSessionRequest {
-            key: "t2/f@p1".into(),
-            terminal: "p1".into(),
+            agent_id: None,
+            key: Some("t2/f@p1".into()),
+            terminal: Some("p1".into()),
             run_id: Some("rt2".into()),
             worktree: None,
             omp_session_id: None,
+            transcript_path: None,
         },
     )
     .unwrap();

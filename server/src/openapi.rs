@@ -14,7 +14,8 @@ use crate::scratchpad::*;
 use crate::tickets::*;
 use crate::workspace::*;
 use airport_protocol::{
-    Callsign, ConnectionListResponse, ConnectionRecord, FlightId, FlightStatus,
+    AgentKind, AgentListResponse, AgentRecord, Callsign, ConnectionListResponse, ConnectionRecord,
+    CreateAgentRequest, FlightId, FlightStatus,
 };
 use utoipa::{
     Modify, OpenApi,
@@ -152,7 +153,7 @@ mod paths {
 
     // --- Compaction Checkpoints ---
 
-    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/checkpoints", params(("tower_id" = String, Path), ("flight" = Option<String>, Query), ("limit" = Option<i64>, Query, minimum = 1, maximum = 200)), responses((status = 200, body = CompactionCheckpointListResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/checkpoints", params(("tower_id" = String, Path), ("session_id" = Option<String>, Query), ("agent_id" = Option<String>, Query), ("flight_id" = Option<String>, Query), ("flight" = Option<String>, Query), ("limit" = Option<i64>, Query, minimum = 1, maximum = 200)), responses((status = 200, body = CompactionCheckpointListResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
     pub async fn list_checkpoints() {}
 
     #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/checkpoints", params(("tower_id" = String, Path)), request_body = CreateCompactionCheckpointRequest, responses((status = 201, body = CompactionCheckpoint), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
@@ -177,15 +178,14 @@ mod paths {
     #[utoipa::path(delete, path = "/api/v1/towers/{tower_id}/flights/{flight_id}", params(("tower_id" = String, Path), ("flight_id" = String, Path), ("expected_terminal" = Option<String>, Query, description = "Compare-and-swap guard: expected current terminal key, or 'none' when expecting no flight record")), responses((status = 204), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn delete_flight() {}
 
-    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/sessions", params(("tower_id" = String, Path), ("prefix" = Option<String>, Query)), responses((status = 200, body = SessionViewListResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/agents", params(("tower_id" = String, Path), ("kind" = Option<AgentKind>, Query), ("flight_id" = Option<String>, Query)), responses((status = 200, body = AgentListResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
+    pub async fn list_agents() {}
+    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/agents", params(("tower_id" = String, Path)), request_body = CreateAgentRequest, responses((status = 201, body = AgentRecord), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
+    pub async fn create_agent() {}
+    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/sessions", params(("tower_id" = String, Path), ("agent_id" = Option<String>, Query), ("prefix" = Option<String>, Query), ("include_ended" = Option<bool>, Query)), responses((status = 200, body = SessionViewListResponse), (status = 501, body = ErrorResponse)))]
     pub async fn list_sessions() {}
-
     #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/sessions", params(("tower_id" = String, Path)), request_body = RegisterSessionRequest, responses((status = 201, body = SessionView), (status = 400, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn register_session() {}
-
-    #[utoipa::path(delete, path = "/api/v1/towers/{tower_id}/sessions", params(("tower_id" = String, Path), ("prefix" = String, Query, min_length = 1)), responses((status = 204), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn forget_sessions() {}
-
     #[utoipa::path(patch, path = "/api/v1/towers/{tower_id}/sessions/{session_key}", params(("tower_id" = String, Path), ("session_key" = String, Path)), request_body = UpdateSessionRequest, responses((status = 200, body = SessionView), (status = 400, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn update_session() {}
 
@@ -324,7 +324,7 @@ impl Modify for SecurityAddon {
         paths::list_scratchpad, paths::create_scratchpad_entry, paths::strike_scratchpad_entry,
         paths::list_checkpoints, paths::create_checkpoint, paths::get_checkpoint,
         paths::update_tower, paths::end_tower, paths::list_flights, paths::upsert_flight, paths::delete_flight,
-        paths::list_sessions, paths::register_session, paths::forget_sessions, paths::update_session,
+        paths::list_agents, paths::create_agent, paths::list_sessions, paths::register_session, paths::update_session,
         paths::get_controller_state, paths::update_controller_state,
         paths::get_controller_inbox, paths::mark_inbox_read, paths::get_tower_status, paths::get_scrub_context,
         paths::act_on_plan,
@@ -367,10 +367,10 @@ impl Modify for SecurityAddon {
         StrikeScratchpadEntryRequest,
         CompactionReason, CompactionCheckpoint, CompactionCheckpointSummary,
         CompactionCheckpointListResponse, CreateCompactionCheckpointRequest,
+        AgentId, SessionId, AgentKind, AgentRecord, AgentListResponse, CreateAgentRequest,
         FlightId, Callsign, FlightStatus, FlightEffort, FlightCondition, InboxCondition, InboxConditionEntry, PlaceRef, WorkingCopyKind, WorkingCopyRecord, FlightRecord, UpsertFlightRequest,
         FlightListResponse, FlightView, FlightViewListResponse, ControllerRecord, UpdateTowerRequest, SessionRecord,
-        SessionListResponse, SessionPresence, SessionEndedReason, SessionActivity, SessionView,
-        SessionViewListResponse, RegisterSessionRequest, UpdateSessionRequest,
+        SessionListResponse, SessionPresence, SessionEndedReason, SessionActivity, SessionView, SessionViewListResponse, RegisterSessionRequest, UpdateSessionRequest,
         ConditionEntry, ControllerState, UpdateControllerStateRequest,
         InboxUnreadCounts, ControllerInboxResponse, MarkInboxReadRequest,
         TowerStatusTicketRef, TowerStatusPlanSummary, TowerStatusFlight, TowerStatusQueue, TowerStatusResponse,
@@ -431,7 +431,7 @@ mod tests {
             .values()
             .map(|item| item.as_object().expect("path item").len())
             .sum();
-        assert_eq!(op_count, 84);
+        assert_eq!(op_count, 85);
     }
 
     #[tokio::test]
@@ -522,9 +522,10 @@ mod tests {
             ("get", "/api/v1/towers/{tower_id}/flights"),
             ("put", "/api/v1/towers/{tower_id}/flights/{flight_id}"),
             ("delete", "/api/v1/towers/{tower_id}/flights/{flight_id}"),
+            ("get", "/api/v1/towers/{tower_id}/agents"),
+            ("post", "/api/v1/towers/{tower_id}/agents"),
             ("get", "/api/v1/towers/{tower_id}/sessions"),
             ("post", "/api/v1/towers/{tower_id}/sessions"),
-            ("delete", "/api/v1/towers/{tower_id}/sessions"),
             ("patch", "/api/v1/towers/{tower_id}/sessions/{session_key}"),
             ("patch", "/api/v1/towers/{tower_id}"),
             ("post", "/api/v1/towers/{tower_id}/end"),

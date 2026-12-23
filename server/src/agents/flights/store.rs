@@ -1,13 +1,15 @@
 use crate::agents::flights::contract::{
     FlightEffort, FlightEventData, FlightRecord, PlaceRef, UpsertFlightRequest, WorkingCopyRecord,
 };
+use crate::agents::identities::store::ensure_pilot_agent_tx;
+use crate::agents::sessions::store::{end_sessions_for_agents_tx, insert_presence_event};
 use crate::agents::towers::store::{require_active_tower, require_tower};
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::deliveries::moves::move_plan_check_deliveries_tx;
 use crate::identifiers::validate_tower_identifier;
 use crate::plans::store::end_plan_of_closed_flight_tx;
 use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
-use airport_protocol::{Callsign, FlightId, FlightStatus};
+use airport_protocol::{AgentId, Callsign, FlightId, FlightStatus, SessionEndedReason};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use tokio::sync::broadcast;
 
@@ -65,34 +67,35 @@ fn str_to_status(s: &str) -> rusqlite::Result<FlightStatus> {
     }
 }
 
-const FLIGHT_SELECT: &str = "SELECT f.id, f.callsign, fs.status, fs.closed_at, f.title, f.charter, f.repo_json, f.effort, fs.terminal, fs.launched, fs.copy_json FROM flights f JOIN flight_state fs ON fs.flight_id = f.id";
+const FLIGHT_SELECT: &str = "SELECT f.id, f.callsign, pa.id, fs.status, fs.closed_at, f.title, f.charter, f.repo_json, f.effort, COALESCE(past.terminal, ''), fs.launched, fs.copy_json FROM flights f JOIN flight_state fs ON fs.flight_id = f.id JOIN agents pa ON pa.flight_id = f.id AND pa.kind = 'pilot' JOIN agent_state past ON past.agent_id = pa.id";
 
 fn row_to_flight(r: &rusqlite::Row<'_>) -> rusqlite::Result<FlightRecord> {
-    let status_s: String = r.get(2)?;
+    let status_s: String = r.get(3)?;
     let status = str_to_status(&status_s)?;
-    let repo_s: String = r.get(6)?;
+    let repo_s: String = r.get(7)?;
     let repo: PlaceRef = serde_json::from_str(&repo_s).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(e))
+        rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(e))
     })?;
     let effort = r
-        .get::<_, Option<String>>(7)?
+        .get::<_, Option<String>>(8)?
         .map(|s| str_to_effort(&s))
         .transpose()?;
-    let copy_s: String = r.get(10)?;
+    let copy_s: String = r.get(11)?;
     let copy: WorkingCopyRecord = serde_json::from_str(&copy_s).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(10, rusqlite::types::Type::Text, Box::new(e))
+        rusqlite::Error::FromSqlConversionFailure(11, rusqlite::types::Type::Text, Box::new(e))
     })?;
     Ok(FlightRecord {
         id: FlightId::new(r.get::<_, String>(0)?),
         callsign: Callsign::new(r.get::<_, String>(1)?),
+        pilot_agent_id: AgentId::new(r.get::<_, String>(2)?),
         status,
-        closed_at: r.get(3)?,
-        title: r.get(4)?,
-        charter: r.get(5)?,
+        closed_at: r.get(4)?,
+        title: r.get(5)?,
+        charter: r.get(6)?,
         repo,
         effort,
-        terminal: r.get(8)?,
-        launched: r.get(9)?,
+        terminal: r.get(9)?,
+        launched: r.get(10)?,
         copy,
     })
 }
@@ -321,14 +324,17 @@ pub fn upsert_flight(
             }
             tx.execute(
                 "UPDATE flight_state
-                 SET copy_json = ?2, terminal = ?3, launched = ?4
+                 SET copy_json = ?2, launched = ?3
                  WHERE flight_id = ?1",
-                params![cur.id.as_str(), copy_json, req.terminal, req.launched],
+                params![cur.id.as_str(), copy_json, req.launched],
             )
             .map_err(internal)?;
+            let pilot_agent_id =
+                ensure_pilot_agent_tx(&tx, tower_id, &cur.id, &req.terminal, req.launched)?;
             FlightRecord {
                 id: cur.id,
                 callsign: cur.callsign,
+                pilot_agent_id,
                 status: FlightStatus::Open,
                 closed_at: None,
                 title: cur.title,
@@ -358,14 +364,17 @@ pub fn upsert_flight(
             )
             .map_err(internal)?;
             tx.execute(
-                "INSERT INTO flight_state (flight_id, status, copy_json, terminal, launched, closed_at)
-                 VALUES (?1, 'open', ?2, ?3, ?4, NULL)",
-                params![minted_id.as_str(), copy_json, req.terminal, req.launched],
+                "INSERT INTO flight_state (flight_id, status, copy_json, launched, closed_at)
+                 VALUES (?1, 'open', ?2, ?3, NULL)",
+                params![minted_id.as_str(), copy_json, req.launched],
             )
             .map_err(internal)?;
+            let pilot_agent_id =
+                ensure_pilot_agent_tx(&tx, tower_id, &minted_id, &req.terminal, req.launched)?;
             FlightRecord {
                 id: minted_id,
                 callsign,
+                pilot_agent_id,
                 status: FlightStatus::Open,
                 closed_at: None,
                 title: req.title,
@@ -447,6 +456,23 @@ pub fn delete_flight(
             }
             _ => {}
         }
+        let mut agent_stmt = tx
+            .prepare("SELECT id FROM agents WHERE flight_id = ?1")
+            .map_err(internal)?;
+        let agent_ids: Vec<AgentId> = agent_stmt
+            .query_map(params![existing.id.as_str()], |r| {
+                Ok(AgentId::new(r.get::<_, String>(0)?))
+            })
+            .map_err(internal)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(internal)?;
+        drop(agent_stmt);
+        let ended_sessions =
+            end_sessions_for_agents_tx(&tx, &agent_ids, SessionEndedReason::Closed, at)?;
+        let mut presence_events = Vec::with_capacity(ended_sessions.len());
+        for row in &ended_sessions {
+            presence_events.push(insert_presence_event(&tx, cfg, tower_id, row, at)?);
+        }
         let ended_plan =
             end_plan_of_closed_flight_tx(&tx, cfg, tower_id, existing.callsign.as_str(), at)?;
         tx.execute(
@@ -454,11 +480,9 @@ pub fn delete_flight(
             params![existing.id.as_str(), at],
         )
         .map_err(internal)?;
-        let ft = format!("{}@{cur}", existing.callsign);
         tx.execute(
-            "DELETE FROM flight_conditions
-             WHERE tower_id = ?1 AND flight_terminal = ?2 AND condition NOT IN ('unplaced', 'shared')",
-            params![tower_id, ft],
+            "DELETE FROM controller_condition_acks WHERE flight_id = ?1",
+            params![existing.id.as_str()],
         )
         .map_err(internal)?;
         let event = insert_event_tx(
@@ -475,6 +499,9 @@ pub fn delete_flight(
             }),
         )?;
         tx.commit().map_err(internal)?;
+        for ev in presence_events {
+            let _ = events_tx.send(ev);
+        }
         let ended_plan_id = ended_plan.map(|(plan_id, plan_event)| {
             let _ = events_tx.send(plan_event);
             plan_id

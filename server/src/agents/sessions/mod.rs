@@ -1,4 +1,5 @@
 pub mod contract;
+pub mod log_store;
 pub mod routes;
 pub mod store;
 

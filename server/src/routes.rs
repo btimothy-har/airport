@@ -32,8 +32,7 @@ use serde::Deserialize;
 use std::collections::HashSet;
 use std::convert::Infallible;
 use std::sync::Arc;
-use std::time::Duration;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc, watch};
 
 #[derive(Clone)]
@@ -148,6 +147,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .merge(agents::towers::routes::routes())
         .merge(agents::flights::routes::routes())
+        .merge(agents::identities::routes::routes())
         .merge(agents::sessions::routes::routes())
         .merge(tickets::routes::routes())
         .merge(scratchpad::routes::routes())

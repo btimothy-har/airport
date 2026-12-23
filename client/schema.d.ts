@@ -676,6 +676,22 @@ export interface paths {
         patch: operations["update_tower"];
         trace?: never;
     };
+    "/api/v1/towers/{tower_id}/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_agents"];
+        put?: never;
+        post: operations["create_agent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/towers/{tower_id}/checkpoints": {
         parameters: {
             query?: never;
@@ -894,7 +910,7 @@ export interface paths {
         get: operations["list_sessions"];
         put?: never;
         post: operations["register_session"];
-        delete: operations["forget_sessions"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1069,6 +1085,26 @@ export interface components {
         };
         /** @enum {string} */
         AckMode: "idle_started" | "queued_aside" | "failed";
+        AgentId: string;
+        /** @enum {string} */
+        AgentKind: "controller" | "pilot" | "checker";
+        AgentListResponse: {
+            agents: components["schemas"]["AgentRecord"][];
+        };
+        AgentRecord: {
+            /** Format: int64 */
+            created_at: number;
+            current_session_id?: null | components["schemas"]["SessionId"];
+            flight_id?: null | components["schemas"]["FlightId"];
+            id: components["schemas"]["AgentId"];
+            kind: components["schemas"]["AgentKind"];
+            present: boolean;
+            /** Format: int64 */
+            since: number;
+            tab?: string | null;
+            terminal?: string | null;
+            tower_id: string;
+        };
         AnswerPlanItemsRequest: {
             answers: components["schemas"]["PlanItemAnswer"][];
         };
@@ -1171,6 +1207,7 @@ export interface components {
         /** @enum {string} */
         CloseReason: "merged" | "dropped" | "completed";
         CompactionCheckpoint: {
+            agent_id: components["schemas"]["AgentId"];
             /** Format: int64 */
             at: number;
             compaction_entry_id: string;
@@ -1180,6 +1217,7 @@ export interface components {
             reason: components["schemas"]["CompactionReason"];
             /** Format: int64 */
             seq: number;
+            session_id: components["schemas"]["SessionId"];
             session_key: string;
             short_summary?: string | null;
             summary: string;
@@ -1196,6 +1234,7 @@ export interface components {
             more: number;
         };
         CompactionCheckpointSummary: {
+            agent_id: components["schemas"]["AgentId"];
             /** Format: int64 */
             at: number;
             compaction_entry_id: string;
@@ -1205,6 +1244,7 @@ export interface components {
             reason: components["schemas"]["CompactionReason"];
             /** Format: int64 */
             seq: number;
+            session_id: components["schemas"]["SessionId"];
             session_key: string;
             short_summary?: string | null;
             summary_preview: string;
@@ -1250,6 +1290,7 @@ export interface components {
             updates: components["schemas"]["TicketUpdate"][];
         };
         ControllerRecord: {
+            agent_id?: null | components["schemas"]["AgentId"];
             /** Format: int64 */
             launched: number;
             /** Format: int64 */
@@ -1267,13 +1308,20 @@ export interface components {
             /** Format: int64 */
             watch_seconds: number;
         };
+        CreateAgentRequest: {
+            flight_id?: null | components["schemas"]["FlightId"];
+            kind: components["schemas"]["AgentKind"];
+            tab?: string | null;
+            terminal?: string | null;
+        };
         CreateCompactionCheckpointRequest: {
             compaction_entry_id: string;
             first_kept_entry_id?: string | null;
             flight_id?: string | null;
             omp_session_id?: string | null;
             reason: components["schemas"]["CompactionReason"];
-            session_key: string;
+            session_id?: null | components["schemas"]["SessionId"];
+            session_key?: string | null;
             short_summary?: string | null;
             summary: string;
             summary_truncated?: boolean;
@@ -1418,7 +1466,7 @@ export interface components {
         /** @enum {string} */
         EventType: "tower_created" | "delivery_created" | "delivery_updated" | "workspace_message" | "workspace_channel_updated" | "workspace_unread" | "ticket_created" | "ticket_updated" | "ticket_metadata_updated" | "ticket_assigned" | "message_created" | "scratchpad_updated" | "flight_updated" | "plan_updated" | "session_presence_updated" | "inbox_unread_updated" | "resync";
         /** @enum {string} */
-        FlightCondition: "ended" | "blocked" | "error" | "unplaced" | "shared" | "unregistered" | "held" | "idle";
+        FlightCondition: "ended" | "blocked" | "error" | "unregistered" | "held" | "idle";
         /** @enum {string} */
         FlightEffort: "lo" | "med" | "hi";
         FlightEventData: {
@@ -1441,6 +1489,7 @@ export interface components {
             id: components["schemas"]["FlightId"];
             /** Format: int64 */
             launched: number;
+            pilot_agent_id: components["schemas"]["AgentId"];
             repo: components["schemas"]["PlaceRef"];
             status?: components["schemas"]["FlightStatus"];
             terminal: string;
@@ -1883,10 +1932,12 @@ export interface components {
             worktree_folder?: string | null;
         };
         RegisterSessionRequest: {
-            key: string;
+            agent_id?: null | components["schemas"]["AgentId"];
+            key?: string | null;
             omp_session_id?: string | null;
             run_id?: string | null;
-            terminal: string;
+            terminal?: string | null;
+            transcript_path?: string | null;
             worktree?: string | null;
         };
         ReleaseAllTicketsRequest: {
@@ -1959,7 +2010,8 @@ export interface components {
         /** @enum {string} */
         SessionActivity: "working" | "idle" | "blocked" | "error";
         /** @enum {string} */
-        SessionEndedReason: "process_gone";
+        SessionEndedReason: "process_gone" | "replaced" | "closed" | "tower_ended";
+        SessionId: string;
         SessionListResponse: {
             sessions: components["schemas"]["SessionRecord"][];
         };
@@ -1980,14 +2032,21 @@ export interface components {
             worktree?: string | null;
         };
         SessionView: {
+            agent_id: components["schemas"]["AgentId"];
+            /** Format: int64 */
+            ended_at?: number | null;
             ended_reason?: null | components["schemas"]["SessionEndedReason"];
+            id: components["schemas"]["SessionId"];
             key: string;
             omp_session_id?: string | null;
             presence: components["schemas"]["SessionPresence"];
             /** Format: int64 */
             presence_changed_at?: number | null;
             run_id: string;
-            terminal: string;
+            /** Format: int64 */
+            started_at: number;
+            terminal?: string | null;
+            transcript_path?: string | null;
             worktree?: string | null;
         };
         SessionViewListResponse: {
@@ -2258,7 +2317,8 @@ export interface components {
         };
         UpdateSessionRequest: {
             omp_session_id?: string | null;
-            terminal: string;
+            terminal?: string | null;
+            transcript_path?: string | null;
             worktree?: string | null;
         };
         UpdateTowerRequest: {
@@ -4828,9 +4888,109 @@ export interface operations {
             };
         };
     };
+    list_agents: {
+        parameters: {
+            query?: {
+                kind?: components["schemas"]["AgentKind"];
+                flight_id?: string;
+            };
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentListResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_agent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAgentRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRecord"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     list_checkpoints: {
         parameters: {
             query?: {
+                session_id?: string;
+                agent_id?: string;
+                flight_id?: string;
                 flight?: string;
                 limit?: number;
             };
@@ -5688,7 +5848,9 @@ export interface operations {
     list_sessions: {
         parameters: {
             query?: {
+                agent_id?: string;
                 prefix?: string;
+                include_ended?: boolean;
             };
             header?: never;
             path: {
@@ -5748,43 +5910,6 @@ export interface operations {
                 };
             };
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    forget_sessions: {
-        parameters: {
-            query: {
-                prefix: string;
-            };
-            header?: never;
-            path: {
-                tower_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
                 headers: {
                     [name: string]: unknown;
                 };

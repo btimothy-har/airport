@@ -1,4 +1,4 @@
-pub use crate::ids::{Callsign, FlightId, FlightStatus};
+pub use crate::ids::{AgentId, AgentKind, Callsign, FlightId, FlightStatus, SessionId};
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -45,6 +45,7 @@ pub struct WorkingCopyRecord {
 pub struct FlightRecord {
     pub id: FlightId,
     pub callsign: Callsign,
+    pub pilot_agent_id: AgentId,
     #[serde(default)]
     pub status: FlightStatus,
     #[serde(default)]
@@ -98,10 +99,50 @@ pub struct FlightListResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ControllerRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<AgentId>,
     pub terminal: String,
     pub tab: String,
     pub since: i64,
     pub launched: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AgentRecord {
+    pub id: AgentId,
+    pub tower_id: String,
+    #[serde(default)]
+    pub flight_id: Option<FlightId>,
+    pub kind: AgentKind,
+    pub created_at: i64,
+    pub present: bool,
+    pub since: i64,
+    #[serde(default)]
+    pub current_session_id: Option<SessionId>,
+    #[serde(default)]
+    pub terminal: Option<String>,
+    #[serde(default)]
+    pub tab: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AgentListResponse {
+    pub agents: Vec<AgentRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CreateAgentRequest {
+    pub kind: AgentKind,
+    #[serde(default)]
+    pub flight_id: Option<FlightId>,
+    #[serde(default)]
+    pub terminal: Option<String>,
+    #[serde(default)]
+    pub tab: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -270,6 +311,9 @@ pub enum SessionPresence {
 #[serde(rename_all = "snake_case")]
 pub enum SessionEndedReason {
     ProcessGone,
+    Replaced,
+    Closed,
+    TowerEnded,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -10,9 +10,7 @@ use airport_machine::copies::{
     CopyContext, CopyError, RandomUuid, Repo, ServerCopyOptions, could_not_make, drop_fresh,
     make_copy,
 };
-use airport_machine::flight_state::{
-    flight_of_session, flight_session_prefix, tower_session_prefix,
-};
+use airport_machine::flight_state::{flight_of_session, tower_session_prefix};
 use airport_machine::host::{ProcessEnv, SystemClock, user_home_from_env, user_shell};
 use airport_machine::launch::{PRODUCT_WORDS, bird_of, normalize_title, pick_callsign};
 use airport_machine::run::SystemRunner;
@@ -25,7 +23,6 @@ use axum::response::{IntoResponse, Response};
 
 use crate::agents::flights::store::{list_flights, upsert_flight};
 use crate::agents::require_tower_access;
-use crate::agents::sessions::store::forget_sessions;
 use crate::auth::AuthUser;
 use crate::contract::api_error;
 use crate::machine::flight_repo::resolve_target_repo;
@@ -275,12 +272,6 @@ pub async fn handle_new_flight(
                 .unwrap_or_else(|e| format!("rollback join failed: {e}"))
             }
         };
-
-        let prefix = flight_session_prefix(&tower.id, &id);
-        if let Err(err) = forget_sessions(&state.store, &tower.id, &prefix) {
-            let msg = drop_worktree(store_err_msg(&err).to_string(), false).await;
-            return map_err(StoreError::Internal(msg));
-        }
 
         let draft = airport_protocol::UpsertFlightRequest {
             callsign: id.clone(),

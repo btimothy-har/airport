@@ -194,21 +194,29 @@ pub fn update_flight_plan_with_delivery<R>(
         };
         authorize(&record.owner)?;
         let (maybe_next, extra, pending_deliv) = mutate(&record.plan, at)?;
-        let live_terminal = match (
+        let open_flight: Option<(String, Option<String>)> = match (
             record.owner.tower_id.as_deref(),
             record.owner.flight_id.as_deref(),
         ) {
             (Some(tid), Some(fid)) => tx
                 .query_row(
-                    "SELECT fs.terminal FROM flights f JOIN flight_state fs ON fs.flight_id = f.id WHERE f.tower_id = ?1 AND f.callsign = ?2 AND fs.status = 'open'",
+                    "SELECT f.id, past.terminal
+                     FROM flights f
+                     JOIN flight_state fs ON fs.flight_id = f.id
+                     JOIN agents pa ON pa.flight_id = f.id AND pa.kind = 'pilot'
+                     JOIN agent_state past ON past.agent_id = pa.id
+                     WHERE f.tower_id = ?1 AND f.callsign = ?2 AND fs.status = 'open'",
                     params![tid, fid],
-                    |r| r.get::<_, String>(0),
+                    |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()
-                .map_err(internal)?
-                .or_else(|| record.owner.terminal_key.clone()),
-            _ => record.owner.terminal_key.clone(),
+                .map_err(internal)?,
+            _ => None,
         };
+        let live_terminal = open_flight
+            .as_ref()
+            .and_then(|(_, term)| term.clone())
+            .or_else(|| record.owner.terminal_key.clone());
         let mut events = Vec::new();
         if let Some(next_plan) = &maybe_next {
             let next_doc = serde_json::to_string(next_plan).map_err(internal)?;
@@ -224,16 +232,11 @@ pub fn update_flight_plan_with_delivery<R>(
             .map_err(internal)?;
             if record.plan.state == PlanState::Held
                 && next_plan.state != PlanState::Held
-                && let (Some(tid), Some(fid), Some(term)) = (
-                    record.owner.tower_id.as_deref(),
-                    record.owner.flight_id.as_deref(),
-                    live_terminal.as_deref(),
-                )
+                && let Some((open_flight_id, _)) = &open_flight
             {
-                let ft = format!("{fid}@{term}");
                 tx.execute(
-                    "DELETE FROM flight_conditions WHERE tower_id = ?1 AND flight_terminal = ?2 AND condition = 'held'",
-                    params![tid, ft],
+                    "DELETE FROM controller_condition_acks WHERE flight_id = ?1 AND condition = 'held'",
+                    params![open_flight_id],
                 )
                 .map_err(internal)?;
             }

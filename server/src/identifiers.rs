@@ -106,6 +106,46 @@ pub fn is_flight_id_shape(raw: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// Mints a globally unique agent identity (`ag_` + 16 lowercase hex digits).
+pub fn mint_agent_id() -> Result<airport_protocol::AgentId, crate::store::StoreError> {
+    let mut bytes = [0u8; 8];
+    getrandom::getrandom(&mut bytes)
+        .map_err(|e| crate::store::StoreError::Internal(format!("random agent id: {e}")))?;
+    Ok(airport_protocol::AgentId::new(format!(
+        "ag_{:016x}",
+        u64::from_be_bytes(bytes)
+    )))
+}
+
+/// True iff `raw` has the shape of a server-minted `AgentId` (`ag_` + 16 lowercase hex chars).
+pub fn is_agent_id_shape(raw: &str) -> bool {
+    raw.len() == 19
+        && raw.starts_with("ag_")
+        && raw[3..]
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Mints a globally unique session run identity (`run_` + 16 lowercase hex digits).
+pub fn mint_session_id() -> Result<airport_protocol::SessionId, crate::store::StoreError> {
+    let mut bytes = [0u8; 8];
+    getrandom::getrandom(&mut bytes)
+        .map_err(|e| crate::store::StoreError::Internal(format!("random session id: {e}")))?;
+    Ok(airport_protocol::SessionId::new(format!(
+        "run_{:016x}",
+        u64::from_be_bytes(bytes)
+    )))
+}
+
+/// True iff `raw` has the shape of a server-minted `SessionId` (`run_` + 16 lowercase hex chars).
+pub fn is_session_id_shape(raw: &str) -> bool {
+    raw.len() == 20
+        && raw.starts_with("run_")
+        && raw[4..]
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{validate_place_key, validate_tower_identifier};

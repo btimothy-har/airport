@@ -1,11 +1,11 @@
 //! Atomic SQLite store helpers for closing a flight.
 
-use airport_machine::flight_state::{flight_session_key, flight_session_prefix};
-use airport_protocol::Callsign;
+use airport_machine::flight_state::flight_session_key;
+use airport_protocol::{AgentId, Callsign, SessionEndedReason};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use crate::agents::flights::FlightEventData;
-use crate::agents::sessions::store::{SESSION_COLS, insert_presence_event, row_to_session};
+use crate::agents::sessions::store::{end_sessions_for_agents_tx, insert_presence_event};
 use crate::auth::store as auth_store;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::plans::store::end_plan_of_closed_flight_tx;
@@ -33,16 +33,17 @@ pub(crate) fn settle_and_delete_flight(
     let cfg = store.cfg();
     let now = now_ms();
     let own_key = flight_session_key(tower_id, callsign, expected_terminal);
-    let prefix = flight_session_prefix(tower_id, callsign);
     store.with_conn(|conn| {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
         let current: Option<(String, String)> = tx
             .query_row(
-                "SELECT fs.status, fs.terminal
+                "SELECT fs.status, COALESCE(past.terminal, '')
                  FROM flights f
                  JOIN flight_state fs ON fs.flight_id = f.id
+                 JOIN agents pa ON pa.flight_id = f.id AND pa.kind = 'pilot'
+                 JOIN agent_state past ON past.agent_id = pa.id
                  WHERE f.tower_id = ?1 AND f.id = ?2",
                 params![tower_id, flight_id.as_str()],
                 |r| Ok((r.get(0)?, r.get(1)?)),
@@ -72,21 +73,18 @@ pub(crate) fn settle_and_delete_flight(
             auth_store::revoke_flight_tokens_tx(&tx, tower_id, callsign.as_str(), now)?;
 
         let mut stmt = tx
-            .prepare(&format!(
-                "UPDATE sessions
-                 SET presence = 'ended', ended_reason = 'process_gone',
-                     presence_changed_at = ?4
-                 WHERE tower_id = ?1 AND (key = ?2 OR instr(key, ?3) = 1) AND presence != 'ended'
-                 RETURNING {SESSION_COLS}"
-            ))
+            .prepare("SELECT id FROM agents WHERE flight_id = ?1")
             .map_err(internal)?;
-        let ended_rows = stmt
-            .query_map(params![tower_id, &own_key, &prefix, now], row_to_session)
+        let agent_ids: Vec<AgentId> = stmt
+            .query_map(params![flight_id.as_str()], |r| {
+                Ok(AgentId::new(r.get::<_, String>(0)?))
+            })
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
         drop(stmt);
-
+        let ended_rows =
+            end_sessions_for_agents_tx(&tx, &agent_ids, SessionEndedReason::Closed, now)?;
         let mut events = Vec::new();
         let mut ended_sessions = Vec::new();
         let mut holders = vec![own_key.clone()];
@@ -126,11 +124,9 @@ pub(crate) fn settle_and_delete_flight(
             params![flight_id.as_str(), now],
         )
         .map_err(internal)?;
-        let ft = format!("{callsign}@{expected_terminal}");
         tx.execute(
-            "DELETE FROM flight_conditions
-             WHERE tower_id = ?1 AND flight_terminal = ?2 AND condition NOT IN ('unplaced', 'shared')",
-            params![tower_id, ft],
+            "DELETE FROM controller_condition_acks WHERE flight_id = ?1",
+            params![flight_id.as_str()],
         )
         .map_err(internal)?;
         events.push(insert_event_tx(
@@ -179,20 +175,25 @@ pub(crate) fn settle_session_for_restart(
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
         let mut stmt = tx
-            .prepare(&format!(
-                "UPDATE sessions
-                 SET presence = 'ended', ended_reason = 'process_gone',
-                     presence_changed_at = ?3
-                 WHERE tower_id = ?1 AND key = ?2 AND presence != 'ended'
-                 RETURNING {SESSION_COLS}"
-            ))
+            .prepare(
+                "SELECT pa.id
+                 FROM flights f
+                 JOIN flight_state fs ON fs.flight_id = f.id AND fs.status = 'open'
+                 JOIN agents pa ON pa.flight_id = f.id AND pa.kind = 'pilot'
+                 JOIN agent_state past ON past.agent_id = pa.id
+                 WHERE f.tower_id = ?1 AND f.callsign = ?2 AND past.terminal = ?3",
+            )
             .map_err(internal)?;
-        let ended_rows = stmt
-            .query_map(params![tower_id, &own_key, now], row_to_session)
+        let agent_ids: Vec<AgentId> = stmt
+            .query_map(params![tower_id, callsign.as_str(), old_terminal], |r| {
+                Ok(AgentId::new(r.get::<_, String>(0)?))
+            })
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
         drop(stmt);
+        let ended_rows =
+            end_sessions_for_agents_tx(&tx, &agent_ids, SessionEndedReason::ProcessGone, now)?;
 
         let mut events = Vec::new();
         let mut ended_sessions = Vec::new();

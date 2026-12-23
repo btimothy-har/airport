@@ -267,6 +267,7 @@ async fn open_controller(
     }
     let now = now_ms();
     let controller = ControllerRecord {
+        agent_id: None,
         terminal: made.terminal,
         tab: made.tab.clone(),
         since: now,
@@ -361,6 +362,7 @@ pub(super) async fn ensure_controller(
             }
             let now = now_ms();
             let rec = ControllerRecord {
+                agent_id: None,
                 terminal,
                 tab: tab.id.clone(),
                 since: now,

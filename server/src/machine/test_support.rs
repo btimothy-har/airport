@@ -247,6 +247,12 @@ impl LaunchHarness {
                     .wrapping_mul(31)
                     .wrapping_add(u64::from(byte)))
             )),
+            pilot_agent_id: AgentId::new(format!(
+                "ag_{:016x}",
+                id.bytes().fold(2u64, |acc, byte| acc
+                    .wrapping_mul(31)
+                    .wrapping_add(u64::from(byte)))
+            )),
             callsign: Callsign::new(id),
             status: FlightStatus::Open,
             closed_at: None,

@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
 /// Schema version stored in `PRAGMA user_version`. Raise by 1 on any schema change.
-const SCHEMA_VERSION: i64 = 27;
+const SCHEMA_VERSION: i64 = 28;
 
 const CORE_DDL: &str = "
 CREATE TABLE towers (
@@ -26,8 +26,6 @@ CREATE TABLE tower_state (
     space_folder TEXT,
     repo_json TEXT,
     reports_enabled INTEGER NOT NULL DEFAULT 0,
-    controller_terminal_key TEXT,
-    controller_json TEXT,
     ended_at INTEGER
 );
 CREATE UNIQUE INDEX idx_tower_state_active_workspace_id ON tower_state (workspace_id) WHERE workspace_id IS NOT NULL AND ended_at IS NULL;
@@ -52,9 +50,9 @@ const SCHEMA_DDL: &[&str] = &[
     crate::deliveries::DELIVERIES_DDL,
     crate::workspace::store::WORKSPACE_CORE_DDL,
     crate::scratchpad::SCRATCHPAD_DDL,
-    crate::checkpoints::CHECKPOINTS_DDL,
     crate::messages::MESSAGES_DDL,
     crate::agents::AGENTS_DDL,
+    crate::checkpoints::CHECKPOINTS_DDL,
     crate::plans::PLANS_DDL,
     crate::tickets::TICKETS_DDL,
     crate::tickets::TICKET_LINKS_DDL,
@@ -519,7 +517,7 @@ pub(crate) fn workspace_conflict(
     }
 }
 
-pub(crate) const TOWER_SELECT: &str = "SELECT t.id, t.place_key, t.folder, t.label, t.created_at, ts.ended_at, ts.workspace_id, ts.space_folder, ts.repo_json, ts.reports_enabled, ts.controller_terminal_key, ts.controller_json FROM towers t JOIN tower_state ts ON ts.tower_id = t.id";
+pub(crate) const TOWER_SELECT: &str = "SELECT t.id, t.place_key, t.folder, t.label, t.created_at, ts.ended_at, ts.workspace_id, ts.space_folder, ts.repo_json, ts.reports_enabled, ca.id, cs.terminal, cs.tab, cs.since FROM towers t JOIN tower_state ts ON ts.tower_id = t.id LEFT JOIN agents ca ON ca.tower_id = t.id AND ca.kind = 'controller' LEFT JOIN agent_state cs ON cs.agent_id = ca.id";
 
 pub(crate) fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
     let repo = r
@@ -534,6 +532,7 @@ pub(crate) fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
             })
         })
         .transpose()?;
+    let ctrl_term: Option<String> = r.get(11)?;
     let controller = r
         .get::<_, Option<String>>(11)?
         .map(|s| {
@@ -557,7 +556,7 @@ pub(crate) fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
         space_folder: r.get(7)?,
         repo,
         reports_enabled: r.get::<_, i64>(9)? != 0,
-        controller_terminal_key: r.get(10)?,
+        controller_terminal_key: ctrl_term,
         controller,
     })
 }
