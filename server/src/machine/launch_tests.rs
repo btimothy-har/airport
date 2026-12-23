@@ -8,7 +8,7 @@ use airport_machine::launch::{flight_role_path, flight_token_id_path, flight_tok
 use airport_machine::{
     CoreInfo, Snapshot, StatusState, StreamEvent, Terminal, TerminalState, TerminalStatus,
 };
-use airport_protocol::{FlightEffort, TokenRole};
+use airport_protocol::{Callsign, FlightEffort, TokenRole};
 use serde_json::json;
 use tokio::sync::Notify;
 
@@ -24,19 +24,20 @@ async fn happy_path_writes_role_spawns_mints_token_closes_stale_conn_and_records
     let flight = h.flight("falcon-10", Some(FlightEffort::Lo));
 
     // Seed a stale token with an active SSE connection so pre-spawn revoke closes it.
+    let cs = Callsign("falcon-10".into());
     mint_flight_token(
         &h.state.store,
         &h.state.connections,
         &h.state.machine.airport_home,
         "tw_1",
-        "falcon-10",
+        &cs,
         "t_old",
     )
     .unwrap();
     let stale_id = fs::read_to_string(flight_token_id_path(
         &h.state.machine.airport_home,
         "tw_1",
-        "falcon-10",
+        &cs,
     ))
     .unwrap()
     .trim()
@@ -53,10 +54,11 @@ async fn happy_path_writes_role_spawns_mints_token_closes_stale_conn_and_records
         .register(&stale_id, &pilot_id, None, None);
 
     let ap_for_cb = h.state.machine.airport_home.clone();
+    let cs_cb = cs.clone();
     let (client, log) = spawn_herdr(&h.dir, move |m, _| match m {
         "terminal.run" => {
-            assert!(!flight_token_id_path(&ap_for_cb, "tw_1", "falcon-10").exists());
-            assert!(fs::symlink_metadata(flight_token_path(&ap_for_cb, "tw_1", "falcon-10")).is_err());
+            assert!(!flight_token_id_path(&ap_for_cb, "tw_1", &cs_cb).exists());
+            assert!(fs::symlink_metadata(flight_token_path(&ap_for_cb, "tw_1", &cs_cb)).is_err());
             json!({ "result": wire_terminal("t_new") })
         }
         "terminal.wait" => {
@@ -86,7 +88,7 @@ async fn happy_path_writes_role_spawns_mints_token_closes_stale_conn_and_records
     assert_eq!(rec.terminal, "t_new");
     assert!(rec.launched > 0);
 
-    let role_path = flight_role_path(&h.state.machine.airport_home, "tw_1", "falcon-10");
+    let role_path = flight_role_path(&h.state.machine.airport_home, "tw_1", &cs);
     assert_eq!(
         fs::read_to_string(&role_path).unwrap(),
         "Role falcon-10 on repo-a (in the repo-a repository)"
@@ -125,14 +127,14 @@ async fn happy_path_writes_role_spawns_mints_token_closes_stale_conn_and_records
     );
     assert_eq!(
         argv[16],
-        flight_token_path(&h.state.machine.airport_home, "tw_1", "falcon-10").to_string_lossy()
+        flight_token_path(&h.state.machine.airport_home, "tw_1", &cs).to_string_lossy()
     );
 
     // New token symlink points to real token_file; stale token revoked.
     let new_id = fs::read_to_string(flight_token_id_path(
         &h.state.machine.airport_home,
         "tw_1",
-        "falcon-10",
+        &cs,
     ))
     .unwrap()
     .trim()
@@ -154,7 +156,7 @@ async fn happy_path_writes_role_spawns_mints_token_closes_stale_conn_and_records
         fs::read_link(flight_token_path(
             &h.state.machine.airport_home,
             "tw_1",
-            "falcon-10"
+            &cs,
         ))
         .unwrap(),
         PathBuf::from(&stored_file)

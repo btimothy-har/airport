@@ -150,7 +150,7 @@ where
         &state.connections,
         home,
         &tower.id,
-        &flight.id,
+        &flight.callsign,
     )
     .map_err(LaunchError::internal)?;
 
@@ -174,11 +174,11 @@ where
     let req = RunTerminal {
         argv,
         cwd: Some(cwd.to_string_lossy().into_owned()),
-        name: Some(terminal_name(&flight.id, &flight.title)),
+        name: Some(terminal_name(&flight.callsign, &flight.title)),
         labels: BTreeMap::from([
             ("airport.tower".into(), tower.id.clone()),
             ("airport.role".into(), "flight".into()),
-            ("airport.flight".into(), flight.id.clone()),
+            ("airport.flight".into(), flight.callsign.as_str().into()),
         ]),
         parent: spec.parent.map(str::to_string),
         outlive_parent: true,
@@ -200,7 +200,7 @@ where
             let _turn = state_owned
                 .machine
                 .launch_turn()
-                .acquire(&flight_owned.id, turn_wait)
+                .acquire(flight_owned.callsign.as_str(), turn_wait)
                 .await
                 .map_err(LaunchError::plain)?;
             client_owned
@@ -208,12 +208,15 @@ where
                 .await
                 .map_err(|e| match e {
                     HerdrError::Rpc { .. } => {
-                        LaunchError::plain(format!("flight {} did not start: {e}", flight_owned.id))
+                        LaunchError::plain(format!(
+                            "flight {} did not start: {e}",
+                            flight_owned.callsign.as_str()
+                        ))
                     }
                     other => LaunchError {
                         message: format!(
                             "flight {} did not start: {other}; terminal may still run: check Herdr",
-                            flight_owned.id
+                            flight_owned.callsign.as_str()
                         ),
                         still_running: true,
                         kind: LaunchErrorKind::Launch,
@@ -222,7 +225,7 @@ where
                 .address
         };
 
-        let session = flight_session_key(&tower_owned.id, &flight_owned.id, &address);
+        let session = flight_session_key(&tower_owned.id, &flight_owned.callsign, &address);
         let mut exited = false;
         let outcome: Result<(), (LaunchErrorKind, String)> = async {
             mint_flight_token(
@@ -230,7 +233,7 @@ where
                 &state_owned.connections,
                 home,
                 &tower_owned.id,
-                &flight_owned.id,
+                &flight_owned.callsign,
                 &address,
             )
             .map_err(|m| (LaunchErrorKind::Internal, m))?;
@@ -240,7 +243,7 @@ where
                 .map_err(|e| {
                     (
                         LaunchErrorKind::Launch,
-                        format!("flight {} did not start: {e}", flight_owned.id),
+                        format!("flight {} did not start: {e}", flight_owned.callsign.as_str()),
                     )
                 })?;
             exited =
@@ -252,7 +255,7 @@ where
                     .unwrap_or_else(|| "null".into());
                 return Err((
                     LaunchErrorKind::Launch,
-                    format!("flight {} did not start (exit {code})", flight_owned.id),
+                    format!("flight {} did not start (exit {code})", flight_owned.callsign.as_str()),
                 ));
             }
             if is_continued {
@@ -295,7 +298,7 @@ where
                             LaunchErrorKind::SharedWorktree,
                             format!(
                                 "flight {} did not start: it went back into {}, the worktree of {}; bring it to the user",
-                                flight_owned.id,
+                                flight_owned.callsign.as_str(),
                                 prompt_line(&wt),
                                 others.join(", ")
                             ),
@@ -317,7 +320,7 @@ where
                 &state_owned.connections,
                 home,
                 &tower_owned.id,
-                &flight_owned.id,
+                &flight_owned.callsign,
             )
             .err();
             let revoke_note = revoke_err

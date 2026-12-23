@@ -3,7 +3,8 @@ use crate::agents::sessions::RegisterSessionRequest;
 use crate::agents::sessions::store as sessions_store;
 use airport_machine::{CoreInfo, Snapshot, StatusState, StreamEvent, TerminalStatus};
 use airport_protocol::{
-    CreateTowerRequest, FlightEffort, PlaceRef, WorkingCopyKind, WorkingCopyRecord,
+    Callsign, CreateTowerRequest, FlightEffort, FlightId, FlightStatus, PlaceRef, WorkingCopyKind,
+    WorkingCopyRecord,
 };
 use http_body_util::BodyExt;
 use std::collections::BTreeMap;
@@ -52,7 +53,10 @@ fn term(
 
 fn flight(id: &str, terminal: &str, main: &Path, launched: i64) -> FlightRecord {
     FlightRecord {
-        id: id.into(),
+        id: FlightId(id.into()),
+        callsign: Callsign(id.into()),
+        status: FlightStatus::Open,
+        closed_at: None,
         title: id.into(),
         charter: "work".into(),
         repo: PlaceRef {

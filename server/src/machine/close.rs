@@ -80,7 +80,7 @@ pub async fn close_flight(
     };
 
     let settling_guard = state.machine.hold_settling_terminal(&flight.terminal);
-    if flight_terminal(&live, &tower.id, &flight.id, &flight.terminal).is_some() {
+    if flight_terminal(&live, &tower.id, &flight.callsign, &flight.terminal).is_some() {
         let client = match state.machine.herdr_client() {
             Ok(c) => c,
             Err(err) => return map_err(err),
@@ -97,8 +97,8 @@ pub async fn close_flight(
         }
     }
 
-    let key = flight_session_key(&tower.id, &flight.id, &flight.terminal);
-    let prefix = flight_session_prefix(&tower.id, &flight.id);
+    let key = flight_session_key(&tower.id, &flight.callsign, &flight.terminal);
+    let prefix = flight_session_prefix(&tower.id, &flight.callsign);
     let omp_id = sessions_store::list_sessions(&state.store, &tower.id, Some(&prefix))
         .ok()
         .and_then(|rows| {
@@ -111,7 +111,7 @@ pub async fn close_flight(
     let settled = match close_store::settle_and_delete_flight(
         &state.store,
         &tower.id,
-        &flight.id,
+        flight.id.as_str(),
         &flight.terminal,
     ) {
         Ok(s) => s,
@@ -125,8 +125,8 @@ pub async fn close_flight(
         }
     }
     let space_dir = state.machine.airport_home.join("spaces").join(&tower.id);
-    let _ = std::fs::remove_file(space_dir.join(format!("flight-{}.token", flight.id)));
-    let _ = std::fs::remove_file(space_dir.join(format!("flight-{}.token-id", flight.id)));
+    let _ = std::fs::remove_file(space_dir.join(format!("flight-{}.token", flight.callsign.as_str())));
+    let _ = std::fs::remove_file(space_dir.join(format!("flight-{}.token-id", flight.callsign.as_str())));
     for (sess_key, run_id) in settled.ended_sessions {
         if !run_id.is_empty() {
             state
@@ -247,7 +247,8 @@ pub async fn close_flight(
     (
         StatusCode::OK,
         Json(CloseFlightResponse {
-            flight_id,
+            flight_id: flight.id.clone(),
+            callsign: flight.callsign.clone(),
             transcript_path,
             patch_path,
             released_tickets,

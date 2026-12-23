@@ -100,9 +100,9 @@ pub async fn start_flight(
         Err(resp) => return resp,
     };
 
-    let own_term = flight_terminal(&live, &tower.id, &flight.id, &flight.terminal).cloned();
+    let own_term = flight_terminal(&live, &tower.id, &flight.callsign, &flight.terminal).cloned();
     let sess_state = session_state_of_terminal(own_term.as_ref(), flight.launched, now_ms());
-    let session_key = flight_session_key(&tower.id, &flight.id, &flight.terminal);
+    let session_key = flight_session_key(&tower.id, &flight.callsign, &flight.terminal);
     let session_row =
         match sessions_store::list_sessions(&state.store, &tower.id, Some(&session_key)) {
             Ok(rows) => rows.into_iter().find(|r| r.key == session_key),
@@ -226,7 +226,7 @@ pub async fn start_flight(
             let settled = close_store::settle_session_for_restart(
                 &state_owned.store,
                 &tower.id,
-                &flight.id,
+                flight.callsign.as_str(),
                 &flight.terminal,
             )
             .map_err(StartFailure::Store)?;

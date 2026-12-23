@@ -5,7 +5,8 @@ use airport_machine::controller::{CONTROLLER_TEMPLATE, SpacePaths};
 
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions, SystemRunner};
 use airport_protocol::{
-    ControllerRecord, FlightRecord, PlaceRef, Tower, WorkingCopyKind, WorkingCopyRecord,
+    ControllerRecord, FlightRecord, FlightStatus, PlaceRef, Tower, WorkingCopyKind,
+    WorkingCopyRecord,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -117,6 +118,9 @@ fn sessions_on_old_files_covers_store_order_missing_term_mismatches_role_rewrite
     };
     let mk_fl = |id: &str, term: &str| FlightRecord {
         id: id.into(),
+        callsign: id.into(),
+        status: FlightStatus::Open,
+        closed_at: None,
         title: "T".into(),
         charter: "C".into(),
         repo: PlaceRef {

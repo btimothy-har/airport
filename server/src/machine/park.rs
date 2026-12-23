@@ -45,7 +45,7 @@ pub async fn park_flight(
         Ok(t) => t,
         Err(resp) => return resp,
     };
-    let Some(term) = flight_terminal(&live, &tower.id, &flight.id, &flight.terminal) else {
+    let Some(term) = flight_terminal(&live, &tower.id, &flight.callsign, &flight.terminal) else {
         return conflict(format!("flight {flight_id}'s session has ended"));
     };
     if term.state != TerminalState::Live {

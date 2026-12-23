@@ -845,8 +845,8 @@ pub(crate) fn read_tower_status_conn(
     let flight_records = list_flights_conn(conn, tower_id)?;
     let mut flights = Vec::with_capacity(flight_records.len());
     for fr in flight_records {
-        let sk = format!("{tower_id}/{}@{}", fr.id, fr.terminal);
-        let ft = format!("{}@{}", fr.id, fr.terminal);
+        let sk = format!("{tower_id}/{}@{}", fr.callsign, fr.terminal);
+        let ft = format!("{}@{}", fr.callsign, fr.terminal);
         let sess: Option<StatusSessionRow> = conn
             .query_row(
                 "SELECT run_id, worktree, presence, presence_changed_at, omp_session_id
@@ -878,7 +878,7 @@ pub(crate) fn read_tower_status_conn(
                 let (act, act_at) = if parsed_presence == Some(SessionPresence::Ended) {
                     (None, None)
                 } else {
-                    herdr.flight_terminal_activity(tower_id, &fr.id, &fr.terminal)
+                    herdr.flight_terminal_activity(tower_id, fr.callsign.as_str(), &fr.terminal)
                 };
                 (
                     Some(s.run_id),
@@ -892,7 +892,8 @@ pub(crate) fn read_tower_status_conn(
             }
             None => (None, None, None, None, None, None, None),
         };
-        let can_see_plan = pilot_flight_id.is_none_or(|pfid| pfid == fr.id.as_str());
+        let can_see_plan =
+            pilot_flight_id.is_none_or(|pfid| pfid == fr.id.as_str() || pfid == fr.callsign.as_str());
         let plan = if can_see_plan {
             let row = conn
                 .query_row(
@@ -901,7 +902,7 @@ pub(crate) fn read_tower_status_conn(
                        AND flight_id = ?2
                      ORDER BY state IN ('active', 'held') DESC, id DESC
                      LIMIT 1",
-                    params![tower_id, &fr.id],
+                    params![tower_id, fr.callsign.as_str()],
                     |r| {
                         Ok((
                             r.get::<_, i64>(0)?,
@@ -930,7 +931,7 @@ pub(crate) fn read_tower_status_conn(
             .map(|&(c, h)| (Some(c), h))
             .unwrap_or((None, None));
 
-        let flight_holder_prefix = format!("{tower_id}/{}@", fr.id);
+        let flight_holder_prefix = format!("{tower_id}/{}@", fr.callsign);
         let mut holds = Vec::new();
         let mut assigned = Vec::new();
         for row in &ticket_rows {
@@ -955,7 +956,10 @@ pub(crate) fn read_tower_status_conn(
             }
             if row.place_key == tower.place_key
                 && row.assigned_to.as_deref().is_some_and(|a| {
-                    a == fr.terminal.as_str() || a == fr.id.as_str() || a == sk.as_str()
+                    a == fr.terminal.as_str()
+                        || a == fr.callsign.as_str()
+                        || a == fr.id.as_str()
+                        || a == sk.as_str()
                 })
             {
                 assigned.push(TowerStatusTicketRef {
@@ -970,6 +974,7 @@ pub(crate) fn read_tower_status_conn(
 
         flights.push(TowerStatusFlight {
             id: fr.id,
+            callsign: fr.callsign,
             title: fr.title,
             terminal: fr.terminal,
             effort: fr.effort,

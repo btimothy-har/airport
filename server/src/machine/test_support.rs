@@ -8,7 +8,8 @@ use std::time::Duration;
 use airport_machine::launch::FLIGHT_TEMPLATE;
 use airport_machine::{HerdrClient, HerdrEndpoint, env_of};
 use airport_protocol::{
-    FlightEffort, FlightRecord, PlaceRef, Tower, WorkingCopyKind, WorkingCopyRecord,
+    Callsign, FlightEffort, FlightId, FlightRecord, FlightStatus, PlaceRef, Tower, WorkingCopyKind,
+    WorkingCopyRecord,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -240,7 +241,10 @@ impl LaunchHarness {
 
     pub(crate) fn flight(&self, id: &str, effort: Option<FlightEffort>) -> FlightRecord {
         FlightRecord {
-            id: id.into(),
+            id: FlightId(id.into()),
+            callsign: Callsign(id.into()),
+            status: FlightStatus::Open,
+            closed_at: None,
             title: "Build launch".into(),
             charter: "Ship it".into(),
             effort,

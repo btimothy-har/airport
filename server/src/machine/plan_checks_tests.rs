@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use airport_machine::{CoreInfo, Snapshot, StreamEvent, Terminal, TerminalState};
 use airport_protocol::{
-    DeliveryKind, FlightEffort, FlightRecord, PlaceRef, PlanState, PlanText, WorkingCopyKind,
-    WorkingCopyRecord,
+    Callsign, DeliveryKind, FlightEffort, FlightId, FlightRecord, FlightStatus, PlaceRef,
+    PlanState, PlanText, WorkingCopyKind, WorkingCopyRecord,
 };
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -85,7 +85,10 @@ async fn recover_disk_result_applies_valid_report_and_enqueues_plan_check_withou
         &tower.id,
         "bird-1",
         FlightRecord {
-            id: "bird-1".into(),
+            id: FlightId("bird-1".into()),
+            callsign: Callsign("bird-1".into()),
+            status: FlightStatus::Open,
+            closed_at: None,
             title: "Test".into(),
             charter: "Test".into(),
             repo: PlaceRef {

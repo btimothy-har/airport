@@ -2,6 +2,7 @@ use super::*;
 use std::fs;
 
 use airport_machine::launch::{flight_token_id_path, flight_token_path};
+use airport_protocol::Callsign;
 use serde_json::json;
 
 use crate::machine::test_support::{LaunchHarness, spawn_herdr, wire_terminal};
@@ -46,15 +47,16 @@ async fn early_exit_runs_end_terminal_revokes_token_and_releases_only_failed_ses
         ],
         "early-exit rollback must not read terminal output and must still call end_terminal (kill, wait, rm)"
     );
+    let cs = Callsign("falcon-10".into());
     assert!(
         fs::symlink_metadata(flight_token_path(
             &h.state.machine.airport_home,
             "tw_1",
-            "falcon-10"
+            &cs
         ))
         .is_err()
     );
-    assert!(!flight_token_id_path(&h.state.machine.airport_home, "tw_1", "falcon-10").exists());
+    assert!(!flight_token_id_path(&h.state.machine.airport_home, "tw_1", &cs).exists());
 
     // Failed session ticket released; earlier session of the same flight stays claimed.
     assert_eq!(h.ticket_state_and_holder(1), ("ready".into(), None));

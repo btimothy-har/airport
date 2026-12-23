@@ -1,4 +1,4 @@
-use crate::agents::{FlightEffort, FlightRecord};
+use crate::agents::{Callsign, FlightEffort, FlightId, FlightRecord};
 use crate::deliveries::WaitOutcome;
 use crate::plans::{Plan, PlanAnswerAction};
 use serde::{Deserialize, Serialize};
@@ -44,7 +44,7 @@ pub struct OpenTowerResponse {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct NewFlightRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
+    pub id: Option<Callsign>,
     pub title: String,
     pub charter: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -73,7 +73,8 @@ pub struct StartFlightResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct CloseFlightResponse {
-    pub flight_id: String,
+    pub flight_id: FlightId,
+    pub callsign: Callsign,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

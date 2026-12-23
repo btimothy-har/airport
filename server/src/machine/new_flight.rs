@@ -16,7 +16,9 @@ use airport_machine::flight_state::{
 use airport_machine::host::{ProcessEnv, SystemClock, user_home_from_env, user_shell};
 use airport_machine::launch::{PRODUCT_WORDS, bird_of, normalize_title, pick_callsign};
 use airport_machine::run::SystemRunner;
-use airport_protocol::{FlightRecord, NewFlightRequest, NewFlightResponse};
+use airport_protocol::{
+    Callsign, FlightId, FlightRecord, FlightStatus, NewFlightRequest, NewFlightResponse,
+};
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path as AxumPath, State};
@@ -133,7 +135,7 @@ pub async fn handle_new_flight(
         None => "new flight".to_string(),
     };
     if let Some(id) = &explicit_id {
-        if !is_valid_flight_id_syntax(id) {
+        if !is_valid_flight_id_syntax(id.as_str()) {
             return bad_request(format!("flight id \"{id}\" must match {FLIGHT_ID_SOURCE}"));
         }
         if PRODUCT_WORDS.contains(&id.as_str()) {
@@ -142,10 +144,10 @@ pub async fn handle_new_flight(
                 PRODUCT_WORDS.join(", ")
             ));
         }
-        if flights.iter().any(|f| f.id == *id) {
+        if flights.iter().any(|f| f.callsign == *id) {
             return conflict(format!("flight {id} exists already"));
         }
-        if reserved.contains(id) {
+        if reserved.contains(id.as_str()) {
             return conflict(format!(
                 "flight {id}: a closed flight of this tower had that name and still holds open tickets: give another name, or leave the name out for a callsign"
             ));
@@ -173,16 +175,16 @@ pub async fn handle_new_flight(
                 match list_flights(&state.store, &t.id) {
                     Ok(list) => {
                         for f in list {
-                            taken.insert(f.id);
+                            taken.insert(f.callsign.0);
                         }
                     }
                     Err(err) => return map_err(err),
                 }
             }
             let beside: HashSet<String> =
-                flights.iter().map(|f| bird_of(&f.id).to_string()).collect();
+                flights.iter().map(|f| bird_of(f.callsign.as_str()).to_string()).collect();
             match pick_callsign(&taken, &beside, random_unit()) {
-                Some(picked) => picked,
+                Some(picked) => Callsign(picked),
                 None => return conflict("every callsign is taken: give the flight a name"),
             }
         }
@@ -203,7 +205,7 @@ pub async fn handle_new_flight(
             path_env,
         );
         match tokio::task::spawn_blocking(move || {
-            resolve_target_repo(&t, &tl, &fid, given.as_deref(), &uh, &pe)
+            resolve_target_repo(&t, &tl, fid.as_str(), given.as_deref(), &uh, &pe)
         })
         .await
         {
@@ -255,13 +257,13 @@ pub async fn handle_new_flight(
                     make_copy(
                         ctx,
                         &cr,
-                        &fid,
+                        fid.as_str(),
                         ServerCopyOptions {
                             tower_dir: Path::new(&pk),
                             place: ps.as_ref(),
                         },
                     )
-                    .map_err(|e| could_not_make(&fid, e))
+                    .map_err(|e| could_not_make(fid.as_str(), e))
                 })
             })
             .await
@@ -292,7 +294,10 @@ pub async fn handle_new_flight(
         }
 
         let draft = FlightRecord {
-            id: id.clone(),
+            id: FlightId(id.0.clone()),
+            callsign: id.clone(),
+            status: FlightStatus::Open,
+            closed_at: None,
             title: title.clone(),
             charter,
             repo,
@@ -323,7 +328,7 @@ pub async fn handle_new_flight(
                     &store_cb,
                     &events_cb,
                     &tower_id_cb,
-                    &next.id,
+                    next.id.as_str(),
                     next.clone(),
                     Some("none"),
                 ) {
@@ -334,7 +339,7 @@ pub async fn handle_new_flight(
                     Err(StoreError::Conflict(msg)) => {
                         conflict_cb.store(true, Ordering::SeqCst);
                         if msg.contains("already exists") {
-                            Err(format!("flight {} exists already", next.id))
+                            Err(format!("flight {} exists already", next.callsign))
                         } else {
                             Err(msg)
                         }

@@ -8,7 +8,7 @@ use airport_machine::flight_state::{
 };
 use airport_machine::text::prompt_line;
 use airport_machine::{Terminal, TerminalState};
-use airport_protocol::{FlightRecord, Tower};
+use airport_protocol::{Callsign, FlightRecord, Tower};
 use axum::http::StatusCode;
 use axum::response::Response;
 use std::collections::HashMap;
@@ -40,9 +40,9 @@ pub(crate) fn session_state_of_terminal(
 }
 
 /// True iff `term`'s labels name flight `(tower_id, flight_id)` (`airport.tower`, `airport.flight`).
-pub(crate) fn is_flight_terminal(term: &Terminal, tower_id: &str, flight_id: &str) -> bool {
+pub(crate) fn is_flight_terminal(term: &Terminal, tower_id: &str, callsign: &airport_protocol::Callsign) -> bool {
     term.labels.get("airport.tower").map(String::as_str) == Some(tower_id)
-        && term.labels.get("airport.flight").map(String::as_str) == Some(flight_id)
+        && term.labels.get("airport.flight").map(String::as_str) == Some(callsign.as_str())
 }
 
 /// True iff `term`'s labels name `tower_id`'s controller (`airport.tower`, `airport.role = "controller"`).
@@ -57,7 +57,7 @@ pub(crate) fn is_session_terminal(term: &Terminal, tower_id: &str, session_key: 
     if session_key.strip_prefix("controller:") == Some(tower_id) {
         is_controller_terminal(term, tower_id)
     } else {
-        is_flight_terminal(term, tower_id, flight_of_session(session_key))
+        is_flight_terminal(term, tower_id, &airport_protocol::Callsign::from(flight_of_session(session_key)))
     }
 }
 
@@ -67,11 +67,11 @@ pub(crate) fn is_session_terminal(term: &Terminal, tower_id: &str, session_key: 
 pub(crate) fn flight_terminal<'a>(
     live: &'a HashMap<String, Terminal>,
     tower_id: &str,
-    flight_id: &str,
+    callsign: &airport_protocol::Callsign,
     terminal: &str,
 ) -> Option<&'a Terminal> {
     live.get(terminal)
-        .filter(|t| is_flight_terminal(t, tower_id, flight_id))
+        .filter(|t| is_flight_terminal(t, tower_id, callsign))
 }
 
 /// Returns the live-table entry for `tower_id`'s controller terminal only when its labels still
@@ -115,7 +115,7 @@ pub(crate) fn flight_of<'a>(
     flights: &'a [FlightRecord],
     id: &str,
 ) -> Result<&'a FlightRecord, Response> {
-    flights.iter().find(|f| f.id == id).ok_or_else(|| {
+    flights.iter().find(|f| f.id.as_str() == id || f.callsign.as_str() == id).ok_or_else(|| {
         api_error(
             StatusCode::NOT_FOUND,
             "not_found",
@@ -141,7 +141,7 @@ pub(crate) fn others_in_worktree(
     reveal_other_towers: bool,
 ) -> Result<Vec<String>, Response> {
     let (own_prefix, own_space) = (
-        flight_session_prefix(&tower.id, &flight.id),
+        flight_session_prefix(&tower.id, &flight.callsign),
         tower_session_prefix(&tower.id),
     );
     let target = normalize_worktree(flight, worktree);
@@ -154,7 +154,7 @@ pub(crate) fn others_in_worktree(
             let who = flight_of_session(&row.key);
             if row.key.starts_with(&own_prefix)
                 || normalize_worktree(flight, Path::new(wt)) != target
-                || !flight_terminal(live, &t.id, who, &row.terminal)
+                || !flight_terminal(live, &t.id, &Callsign::from(who), &row.terminal)
                     .is_some_and(|i| i.state == TerminalState::Live)
             {
                 continue;
@@ -184,7 +184,7 @@ pub(crate) fn live_flight<'a>(
     let flight = flight_of(flights, id)?;
     let live = read_live_terminals(state)?;
     match session_state_of_terminal(
-        flight_terminal(&live, &tower.id, &flight.id, &flight.terminal),
+        flight_terminal(&live, &tower.id, &flight.callsign, &flight.terminal),
         flight.launched,
         now_ms(),
     ) {
@@ -206,7 +206,7 @@ pub(crate) fn live_flight<'a>(
         }
         SessionState::Live => {}
     }
-    let key = flight_session_key(&tower.id, &flight.id, &flight.terminal);
+    let key = flight_session_key(&tower.id, &flight.callsign, &flight.terminal);
     let sessions =
         sessions_store::list_sessions(&state.store, &tower.id, Some(&key)).map_err(map_err)?;
     if let Some(wt) = sessions

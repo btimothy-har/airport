@@ -151,9 +151,9 @@ fn build_sessions(
         }
         for row in rows {
             let name = flight_of_session(&row.key).to_string();
-            let stored = flights.iter().find(|f| f.id == name);
-            let current =
-                stored.filter(|f| flight_session_key(&listed.id, &f.id, &f.terminal) == row.key);
+            let stored = flights.iter().find(|f| f.callsign.as_str() == name);
+            let current = stored
+                .filter(|f| flight_session_key(&listed.id, &f.callsign, &f.terminal) == row.key);
             let kind = match (stored, current) {
                 (None, _) => MachineSessionKind::Closed,
                 (Some(_), Some(_)) => MachineSessionKind::Listed,

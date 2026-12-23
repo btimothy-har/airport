@@ -47,7 +47,11 @@ pub async fn send_message(
     let from_flight = auth.identity.role == TokenRole::Pilot;
     let (sender, text) = if from_flight {
         let sender = auth.identity.flight_id.as_deref().unwrap_or("");
-        if sender == CONTROLLER_SENDER || !flights.iter().any(|f| f.id == sender) {
+        if sender == CONTROLLER_SENDER
+            || !flights
+                .iter()
+                .any(|f| f.id.as_str() == sender || f.callsign.as_str() == sender)
+        {
             let msg = if sender == CONTROLLER_SENDER {
                 "a flight cannot send as the controller"
             } else {
@@ -119,7 +123,7 @@ pub async fn send_message(
         Ok(r) => r,
         Err(resp) => return resp,
     };
-    if let Err(msg) = wait_outcome_error(deliv.outcome, &flight.id, from_flight) {
+    if let Err(msg) = wait_outcome_error(deliv.outcome, flight.callsign.as_str(), from_flight) {
         return conflict(msg);
     }
     (

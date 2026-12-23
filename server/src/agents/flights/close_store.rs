@@ -1,6 +1,7 @@
 //! Atomic SQLite store helpers for closing a flight.
 
 use airport_machine::flight_state::{flight_session_key, flight_session_prefix};
+use airport_protocol::Callsign;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use crate::agents::flights::FlightEventData;
@@ -30,8 +31,9 @@ pub(crate) fn settle_and_delete_flight(
 ) -> Result<CloseSettlement, StoreError> {
     let cfg = store.cfg();
     let now = now_ms();
-    let own_key = flight_session_key(tower_id, flight_id, expected_terminal);
-    let prefix = flight_session_prefix(tower_id, flight_id);
+    let callsign = Callsign::from(flight_id);
+    let own_key = flight_session_key(tower_id, &callsign, expected_terminal);
+    let prefix = flight_session_prefix(tower_id, &callsign);
     store.with_conn(|conn| {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -161,7 +163,8 @@ pub(crate) fn settle_session_for_restart(
 ) -> Result<RestartSettlement, StoreError> {
     let cfg = store.cfg();
     let now = now_ms();
-    let own_key = flight_session_key(tower_id, flight_id, old_terminal);
+    let callsign = Callsign::from(flight_id);
+    let own_key = flight_session_key(tower_id, &callsign, old_terminal);
     store.with_conn(|conn| {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)

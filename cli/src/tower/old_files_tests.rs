@@ -4,7 +4,8 @@ use crate::test_support::FakeHttp;
 use airport_machine::controller::{CONTROLLER_TEMPLATE, SpacePaths};
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_protocol::{
-    ControllerRecord, FlightRecord, PlaceRef, Tower, WorkingCopyKind, WorkingCopyRecord,
+    ControllerRecord, FlightRecord, FlightStatus, PlaceRef, Tower, WorkingCopyKind,
+    WorkingCopyRecord,
 };
 use std::fs;
 use std::sync::Mutex;
@@ -83,6 +84,9 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
     };
     let mk_fl = |id: &str, term: &str| FlightRecord {
         id: id.into(),
+        callsign: id.into(),
+        status: FlightStatus::Open,
+        closed_at: None,
         title: "T".into(),
         charter: "C".into(),
         repo: PlaceRef {

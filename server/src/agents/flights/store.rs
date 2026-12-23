@@ -1,3 +1,4 @@
+use airport_protocol::{Callsign, FlightId, FlightStatus};
 use crate::agents::flights::contract::{
     FlightEffort, FlightEventData, FlightRecord, PlaceRef, WorkingCopyRecord,
 };
@@ -65,8 +66,12 @@ fn row_to_flight(r: &rusqlite::Row<'_>) -> rusqlite::Result<FlightRecord> {
     let copy: WorkingCopyRecord = serde_json::from_str(&copy_s).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(e))
     })?;
+    let raw: String = r.get(0)?;
     Ok(FlightRecord {
-        id: r.get(0)?,
+        id: FlightId(raw.clone()),
+        callsign: Callsign(raw),
+        status: FlightStatus::Open,
+        closed_at: None,
         title: r.get(1)?,
         charter: r.get(2)?,
         repo,
@@ -136,7 +141,7 @@ pub fn upsert_flight(
 ) -> Result<FlightRecord, StoreError> {
     validate_tower_identifier("tower id", tower_id).map_err(StoreError::BadRequest)?;
     let expected = parse_expected_terminal(expected_terminal)?;
-    if req.id != flight_id {
+    if req.callsign.as_str() != flight_id && req.id.as_str() != flight_id {
         return Err(StoreError::BadRequest(
             "flight id in body must match path".into(),
         ));
@@ -206,7 +211,7 @@ pub fn upsert_flight(
         let current: Option<String> = tx
             .query_row(
                 "SELECT terminal FROM flights WHERE tower_id = ?1 AND id = ?2",
-                params![tower_id, flight_id],
+                params![tower_id, req.callsign.as_str()],
                 |r| r.get(0),
             )
             .optional()
@@ -242,7 +247,7 @@ pub fn upsert_flight(
                  copy_json = excluded.copy_json",
             params![
                 tower_id,
-                req.id,
+                req.callsign.as_str(),
                 req.title,
                 req.charter,
                 repo_json,

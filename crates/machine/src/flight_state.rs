@@ -1,7 +1,7 @@
 //! Shared flight session state, worktree normalization, session-key, and delivery wait helpers.
 
 use crate::copies::real;
-use airport_protocol::{FlightRecord, WaitOutcome};
+use airport_protocol::{Callsign, FlightRecord, WaitOutcome};
 use std::path::{Path, PathBuf};
 
 /// How long a terminal may run without an agent showing before its session counts as ended.
@@ -73,12 +73,12 @@ pub fn is_main(flight: &FlightRecord, dir: &Path) -> bool {
     normalize_worktree(flight, dir) == real(Path::new(&flight.repo.main))
 }
 
-pub fn flight_session_key(space: &str, flight: &str, terminal: &str) -> String {
-    [space, "/", flight, "@", terminal].concat()
+pub fn flight_session_key(space: &str, callsign: &Callsign, terminal: &str) -> String {
+    [space, "/", callsign.as_str(), "@", terminal].concat()
 }
 
-pub fn flight_session_prefix(space: &str, flight: &str) -> String {
-    [space, "/", flight, "@"].concat()
+pub fn flight_session_prefix(space: &str, callsign: &Callsign) -> String {
+    [space, "/", callsign.as_str(), "@"].concat()
 }
 
 pub fn tower_session_prefix(space: &str) -> String {
@@ -211,10 +211,13 @@ mod tests {
 
     #[test]
     fn resolves_worktree_root_and_is_main_for_git_and_folder_flights() {
-        use airport_protocol::{PlaceRef, WorkingCopyKind, WorkingCopyRecord};
+        use airport_protocol::{FlightStatus, PlaceRef, WorkingCopyKind, WorkingCopyRecord};
         use std::fs;
         let sample = |repo: &Path, folder: Option<bool>| FlightRecord {
             id: "owl-1".into(),
+            callsign: "owl-1".into(),
+            status: FlightStatus::Open,
+            closed_at: None,
             title: "Task".into(),
             charter: "Ship it".into(),
             repo: PlaceRef {

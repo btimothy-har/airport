@@ -1,7 +1,8 @@
 use super::*;
 use airport_machine::{StatusState, TerminalStatus};
 use airport_protocol::{
-    FlightEffort, PlaceRef, Ticket, TicketState, WorkingCopyKind, WorkingCopyRecord,
+    Callsign, FlightEffort, FlightId, FlightStatus, PlaceRef, Ticket, TicketState, WorkingCopyKind,
+    WorkingCopyRecord,
 };
 use http_body_util::BodyExt;
 use std::collections::BTreeMap;
@@ -40,7 +41,10 @@ fn term(
 
 fn flight(id: &str, terminal: &str, launched: i64) -> FlightRecord {
     FlightRecord {
-        id: id.into(),
+        id: FlightId(id.into()),
+        callsign: Callsign(id.into()),
+        status: FlightStatus::Open,
+        closed_at: None,
         title: id.into(),
         charter: "work".into(),
         repo: PlaceRef {

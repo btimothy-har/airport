@@ -1,7 +1,7 @@
 //! Flight naming, title normalization, role template and charter rendering helpers, and the in-memory launch turn.
 
 use crate::text::{escape_braces, is_js_ws};
-use airport_protocol::{FlightEffort, FlightRecord, Tower};
+use airport_protocol::{Callsign, FlightEffort, FlightRecord, Tower};
 use std::collections::HashSet;
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -86,7 +86,7 @@ pub fn flight_role(template: &str, flight: &FlightRecord, tower_label: &str) -> 
         let after = &rest[start + 2..];
         if let Some((key, tail)) = after.split_once("}}")
             && let Some(v) = match key {
-                "flight" => Some(flight.id.as_str()),
+                "flight" => Some(flight.callsign.as_str()),
                 "tower" => Some(tower_label),
                 "where" => Some(where_text.as_str()),
                 _ => None,
@@ -118,7 +118,7 @@ fn flight_charter(flight: &FlightRecord, restart: Option<&LaunchRestart>) -> Str
     )
 }
 
-pub fn terminal_name(id: &str, title: &str) -> String {
+pub fn terminal_name(id: &Callsign, title: &str) -> String {
     let (mut slug, mut sep) = (String::with_capacity(title.len()), false);
     for ch in title.chars().flat_map(char::to_lowercase) {
         if ch.is_ascii_lowercase() || ch.is_ascii_digit() {
@@ -260,22 +260,22 @@ impl LaunchTurn {
     }
 }
 
-pub fn flight_token_path(home: &Path, space: &str, id: &str) -> PathBuf {
+pub fn flight_token_path(home: &Path, space: &str, callsign: &Callsign) -> PathBuf {
     home.join("spaces")
         .join(space)
-        .join(format!("flight-{id}.token"))
+        .join(format!("flight-{callsign}.token"))
 }
 
-pub fn flight_token_id_path(home: &Path, space: &str, id: &str) -> PathBuf {
+pub fn flight_token_id_path(home: &Path, space: &str, callsign: &Callsign) -> PathBuf {
     home.join("spaces")
         .join(space)
-        .join(format!("flight-{id}.token-id"))
+        .join(format!("flight-{callsign}.token-id"))
 }
 
-pub fn flight_role_path(home: &Path, space: &str, id: &str) -> PathBuf {
+pub fn flight_role_path(home: &Path, space: &str, callsign: &Callsign) -> PathBuf {
     home.join("spaces")
         .join(space)
-        .join(format!("flight-{id}.md"))
+        .join(format!("flight-{callsign}.md"))
 }
 
 pub fn new_run_id() -> Result<String, String> {
@@ -370,7 +370,7 @@ pub fn flight_shell_argv(
         line.to_string(),
         "flight".to_string(),
         flight_charter(flight, restart),
-        flight.id.clone(),
+        flight.callsign.0.clone(),
         ps(install.join("omp-session/flight/flight.yml")),
         ps(home.to_path_buf()),
         tower.id.clone(),
@@ -381,7 +381,7 @@ pub fn flight_shell_argv(
         ps(role_path.to_path_buf()),
         flight.title.clone(),
         url.arg_value(),
-        ps(flight_token_path(home, &tower.id, &flight.id)),
+        ps(flight_token_path(home, &tower.id, &flight.callsign)),
     ]
 }
 
@@ -435,9 +435,12 @@ mod tests {
 
     #[test]
     fn formats_role_escaping_and_restart_charters() {
-        use airport_protocol::{PlaceRef, WorkingCopyKind, WorkingCopyRecord};
+        use airport_protocol::{FlightStatus, PlaceRef, WorkingCopyKind, WorkingCopyRecord};
         let flight = FlightRecord {
             id: "owl-1".into(),
+            callsign: "owl-1".into(),
+            status: FlightStatus::Open,
+            closed_at: None,
             title: "Task".into(),
             charter: "Ship it".into(),
             repo: PlaceRef {
