@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import type { components } from "../../client/schema.d.ts";
-import { api, cleanupWiringTests, setupFlight, type EndRes, type ErrBody, type Plan } from "./plan-wiring-fixture.ts";
+import { api, cleanupWiringTests, setupFlight, type EndRes, type ErrBody, type Plan, type TowerStatus } from "./plan-wiring-fixture.ts";
 
 type PlanStep = components["schemas"]["PlanStep"];
 type Ticket = components["schemas"]["Ticket"];
@@ -178,6 +178,12 @@ describe("normalized flight plan tables over HTTP", () => {
 		expect(s1).toMatchObject({ id: "S1", kind: "suggestion", state: "ignored", evidence: "src/b.rs:5" });
 		expect(s1?.history?.map(h => h.event)).toEqual(["raised", "ignored"]);
 		expect(s1?.history?.[1]).toMatchObject({ by: "pilot", text: "clear as written", look: 1 });
+
+		const lookLogs = afterPlan.body.log.filter(e => e.step === "design" && (e.what === "failed" || e.what === "passed"));
+		expect(lookLogs.map(e => ({ what: e.what, look: e.look }))).toEqual([
+			{ what: "failed", look: 1 },
+			{ what: "passed", look: 2 },
+		]);
 	});
 
 	test("direct step read returns 404 for unknown plan or step", async () => {
@@ -193,5 +199,65 @@ describe("normalized flight plan tables over HTTP", () => {
 
 		expect((await api(ctx.srv, ctx.pilot, "GET", "/api/v1/plans/99999/steps/build")).status).toBe(404);
 		expect((await api(ctx.srv, ctx.pilot, "GET", `/api/v1/plans/${created.body.id}/steps/nope`)).status).toBe(404);
+	});
+
+	test("dropping a planned step persists state dropped and the exact reason across plan and step reads", async () => {
+		const ctx = await setupFlight(() => {});
+		const created = await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
+			flight_id: "owl-1",
+			base: "main",
+			objectives: ["Ship"],
+			tickets: [],
+			steps: [
+				{ id: "build-a", kind: "build", goal: "Build A", criteria: ["ok"] },
+				{ id: "build-b", kind: "build", goal: "Build B", criteria: ["ok"] },
+			],
+		});
+		expect(created.status).toBe(201);
+		const planId = created.body.id;
+
+		const dropped = await api<Plan>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/act`, {
+			by: "pilot",
+			act: { op: "drop", id: "build-b", reason: "folded into build-a" },
+		});
+		expect(dropped.status).toBe(200);
+
+		const fetchedPlan = await api<Plan>(ctx.srv, ctx.pilot, "GET", `/api/v1/plans/${planId}`);
+		const fetchedStep = await api<PlanStep>(ctx.srv, ctx.pilot, "GET", `/api/v1/plans/${planId}/steps/build-b`);
+		expect(fetchedPlan.status).toBe(200);
+		expect(fetchedStep.status).toBe(200);
+		expect(fetchedPlan.body.steps[1]).toMatchObject({ id: "build-b", state: "dropped", dropped: "folded into build-a" });
+		expect(fetchedStep.body).toMatchObject({ id: "build-b", state: "dropped", dropped: "folded into build-a" });
+	});
+
+	test("tower status names the next non-done step by position after completing the first and reordering", async () => {
+		const ctx = await setupFlight(() => {});
+		const created = await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
+			flight_id: "owl-1",
+			base: "main",
+			objectives: ["Ship"],
+			tickets: [],
+			steps: [
+				{ id: "research", kind: "research", goal: "Map code", criteria: [] },
+				{ id: "build-a", kind: "build", goal: "Build A", criteria: ["ok"] },
+				{ id: "build-b", kind: "build", goal: "Build B", criteria: ["ok"] },
+			],
+		});
+		expect(created.status).toBe(201);
+		const planId = created.body.id;
+
+		const moved = await api<Plan>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/act`, {
+			by: "pilot",
+			act: { op: "move", id: "build-b", after: "research", reason: "build-b goes first" },
+		});
+		expect(moved.status).toBe(200);
+
+		expect((await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/research/start`, {})).status).toBe(200);
+		expect((await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/research/end`, { result: "mapped" })).status).toBe(200);
+
+		const status = await api<TowerStatus>(ctx.srv, ctx.ctrl, "GET", `/api/v1/towers/${ctx.towerId}/status`);
+		expect(status.status).toBe(200);
+		const flight = status.body.flights.find(f => f.callsign === "owl-1");
+		expect(flight?.plan?.active_step).toBe("build-b");
 	});
 });
