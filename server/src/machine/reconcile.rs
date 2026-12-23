@@ -16,7 +16,9 @@ use crate::contract::ServerEvent;
 use crate::machine::feed::HerdrFeed;
 use crate::machine::runtime::MachineRuntime;
 use crate::store::{Store, StoreConfig, StoreError, internal, now_ms};
-use crate::tickets::updates::release_tickets_for_holder_tx;
+use crate::tickets::updates::{
+    ReleaseTarget, release_target_for_agent_tx, release_tickets_for_target_tx,
+};
 
 const SERVER_AUTHOR: &str = "server";
 const SESSION_ENDED_REASON: &str = "the flight's session ended";
@@ -47,14 +49,14 @@ fn tower_is_active(tx: &Transaction<'_>, tower_id: &str) -> Result<bool, StoreEr
 fn release_tx(
     tx: &Transaction<'_>,
     cfg: StoreConfig,
-    holder: &str,
+    target: &ReleaseTarget,
     tower_id: &str,
     now: i64,
 ) -> Result<(Vec<i64>, Vec<ServerEvent>), StoreError> {
-    let (released, evs) = release_tickets_for_holder_tx(
+    let (released, evs) = release_tickets_for_target_tx(
         tx,
         cfg,
-        holder,
+        target,
         SERVER_AUTHOR,
         SESSION_ENDED_REASON,
         Some(tower_id),
@@ -148,8 +150,9 @@ fn reconcile_matching(
                 first_err = Some(e);
             }
         }
-        for holder in find_orphan_holders(&deps.store, &tower_id, &matches_term)? {
-            if let Err(e) = release_orphan_holder(deps, &tower_id, &holder, Some(cutoff_ms))
+        for (flight_id, holder) in find_orphan_holders(&deps.store, &tower_id, &matches_term)? {
+            if let Err(e) =
+                release_orphan_holder(deps, &tower_id, &flight_id, &holder, Some(cutoff_ms))
                 && first_err.is_none()
             {
                 first_err = Some(e);
@@ -175,11 +178,12 @@ fn find_orphan_holders(
     store: &Store,
     tower_id: &str,
     mut term_matches: impl FnMut(&str, &str, &str) -> bool,
-) -> Result<Vec<String>, StoreError> {
+) -> Result<Vec<(airport_protocol::FlightId, String)>, StoreError> {
     store.with_conn(|conn| {
         let mut stmt = conn
             .prepare(
-                "SELECT DISTINCT hf.tower_id || '/' || hf.callsign || '@' || COALESCE(hast.terminal, '')
+                "SELECT DISTINCT t.holding_flight_id,
+                        hf.tower_id || '/' || hf.callsign || '@' || COALESCE(hast.terminal, '')
                  FROM tickets t
                  JOIN flights hf ON hf.id = t.holding_flight_id
                  JOIN agents ha ON ha.id = t.holding_agent_id
@@ -190,13 +194,18 @@ fn find_orphan_holders(
             )
             .map_err(internal)?;
         let holders = stmt
-            .query_map(params![tower_id], |r| r.get::<_, String>(0))
+            .query_map(params![tower_id], |r| {
+                Ok((
+                    airport_protocol::FlightId::new(r.get::<_, String>(0)?),
+                    r.get::<_, String>(1)?,
+                ))
+            })
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
         Ok(holders
             .into_iter()
-            .filter(|h| {
+            .filter(|(_, h)| {
                 h.rsplit_once('@')
                     .is_some_and(|(_, t)| term_matches(tower_id, h, t))
             })
@@ -260,6 +269,7 @@ pub(crate) fn end_session_and_release(
 pub(crate) fn release_orphan_holder(
     deps: &ReconcileDeps,
     tower_id: &str,
+    flight_id: &airport_protocol::FlightId,
     holder: &str,
     snapshot_at: Option<i64>,
 ) -> Result<Vec<i64>, StoreError> {
@@ -292,7 +302,13 @@ pub(crate) fn release_orphan_holder(
         {
             return Ok(None);
         }
-        let (released_ids, events) = release_tx(&tx, cfg, holder, tower_id, now)?;
+        let (released_ids, events) = release_tx(
+            &tx,
+            cfg,
+            &ReleaseTarget::Flight(flight_id.clone()),
+            tower_id,
+            now,
+        )?;
         if released_ids.is_empty() {
             return Ok(None);
         }

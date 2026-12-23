@@ -20,7 +20,7 @@ use crate::machine::launch_files::{mint_flight_token, revoke_flight_token, write
 use crate::machine::live::{others_in_worktree, read_live_terminals};
 use crate::routes::AppState;
 use crate::store::{StoreError, internal, now_ms};
-use crate::tickets::updates::release_tickets_for_holder_tx;
+use crate::tickets::updates::{ReleaseTarget, release_tickets_for_target_tx};
 
 pub const LAUNCH_WAIT: Duration = Duration::from_secs(5);
 pub const END_WAIT: Duration = Duration::from_secs(5);
@@ -97,7 +97,7 @@ fn store_err_msg(err: &StoreError) -> &str {
 fn release_tickets_after_failed_launch(
     state: &AppState,
     tower_id: &str,
-    holder: &str,
+    callsign: &str,
 ) -> Result<(), StoreError> {
     let cfg = state.store.cfg();
     let now = now_ms();
@@ -106,10 +106,10 @@ fn release_tickets_after_failed_launch(
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
         let author = format!("controller:{tower_id}");
-        let (_, evs) = release_tickets_for_holder_tx(
+        let (_, evs) = release_tickets_for_target_tx(
             &tx,
             cfg,
-            holder,
+            &ReleaseTarget::Flight(fid),
             &author,
             "the flight did not start",
             Some(tower_id),
@@ -339,11 +339,14 @@ where
                     kind: err_kind,
                 });
             }
-            let release_note =
-                release_tickets_after_failed_launch(&state_owned, &tower_owned.id, &session)
-                    .err()
-                    .map(|e| format!("; tickets could not be released ({e:?})"))
-                    .unwrap_or_default();
+            let release_note = release_tickets_after_failed_launch(
+                &state_owned,
+                &tower_owned.id,
+                flight_owned.callsign.as_str(),
+            )
+            .err()
+            .map(|e| format!("; tickets could not be released ({e:?})"))
+            .unwrap_or_default();
             return Err(LaunchError {
                 message: format!("{err_msg}{revoke_note}{release_note}"),
                 still_running: false,

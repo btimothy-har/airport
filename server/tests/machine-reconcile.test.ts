@@ -339,4 +339,25 @@ describe("Herdr feed automatic reconciliation", () => {
 		expect(rows.find(s => s.key === `${t1}/f2@p_absent`)).toMatchObject({ run_id: "r3", presence: "live", ended_reason: null });
 		expect(rows.find(s => s.key === `${t1}/f3@p_live`)).toMatchObject({ run_id: "r4", presence: "live", ended_reason: null });
 	});
+
+	test("ending a session registered on a terminal other than the flight's launch record still releases its claimed ticket", async () => {
+		const home = mkHome();
+		const standIn = await startStandIn(home, [
+			{ address: "p_launch", state: "live" },
+			{ address: "p_other", state: "live" },
+		]);
+		const srv = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath });
+		await standIn.waitConnected(1);
+		const tok = srv.humanToken;
+		const t1 = ((await (await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1", folder: "/tmp/p1" })).json()) as { id: string }).id;
+		await putFlight(srv.url, tok, t1, "f1", "p_launch");
+		const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "p_other" })).token;
+		expect((await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f1@p_other`, terminal: "p_other", run_id: "r1" })).status).toBe(201);
+		const tk = await holdTicket(srv.url, tok, pilot, "/tmp/p1", "claimed");
+
+		standIn.sendEvent("p_other", "finished", { reason: "exited", exit_code: 0, signal: null, finished_ms: Date.now() });
+		await waitUntil("p_other ended", async () => (await sessionsOf(srv.url, tok, t1)).find(s => s.run_id === "r1")?.presence === "ended");
+		const after = await ticketOf(srv.url, tok, tk.id);
+		expect(after.ticket).toMatchObject({ state: "ready", holder: null });
+	});
 });

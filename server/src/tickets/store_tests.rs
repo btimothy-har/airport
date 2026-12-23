@@ -6,12 +6,11 @@ use crate::tickets::contract::{
     PostTicketUpdateResponse, ReleaseAllTicketsRequest, Ticket, TicketMetadataUpdateRequest,
     TicketState, TicketView,
 };
-use crate::tickets::metadata::{update_label_colour, update_ticket_metadata};
+use crate::tickets::metadata::{list_labels, update_label_colour, update_ticket_metadata};
 use crate::tickets::store::{
-    CallerScope, ListTicketsFilter, create_ticket, get_ticket, list_tickets,
+    CallerScope, ListTicketsFilter, create_ticket, get_ticket, list_ticket_places, list_tickets,
 };
 use crate::tickets::updates::{post_ticket_update, release_all_tickets};
-use rusqlite::types::Value;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -187,7 +186,12 @@ fn label_names(names: &[&str]) -> Vec<LabelName> {
     names.iter().map(|n| LabelName((*n).into())).collect()
 }
 
-type DbSnapshot = Vec<(&'static str, Vec<Vec<Value>>)>;
+#[derive(Debug, PartialEq)]
+struct DbSnapshot {
+    views: Vec<serde_json::Value>,
+    places: Vec<serde_json::Value>,
+    labels: Vec<serde_json::Value>,
+}
 
 fn db_snapshot(store: &Store) -> DbSnapshot {
     const QUERIES: [(&str, &str); 8] = [
@@ -225,7 +229,22 @@ fn db_snapshot(store: &Store) -> DbSnapshot {
                 })
                 .collect()
         })
-        .expect("capture db snapshot")
+        .collect();
+    let places = list_ticket_places(store, &h, None)
+        .expect("list places")
+        .into_iter()
+        .map(|p| serde_json::to_value(p).expect("serialize place"))
+        .collect();
+    let labels = list_labels(store, &h, None)
+        .expect("list labels")
+        .into_iter()
+        .map(|l| serde_json::to_value(l).expect("serialize label"))
+        .collect();
+    DbSnapshot {
+        views,
+        places,
+        labels,
+    }
 }
 
 fn assert_trigger_rollback<T: std::fmt::Debug>(
