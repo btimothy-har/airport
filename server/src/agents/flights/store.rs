@@ -140,7 +140,7 @@ pub fn list_flights_with_closed(
     })
 }
 
-/// Resolves `{flight}` in `tower_id` by R7: matches `flights.id` when `flight_ref` has `fl_`
+/// Resolves `{flight}` in `tower_id`: matches `flights.id` when `flight_ref` has `fl_`
 /// shape (returning open or closed); otherwise matches the unique `open` flight by `callsign`.
 pub(crate) fn resolve_flight_conn(
     conn: &rusqlite::Connection,

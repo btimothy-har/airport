@@ -47,11 +47,8 @@ pub async fn send_message(
     let from_flight = auth.identity.role == TokenRole::Pilot;
     let (sender, text) = if from_flight {
         let sender = auth.identity.flight_id.as_deref().unwrap_or("");
-        if sender == CONTROLLER_SENDER
-            || !flights
-                .iter()
-                .any(|f| f.id.as_str() == sender || f.callsign.as_str() == sender)
-        {
+        let own_flight = flights.iter().find(|f| f.callsign.as_str() == sender);
+        if sender == CONTROLLER_SENDER || own_flight.is_none() {
             let msg = if sender == CONTROLLER_SENDER {
                 "a flight cannot send as the controller"
             } else {
@@ -62,7 +59,7 @@ pub async fn send_message(
         if req.to.is_empty() || req.text.is_empty() {
             return bad_request("send needs flight, text");
         }
-        if req.to == sender {
+        if req.to == sender || own_flight.is_some_and(|f| f.id.as_str() == req.to) {
             return bad_request("a flight does not send to itself");
         }
         let trimmed = trim_js(&req.text).to_string();

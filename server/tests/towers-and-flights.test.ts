@@ -416,4 +416,126 @@ describe("towers and flights identity split", () => {
 		}
 		expect(seenIds.size).toBe(9);
 	});
+
+	test("enforces self-send by FlightId, defaults folder/label, isolates towers, and routes open/closed/reused flights", async () => {
+		const home = mkHome();
+		const { url, token } = await startServer(home);
+
+		// E1: omitting folder and label derives folder = place_key and label = basename.
+		const t1 = (await (
+			await fetch(`${url}/api/v1/towers`, {
+				method: "POST",
+				headers: { ...bearer(token), "content-type": "application/json" },
+				body: JSON.stringify({ place_key: "/work/repo-alpha" }),
+			})
+		).json()) as Tower;
+		expect(t1.folder).toBe("/work/repo-alpha");
+		expect(t1.label).toBe("repo-alpha");
+
+		const t2 = (await (
+			await fetch(`${url}/api/v1/towers`, {
+				method: "POST",
+				headers: { ...bearer(token), "content-type": "application/json" },
+				body: JSON.stringify({ place_key: "/work/repo-beta" }),
+			})
+		).json()) as Tower;
+
+		// E6: same callsign open simultaneously in two towers gets distinct fl_ IDs.
+		const f1 = (await (
+			await fetch(`${url}/api/v1/towers/${t1.id}/flights/falcon-11`, {
+				method: "PUT",
+				headers: { ...bearer(token), "content-type": "application/json" },
+				body: JSON.stringify(sampleFlight("falcon-11", "term-a", 100)),
+			})
+		).json()) as FlightRecord;
+		const f2Other = (await (
+			await fetch(`${url}/api/v1/towers/${t2.id}/flights/falcon-11`, {
+				method: "PUT",
+				headers: { ...bearer(token), "content-type": "application/json" },
+				body: JSON.stringify(sampleFlight("falcon-11", "term-b", 100)),
+			})
+		).json()) as FlightRecord;
+		expect(f1.id).toMatch(FLIGHT_ID_RE);
+		expect(f2Other.id).toMatch(FLIGHT_ID_RE);
+		expect(f1.id).not.toBe(f2Other.id);
+		expect(f1.status).toBe("open");
+		expect(f2Other.status).toBe("open");
+
+		// B1: pilot cannot message itself by callsign OR by its own FlightId.
+		const pilotTok = (await (
+			await fetch(`${url}/api/v1/tokens`, {
+				method: "POST",
+				headers: { ...bearer(token), "content-type": "application/json" },
+				body: JSON.stringify({ role: "pilot", tower_id: t1.id, flight_id: "falcon-11", terminal_key: "term-a" }),
+			})
+		).json()) as MintTokenResponse;
+		const pilotSecret = fs.readFileSync(pilotTok.token_file, "utf8").trim();
+		for (const target of ["falcon-11", f1.id]) {
+			const selfSend = await fetch(`${url}/api/v1/machine/towers/${t1.id}/messages`, {
+				method: "POST",
+				headers: { ...bearer(pilotSecret), "content-type": "application/json" },
+				body: JSON.stringify({ to: target, text: "hello self" }),
+			});
+			expect(selfSend.status).toBe(400);
+			const body = await selfSend.json();
+			expect(body.message).toBe("a flight does not send to itself");
+		}
+
+		// E8: machine route called with an open flight's FlightId resolves it (503 Herdr disconnected, not 404/409).
+		const parkOpenById = await fetch(`${url}/api/v1/machine/towers/${t1.id}/flights/${f1.id}/park`, {
+			method: "POST",
+			headers: bearer(token),
+		});
+		expect(parkOpenById.status).toBe(503);
+
+		// E10: another tower's FlightId returns 404 on PUT and machine routes.
+		const putForeign = await fetch(`${url}/api/v1/towers/${t1.id}/flights/${f2Other.id}`, {
+			method: "PUT",
+			headers: { ...bearer(token), "content-type": "application/json" },
+			body: JSON.stringify(f2Other),
+		});
+		expect(putForeign.status).toBe(404);
+		const parkForeign = await fetch(`${url}/api/v1/machine/towers/${t1.id}/flights/${f2Other.id}/park`, {
+			method: "POST",
+			headers: bearer(token),
+		});
+		expect(parkForeign.status).toBe(404);
+
+		// Close f1, then check E9 (messages to closed FlightId -> 409) and E11/E19 (reuse callsign, close by callsign).
+		expect(
+			(await fetch(`${url}/api/v1/towers/${t1.id}/flights/${f1.id}`, { method: "DELETE", headers: bearer(token) })).status,
+		).toBe(204);
+		const closedList = (await (
+			await fetch(`${url}/api/v1/towers/${t1.id}/flights?include_closed=true`, { headers: bearer(token) })
+		).json()) as FlightListResponse;
+		const f1ClosedAt = closedList.flights.find(f => f.id === f1.id)!.closed_at;
+		expect(typeof f1ClosedAt).toBe("number");
+
+		const msgClosed = await fetch(`${url}/api/v1/machine/towers/${t1.id}/messages`, {
+			method: "POST",
+			headers: { ...bearer(token), "content-type": "application/json" },
+			body: JSON.stringify({ to: f1.id, text: "too late" }),
+		});
+		expect(msgClosed.status).toBe(409);
+
+		// E11 & E19: reuse falcon-11 -> new fl_ id; deleting by callsign closes only the new open flight.
+		const f1Reused = (await (
+			await fetch(`${url}/api/v1/towers/${t1.id}/flights/falcon-11?expected_terminal=none`, {
+				method: "PUT",
+				headers: { ...bearer(token), "content-type": "application/json" },
+				body: JSON.stringify(sampleFlight("falcon-11", "term-a2", 200)),
+			})
+		).json()) as FlightRecord;
+		expect(f1Reused.id).toMatch(FLIGHT_ID_RE);
+		expect(f1Reused.id).not.toBe(f1.id);
+		expect(
+			(await fetch(`${url}/api/v1/towers/${t1.id}/flights/falcon-11`, { method: "DELETE", headers: bearer(token) })).status,
+		).toBe(204);
+		const afterReuseClose = (await (
+			await fetch(`${url}/api/v1/towers/${t1.id}/flights?include_closed=true`, { headers: bearer(token) })
+		).json()) as FlightListResponse;
+		expect(afterReuseClose.flights).toHaveLength(2);
+		expect(afterReuseClose.flights.find(f => f.id === f1.id)!.closed_at).toBe(f1ClosedAt);
+		expect(afterReuseClose.flights.find(f => f.id === f1Reused.id)!.status).toBe("closed");
+	});
 });
