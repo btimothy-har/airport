@@ -152,8 +152,19 @@ pub fn answer_flight_hold(
             let look = next.steps[idx].looks;
             match action {
                 PlanAnswerAction::Approve => {
+                    let declined_ids: std::collections::HashSet<String> = next.steps[idx]
+                        .items
+                        .iter()
+                        .filter(|i| i.state == PlanItemState::Declined)
+                        .map(|i| i.id.clone())
+                        .collect();
                     for item in &mut next.steps[idx].items {
-                        if item.state == PlanItemState::Declined {
+                        let follows = item.state == PlanItemState::Duplicate
+                            && item
+                                .duplicate_of
+                                .as_deref()
+                                .is_some_and(|t| declined_ids.contains(t));
+                        if item.state == PlanItemState::Declined || follows {
                             item.state = PlanItemState::Accepted;
                             item.history.push(PlanItemHistoryEntry {
                                 at,
@@ -181,9 +192,23 @@ pub fn answer_flight_hold(
                     Ok(HoldAnswerDecision::Completed { plan: next })
                 }
                 PlanAnswerAction::Refuse => {
+                    let declined_ids: std::collections::HashSet<String> = next.steps[idx]
+                        .items
+                        .iter()
+                        .filter(|i| i.state == PlanItemState::Declined)
+                        .map(|i| i.id.clone())
+                        .collect();
                     for item in &mut next.steps[idx].items {
-                        if item.state == PlanItemState::Declined {
+                        let follows = item.state == PlanItemState::Duplicate
+                            && item
+                                .duplicate_of
+                                .as_deref()
+                                .is_some_and(|t| declined_ids.contains(t));
+                        if item.state == PlanItemState::Declined || follows {
                             item.state = PlanItemState::Open;
+                            if follows {
+                                item.duplicate_of = None;
+                            }
                             item.history.push(PlanItemHistoryEntry {
                                 at,
                                 by,

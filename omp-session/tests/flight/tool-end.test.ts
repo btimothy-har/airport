@@ -161,6 +161,17 @@ describe("flightplan tool", () => {
 		const ended = await w.run({ op: "end", id: "build", result: "Addressed all open items." });
 		expect(ended.isError).toBe(false);
 		expect(endBody).toEqual({ result: "Addressed all open items." });
+
+		endBody = undefined;
+		const badEnd = await w.run({
+			op: "end",
+			id: "build",
+			result: "Done.",
+			answers: [{ item: "B1", disposition: "fixed", places: ["src/a.ts:1"] }],
+		});
+		expect(badEnd.isError).toBe(true);
+		expect(badEnd.text).toContain("flightplan answer");
+		expect(endBody).toBeUndefined();
 	});
 
 	test("end fails loudly on an unknown server outcome naming it", async () => {

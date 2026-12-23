@@ -210,8 +210,27 @@ pub fn end_flight_step(
         .map(|i| i.id.clone())
         .collect();
     if !declined_ids.is_empty() {
+        let dup_ids: Vec<String> = next.steps[idx]
+            .items
+            .iter()
+            .filter(|i| {
+                i.state == PlanItemState::Duplicate
+                    && i.duplicate_of
+                        .as_deref()
+                        .is_some_and(|t| declined_ids.iter().any(|d| d == t))
+            })
+            .map(|i| i.id.clone())
+            .collect();
         next.steps[idx].state = PlanStepState::Held;
-        let text = format!("declined blocking item(s): {}", declined_ids.join(", "));
+        let text = if dup_ids.is_empty() {
+            format!("declined blocking item(s): {}", declined_ids.join(", "))
+        } else {
+            format!(
+                "declined blocking item(s): {} (with duplicate(s): {})",
+                declined_ids.join(", "),
+                dup_ids.join(", ")
+            )
+        };
         hold_plan(
             &mut next,
             PlanHoldReason::Declined,

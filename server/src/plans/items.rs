@@ -8,11 +8,18 @@ use crate::plans::contract::{
 use crate::plans::rules::{MAX_TEXT, opt_non_blank};
 use crate::plans::seams::SizeNotice;
 use crate::store::StoreError;
+use regex::Regex;
 use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 
 pub const SIZE_NOTICE_FLOOR: i64 = 200;
 pub const MAX_PLACES: usize = 50;
+pub const MAX_PLACE_LEN: usize = 512;
 
+static DISALLOWED_PLACE_CHAR_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u{2028}\u{2029}]")
+        .expect("valid DISALLOWED_PLACE_CHAR_RE")
+});
 struct ValidatedAnswer {
     places: Vec<String>,
     text: Option<String>,
@@ -81,6 +88,11 @@ fn is_valid_line_suffix(suffix: &str) -> bool {
 
 /// Validates one place reference (`path`, `path:line`, or `path:from-to`, with optional `scheme://`).
 pub fn validate_place(item_id: &str, raw: &str) -> Result<String, StoreError> {
+    if DISALLOWED_PLACE_CHAR_RE.is_match(raw) {
+        return Err(StoreError::BadRequest(format!(
+            "place for item {item_id} cannot contain control, line/paragraph separator, or invisible format characters"
+        )));
+    }
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(StoreError::BadRequest(format!(
@@ -88,14 +100,9 @@ pub fn validate_place(item_id: &str, raw: &str) -> Result<String, StoreError> {
         )));
     }
     let char_count = trimmed.chars().count();
-    if char_count > MAX_TEXT {
+    if char_count > MAX_PLACE_LEN {
         return Err(StoreError::BadRequest(format!(
-            "place for item {item_id} is {char_count} characters; keep it to {MAX_TEXT} or fewer"
-        )));
-    }
-    if trimmed.chars().any(char::is_control) {
-        return Err(StoreError::BadRequest(format!(
-            "place for item {item_id} cannot contain control characters"
+            "place for item {item_id} is {char_count} characters; keep it to {MAX_PLACE_LEN} or fewer"
         )));
     }
     let body = strip_scheme(trimmed);
@@ -291,7 +298,6 @@ fn validate_answer(
                     disposition_to_str(ans.disposition)
                 )));
             }
-            reject_duplicate_dep(step, id, ans.disposition)?;
             check_reason_len(id, &ans.reason)?;
             let Some(reason) = opt_non_blank(ans.reason.clone()) else {
                 return Err(StoreError::BadRequest(format!(

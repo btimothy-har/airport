@@ -6802,7 +6802,8 @@
             "type": "string",
             "maxLength": 4000
           }
-        }
+        },
+        "additionalProperties": false
       },
       "EndPlanStepResponse": {
         "type": "object",

@@ -603,5 +603,17 @@ describe("plan step item answers and end", () => {
 		expect(held.body.outcome).toBe("held_for_controller");
 		expect(held.body.plan.state).toBe("held");
 		expect(held.body.plan.hold).toMatchObject({ reason: "declined", step: "build" });
+
+		for (const field of ["answers", "item_answers"]) {
+			const badEnd = await api<{ error: string; message: string }>(
+				ctx.srv,
+				ctx.pilot,
+				"POST",
+				`/api/v1/plans/${planId}/steps/build/end`,
+				{ result: "done", [field]: [] },
+			);
+			expect(badEnd.status).toBe(400);
+			expect(badEnd.body.message).toContain("answer");
+		}
 	});
 });
