@@ -12,7 +12,7 @@ use airport_protocol::{Callsign, FlightEffort, TokenRole, UpsertFlightRequest};
 use serde_json::json;
 use tokio::sync::Notify;
 
-use crate::agents::flights::store::upsert_flight;
+use crate::agents::flights::upsert::upsert_flight;
 use crate::agents::sessions::RegisterSessionRequest;
 use crate::agents::sessions::store::register_session;
 use crate::auth::AuthIdentity;
@@ -76,10 +76,18 @@ async fn happy_path_writes_role_spawns_mints_token_closes_stale_conn_and_records
     let recorded: Arc<Mutex<Option<UpsertFlightRequest>>> = Arc::new(Mutex::new(None));
     let recorded_cb = Arc::clone(&recorded);
     let fid_cb = fid.clone();
-    let addr = launch_flight(&h.state, &client, &h.tower, &flight, spec, move |next| {
-        *recorded_cb.lock().unwrap() = Some(next.clone());
-        Ok(fid_cb)
-    })
+    let addr = launch_flight(
+        &h.state,
+        &client,
+        &h.tower,
+        &fid,
+        &flight,
+        spec,
+        move |next| {
+            *recorded_cb.lock().unwrap() = Some(next.clone());
+            Ok(fid_cb)
+        },
+    )
     .await
     .unwrap();
 
@@ -121,6 +129,7 @@ async fn happy_path_writes_role_spawns_mints_token_closes_stale_conn_and_records
     assert!(argv[2].contains("--model=@smol"));
     assert!(argv[2].contains("--thinking=low"));
     assert!(argv[2].contains("AIRPORT_PID=$$ exec \"$@\""));
+    assert!(argv[2].contains(&format!("AIRPORT_FLIGHT_ID=\"{}\"", fid.as_str())));
     assert_eq!(
         argv[15],
         h.state
@@ -277,9 +286,15 @@ async fn continued_restart_rejects_sibling_worktree() {
     let fid_cont_cb = fid_cont.clone();
     let mut spec = h.spec();
     spec.restart = Some(&LaunchRestart::Continued);
-    let err = launch_flight(&h.state, &client, &h.tower, &flight, spec, move |_| {
-        Ok(fid_cont_cb)
-    })
+    let err = launch_flight(
+        &h.state,
+        &client,
+        &h.tower,
+        &fid_cont,
+        &flight,
+        spec,
+        move |_| Ok(fid_cont_cb),
+    )
     .await
     .unwrap_err();
     assert!(!err.still_running);
@@ -322,9 +337,15 @@ async fn continued_restart_rejects_sibling_worktree() {
     let mut spec2 = h.spec();
     spec2.restart = Some(&LaunchRestart::Continued);
     let fid_cont2 = fid_cont.clone();
-    let err2 = launch_flight(&h.state, &client2, &h.tower, &flight, spec2, move |_| {
-        Ok(fid_cont2)
-    })
+    let err2 = launch_flight(
+        &h.state,
+        &client2,
+        &h.tower,
+        &fid_cont,
+        &flight,
+        spec2,
+        move |_| Ok(fid_cont2),
+    )
     .await
     .unwrap_err();
     assert!(!err2.still_running);
@@ -410,11 +431,11 @@ async fn launch_turn_spaces_concurrent_and_failed_launches_across_towers() {
     // Two concurrent launches across two towers hold the turn across terminal.run, wait the gap
     // after terminal.run settles, and release the turn before terminal.wait finishes.
     let (r1, r2) = tokio::join!(
-        launch_flight(&h.state, &client, &h.tower, &f1, spec, {
+        launch_flight(&h.state, &client, &h.tower, &fid1, &f1, spec, {
             let id = fid1.clone();
             move |_| Ok(id)
         }),
-        launch_flight(&h.state, &client, &tower2, &f2, spec, {
+        launch_flight(&h.state, &client, &tower2, &fid2, &f2, spec, {
             let id = fid2.clone();
             move |_| Ok(id)
         }),
@@ -424,14 +445,14 @@ async fn launch_turn_spaces_concurrent_and_failed_launches_across_towers() {
 
     // A launch whose terminal.run fails still sets the settle time so the next launch waits the gap.
     fail_next.store(true, std::sync::atomic::Ordering::SeqCst);
-    let err = launch_flight(&h.state, &client, &h.tower, &f1, spec, {
+    let err = launch_flight(&h.state, &client, &h.tower, &fid1, &f1, spec, {
         let id = fid1.clone();
         move |_| Ok(id)
     })
     .await
     .unwrap_err();
     assert!(err.message.contains("spawn failed"));
-    launch_flight(&h.state, &client, &tower2, &f2, spec, {
+    launch_flight(&h.state, &client, &tower2, &fid2, &f2, spec, {
         let id = fid2.clone();
         move |_| Ok(id)
     })
@@ -466,7 +487,7 @@ async fn launch_turn_spaces_concurrent_and_failed_launches_across_towers() {
         .unwrap();
     let mut spec_timeout = h.spec();
     spec_timeout.turn_wait = Duration::from_millis(60);
-    let timeout_err = launch_flight(&h.state, &client, &h.tower, &f1, spec_timeout, {
+    let timeout_err = launch_flight(&h.state, &client, &h.tower, &fid1, &f1, spec_timeout, {
         let id = fid1.clone();
         move |_| Ok(id)
     })
@@ -502,16 +523,18 @@ async fn dropping_caller_future_mid_run_still_completes_and_records_settle_time(
     .await;
 
     let spec = h.spec();
+    let drop_fid_cb = drop_fid.clone();
     {
         let mut fut = Box::pin(launch_flight(
             &h.state,
             &client,
             &h.tower,
+            &drop_fid,
             &flight,
             spec,
             move |_| {
                 recorded_cb.notify_one();
-                Ok(drop_fid)
+                Ok(drop_fid_cb)
             },
         ));
         tokio::select! {

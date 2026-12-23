@@ -1,47 +1,16 @@
 use crate::agents::flights::contract::{
-    FlightEffort, FlightEventData, FlightRecord, PlaceRef, UpsertFlightRequest, WorkingCopyRecord,
+    FlightEffort, FlightEventData, FlightRecord, PlaceRef, WorkingCopyRecord,
 };
-use crate::agents::identities::store::ensure_pilot_agent_tx;
 use crate::agents::sessions::log_store::end_sessions_for_agents_tx;
 use crate::agents::sessions::store::insert_presence_event;
-use crate::agents::towers::store::{require_active_tower, require_tower};
+use crate::agents::towers::store::require_tower;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::events::insert_event_tx;
-use crate::identifiers::validate_tower_identifier;
 use crate::plans::store::end_plan_of_closed_flight_tx;
 use crate::store::{Store, StoreError, internal, now_ms};
 use airport_protocol::{AgentId, Callsign, FlightId, FlightStatus, SessionEndedReason};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use tokio::sync::broadcast;
-
-const PRODUCT_WORDS: &[&str] = &["tower", "airport", "flight", "controller", "ticket"];
-const MAX_TITLE_CHARS: usize = 80;
-const MAX_CHARTER_CHARS: usize = 8000;
-
-fn is_valid_flight_id(id: &str) -> bool {
-    let bytes = id.as_bytes();
-    if bytes.is_empty() || bytes.len() > 24 {
-        return false;
-    }
-    if !bytes[0].is_ascii_lowercase() {
-        return false;
-    }
-    if !bytes[1..]
-        .iter()
-        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
-    {
-        return false;
-    }
-    !PRODUCT_WORDS.contains(&id)
-}
-
-fn effort_to_str(e: FlightEffort) -> &'static str {
-    match e {
-        FlightEffort::Lo => "lo",
-        FlightEffort::Med => "med",
-        FlightEffort::Hi => "hi",
-    }
-}
 
 fn str_to_effort(s: &str) -> rusqlite::Result<FlightEffort> {
     match s {
@@ -173,13 +142,15 @@ pub fn resolve_flight(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum ExpectedTerminal<'a> {
+pub(super) enum ExpectedTerminal<'a> {
     Any,
     None,
     Terminal(&'a str),
 }
 
-fn parse_expected_terminal(raw: Option<&str>) -> Result<ExpectedTerminal<'_>, StoreError> {
+pub(super) fn parse_expected_terminal(
+    raw: Option<&str>,
+) -> Result<ExpectedTerminal<'_>, StoreError> {
     match raw {
         None => Ok(ExpectedTerminal::Any),
         Some(s) => {
@@ -196,221 +167,6 @@ fn parse_expected_terminal(raw: Option<&str>) -> Result<ExpectedTerminal<'_>, St
             }
         }
     }
-}
-
-pub fn upsert_flight(
-    store: &Store,
-    events_tx: &broadcast::Sender<ServerEvent>,
-    tower_id: &str,
-    flight_id: &str,
-    req: UpsertFlightRequest,
-    expected_terminal: Option<&str>,
-) -> Result<FlightRecord, StoreError> {
-    validate_tower_identifier("tower id", tower_id).map_err(StoreError::BadRequest)?;
-    let expected = parse_expected_terminal(expected_terminal)?;
-    let by_flight_id = crate::identifiers::is_flight_id_shape(flight_id);
-    if !by_flight_id {
-        if !req.callsign.as_str().is_empty() && req.callsign.as_str() != flight_id {
-            return Err(StoreError::BadRequest(
-                "flight callsign in body must match path".into(),
-            ));
-        }
-        if !is_valid_flight_id(flight_id) {
-            return Err(StoreError::BadRequest(format!(
-                "invalid flight callsign '{flight_id}'"
-            )));
-        }
-    }
-    let title_trimmed = req.title.trim();
-    if title_trimmed.is_empty()
-        || title_trimmed.contains('\n')
-        || title_trimmed.contains('\r')
-        || title_trimmed.chars().count() > MAX_TITLE_CHARS
-    {
-        return Err(StoreError::BadRequest(format!(
-            "flight title must be one line of 1 to {MAX_TITLE_CHARS} characters"
-        )));
-    }
-    let charter_trimmed = req.charter.trim();
-    if charter_trimmed.is_empty() || charter_trimmed.chars().count() > MAX_CHARTER_CHARS {
-        return Err(StoreError::BadRequest(format!(
-            "flight charter must be 1 to {MAX_CHARTER_CHARS} characters"
-        )));
-    }
-    if req.repo.folder == Some(true) {
-        return Err(StoreError::BadRequest(
-            "flight repo cannot be a folder place".into(),
-        ));
-    }
-    if req.terminal.trim().is_empty()
-        || req.repo.key.trim().is_empty()
-        || req.repo.label.trim().is_empty()
-        || req.repo.main.trim().is_empty()
-        || req.copy.path.trim().is_empty()
-        || req.copy.branch.trim().is_empty()
-        || req.copy.base.trim().is_empty()
-    {
-        return Err(StoreError::BadRequest(
-            "flight terminal, repo, and copy fields must be non-empty".into(),
-        ));
-    }
-    if let Some(sub) = req.copy.subfolder.as_deref()
-        && (sub.trim().is_empty()
-            || sub.starts_with('/')
-            || sub.contains('\\')
-            || sub.chars().any(|c| c.is_control())
-            || sub
-                .split('/')
-                .any(|s| s.is_empty() || s == "." || s == ".."))
-    {
-        return Err(StoreError::BadRequest(
-            "flight copy.subfolder must be a normalized relative POSIX path".into(),
-        ));
-    }
-    let repo_json = serde_json::to_string(&req.repo).map_err(internal)?;
-    let copy_json = serde_json::to_string(&req.copy).map_err(internal)?;
-    let effort_str = req.effort.map(effort_to_str);
-    let cfg = store.cfg();
-    let at = now_ms();
-
-    store.with_conn(|conn| {
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(internal)?;
-        require_active_tower(&tx, tower_id)?;
-        let existing = resolve_flight_conn(&tx, tower_id, flight_id)?;
-        if by_flight_id && existing.is_none() {
-            return Err(StoreError::NotFound(format!(
-                "flight '{flight_id}' not found in tower '{tower_id}'"
-            )));
-        }
-        if let Some(cur) = &existing
-            && cur.status == FlightStatus::Closed
-        {
-            return Err(StoreError::Conflict(format!(
-                "flight '{}' is closed",
-                cur.id
-            )));
-        }
-        let current_terminal = existing.as_ref().map(|f| f.terminal.clone());
-        match (expected, current_terminal.as_deref()) {
-            (ExpectedTerminal::None, Some(cur)) => {
-                return Err(StoreError::Conflict(format!(
-                    "flight '{flight_id}' already exists on terminal '{cur}'"
-                )));
-            }
-            (ExpectedTerminal::Terminal(exp), None) => {
-                return Err(StoreError::Conflict(format!(
-                    "flight '{flight_id}' does not exist, expected terminal '{exp}'"
-                )));
-            }
-            (ExpectedTerminal::Terminal(exp), Some(cur)) if cur != exp => {
-                return Err(StoreError::Conflict(format!(
-                    "flight '{flight_id}' is on terminal '{cur}', expected '{exp}'"
-                )));
-            }
-            _ => {}
-        }
-        let saved = if let Some(cur) = existing {
-            if cur.callsign != req.callsign
-                || cur.title != req.title
-                || cur.charter != req.charter
-                || cur.repo != req.repo
-                || cur.effort != req.effort
-            {
-                return Err(StoreError::Conflict(format!(
-                    "flight '{}' identity fields (callsign, title, charter, repo, effort) are immutable",
-                    cur.id
-                )));
-            }
-            tx.execute(
-                "UPDATE flight_state
-                 SET copy_json = ?2, launched = ?3
-                 WHERE flight_id = ?1",
-                params![cur.id.as_str(), copy_json, req.launched],
-            )
-            .map_err(internal)?;
-            if req.terminal != cur.terminal {
-                tx.execute(
-                    "DELETE FROM controller_condition_acks WHERE flight_id = ?1",
-                    params![cur.id.as_str()],
-                )
-                .map_err(internal)?;
-            }
-            let pilot_agent_id =
-                ensure_pilot_agent_tx(&tx, tower_id, &cur.id, &req.terminal, req.launched)?;
-            FlightRecord {
-                id: cur.id,
-                callsign: cur.callsign,
-                pilot_agent_id,
-                status: FlightStatus::Open,
-                closed_at: None,
-                title: cur.title,
-                charter: cur.charter,
-                repo: cur.repo,
-                effort: cur.effort,
-                terminal: req.terminal,
-                launched: req.launched,
-                copy: req.copy,
-            }
-        } else {
-            let minted_id = crate::identifiers::mint_flight_id()?;
-            let callsign = Callsign::new(flight_id);
-            tx.execute(
-                "INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, effort, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![
-                    minted_id.as_str(),
-                    tower_id,
-                    callsign.as_str(),
-                    req.title,
-                    req.charter,
-                    repo_json,
-                    effort_str,
-                    at,
-                ],
-            )
-            .map_err(internal)?;
-            tx.execute(
-                "INSERT INTO flight_state (flight_id, status, copy_json, launched, closed_at)
-                 VALUES (?1, 'open', ?2, ?3, NULL)",
-                params![minted_id.as_str(), copy_json, req.launched],
-            )
-            .map_err(internal)?;
-            let pilot_agent_id =
-                ensure_pilot_agent_tx(&tx, tower_id, &minted_id, &req.terminal, req.launched)?;
-            FlightRecord {
-                id: minted_id,
-                callsign,
-                pilot_agent_id,
-                status: FlightStatus::Open,
-                closed_at: None,
-                title: req.title,
-                charter: req.charter,
-                repo: req.repo,
-                effort: req.effort,
-                terminal: req.terminal,
-                launched: req.launched,
-                copy: req.copy,
-            }
-        };
-        let event = insert_event_tx(
-            &tx,
-            cfg,
-            EventType::FlightUpdated,
-            Some(tower_id.to_string()),
-            at,
-            ServerEventData::FlightUpdated(FlightEventData {
-                tower_id: tower_id.to_string(),
-                flight_id: saved.id.clone(),
-                callsign: saved.callsign.clone(),
-                removed: false,
-            }),
-        )?;
-        tx.commit().map_err(internal)?;
-        let _ = events_tx.send(event);
-        Ok(saved)
-    })
 }
 
 /// Deletes the flight, revokes its pilot tokens, and ends its open plan.

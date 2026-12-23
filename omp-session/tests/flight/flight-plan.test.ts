@@ -175,7 +175,7 @@ async function rig(withChecker = false) {
 			[ompBinary, "-p", "--no-session", "--no-title", "--config", overlay, "--system-prompt-template", rolePath, "--extension", path.join(REPO_ROOT, "omp-session", "shared", "extension.ts"), "--extension", path.join(REPO_ROOT, "omp-session", "flight", "index.ts"), "--plugin-dir", path.join(REPO_ROOT, "prompts"), "Build the nightly export."],
 			{
 				cwd: worktree,
-				env: { ...baseEnv, ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: provider.url, AIRPORT_ROLE: "flight", AIRPORT_HOME: state, AIRPORT_SPACE: towerId, AIRPORT_FLIGHT: "a", AIRPORT_REPO: place.key, AIRPORT_REPO_LABEL: "alpha", AIRPORT_MAIN: repo, HC_TERMINAL_ID: "t1", [SERVER_URL_FILE_ENV]: server.urlFile, [TOKEN_FILE_ENV]: pilotTokenFile },
+				env: { ...baseEnv, ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: provider.url, AIRPORT_ROLE: "flight", AIRPORT_HOME: state, AIRPORT_SPACE: towerId, AIRPORT_FLIGHT: "a", AIRPORT_FLIGHT_ID: flight.id, AIRPORT_REPO: place.key, AIRPORT_REPO_LABEL: "alpha", AIRPORT_MAIN: repo, HC_TERMINAL_ID: "t1", [SERVER_URL_FILE_ENV]: server.urlFile, [TOKEN_FILE_ENV]: pilotTokenFile },
 				stdout: "pipe",
 				stderr: "pipe",
 			},

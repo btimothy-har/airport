@@ -52,8 +52,11 @@ const FROM_JOIN: &str = "
 #[derive(Debug, Clone, Copy)]
 pub enum CheckpointCaller<'a> {
     Human,
-    Controller,
-    Pilot(&'a str),
+    Controller(&'a AgentId),
+    Pilot {
+        agent_id: &'a AgentId,
+        flight_id: &'a FlightId,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -76,7 +79,8 @@ pub struct ListCheckpointsFilter<'a> {
     pub session_id: Option<&'a SessionId>,
     pub agent_id: Option<&'a AgentId>,
     pub flight_id: Option<&'a str>,
-    pub pilot_callsign: Option<&'a str>,
+    pub pilot_agent_id: Option<&'a AgentId>,
+    pub pilot_flight_id: Option<&'a FlightId>,
 }
 
 fn validate_required_text(field: &str, raw: &str, max_chars: usize) -> Result<String, StoreError> {
@@ -127,15 +131,24 @@ pub fn validate_create_request(
     };
     let session_key =
         validate_optional_id("session_key", req.session_key.as_deref(), MAX_ID_CHARS)?;
+    if let Some(fid) = req.flight_id.as_ref()
+        && !crate::identifiers::is_flight_id_shape(fid.as_str())
+    {
+        return Err(StoreError::BadRequest(format!(
+            "flight_id '{}' must be a flight id (fl_<16 hex>)",
+            fid.as_str()
+        )));
+    }
     match caller {
-        CheckpointCaller::Controller if req.flight_id.is_some() => {
+        CheckpointCaller::Controller(_) if req.flight_id.is_some() => {
             return Err(StoreError::BadRequest(
                 "controller checkpoints must not specify flight_id".into(),
             ));
         }
-        CheckpointCaller::Pilot(own_flight)
-            if req.flight_id.as_deref().is_some_and(|f| f != own_flight) =>
-        {
+        CheckpointCaller::Pilot {
+            flight_id: own_flight,
+            ..
+        } if req.flight_id.as_ref().is_some_and(|f| f != own_flight) => {
             return Err(StoreError::Forbidden(
                 "pilots may only create checkpoints for their own flight".into(),
             ));
@@ -390,29 +403,19 @@ pub fn list_checkpoints(
         let mut conditions = vec!["c.tower_id = ?".to_string()];
         let mut bind_values: Vec<String> = vec![tower_id.to_string()];
 
-        if let Some(own_callsign) = filter.pilot_callsign {
-            if let Some(req_flight) = filter.flight_id
-                && req_flight != own_callsign
-            {
-                let owns_flight_id = conn
-                    .query_row(
-                        "SELECT 1 FROM flights WHERE tower_id = ?1 AND id = ?2 AND callsign = ?3",
-                        params![tower_id, req_flight, own_callsign],
-                        |_| Ok(()),
-                    )
-                    .optional()
-                    .map_err(internal)?
-                    .is_some();
-                if !owns_flight_id {
+        if let Some(own_agent) = filter.pilot_agent_id {
+            if let Some(req_flight) = filter.flight_id {
+                let matches_own = filter
+                    .pilot_flight_id
+                    .is_some_and(|own_fid| own_fid.as_str() == req_flight);
+                if !matches_own {
                     return Err(StoreError::Forbidden(
                         "pilots may only read checkpoints for their own flight".into(),
                     ));
                 }
-                conditions.push("f.id = ?".to_string());
-                bind_values.push(req_flight.to_string());
             }
-            conditions.push("f.callsign = ?".to_string());
-            bind_values.push(own_callsign.to_string());
+            conditions.push("a.id = ?".to_string());
+            bind_values.push(own_agent.as_str().to_string());
         } else if let Some(req_flight) = filter.flight_id {
             if crate::identifiers::is_flight_id_shape(req_flight) {
                 conditions.push("f.id = ?".to_string());

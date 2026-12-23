@@ -29,9 +29,16 @@ async fn early_exit_runs_end_terminal_revokes_token_and_releases_only_failed_ses
     })
     .await;
 
-    let err = launch_flight(&h.state, &client, &h.tower, &flight, h.spec(), move |_| {
-        Ok(fid)
-    })
+    let fid_cb = fid.clone();
+    let err = launch_flight(
+        &h.state,
+        &client,
+        &h.tower,
+        &fid,
+        &flight,
+        h.spec(),
+        move |_| Ok(fid_cb),
+    )
     .await
     .unwrap_err();
     assert!(!err.still_running);
@@ -89,9 +96,16 @@ async fn exit_and_not_started_with_failing_kill_are_not_still_running_and_releas
         })
         .await;
 
-        let err = launch_flight(&h.state, &client, &h.tower, &flight, h.spec(), move |_| {
-            Ok(fid)
-        })
+        let fid_cb = fid.clone();
+        let err = launch_flight(
+            &h.state,
+            &client,
+            &h.tower,
+            &fid,
+            &flight,
+            h.spec(),
+            move |_| Ok(fid_cb),
+        )
         .await
         .unwrap_err();
         assert!(
@@ -126,9 +140,15 @@ async fn record_failure_sets_still_running_when_kill_fails_and_missing_template_
     })
     .await;
 
-    let err = launch_flight(&h.state, &client, &h.tower, &flight, h.spec(), |_| {
-        Err("flight falcon-10 exists already".into())
-    })
+    let err = launch_flight(
+        &h.state,
+        &client,
+        &h.tower,
+        &airport_protocol::FlightId::new("fl_0000000000000001"),
+        &flight,
+        h.spec(),
+        |_| Err("flight falcon-10 exists already".into()),
+    )
     .await
     .unwrap_err();
     assert!(err.still_running);
@@ -146,6 +166,7 @@ async fn record_failure_sets_still_running_when_kill_fails_and_missing_template_
         &h_no_tpl.state,
         &client_no_tpl,
         &h_no_tpl.tower,
+        &airport_protocol::FlightId::new("fl_0000000000000001"),
         &h_no_tpl.flight("falcon-10", None).to_upsert(),
         h_no_tpl.spec(),
         |_| Ok(airport_protocol::FlightId::new("fl_0000000000000001")),
@@ -187,9 +208,15 @@ async fn terminal_run_transport_drop_sets_still_running_true() {
         }
     });
     let client = HerdrClient::new(airport_machine::HerdrEndpoint::from_socket(sock));
-    let err = launch_flight(&h.state, &client, &h.tower, &flight, h.spec(), |_| {
-        Ok(airport_protocol::FlightId::new("fl_0000000000000001"))
-    })
+    let err = launch_flight(
+        &h.state,
+        &client,
+        &h.tower,
+        &airport_protocol::FlightId::new("fl_0000000000000001"),
+        &flight,
+        h.spec(),
+        |_| Ok(airport_protocol::FlightId::new("fl_0000000000000001")),
+    )
     .await
     .unwrap_err();
     assert!(

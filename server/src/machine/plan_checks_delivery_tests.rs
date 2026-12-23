@@ -78,7 +78,7 @@ impl Checking {
                 &events_tx,
             )
             .unwrap();
-        let flight = crate::agents::flights::store::upsert_flight(
+        let flight = crate::agents::flights::upsert::upsert_flight(
             &store,
             &events_tx,
             &tower.id,
@@ -111,7 +111,7 @@ impl Checking {
             &store,
             &events_tx,
             CreateFlightPlanRequest {
-                flight_id: "bird-1".into(),
+                flight_id: flight.id.clone(),
                 base: "main".into(),
                 objectives: vec![PlanText("Ship".into())],
                 tickets: vec![],

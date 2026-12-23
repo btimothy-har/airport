@@ -190,6 +190,7 @@ async function startWorld(): Promise<TestWorld> {
 			AIRPORT_SPACE: towerId,
 			HC_TERMINAL_ID: TERMINAL,
 			AIRPORT_FLIGHT: FLIGHT_ID,
+			AIRPORT_FLIGHT_ID: flight.id,
 			AIRPORT_REPO: placeKey,
 			AIRPORT_REPO_LABEL: TOWER_LABEL,
 			AIRPORT_MAIN: repo,

@@ -1,5 +1,6 @@
 use crate::agents::flights::contract::{FlightViewListResponse, UpsertFlightRequest};
 use crate::agents::flights::store;
+use crate::agents::flights::upsert;
 use crate::agents::require_tower_access;
 use crate::agents::sessions::store as sessions_store;
 use crate::auth::AuthUser;
@@ -65,7 +66,7 @@ pub async fn upsert_flight(
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
-    match store::upsert_flight(
+    match upsert::upsert_flight(
         &state.store,
         &state.events_tx,
         &tower_id,

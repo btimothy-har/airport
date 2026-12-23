@@ -70,12 +70,17 @@ pub async fn register_session(
     if let Err(resp) = require_tower_access(&auth, &tower_id, true) {
         return resp;
     }
-    let Json(req) = match payload {
+    let Json(mut req) = match payload {
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
     if let Err(resp) = check_pilot_register_auth(&state.store, &auth, &tower_id, &req) {
         return resp;
+    }
+    if matches!(auth.identity.role, TokenRole::Pilot | TokenRole::Controller)
+        && req.agent_id.is_none()
+    {
+        req.agent_id = auth.identity.agent_id.clone();
     }
     match register::register_session(&state.store, &state.events_tx, &tower_id, req) {
         Ok((mut session, replaced_run, started_run)) => {

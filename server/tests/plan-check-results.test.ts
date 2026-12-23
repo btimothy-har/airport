@@ -19,7 +19,7 @@ import {
 
 afterEach(cleanupWiringTests);
 
-type FlightCtx = { srv: RunningServer; pilot: string; ctrl: string; towerId: string };
+type FlightCtx = { srv: RunningServer; pilot: string; ctrl: string; towerId: string; flightId: string };
 type CheckState = Record<string, unknown>;
 
 const PASS = { summary: "All clear", items: [] };
@@ -30,7 +30,7 @@ const reportOf = (report: object): CheckerAction => ({ resultFile, finish }) => 
 
 async function startBuild(ctx: FlightCtx, step: object = {}): Promise<number> {
 	const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-		flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+		flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 		steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"], ...step }],
 	})).body.id;
 	await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});

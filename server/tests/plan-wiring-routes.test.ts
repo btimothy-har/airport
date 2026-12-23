@@ -23,7 +23,7 @@ describe("flight-keyed plan filing, routes, and step kinds", () => {
 		const folderCtx = await setupFlight(() => {});
 		setFlightFolderFlag(folderCtx.home, "owl-1");
 		const badFile = await api(folderCtx.srv, folderCtx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			flight_id: folderCtx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		});
 		expect(badFile.status).toBe(400);
@@ -41,7 +41,7 @@ describe("flight-keyed plan filing, routes, and step kinds", () => {
 
 		fs.writeFileSync(path.join(ctx.wt, "app.txt"), "hello\n");
 		const filed = await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship feature"], tickets: [],
+			flight_id: ctx.flightId, base: "main", objectives: ["Ship feature"], tickets: [],
 			steps: [{ id: "build", kind: "build", goal: "Build it", criteria: ["tests pass"] }],
 		});
 		expect(filed.status).toBe(201);
@@ -85,7 +85,7 @@ describe("flight-keyed plan filing, routes, and step kinds", () => {
 			finish(0);
 		});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 			steps: [
 				{ id: "r", kind: "research", goal: "Explore", criteria: [] },
 				{ id: "d", kind: "design", goal: "Design", criteria: ["clear"] },
@@ -115,7 +115,7 @@ describe("flight-keyed plan filing, routes, and step kinds", () => {
 			finish(0);
 		});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 			steps: [
 				{ id: "b1", kind: "build", goal: "Big first", criteria: ["ok"], estimate_lines: 300 },
 				{ id: "b2", kind: "build", goal: "Tiny second", criteria: ["ok"], estimate_lines: 50 },
@@ -149,12 +149,12 @@ describe("flight-keyed plan filing, routes, and step kinds", () => {
 			role: "pilot", tower_id: ctx.towerId, flight_id: jayFl.body.id,
 		})).token;
 		expect((await api(ctx.srv, ctx.ctrl, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 			steps: [{ id: "a", kind: "build", goal: "A", criteria: ["ok"] }],
 		})).status).toBe(403);
 
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 			steps: [
 				{ id: "a", kind: "build", goal: "A", criteria: ["ok"] },
 				{ id: "b", kind: "build", goal: "B", criteria: ["ok"] },
@@ -217,7 +217,7 @@ describe("flight-keyed plan filing, routes, and step kinds", () => {
 			finish(0);
 		});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
@@ -240,7 +240,7 @@ describe("flight-keyed plan filing, routes, and step kinds", () => {
 	test("held plan refuses amendments without mutating store or events, new plan after stop keeps holds, and act auth/cross-tower refusals", async () => {
 		const ctx = await setupFlight(() => {});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 			steps: [
 				{ id: "a", kind: "build", goal: "A", criteria: ["ok"] },
 				{ id: "b", kind: "build", goal: "B", criteria: ["ok"] },
@@ -317,7 +317,7 @@ describe("flight-keyed plan filing, routes, and step kinds", () => {
 			by: "person", act: { op: "stop", reason: "restart fresh" },
 		})).status).toBe(200);
 		const second = await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Second try"], tickets: [],
+			flight_id: ctx.flightId, base: "main", objectives: ["Second try"], tickets: [],
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		});
 		expect(second.status).toBe(201);
@@ -350,7 +350,7 @@ describe("flight-keyed plan filing, routes, and step kinds", () => {
 		})).token;
 
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});

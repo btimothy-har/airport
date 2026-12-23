@@ -19,7 +19,7 @@ describe("plan step item answers and end", () => {
 			finish(0);
 		});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
@@ -180,7 +180,7 @@ describe("plan step item answers and end", () => {
 			role: "pilot", tower_id: ctx.towerId, flight_id: jayFl.body.id,
 		})).token;
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 			steps: [
 				{ id: "r", kind: "research", goal: "Explore", criteria: [] },
 				{ id: "b", kind: "build", goal: "Build", criteria: ["ok"] },

@@ -26,7 +26,7 @@ describe("flight-keyed plan holds, answers, and size notices", () => {
 			finish(0);
 		});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
@@ -82,7 +82,7 @@ describe("flight-keyed plan holds, answers, and size notices", () => {
 			finish(0);
 		});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
@@ -133,7 +133,7 @@ describe("flight-keyed plan holds, answers, and size notices", () => {
 			finish(0);
 		});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
@@ -209,7 +209,7 @@ describe("flight-keyed plan holds, answers, and size notices", () => {
 
 		try {
 			const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-				flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+				flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 				steps: [{ id: "a", kind: "build", goal: "Big", criteria: ["ok"], estimate_lines: 100 }],
 			})).body.id;
 			await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});

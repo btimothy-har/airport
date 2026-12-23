@@ -21,7 +21,7 @@ use axum::extract::{Path as AxumPath, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
-use crate::agents::flights::store::{list_flights, upsert_flight};
+use crate::agents::flights::store::list_flights;
 use crate::agents::require_tower_access;
 use crate::auth::AuthUser;
 use crate::contract::api_error;
@@ -293,38 +293,44 @@ pub async fn handle_new_flight(
             tower.id.clone(),
         );
         let (recorded_cb, conflict_cb) = (Arc::clone(&recorded), Arc::clone(&upsert_conflict));
-        let launch_res =
-            launch_flight(
-                &state,
-                &client,
-                &tower,
-                &draft,
-                spec,
-                move |next| match upsert_flight(
-                    &store_cb,
-                    &events_cb,
-                    &tower_id_cb,
-                    next.callsign.as_str(),
-                    next.clone(),
-                    Some("none"),
-                ) {
-                    Ok(saved) => {
-                        let fid = saved.id.clone();
-                        *recorded_cb.lock().unwrap() = Some(saved);
-                        Ok(fid)
+        let minted_flight_id = match crate::identifiers::mint_flight_id() {
+            Ok(fid) => fid,
+            Err(err) => return map_err(err),
+        };
+        let fid_cb = minted_flight_id.clone();
+        let launch_res = launch_flight(
+            &state,
+            &client,
+            &tower,
+            &minted_flight_id,
+            &draft,
+            spec,
+            move |next| match crate::agents::flights::upsert::upsert_flight_with_id(
+                &store_cb,
+                &events_cb,
+                &tower_id_cb,
+                next.callsign.as_str(),
+                next.clone(),
+                Some("none"),
+                Some(fid_cb),
+            ) {
+                Ok(saved) => {
+                    let fid = saved.id.clone();
+                    *recorded_cb.lock().unwrap() = Some(saved);
+                    Ok(fid)
+                }
+                Err(StoreError::Conflict(msg)) => {
+                    conflict_cb.store(true, Ordering::SeqCst);
+                    if msg.contains("already exists") {
+                        Err(format!("flight {} exists already", next.callsign))
+                    } else {
+                        Err(msg)
                     }
-                    Err(StoreError::Conflict(msg)) => {
-                        conflict_cb.store(true, Ordering::SeqCst);
-                        if msg.contains("already exists") {
-                            Err(format!("flight {} exists already", next.callsign))
-                        } else {
-                            Err(msg)
-                        }
-                    }
-                    Err(err) => Err(store_err_msg(&err).to_string()),
-                },
-            )
-            .await;
+                }
+                Err(err) => Err(store_err_msg(&err).to_string()),
+            },
+        )
+        .await;
 
         match launch_res {
             Ok(address) => {

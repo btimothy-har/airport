@@ -124,7 +124,7 @@ pub async fn answer_plan(
     if !matches!(record.plan.state, PlanState::Active | PlanState::Held) {
         return conflict(next_text(&record.plan));
     }
-    let Some(flight_id) = record.plan.flight_id.as_deref() else {
+    let Some(flight_id) = record.plan.flight_id.as_ref().map(|f| f.as_str()) else {
         return api_error(
             StatusCode::NOT_FOUND,
             "not_found",

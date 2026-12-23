@@ -196,27 +196,34 @@ pub fn register_session(
             req.omp_session_id.as_deref(),
         )?;
 
-        let live: Option<(SessionId, String)> = tx
+        let live: Option<(SessionId, String, Option<String>)> = tx
             .query_row(
-                "SELECT id, run_id FROM sessions WHERE agent_id = ?1 AND ended_at IS NULL",
+                "SELECT id, run_id, terminal FROM sessions WHERE agent_id = ?1 AND ended_at IS NULL",
                 params![agent.id.as_str()],
-                |r| Ok((SessionId::new(r.get::<_, String>(0)?), r.get(1)?)),
+                |r| Ok((SessionId::new(r.get::<_, String>(0)?), r.get(1)?, r.get(2)?)),
             )
             .optional()
             .map_err(internal)?;
 
         let (view, replaced_run, evs) = match live {
             // Transition 2: live session & (req.run_id is None OR matches live.run_id) -> update in place.
-            Some((live_id, live_run))
+            Some((live_id, live_run, live_terminal))
                 if req_run_id.is_none() || req_run_id.as_deref() == Some(live_run.as_str()) =>
             {
+                if let Some(req_term) = effective_terminal.as_deref()
+                    && live_terminal.as_deref() != Some(req_term)
+                {
+                    return Err(StoreError::NotFound(format!(
+                        "session '{}' terminal does not match '{req_term}'",
+                        live_id.as_str()
+                    )));
+                }
                 tx.execute(
-                    "UPDATE sessions SET terminal = COALESCE(?2, terminal), worktree = COALESCE(?3, worktree),
-                     omp_session_id = COALESCE(?4, omp_session_id), transcript_path = COALESCE(?5, transcript_path)
+                    "UPDATE sessions SET worktree = COALESCE(?2, worktree),
+                     omp_session_id = COALESCE(?3, omp_session_id), transcript_path = COALESCE(?4, transcript_path)
                      WHERE id = ?1",
                     params![
                         live_id.as_str(),
-                        effective_terminal,
                         req.worktree,
                         req.omp_session_id,
                         req.transcript_path
@@ -227,7 +234,7 @@ pub fn register_session(
             }
             // Transition 3 & 4: replace live session (if any) and insert a fresh session row.
             live_opt => {
-                let replaced = if let Some((live_id, live_run)) = live_opt {
+                let replaced = if let Some((live_id, live_run, _)) = live_opt {
                     tx.execute(
                         "UPDATE sessions SET ended_at = ?2, ended_reason = 'replaced' WHERE id = ?1 AND ended_at IS NULL",
                         params![live_id.as_str(), now],

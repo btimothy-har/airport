@@ -7,10 +7,10 @@ import { api, cleanupWiringTests, type EndRes, type Plan, setupFlight, type Star
 
 afterEach(cleanupWiringTests);
 
-const onePlan = {
-	flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+const onePlan = (flight_id: string) => ({
+	flight_id, base: "main", objectives: ["Ship"], tickets: [],
 	steps: [{ id: "a", kind: "build", goal: "A", criteria: ["ok"] }, { id: "b", kind: "build", goal: "B", criteria: ["ok"] }],
-};
+});
 // A person's own git settings stay out: a file monitor's daemon would hold these pipes open.
 const env = cleanHostEnv({ GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" });
 
@@ -49,7 +49,7 @@ describe("what a check is given", () => {
 		fs.writeFileSync(file("earlier.txt"), "committed before the step\n");
 		runGit(ctx.wt, "add", "-A");
 		runGit(ctx.wt, "commit", "-qm", "earlier");
-		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan)).body.id;
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan(ctx.flightId))).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
 		fs.writeFileSync(file("latin.txt"), expectedLatin);
 		fs.writeFileSync(file("image.bin"), expectedImage);
@@ -87,7 +87,7 @@ describe("what a check is given", () => {
 				finish(0);
 			};
 		});
-		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan)).body.id;
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan(ctx.flightId))).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
 		const end = api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a" });
 		const planOf = async (token: string) => {

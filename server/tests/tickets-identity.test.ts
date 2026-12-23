@@ -179,7 +179,7 @@ describe("tickets holder, assignee, and withdrawals by flight and agent id", () 
 		await postUpdate(s.url, pilot1, tk.id, { state: "claimed", text: "working" });
 		expect(
 			(
-				await api(s.url, `/api/v1/towers/${t1}/sessions`, "POST", bearer(ctrl), {
+				await api(s.url, `/api/v1/towers/${t1}/sessions`, "POST", bearer(s.humanToken), {
 					key: `${t1}/heron-7@term-h7-old`,
 					terminal: "term-h7-old",
 					run_id: "run-old",
@@ -188,7 +188,7 @@ describe("tickets holder, assignee, and withdrawals by flight and agent id", () 
 		).toBe(201);
 		expect(
 			(
-				await api(s.url, `/api/v1/towers/${t1}/sessions`, "POST", bearer(ctrl), {
+				await api(s.url, `/api/v1/towers/${t1}/sessions`, "POST", bearer(s.humanToken), {
 					key: `${t1}/heron-7@term-h7`,
 					terminal: "term-h7",
 					run_id: "run-cur",

@@ -78,7 +78,7 @@ describe("events lifecycle replay parity", () => {
 				method: "POST",
 				headers: { ...pilotAuth, "content-type": "application/json" },
 				body: JSON.stringify({
-					flight_id: "merlin-4",
+					flight_id: flight.id,
 					base: "main",
 					objectives: ["Replay plan"],
 					tickets: [],

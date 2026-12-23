@@ -31,7 +31,7 @@ pub fn design_step(id: &str) -> NewFlightPlanStep {
 
 pub fn single_build_plan(estimate_lines: Option<i64>) -> Plan {
     let req = CreateFlightPlanRequest {
-        flight_id: "bird-1".into(),
+        flight_id: airport_protocol::FlightId::new("fl_0000000000000001"),
         base: "main".into(),
         objectives: vec![PlanText("Ship single build".into())],
         tickets: vec![],
