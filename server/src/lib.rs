@@ -1,6 +1,7 @@
 pub mod agents;
 pub mod auth;
 pub mod backup;
+pub mod checkpoints;
 pub mod connections;
 pub mod contract;
 pub mod deliveries;

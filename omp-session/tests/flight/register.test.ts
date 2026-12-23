@@ -591,7 +591,7 @@ describe("the flight's session", () => {
 		await flight.fire("session_switch");
 		await flight.fire("session_shutdown");
 		await flight.fire("session_start", {}, flight.ctx({ agent: { kind: "sub" } }));
-		expect(flight.handlers.get("session_shutdown")).toHaveLength(1);
+		expect(flight.handlers.get("session_shutdown")).toHaveLength(2);
 		const detail = await flight.server!.admin.tickets.get(created.id);
 		expect(detail.ticket).toMatchObject({ state: "claimed", holder: sessionKeyOf(flight) });
 		expect(detail.updates.map(update => update.state)).toEqual(["new", "ready", "claimed"]);
@@ -674,7 +674,7 @@ describe("the flight tool of a flight", () => {
 			expect(await flight.run("flight", params)).toEqual(refused("send needs flight, text"));
 		}
 		for (const op of ["new", "start", "assign", "close", "watch", "updates", "sessions"]) {
-			expect(await flight.run("flight", { op, flight: "b", ticket: 1, text: "x", seconds: 10 })).toEqual(refused("A flight's flight tool has only status and send."));
+			expect(await flight.run("flight", { op, flight: "b", ticket: 1, text: "x", seconds: 10 })).toEqual(refused("A flight's flight tool has only status, send and checkpoints."));
 		}
 		for (const params of [{ op: "status" }, { op: "send", flight: "b", text: "hi" }, { op: "send", flight: "controller", text: "hi" }, { op: "updates" }]) {
 			expect(await flight.run("flight", params, flight.ctx({ agent: { kind: "sub" } }))).toEqual(refused("Only a flight's main session uses the flight tool."));
