@@ -126,7 +126,7 @@ async function setupTower(herdr?: FakeTerm[]) {
 		if (state === "ready") expect((await api(srv, ctrl, "POST", `/api/v1/tickets/${t.body.id}/updates`, { state: "ready", text: "go" })).status).toBe(201);
 		return t.body.id;
 	};
-	return { srv, towerId, place, ctrl, pilotA, pilotB, mint, putFlight, mkTicket, agentIds };
+	return { srv, towerId, place, ctrl, pilotA, pilotB, mint, putFlight, mkTicket, agentIds, flightIds };
 }
 
 async function ackNext(srv: RunningServer, token: string, recipientAgentId: string, mode: "idle_started" | "failed"): Promise<number> {
@@ -146,7 +146,7 @@ async function ackNext(srv: RunningServer, token: string, recipientAgentId: stri
 
 describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/assign", () => {
 	test("assigns ready ticket, warns on rival assignee, rolls back on failed delivery, and supports sent_back", async () => {
-		const { srv, towerId, ctrl, pilotA, pilotB, putFlight, mkTicket, agentIds } = await setupTower([
+		const { srv, towerId, ctrl, pilotA, pilotB, putFlight, mkTicket, agentIds, flightIds } = await setupTower([
 			{ address: "t1", state: "live", status: { app: "omp", state: "idle" } },
 			{ address: "t2", state: "live", status: { app: "omp", state: "idle" } },
 		]);
@@ -167,13 +167,16 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/assign", ()
 		expect(r2.status).toBe(200);
 		expect(r2.body.text).toBe(`assigned #${tid} to wren-2; it was assigned to owl-1 too, which has not claimed it: tell its pilot with \`flight send\``);
 
-		// Failed delivery rolls back assigned_to to previous assignee (t2)
+		// Failed delivery rolls back to the previous assignee, wren-2.
 		const p3 = ackNext(srv, pilotA, agentIds["owl-1"]!, "failed");
 		const r3 = await api<Err>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/flights/owl-1/assign`, { ticket: tid });
 		await p3;
 		expect(r3.status).toBe(409);
 		expect(r3.body.message).toContain("could not take the message");
-		expect((await api<TicketView>(srv, ctrl, "GET", `/api/v1/tickets/${tid}`)).body.ticket.assigned_to).toBe("t2");
+		expect((await api<TicketView>(srv, ctrl, "GET", `/api/v1/tickets/${tid}`)).body.ticket).toMatchObject({
+			assigned_to: "wren-2",
+			assigned_flight_id: flightIds.get("wren-2")!,
+		});
 
 		// Done ticket sent back to wren-2
 		expect((await api(srv, pilotB, "POST", `/api/v1/tickets/${tid}/updates`, { state: "claimed", text: "taking" })).status).toBe(201);

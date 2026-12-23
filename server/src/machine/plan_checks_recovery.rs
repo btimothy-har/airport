@@ -428,22 +428,10 @@ impl PlanCheckCoordinator {
 
         let h_term = handle.terminal.clone();
         let h_file = handle.result_file.to_string_lossy().into_owned();
-        let checker_agent_id = get_plan(&self.store, plan.id).ok().flatten().and_then(|r| {
-            let tid = r.owner.tower_id?;
-            let fid = r.owner.flight_id?;
-            crate::agents::identities::store::create_agent(
-                &self.store,
-                &tid,
-                airport_protocol::CreateAgentRequest {
-                    kind: airport_protocol::AgentKind::Checker,
-                    flight_id: Some(fid),
-                    terminal: Some(h_term.clone()),
-                    tab: None,
-                },
-            )
-            .ok()
-            .map(|a| a.id)
-        });
+        let checker_agent_id = Some(
+            self.create_checker_agent(plan.id, &h_term)
+                .map_err(StartError::Failed)?,
+        );
         let _ = update_flight_plan(
             &self.store,
             &self.events_tx,
@@ -464,6 +452,33 @@ impl PlanCheckCoordinator {
             },
         );
         Ok(Some((handle, fell_back)))
+    }
+
+    /// Creates the `AgentKind::Checker` identity for a plan check run, propagating any error so
+    /// callers fail the check start into the retry path instead of recording `checker_agent_id = None`.
+    pub(super) fn create_checker_agent(
+        &self,
+        plan_id: i64,
+        terminal: &str,
+    ) -> Result<airport_protocol::AgentId, String> {
+        let rec = get_plan(&self.store, plan_id)
+            .map_err(|e| format!("could not read plan {plan_id}: {e:?}"))?
+            .ok_or_else(|| format!("plan {plan_id} not found"))?;
+        let (Some(tid), Some(fid)) = (rec.owner.tower_id, rec.owner.flight_id) else {
+            return Err("plan missing tower or flight scope for checker agent".into());
+        };
+        crate::agents::identities::store::create_agent(
+            &self.store,
+            &tid,
+            airport_protocol::CreateAgentRequest {
+                kind: airport_protocol::AgentKind::Checker,
+                flight_id: Some(fid),
+                terminal: Some(terminal.to_string()),
+                tab: None,
+            },
+        )
+        .map(|a| a.id)
+        .map_err(|e| format!("could not create checker agent: {e:?}"))
     }
 }
 

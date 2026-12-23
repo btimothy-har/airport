@@ -168,7 +168,7 @@ pub fn create_tower(
             ctrl.since,
             Some(ctrl.launched),
         ),
-        None => (req.controller_terminal_key.clone(), None, at, None),
+        None => (None, None, at, None),
     };
     let cfg = store.cfg();
     let select_sql = format!("{TOWER_SELECT} WHERE t.id = ?1");
@@ -462,7 +462,7 @@ pub(crate) fn evaluate_flight_conditions(
 ) -> Result<Vec<InboxConditionEntry>, StoreError> {
     let mut stmt = conn
         .prepare(
-            "SELECT f.callsign, COALESCE(past.terminal, ''), fs.launched,
+            "SELECT f.id, f.callsign, COALESCE(past.terminal, ''), fs.launched,
                     CASE
                         WHEN past.present = 1 THEN 'live'
                         WHEN EXISTS (
@@ -505,18 +505,19 @@ pub(crate) fn evaluate_flight_conditions(
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, Option<String>>(3)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
                 r.get::<_, Option<String>>(4)?,
-                r.get::<_, Option<i64>>(5)?,
+                r.get::<_, Option<String>>(5)?,
                 r.get::<_, Option<i64>>(6)?,
+                r.get::<_, Option<i64>>(7)?,
             ))
         })
         .map_err(internal)?;
 
     let mut out = Vec::new();
     for row in rows {
-        let (callsign, terminal, launched, presence, plan_state, plan_holds, work_since) =
+        let (flight_id, callsign, terminal, launched, presence, plan_state, plan_holds, work_since) =
             row.map_err(internal)?;
         let (activity, activity_changed_at) = herdr.flight_terminal_activity(
             tower_id,
@@ -550,6 +551,7 @@ pub(crate) fn evaluate_flight_conditions(
         };
         if let Some((condition, hold_number)) = entry {
             out.push(InboxConditionEntry {
+                flight_id: Some(airport_protocol::FlightId::new(flight_id)),
                 flight_terminal,
                 condition,
                 hold_number,
@@ -1154,7 +1156,6 @@ mod tests {
                     workspace_id: None,
                     space_folder: None,
                     repo: None,
-                    controller_terminal_key: None,
                     controller: None,
                 },
                 &tx,

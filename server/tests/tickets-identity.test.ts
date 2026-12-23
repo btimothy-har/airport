@@ -19,6 +19,17 @@ type TicketView = components["schemas"]["TicketView"];
 
 const { startServer, setupWorld, cleanup } = createTicketHarness("airport-tickets-id-");
 afterEach(cleanup);
+async function flightId(url: string, tok: string, towerId: string, callsign: string): Promise<string> {
+	const r = await api<{ flights: Array<{ id: string; callsign: string; status: string }> }>(
+		url,
+		`/api/v1/towers/${towerId}/flights`,
+		"GET",
+		bearer(tok),
+	);
+	expect(r.status).toBe(200);
+	return r.body.flights.find(f => f.callsign === callsign && f.status === "open")!.id;
+}
+
 
 describe("tickets holder, assignee, and withdrawals by flight and agent id", () => {
 	test("closed flight whose callsign a new flight reuses is a different holder, assignee, and withdrawal target", async () => {
@@ -48,7 +59,7 @@ describe("tickets holder, assignee, and withdrawals by flight and agent id", () 
 		const tkWithdrawn = await mkTicket(s.url, ctrl, { place_key: "/work/repo-reuse", title: "Withdrawn from first" });
 		await postUpdate(s.url, ctrl, tkWithdrawn.id, { state: "ready", text: "go" });
 		expect(
-			(await api(s.url, `/api/v1/tickets/${tkWithdrawn.id}/assignment`, "PUT", bearer(ctrl), { terminal_key: "term-a" })).status,
+			(await api(s.url, `/api/v1/tickets/${tkWithdrawn.id}/assignment`, "PUT", bearer(ctrl), { flight_id: first.id })).status,
 		).toBe(200);
 		expect(
 			(await api(s.url, `/api/v1/tickets/${tkWithdrawn.id}/assignment`, "DELETE", bearer(ctrl))).status,
@@ -61,7 +72,7 @@ describe("tickets holder, assignee, and withdrawals by flight and agent id", () 
 		await postUpdate(s.url, pilotFirst, tkDone.id, { state: "claimed", text: "work" });
 		await postUpdate(s.url, pilotFirst, tkDone.id, { state: "done", text: "finished" });
 		expect(
-			(await api(s.url, `/api/v1/tickets/${tkDone.id}/assignment`, "PUT", bearer(ctrl), { terminal_key: "term-a" })).status,
+			(await api(s.url, `/api/v1/tickets/${tkDone.id}/assignment`, "PUT", bearer(ctrl), { flight_id: first.id })).status,
 		).toBe(200);
 		// Close first flight via HTTP; first pilot's token is revoked on close and returns 401.
 		const closed = await api(s.url, `/api/v1/towers/${t1}/flights/falcon-1`, "DELETE", bearer(ctrl));
@@ -94,6 +105,8 @@ describe("tickets holder, assignee, and withdrawals by flight and agent id", () 
 
 	test("second session of holding flight is a no-op on empty claim, different assigned flight takes over, and release-all preserves other-flight assignment", async () => {
 		const w = await setupWorld();
+		const f1Id = await flightId(w.url, w.ctrl1, w.t1, "f1");
+		const f2Id = await flightId(w.url, w.ctrl1, w.t1, "f2");
 		const tk = await mkTicket(w.url, w.ctrl1, { title: "Session continuity" });
 		await postUpdate(w.url, w.ctrl1, tk.id, { state: "ready", text: "go" });
 		const firstClaim = await postUpdate(w.url, w.pilot1a, tk.id, { state: "claimed", text: "start" });
@@ -106,7 +119,7 @@ describe("tickets holder, assignee, and withdrawals by flight and agent id", () 
 
 		// Assign to a different flight f2, then release-all f1: ticket returns to ready and preserves f2's assignment.
 		const asg = await api<AssignTicketResponse>(w.url, `/api/v1/tickets/${tk.id}/assignment`, "PUT", bearer(w.ctrl1), {
-			terminal_key: "term2",
+			flight_id: f2Id,
 			seen_holder: `${w.t1}/f1@term1`,
 		});
 		expect(asg.status).toBe(200);
@@ -118,7 +131,7 @@ describe("tickets holder, assignee, and withdrawals by flight and agent id", () 
 		});
 		expect(rel.status).toBe(200);
 		expect(rel.body.tickets.map(t => t.id)).toEqual([tk.id]);
-		expect(rel.body.tickets[0]).toMatchObject({ state: "ready", holder: null, assigned_to: "term2" });
+		expect(rel.body.tickets[0]).toMatchObject({ state: "ready", holder: null, assigned_to: "f2", assigned_flight_id: f2Id });
 
 		// f2 claims, then assign back to f1 and verify f1 performs a real takeover.
 		const f2Claim = await postUpdate(w.url, w.pilot1b, tk.id, { state: "claimed", text: "f2 starts" });
@@ -126,7 +139,7 @@ describe("tickets holder, assignee, and withdrawals by flight and agent id", () 
 		expect(
 			(
 				await api(w.url, `/api/v1/tickets/${tk.id}/assignment`, "PUT", bearer(w.ctrl1), {
-					terminal_key: "term1",
+					flight_id: f1Id,
 					seen_holder: `${w.t1}/f2@term2`,
 				})
 			).status,
@@ -137,7 +150,7 @@ describe("tickets holder, assignee, and withdrawals by flight and agent id", () 
 		expect(takeover.body.ticket.holder).toBe(`${w.t1}/f1@term1`);
 	});
 
-	test("assigning to a nonexistent or closed flight terminal returns 404, and HTTP sessions list returns held tickets when an earlier session exists", async () => {
+	test("assigning to a nonexistent or closed flight returns 404, and HTTP sessions list returns held tickets when an earlier session exists", async () => {
 		const s = await startServer();
 		const t1 = await mkTower(s.url, s.humanToken, "/work/repo-filter");
 		const ctrl = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t1, terminal_key: "ctrl1" });
@@ -148,16 +161,16 @@ describe("tickets holder, assignee, and withdrawals by flight and agent id", () 
 		const tk = await mkTicket(s.url, ctrl, { place_key: "/work/repo-filter", title: "Filter me" });
 		await postUpdate(s.url, ctrl, tk.id, { state: "ready", text: "go" });
 
-		// Assigning to a nonexistent terminal returns 404.
+		// Assigning to a nonexistent flight returns 404.
 		const missing = await api<ErrBody>(s.url, `/api/v1/tickets/${tk.id}/assignment`, "PUT", bearer(ctrl), {
-			terminal_key: "no-such-terminal",
+			flight_id: "fl_0000000000000000",
 		});
 		expect(missing.status).toBe(404);
 
-		// Close f2 without creating a replacement on its terminal -> assigning to term-o8 returns 404.
+		// Close f2 -> assigning to f2.id returns 404.
 		expect((await api(s.url, `/api/v1/towers/${t1}/flights/osprey-8`, "DELETE", bearer(ctrl))).status).toBe(204);
 		const closedTarget = await api<ErrBody>(s.url, `/api/v1/tickets/${tk.id}/assignment`, "PUT", bearer(ctrl), {
-			terminal_key: "term-o8",
+			flight_id: f2.id,
 		});
 		expect(closedTarget.status).toBe(404);
 

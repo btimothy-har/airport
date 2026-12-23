@@ -46,7 +46,8 @@ describe("compaction checkpoints auth and scoping", () => {
 		expect(pilotCreate.res.status).toBe(201);
 		expect(pilotCreate.body).toMatchObject({
 			seq: 2,
-			flight_id: "kestrel-1",
+			flight_id: kestrel.flightId,
+			callsign: "kestrel-1",
 			session_key: kestrel.key,
 		});
 

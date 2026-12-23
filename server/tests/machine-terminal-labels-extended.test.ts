@@ -128,7 +128,7 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null })).token;
 		const targetId = await putFlight(srv, tw1, repo, "target-1", "t-target", wt);
 		const holderId = await putFlight(srv, tw1, repo, "holder-1", "t-holder", wt);
-		await putFlight(srv, tw1, repo, "rival-1", "t-rival", wt);
+		const rivalId = await putFlight(srv, tw1, repo, "rival-1", "t-rival", wt);
 		const pHolder = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: holderId })).token;
 		const pTarget = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: targetId })).token;
 		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, pTarget, { key: `${tw1}/target-1@t-target`, terminal: "t-target", run_id: "r1", worktree: wt });
@@ -142,13 +142,14 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		const assignRivalRes = await fetch(`${srv.url}/api/v1/tickets/${tkRival.id}/assignment`, {
 			method: "PUT",
 			headers: hdrs(ctrl),
-			body: JSON.stringify({ terminal_key: "t-rival" }),
+			body: JSON.stringify({ flight_id: rivalId }),
 		});
 		expect(assignRivalRes.status).toBe(200);
-		const tkRivalBefore = await readJson<{ ticket: { assigned_to: string | null } }>(
+		const tkRivalBefore = await readJson<{ ticket: { assigned_to: string | null; assigned_flight_id: string | null } }>(
 			await fetch(`${srv.url}/api/v1/tickets/${tkRival.id}`, { headers: hdrs(human) }),
 		);
-		expect(tkRivalBefore.ticket.assigned_to).toBe("t-rival");
+		expect(tkRivalBefore.ticket.assigned_to).toBe("rival-1");
+		expect(tkRivalBefore.ticket.assigned_flight_id).toBe(rivalId);
 
 		// Push foreign terminals BEFORE t-target so waiting on t-target's activity proves all three events are applied in order.
 		standIn.standIn.sendStarted("t-holder", { app: "omp", state: "idle" }, Date.now(), { "airport.tower": "other-tw", "airport.flight": "other-1" });

@@ -227,7 +227,6 @@ mod tests {
                 ServerEventData::TowerCreated(Tower {
                     id: "t1".into(),
                     place_key: "/tmp/repo".into(),
-                    controller_terminal_key: None,
                     ended_at: None,
                     workspace_id: None,
                     reports_enabled: false,
@@ -347,6 +346,7 @@ mod tests {
                 ServerEventData::PlanUpdated(PlanEventData {
                     plan_id: 5,
                     flight_id: Some("f1".into()),
+                    callsign: None,
                     state: PlanState::Active,
                     holds: 0,
                 }),

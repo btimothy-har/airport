@@ -181,7 +181,11 @@ pub struct Ticket {
     pub rank: Option<i64>,
     pub filed_by: String,
     pub holder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holding_flight_id: Option<FlightId>,
     pub assigned_to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assigned_flight_id: Option<FlightId>,
     pub claimed_at: Option<i64>,
     pub branch: Option<String>,
     #[cfg_attr(feature = "openapi", schema(max_length = 300))]
@@ -363,9 +367,10 @@ pub struct ReleaseAllTicketsResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct AssignTicketRequest {
-    pub terminal_key: String,
+    pub flight_id: FlightId,
     #[serde(default)]
     #[cfg_attr(feature = "openapi", schema(max_length = 2000))]
     pub text: Option<String>,

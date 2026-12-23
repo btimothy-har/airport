@@ -4,8 +4,8 @@ import { serverPlans } from "../../shared/server/plans.ts";
 
 const PLAN = {
 	id: 9,
-	omp_session_id: "sess-1",
-	flight_id: "flight-a",
+	flight_id: "fl_00000000000000a1",
+	callsign: "flight-a",
 	state: "active",
 	base: "main",
 	filed: 1000,
@@ -60,7 +60,7 @@ describe("serverPlans flight-keyed store", () => {
 				if (url.pathname === "/api/v1/plans/flight") {
 					return new Response(JSON.stringify(fileBody), { status: fileStatus, headers: { "content-type": "application/json" } });
 				}
-				if (url.pathname === "/api/v1/plans/by-flight/flight-a" || url.pathname === "/api/v1/plans/9") {
+				if (url.pathname === "/api/v1/plans/by-flight/fl_00000000000000a1" || url.pathname === "/api/v1/plans/9") {
 					return new Response(JSON.stringify(PLAN), { status: 200, headers: { "content-type": "application/json" } });
 				}
 				if (url.pathname === "/api/v1/plans/9/steps/build") {
@@ -84,8 +84,9 @@ describe("serverPlans flight-keyed store", () => {
 		});
 
 		const plans = serverPlans(client);
-		const found = await plans.planByFlight("sp", "flight-a");
-		expect(found?.flightId).toBe("flight-a");
+		const found = await plans.planByFlight("sp", "fl_00000000000000a1");
+		expect(found?.flightId).toBe("fl_00000000000000a1");
+		expect(found?.callsign).toBe("flight-a");
 		expect((await plans.planById("sp", 9))?.id).toBe(9);
 		expect(await plans.planById("sp", 999)).toBeUndefined();
 		expect(found?.steps[0].items).toEqual([
@@ -99,10 +100,10 @@ describe("serverPlans flight-keyed store", () => {
 			},
 		]);
 
-		const started = await plans.planStartStep("sp", "flight-a", "build", "local://s.md");
+		const started = await plans.planStartStep("sp", "fl_00000000000000a1", "build", "local://s.md");
 		expect("prompt" in started && started.prompt).toBe("Start build prompt");
 
-		const answered = await plans.planAnswerItems("sp", "flight-a", "build", [
+		const answered = await plans.planAnswerItems("sp", "fl_00000000000000a1", "build", [
 			{ item: "S1", disposition: "actioned", places: ["src/a.ts:10"] },
 		]);
 		expect("plan" in answered && answered.plan.id).toBe(9);
@@ -110,35 +111,35 @@ describe("serverPlans flight-keyed store", () => {
 			answers: [{ item: "S1", disposition: "actioned", places: ["src/a.ts:10"] }],
 		});
 
-		const ended = await plans.planEndStep("sp", "flight-a", "build", "Done.");
+		const ended = await plans.planEndStep("sp", "fl_00000000000000a1", "build", "Done.");
 		expect(ended).toMatchObject({
 			outcome: "await_pilot_answers",
 			suggestions: [{ id: "S1", title: "Extract helper" }],
 			sizeNotice: "build patch is 450 lines",
 		});
 
-		const step = await plans.planStep("sp", "flight-a", "build");
+		const step = await plans.planStep("sp", "fl_00000000000000a1", "build");
 		expect("step" in step && step.planId === 9 && step.step.items?.[0]?.evidence).toBe("src/a.ts:10");
 
 		const stepById = await plans.planStepById("sp", 9, "build");
 		expect("step" in stepById && stepById.step.items?.[0]?.evidence).toBe("src/a.ts:10");
-		const acted = await plans.planActFlight("sp", "flight-a", { do: "drop", id: "build", reason: "done" }, "pilot");
+		const acted = await plans.planActFlight("sp", "fl_00000000000000a1", { do: "drop", id: "build", reason: "done" }, "pilot");
 		expect("plan" in acted && acted.plan.id).toBe(9);
 
 		// Verbatim scrubbed 400/404/409 refusals.
 		endStatus = 400;
 		endBody = { error: "invalid", message: "item S1 has no answer\u001b[31m" };
-		expect(await plans.planEndStep("sp", "flight-a", "build", "Done.")).toEqual({ why: "item S1 has no answer\ufffd[31m" });
+		expect(await plans.planEndStep("sp", "fl_00000000000000a1", "build", "Done.")).toEqual({ why: "item S1 has no answer\ufffd[31m" });
 		answerStatus = 400;
 		answerBody = { error: "bad_request", message: "item S1 requires places\u001b[31m" };
-		expect(await plans.planAnswerItems("sp", "flight-a", "build", [{ item: "S1", disposition: "actioned" }])).toEqual({
+		expect(await plans.planAnswerItems("sp", "fl_00000000000000a1", "build", [{ item: "S1", disposition: "actioned" }])).toEqual({
 			why: "item S1 requires places\ufffd[31m",
 		});
 
 		fileStatus = 409;
 		fileBody = { error: "conflict", message: "flight already has an open plan" };
 		expect(
-			await plans.planFileFlight("sp", "flight-a", {
+			await plans.planFileFlight("sp", "fl_00000000000000a1", {
 				objectives: ["Ship"],
 				tickets: [],
 				base: "main",
@@ -148,7 +149,7 @@ describe("serverPlans flight-keyed store", () => {
 
 		stepStatus = 404;
 		stepBody = { error: "not_found", message: "step build not found" };
-		expect(await plans.planStep("sp", "flight-a", "build")).toEqual({ why: "step build not found" });
+		expect(await plans.planStep("sp", "fl_00000000000000a1", "build")).toEqual({ why: "step build not found" });
 		expect(await plans.planStepById("sp", 9, "build")).toEqual({ why: "step build not found" });
 	});
 });

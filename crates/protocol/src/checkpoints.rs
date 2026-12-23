@@ -1,4 +1,4 @@
-use crate::ids::{AgentId, SessionId};
+use crate::ids::{AgentId, Callsign, FlightId, SessionId};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,7 +42,10 @@ pub struct CompactionCheckpoint {
     pub at: i64,
     #[cfg_attr(feature = "openapi", schema(min_length = 1, max_length = 128))]
     pub session_key: String,
-    pub flight_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flight_id: Option<FlightId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callsign: Option<Callsign>,
     #[cfg_attr(feature = "openapi", schema(min_length = 1, max_length = 128))]
     pub omp_session_id: Option<String>,
     #[cfg_attr(feature = "openapi", schema(min_length = 1, max_length = 128))]
@@ -72,7 +75,10 @@ pub struct CompactionCheckpointSummary {
     pub at: i64,
     #[cfg_attr(feature = "openapi", schema(min_length = 1, max_length = 128))]
     pub session_key: String,
-    pub flight_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flight_id: Option<FlightId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callsign: Option<Callsign>,
     #[cfg_attr(feature = "openapi", schema(min_length = 1, max_length = 128))]
     pub omp_session_id: Option<String>,
     #[cfg_attr(feature = "openapi", schema(min_length = 1, max_length = 128))]

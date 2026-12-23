@@ -42,7 +42,6 @@ describe("compaction checkpoints HTTP API", () => {
 			tower_id: towerId,
 			seq: 1,
 			session_key: ctrlKey,
-			flight_id: null,
 			omp_session_id: "omp-1",
 			compaction_entry_id: "e1",
 			first_kept_entry_id: "k1",
@@ -53,6 +52,8 @@ describe("compaction checkpoints HTTP API", () => {
 			summary: "Detailed summary 1",
 			summary_truncated: true,
 		});
+		expect(first.body.flight_id).toBeUndefined();
+		expect(first.body.callsign).toBeUndefined();
 		expect(first.body.at).toBeGreaterThan(0);
 		await registerSession(srv, towerId, ctrl, ctrlKey, `controller:${towerId}`, "omp-2", "run-omp-2");
 
@@ -73,7 +74,6 @@ describe("compaction checkpoints HTTP API", () => {
 			tower_id: towerId,
 			seq: 2,
 			session_key: ctrlKey,
-			flight_id: null,
 			omp_session_id: "omp-2",
 			compaction_entry_id: "e2",
 			first_kept_entry_id: null,
@@ -84,6 +84,8 @@ describe("compaction checkpoints HTTP API", () => {
 			summary: "Detailed summary 2",
 			summary_truncated: false,
 		});
+		expect(second.body.flight_id).toBeUndefined();
+		expect(second.body.callsign).toBeUndefined();
 
 		const listed = await getCheckpoints(srv, towerId, ctrl);
 		expect(listed.res.status).toBe(200);
@@ -91,7 +93,8 @@ describe("compaction checkpoints HTTP API", () => {
 		expect(listed.body.checkpoints.map(c => c.seq)).toEqual([1, 2]);
 		expect(listed.body.checkpoints.map(c => c.omp_session_id)).toEqual(["omp-1", "omp-2"]);
 		expect(listed.body.checkpoints.map(c => c.session_key)).toEqual([ctrlKey, ctrlKey]);
-		expect(listed.body.checkpoints.map(c => c.flight_id)).toEqual([null, null]);
+		expect(listed.body.checkpoints.map(c => c.flight_id)).toEqual([undefined, undefined]);
+		expect(listed.body.checkpoints.map(c => c.callsign)).toEqual([undefined, undefined]);
 		expect(listed.body.checkpoints.map(c => c.summary_preview)).toEqual([
 			"First summary",
 			"Detailed summary 2",

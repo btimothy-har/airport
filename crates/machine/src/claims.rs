@@ -122,7 +122,6 @@ mod tests {
             place_key: "/repos/alpha".into(),
             folder: "/repos/alpha".into(),
             label: "alpha".into(),
-            controller_terminal_key: None,
             ended_at: None,
             workspace_id: ws.map(String::from),
             reports_enabled: false,

@@ -3,13 +3,14 @@
 use crate::agents::identities::store::controller_agent_id_conn;
 use crate::checkpoints::store::{CheckpointCaller, ValidatedCreateRequest, parse_agent_kind_col};
 use crate::store::{StoreError, internal};
-use airport_protocol::{AgentId, AgentKind, SessionId};
+use airport_protocol::{AgentId, AgentKind, FlightId, SessionId};
 use rusqlite::{OptionalExtension, Transaction, params};
 
 pub(crate) struct ResolvedSession {
     pub(crate) session_id: SessionId,
     pub(crate) agent_id: AgentId,
     pub(crate) agent_kind: AgentKind,
+    pub(crate) flight_id: Option<FlightId>,
     pub(crate) flight_callsign: Option<String>,
     pub(crate) terminal: Option<String>,
     pub(crate) omp_session_id: Option<String>,
@@ -21,9 +22,10 @@ fn row_to_resolved_session(r: &rusqlite::Row<'_>) -> rusqlite::Result<ResolvedSe
         session_id: SessionId::new(r.get::<_, String>(0)?),
         agent_id: AgentId::new(r.get::<_, String>(1)?),
         agent_kind,
-        flight_callsign: r.get(3)?,
-        terminal: r.get(4)?,
-        omp_session_id: r.get(5)?,
+        flight_id: r.get::<_, Option<String>>(3)?.map(FlightId::new),
+        flight_callsign: r.get(4)?,
+        terminal: r.get(5)?,
+        omp_session_id: r.get(6)?,
     })
 }
 
@@ -66,7 +68,7 @@ fn fetch_session_by_id(
     session_id: &SessionId,
 ) -> Result<Option<ResolvedSession>, StoreError> {
     tx.query_row(
-        "SELECT s.id, a.id, a.kind, f.callsign, s.terminal, s.omp_session_id
+        "SELECT s.id, a.id, a.kind, f.id, f.callsign, s.terminal, s.omp_session_id
          FROM sessions s
          JOIN agents a ON a.id = s.agent_id
          LEFT JOIN flights f ON f.id = a.flight_id
@@ -98,7 +100,7 @@ fn resolve_session_for_agent(
         return Ok(resolved);
     }
     tx.query_row(
-        "SELECT s.id, a.id, a.kind, f.callsign, s.terminal, s.omp_session_id
+        "SELECT s.id, a.id, a.kind, f.id, f.callsign, s.terminal, s.omp_session_id
          FROM sessions s
          JOIN agents a ON a.id = s.agent_id
          LEFT JOIN flights f ON f.id = a.flight_id

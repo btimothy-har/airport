@@ -26,7 +26,6 @@ mod tests {
                     folder: Some("/tmp/repo".into()),
                     label: None,
                     reports_enabled: None,
-                    controller_terminal_key: None,
                     workspace_id: None,
                     space_folder: None,
                     repo: None,

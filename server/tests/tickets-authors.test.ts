@@ -108,7 +108,7 @@ describe("tickets filer and authors by agent id", () => {
 		const s = await startServer();
 		const t1 = await mkTower(s.url, s.humanToken, "/work/repo-sb2");
 		const ctrl = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t1, terminal_key: "ctrl1" });
-		await mkFlight(s.url, ctrl, t1, "swift-3", "term-s3", "/work/repo-sb2");
+		const s3 = await mkFlight(s.url, ctrl, t1, "swift-3", "term-s3", "/work/repo-sb2");
 		const pilot = await mintToken(s.url, s.humanToken, {
 			role: "pilot",
 			tower_id: t1,
@@ -125,7 +125,7 @@ describe("tickets filer and authors by agent id", () => {
 		await postUpdate(s.url, ctrl, tk.id, { state: "done", text: "ctrl done" });
 
 		const assigned = await api<AssignTicketResponse>(s.url, `/api/v1/tickets/${tk.id}/assignment`, "PUT", bearer(ctrl), {
-			terminal_key: "term-s3",
+			flight_id: s3.id,
 		});
 		expect(assigned.status).toBe(200);
 		expect(assigned.body.sent_back).toBe(false);
@@ -153,7 +153,7 @@ describe("tickets filer and authors by agent id", () => {
 		const listed = await api<TicketListResponse>(s.url, "/api/v1/tickets", "GET", bearer(ctrl));
 		expect(listed.body.tickets[0]?.done_by).toBe(`${t1}/merlin-2@term-m2`);
 		const backToFirst = await api<AssignTicketResponse>(s.url, `/api/v1/tickets/${tk.id}/assignment`, "PUT", bearer(ctrl), {
-			terminal_key: "term-m2",
+			flight_id: first.id,
 		});
 		expect(backToFirst.status).toBe(200);
 		expect(backToFirst.body.sent_back).toBe(true);
@@ -165,7 +165,7 @@ describe("tickets filer and authors by agent id", () => {
 
 		// Assigning the done ticket to the new flight with the same callsign is NOT sent_back.
 		const toSecond = await api<AssignTicketResponse>(s.url, `/api/v1/tickets/${tk.id}/assignment`, "PUT", bearer(ctrl), {
-			terminal_key: "term-m2",
+			flight_id: second.id,
 		});
 		expect(toSecond.status).toBe(200);
 		expect(toSecond.body.sent_back).toBe(false);

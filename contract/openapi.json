@@ -5952,17 +5952,17 @@
       "AssignTicketRequest": {
         "type": "object",
         "required": [
-          "terminal_key"
+          "flight_id"
         ],
         "properties": {
+          "flight_id": {
+            "$ref": "#/components/schemas/FlightId"
+          },
           "seen_holder": {
             "type": [
               "string",
               "null"
             ]
-          },
-          "terminal_key": {
-            "type": "string"
           },
           "text": {
             "type": [
@@ -5971,7 +5971,8 @@
             ],
             "maxLength": 2000
           }
-        }
+        },
+        "additionalProperties": false
       },
       "AssignTicketResponse": {
         "type": "object",
@@ -6309,6 +6310,16 @@
             "type": "integer",
             "format": "int64"
           },
+          "callsign": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Callsign"
+              }
+            ]
+          },
           "compaction_entry_id": {
             "type": "string",
             "maxLength": 128,
@@ -6323,9 +6334,13 @@
             "minLength": 1
           },
           "flight_id": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
             ]
           },
           "omp_session_id": {
@@ -6425,6 +6440,16 @@
             "type": "integer",
             "format": "int64"
           },
+          "callsign": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Callsign"
+              }
+            ]
+          },
           "compaction_entry_id": {
             "type": "string",
             "maxLength": 128,
@@ -6439,9 +6464,13 @@
             "minLength": 1
           },
           "flight_id": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
             ]
           },
           "omp_session_id": {
@@ -6516,6 +6545,16 @@
         "properties": {
           "condition": {
             "$ref": "#/components/schemas/FlightCondition"
+          },
+          "flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
+            ]
           },
           "flight_terminal": {
             "type": "string"
@@ -7058,12 +7097,6 @@
               {
                 "$ref": "#/components/schemas/ControllerRecord"
               }
-            ]
-          },
-          "controller_terminal_key": {
-            "type": [
-              "string",
-              "null"
             ]
           },
           "folder": {
@@ -7786,6 +7819,16 @@
         "properties": {
           "condition": {
             "$ref": "#/components/schemas/InboxCondition"
+          },
+          "flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
+            ]
           },
           "flight_terminal": {
             "type": "string"
@@ -8557,6 +8600,16 @@
           "base": {
             "type": "string"
           },
+          "callsign": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Callsign"
+              }
+            ]
+          },
           "closed": {
             "type": [
               "integer",
@@ -8905,6 +8958,16 @@
           "holds"
         ],
         "properties": {
+          "callsign": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Callsign"
+              }
+            ]
+          },
           "flight_id": {
             "type": [
               "string",
@@ -10259,6 +10322,16 @@
           "updated_at"
         ],
         "properties": {
+          "assigned_flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
+            ]
+          },
           "assigned_to": {
             "type": [
               "string",
@@ -10304,6 +10377,16 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "holding_flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
             ]
           },
           "id": {
@@ -10901,12 +10984,6 @@
               {
                 "$ref": "#/components/schemas/ControllerRecord"
               }
-            ]
-          },
-          "controller_terminal_key": {
-            "type": [
-              "string",
-              "null"
             ]
           },
           "created_at": {

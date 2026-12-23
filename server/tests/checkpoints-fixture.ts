@@ -87,7 +87,7 @@ export async function mintPilot(
 	terminalKey: string,
 	register = true,
 	ompSessionId: string | null = null,
-): Promise<{ token: string; key: string }> {
+): Promise<{ token: string; key: string; flightId: string }> {
 	const key = `${towerId}/${flightId}@${terminalKey}`;
 	const putFlight = await fetch(`${srv.url}/api/v1/towers/${towerId}/flights/${encodeURIComponent(flightId)}`, {
 		method: "PUT",
@@ -112,7 +112,7 @@ export async function mintPilot(
 	if (register) {
 		await registerSession(srv, towerId, minted.token, key, terminalKey, ompSessionId);
 	}
-	return { token: minted.token, key };
+	return { token: minted.token, key, flightId: fl.id };
 }
 
 export function checkpointPayload(

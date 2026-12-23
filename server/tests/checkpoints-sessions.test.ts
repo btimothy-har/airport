@@ -160,6 +160,8 @@ describe("checkpoints linked to sessions(id)", () => {
 		expect(cp1.session_id).toBe(s1.id);
 		expect(cp1.agent_id).toBe(fl.pilot_agent_id);
 		expect(cp1.omp_session_id).toBe("omp-9");
+		expect(cp1.flight_id).toBe(fl.id);
+		expect(cp1.callsign).toBe("wren-33");
 
 		// Update live session s1 to omp-10, then record checkpoint 2 without omp_session_id:
 		// checkpoint 1 must preserve omp-9 while checkpoint 2 picks up omp-10.
@@ -205,6 +207,8 @@ describe("checkpoints linked to sessions(id)", () => {
 		expect(listS1.checkpoints.map(c => c.omp_session_id)).toEqual(["omp-9", "omp-10"]);
 		expect(listS1.checkpoints[0]!.session_id).toBe(s1.id);
 		expect(listS1.checkpoints[0]!.agent_id).toBe(fl.pilot_agent_id);
+		expect(listS1.checkpoints[0]!.flight_id).toBe(fl.id);
+		expect(listS1.checkpoints[0]!.callsign).toBe("wren-33");
 
 		const cpEnded = await fetch(`${url}/api/v1/towers/${tower.id}/checkpoints`, {
 			method: "POST",

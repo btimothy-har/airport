@@ -218,7 +218,6 @@ mod tests {
             place_key: s.clone(),
             folder: s.clone(),
             label: "home".into(),
-            controller_terminal_key: None,
             ended_at: None,
             reports_enabled: false,
             created_at: 1,

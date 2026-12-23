@@ -48,7 +48,6 @@ fn exact_expiry_cutoff_excludes_equal_timestamp_and_allows_plus_one() {
                 place_key: "/tmp/repo".into(),
                 folder: Some("/tmp/repo".into()),
                 label: None,
-                controller_terminal_key: Some("controller:tw".into()),
                 workspace_id: None,
                 reports_enabled: None,
                 space_folder: None,

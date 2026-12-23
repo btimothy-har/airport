@@ -5,7 +5,8 @@ import { actOnFlightPlan, fromItemAnswer, fromPlanAct, toEndStepResult, toPlan, 
 function sampleServerPlan(overrides: Partial<ServerPlan> = {}): ServerPlan {
 	return {
 		id: 7,
-		flight_id: "flight-a",
+		flight_id: "fl_00000000000000a1",
+		callsign: "flight-a",
 		state: "active",
 		base: "main",
 		filed: 1_000,
@@ -76,9 +77,10 @@ function sampleServerPlan(overrides: Partial<ServerPlan> = {}): ServerPlan {
 }
 
 describe("core/store/plan-map", () => {
-	test("toPlan and toPlanItem map flight_id, items, history null omission, checkState, patch, estimateLines, and looks", () => {
+	test("toPlan and toPlanItem map flight_id, callsign, items, history null omission, checkState, patch, estimateLines, and looks", () => {
 		const mapped = toPlan(sampleServerPlan());
-		expect(mapped.flightId).toBe("flight-a");
+		expect(mapped.flightId).toBe("fl_00000000000000a1");
+		expect(mapped.callsign).toBe("flight-a");
 		const step = mapped.steps[0]!;
 		expect(step.looks).toBe(2);
 		expect(step.estimateLines).toBe(180);
@@ -174,7 +176,7 @@ describe("core/store/plan-map", () => {
 			token: "tok",
 			fetch: async input => {
 				const url = new URL(String(input));
-				if (url.pathname === "/api/v1/plans/by-flight/flight-a") {
+				if (url.pathname === "/api/v1/plans/by-flight/fl_00000000000000a1") {
 					if (mode === "missing") {
 						return new Response(JSON.stringify({ error: "not_found", message: "no plan" }), { status: 404, headers: { "content-type": "application/json" } });
 					}
@@ -190,16 +192,16 @@ describe("core/store/plan-map", () => {
 		const onError = (error: unknown): never => {
 			throw error;
 		};
-		expect(await actOnFlightPlan(client, "flight-a", "pilot", { do: "drop", id: "build", reason: "x" }, { onError })).toEqual({
+		expect(await actOnFlightPlan(client, "fl_00000000000000a1", "pilot", { do: "drop", id: "build", reason: "x" }, { onError })).toEqual({
 			why: "no open flight plan; file one",
 		});
 
 		mode = "conflict";
-		expect(await actOnFlightPlan(client, "flight-a", "pilot", { do: "drop", id: "build", reason: "x" }, { onError })).toEqual({
+		expect(await actOnFlightPlan(client, "fl_00000000000000a1", "pilot", { do: "drop", id: "build", reason: "x" }, { onError })).toEqual({
 			why: "plan is held\ufffd[31m",
 		});
 
 		mode = "boom";
-		await expect(actOnFlightPlan(client, "flight-a", "pilot", { do: "drop", id: "build", reason: "x" }, { onError })).rejects.toMatchObject({ status: 500 });
+		await expect(actOnFlightPlan(client, "fl_00000000000000a1", "pilot", { do: "drop", id: "build", reason: "x" }, { onError })).rejects.toMatchObject({ status: 500 });
 	});
 });

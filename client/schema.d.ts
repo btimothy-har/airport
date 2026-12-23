@@ -1139,8 +1139,8 @@ export interface components {
             text: string;
         };
         AssignTicketRequest: {
+            flight_id: components["schemas"]["FlightId"];
             seen_holder?: string | null;
-            terminal_key: string;
             text?: string | null;
         };
         AssignTicketResponse: {
@@ -1212,9 +1212,10 @@ export interface components {
             agent_id: components["schemas"]["AgentId"];
             /** Format: int64 */
             at: number;
+            callsign?: null | components["schemas"]["Callsign"];
             compaction_entry_id: string;
             first_kept_entry_id?: string | null;
-            flight_id?: string | null;
+            flight_id?: null | components["schemas"]["FlightId"];
             omp_session_id?: string | null;
             reason: components["schemas"]["CompactionReason"];
             /** Format: int64 */
@@ -1239,9 +1240,10 @@ export interface components {
             agent_id: components["schemas"]["AgentId"];
             /** Format: int64 */
             at: number;
+            callsign?: null | components["schemas"]["Callsign"];
             compaction_entry_id: string;
             first_kept_entry_id?: string | null;
-            flight_id?: string | null;
+            flight_id?: null | components["schemas"]["FlightId"];
             omp_session_id?: string | null;
             reason: components["schemas"]["CompactionReason"];
             /** Format: int64 */
@@ -1261,6 +1263,7 @@ export interface components {
         CompactionReason: "threshold" | "overflow" | "idle" | "incomplete";
         ConditionEntry: {
             condition: components["schemas"]["FlightCondition"];
+            flight_id?: null | components["schemas"]["FlightId"];
             flight_terminal: string;
             /** Format: int64 */
             hold_number?: number | null;
@@ -1381,7 +1384,6 @@ export interface components {
         };
         CreateTowerRequest: {
             controller?: null | components["schemas"]["ControllerRecord"];
-            controller_terminal_key?: string | null;
             folder?: string | null;
             label?: string | null;
             place_key: string;
@@ -1549,6 +1551,7 @@ export interface components {
         InboxCondition: "ended" | "blocked" | "error" | "unregistered" | "held" | "idle";
         InboxConditionEntry: {
             condition: components["schemas"]["InboxCondition"];
+            flight_id?: null | components["schemas"]["FlightId"];
             flight_terminal: string;
             /** Format: int64 */
             hold_number?: number | null;
@@ -1716,6 +1719,7 @@ export interface components {
         };
         Plan: {
             base: string;
+            callsign?: null | components["schemas"]["Callsign"];
             /** Format: int64 */
             closed?: number | null;
             ended?: null | components["schemas"]["PlanEnded"];
@@ -1791,6 +1795,7 @@ export interface components {
             reason: string;
         };
         PlanEventData: {
+            callsign?: null | components["schemas"]["Callsign"];
             flight_id?: string | null;
             /** Format: int64 */
             holds: number;
@@ -2085,6 +2090,7 @@ export interface components {
             reason: string;
         };
         Ticket: {
+            assigned_flight_id?: null | components["schemas"]["FlightId"];
             assigned_to?: string | null;
             body: string;
             branch?: string | null;
@@ -2095,6 +2101,7 @@ export interface components {
             created_at: number;
             filed_by: string;
             holder?: string | null;
+            holding_flight_id?: null | components["schemas"]["FlightId"];
             /** Format: int64 */
             id: number;
             /** Format: int64 */
@@ -2245,7 +2252,6 @@ export interface components {
         TokenRole: "human" | "controller" | "pilot";
         Tower: {
             controller?: null | components["schemas"]["ControllerRecord"];
-            controller_terminal_key?: string | null;
             /** Format: int64 */
             created_at: number;
             /** Format: int64 */

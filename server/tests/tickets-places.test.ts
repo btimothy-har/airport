@@ -103,7 +103,7 @@ async function mintToken(
 	body: { role: "controller" | "pilot"; tower_id: string; flight_id?: string; terminal_key?: string },
 ): Promise<string> {
 	const { terminal_key, ...reqBody } = body;
-	if (reqBody.role === "pilot" && reqBody.flight_id) {
+	if (reqBody.role === "pilot" && reqBody.flight_id && !reqBody.flight_id.startsWith("fl_")) {
 		const fl = await api<{ id: string }>(url, `/api/v1/towers/${reqBody.tower_id}/flights/${reqBody.flight_id}`, "PUT", bearer(humanToken), {
 			callsign: reqBody.flight_id, title: reqBody.flight_id, charter: "c", terminal: terminal_key ?? "p1", launched: Date.now(),
 			repo: { key: `/work/repo-${reqBody.tower_id}`, label: "repo", main: `/work/repo-${reqBody.tower_id}` },
@@ -175,11 +175,13 @@ async function setupPlacesWorld() {
 	const t2 = await mkTower(s.url, s.humanToken, "/work/place-other");
 	const t3 = await mkTower(s.url, s.humanToken, "/work/place-third");
 	const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t1, terminal_key: "ctrl1" });
-	const pilot1 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term1" });
+	const f1 = await mkFlight(s.url, ctrl1, t1, "f1", "term1", "/work/place-main");
+	const pilot1 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: f1.id });
 	const ctrl2 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t2, terminal_key: "ctrl2" });
-	const pilot2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t2, flight_id: "f2", terminal_key: "term2" });
+	const f2 = await mkFlight(s.url, ctrl2, t2, "f2", "term2", "/work/place-other");
+	const pilot2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t2, flight_id: f2.id });
 	const ctrl3 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t3, terminal_key: "ctrl3" });
-	return { ...s, t1, t2, t3, ctrl1, pilot1, ctrl2, pilot2, ctrl3 };
+	return { ...s, t1, t2, t3, f1Id: f1.id, f2Id: f2.id, ctrl1, pilot1, ctrl2, pilot2, ctrl3 };
 }
 
 describe("single-place towers, cross-place controller access, and between-tower isolation", () => {
@@ -228,11 +230,12 @@ describe("single-place towers, cross-place controller access, and between-tower 
 		expect((await api(w.url, `/api/v1/tickets/${tElsewhere.id}/metadata`, "PATCH", bearer(w.ctrl1), { waits_for: [tMain.id] })).status).toBe(200);
 
 		const assigned = await api<AssignTicketResponse>(w.url, `/api/v1/tickets/${tElsewhere.id}/assignment`, "PUT", bearer(w.ctrl1), {
-			terminal_key: "term1",
+			flight_id: w.f1Id,
 		});
 		expect(assigned.status).toBe(200);
 		expect(assigned.body.recorded).toBe(true);
-		expect(assigned.body.ticket.assigned_to).toBe("term1");
+		expect(assigned.body.ticket.assigned_to).toBe("f1");
+		expect(assigned.body.ticket.assigned_flight_id).toBe(w.f1Id);
 
 		const withdrawn = await api<Ticket>(w.url, `/api/v1/tickets/${tElsewhere.id}/assignment`, "DELETE", bearer(w.ctrl1));
 		expect(withdrawn.status).toBe(200);
@@ -304,7 +307,7 @@ describe("single-place towers, cross-place controller access, and between-tower 
 		["pilot done on claimed", "claimed", "pilot2", "POST", "/updates", { state: "done", text: "no" }],
 		["controller release on claimed", "claimed", "ctrl2", "POST", "/updates", { state: "ready", text: "release" }],
 		["controller withdraw on claimed", "claimed", "ctrl2", "DELETE", "/assignment", undefined],
-		["controller assign with seen_holder on claimed", "claimed", "ctrl2", "PUT", "/assignment", (t1: string) => ({ terminal_key: "term2", seen_holder: `${t1}/f1@term1` })],
+		["controller assign with seen_holder on claimed", "claimed", "ctrl2", "PUT", "/assignment", (w: { t1: string; f2Id: string }) => ({ flight_id: w.f2Id, seen_holder: `${w.t1}/f1@term1` })],
 		["controller same-state blocked", "blocked", "ctrl2", "POST", "/updates", { state: "blocked", text: "note" }],
 		["pilot claim on human-assigned blocked", "blocked_assigned", "pilot2", "POST", "/updates", { state: "claimed", text: "hijack" }],
 	] as const)(
@@ -319,13 +322,13 @@ describe("single-place towers, cross-place controller access, and between-tower 
 			}
 			if (setupState === "blocked_assigned") {
 				await api(w.url, `/api/v1/tickets/${shared.id}/assignment`, "PUT", bearer(w.humanToken), {
-					terminal_key: "term2",
+					flight_id: w.f2Id,
 					seen_holder: `${w.t1}/f1@term1`,
 				});
 			}
 
 			const tok = callerKey === "ctrl2" ? w.ctrl2 : w.pilot2;
-			const payload = typeof body === "function" ? body(w.t1) : body;
+			const payload = typeof body === "function" ? body(w) : body;
 			const res = await api(w.url, `/api/v1/tickets/${shared.id}${suffix}`, method, bearer(tok), payload);
 			expect(res.status).toBe(403);
 		},
@@ -348,7 +351,7 @@ describe("single-place towers, cross-place controller access, and between-tower 
 		expect(closed.status).toBe(201);
 	});
 
-	test("controller cannot release-all another tower's holder or assign to another tower's terminal", async () => {
+	test("controller cannot release-all another tower's holder or assign to another tower's flight", async () => {
 		const w = await setupPlacesWorld();
 		const unheld = await mkTicket(w.url, w.ctrl1, { place_key: "/work/place-main", title: "Unheld" });
 
@@ -359,7 +362,7 @@ describe("single-place towers, cross-place controller access, and between-tower 
 		expect(rel.status).toBe(403);
 
 		const badAssign = await api(w.url, `/api/v1/tickets/${unheld.id}/assignment`, "PUT", bearer(w.ctrl2), {
-			terminal_key: "term1",
+			flight_id: w.f1Id,
 		});
 		expect(badAssign.status).toBe(403);
 	});
@@ -387,7 +390,7 @@ describe("single-place towers, cross-place controller access, and between-tower 
 				} else if (action === "metadata") {
 					await api(w.url, `/api/v1/tickets/${base!.id}/metadata`, "PATCH", bearer(w.ctrl2), { labels: ["shared"] });
 				} else {
-					await api(w.url, `/api/v1/tickets/${base!.id}/assignment`, "PUT", bearer(w.ctrl2), { terminal_key: "term2" });
+					await api(w.url, `/api/v1/tickets/${base!.id}/assignment`, "PUT", bearer(w.ctrl2), { flight_id: w.f2Id });
 				}
 
 				const ev1 = await sse1.nextEvent();
@@ -417,7 +420,7 @@ describe("single-place towers, cross-place controller access, and between-tower 
 
 			await api(w.url, `/api/v1/tickets/${shared.id}/updates`, "POST", bearer(w.ctrl2), { state: "ready", text: "ready" });
 			await api(w.url, `/api/v1/tickets/${shared.id}/metadata`, "PATCH", bearer(w.ctrl2), { labels: ["shared"] });
-			await api(w.url, `/api/v1/tickets/${shared.id}/assignment`, "PUT", bearer(w.ctrl2), { terminal_key: "term2" });
+			await api(w.url, `/api/v1/tickets/${shared.id}/assignment`, "PUT", bearer(w.ctrl2), { flight_id: w.f2Id });
 		} finally {
 			sseLive.close();
 		}

@@ -461,7 +461,6 @@ pub(crate) fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
         space_folder: r.get(7)?,
         repo,
         reports_enabled: r.get::<_, i64>(9)? != 0,
-        controller_terminal_key: ctrl_term,
         controller,
     })
 }

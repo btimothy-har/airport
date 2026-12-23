@@ -207,6 +207,7 @@ async function setupWorld() {
 		t1,
 		t2,
 		f1Id: f1.id,
+		f9Id: f9.id,
 		f2Id: f2.id,
 		f1AgentId: f1.pilot_agent_id,
 		f2AgentId: f2.pilot_agent_id,
@@ -228,7 +229,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		await postUpdate(w.url, w.ctrl1, t2.id, { state: "ready", text: "ready" });
 		await postUpdate(w.url, w.pilot1a, t2.id, { state: "claimed", text: "mine" });
 		await postUpdate(w.url, w.ctrl1, p1.id, { state: "ready", text: "ready" });
-		await api(w.url, `/api/v1/tickets/${p1.id}/assignment`, "PUT", bearer(w.ctrl1), { terminal_key: "term2" });
+		await api(w.url, `/api/v1/tickets/${p1.id}/assignment`, "PUT", bearer(w.ctrl1), { flight_id: w.f2Id });
 		const sse = await openSse(w.url, w.ctrl1);
 		try {
 			const first = await api<TicketView>(w.url, `/api/v1/tickets/${t2.id}/metadata`, "PATCH", bearer(w.ctrl1), {
@@ -265,7 +266,8 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 				labels: ["root"],
 			});
 			expect(p1Patched.status).toBe(200);
-			expect(p1Patched.body.ticket.assigned_to).toBe("term2");
+			expect(p1Patched.body.ticket.assigned_to).toBe("f2");
+			expect(p1Patched.body.ticket.assigned_flight_id).toBe(w.f2Id);
 			expect((await sse.nextEvent()).type).toBe("ticket_metadata_updated");
 
 			// Identical repeat is a no-op: updated_at unchanged and human-filed sentinel ticket_created arrives next (also tests human SSE routing to t1).
@@ -339,10 +341,10 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		await postUpdate(w.url, w.ctrl1, t1.id, { state: "ready", text: "ready" });
 		await postUpdate(w.url, w.ctrl1, t2.id, { state: "ready", text: "ready" });
 
-		// Put t2 in a state where term1 was withdrawn and term2 is currently assigned.
-		await api(w.url, `/api/v1/tickets/${t2.id}/assignment`, "PUT", bearer(w.ctrl1), { terminal_key: "term1" });
+		// Put t2 in a state where f1 was withdrawn and f2 is currently assigned.
+		await api(w.url, `/api/v1/tickets/${t2.id}/assignment`, "PUT", bearer(w.ctrl1), { flight_id: w.f1Id });
 		await api(w.url, `/api/v1/tickets/${t2.id}/assignment`, "DELETE", bearer(w.ctrl1));
-		await api(w.url, `/api/v1/tickets/${t2.id}/assignment`, "PUT", bearer(w.ctrl1), { terminal_key: "term2" });
+		await api(w.url, `/api/v1/tickets/${t2.id}/assignment`, "PUT", bearer(w.ctrl1), { flight_id: w.f2Id });
 
 		const pilotSse = await openSse(w.url, w.pilot1a);
 		const ctrlSse = await openSse(w.url, w.ctrl1);
@@ -352,7 +354,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 				`/api/v1/tickets/${t1.id}/assignment?wait=true`,
 				"PUT",
 				bearer(w.ctrl1),
-				{ terminal_key: "term1", text: "take this" },
+				{ flight_id: w.f1Id, text: "take this" },
 			);
 			const delivEv = await pilotSse.nextEvent();
 			expect(delivEv.type).toBe("delivery_created");
@@ -368,22 +370,23 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			const assigned = await assignPromise;
 			expect(assigned.status).toBe(200);
 			expect(assigned.body.recorded).toBe(true);
-			expect(assigned.body.ticket.assigned_to).toBe("term1");
+			expect(assigned.body.ticket.assigned_to).toBe("f1");
+			expect(assigned.body.ticket.assigned_flight_id).toBe(w.f1Id);
 			expect(assigned.body.delivery_id).toBe(did);
 			expect(assigned.body.delivery_outcome).toBe("idle_started");
 
 			let assignedEv = await ctrlSse.nextEvent();
 			while (assignedEv.type === "inbox_unread_updated") assignedEv = await ctrlSse.nextEvent();
 			expect(assignedEv.type).toBe("ticket_assigned");
-			expect(assignedEv.data as TicketAssignedEventData).toEqual({ ticket_id: t1.id, assigned_to: "term1", flight_id: w.f1Id, callsign: "f1" });
+			expect(assignedEv.data as TicketAssignedEventData).toEqual({ ticket_id: t1.id, assigned_to: "f1", flight_id: w.f1Id, callsign: "f1" });
 
-			// Re-assign t2 to withdrawn term1 with wait=true and withdraw delivery -> restores term2 AND term1's withdrawal row!
+			// Re-assign t2 to withdrawn f1 with wait=true and withdraw delivery -> restores f2 AND f1's withdrawal row!
 			const withdrawPromise = api<AssignTicketResponse>(
 				w.url,
 				`/api/v1/tickets/${t2.id}/assignment?wait=true`,
 				"PUT",
 				bearer(w.ctrl1),
-				{ terminal_key: "term1", text: "will withdraw" },
+				{ flight_id: w.f1Id, text: "will withdraw" },
 			);
 			const delivEv2 = await pilotSse.nextEvent();
 			const did2 = (delivEv2.data as DeliveryCreatedData).delivery_id;
@@ -391,7 +394,8 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			const rolledBack = await withdrawPromise;
 			expect(rolledBack.status).toBe(200);
 			expect(rolledBack.body.recorded).toBe(false);
-			expect(rolledBack.body.ticket.assigned_to).toBe("term2");
+			expect(rolledBack.body.ticket.assigned_to).toBe("f2");
+			expect(rolledBack.body.ticket.assigned_flight_id).toBe(w.f2Id);
 			expect(rolledBack.body.delivery_outcome).toBe("withdrawn");
 			// term1's withdrawal row was restored so term1 is still refused with 403!
 			expect((await postUpdate(w.url, w.pilot1a, t2.id, { state: "claimed", text: "still blocked" })).status).toBe(403);
@@ -402,8 +406,8 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 				if (e.type === "ticket_assigned") assignedEvents.push(e.data as TicketAssignedEventData);
 			}
 			expect(assignedEvents).toEqual([
-				{ ticket_id: t2.id, assigned_to: "term1", flight_id: w.f1Id, callsign: "f1" },
-				{ ticket_id: t2.id, assigned_to: "term2", flight_id: w.f2Id, callsign: "f2" },
+				{ ticket_id: t2.id, assigned_to: "f1", flight_id: w.f1Id, callsign: "f1" },
+				{ ticket_id: t2.id, assigned_to: "f2", flight_id: w.f2Id, callsign: "f2" },
 			]);
 		} finally {
 			pilotSse.close();
@@ -416,7 +420,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		expect(
 			(
 				await api(w.url, `/api/v1/tickets/${tNoTower.id}/assignment?wait=true`, "PUT", bearer(w.humanToken), {
-					terminal_key: "term1",
+					flight_id: w.f1Id,
 				})
 			).status,
 		).toBe(400);
@@ -425,7 +429,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			`/api/v1/tickets/${tNoTower.id}/assignment`,
 			"PUT",
 			bearer(w.humanToken),
-			{ terminal_key: "term1" },
+			{ flight_id: w.f1Id },
 		);
 		expect(noWait.status).toBe(200);
 		expect(noWait.body.recorded).toBe(true);
@@ -442,14 +446,14 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		const sse = await openSse(w.url, w.ctrl1);
 		try {
 			const a1 = await api<AssignTicketResponse>(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), {
-				terminal_key: "term1",
+				flight_id: w.f1Id,
 			});
 			expect(a1.status).toBe(200);
 			expect(a1.body.recorded).toBe(true);
 			expect(a1.body.delivery_id).not.toBeNull();
 			let ev = await sse.nextEvent();
 			while (ev.type !== "ticket_assigned") ev = await sse.nextEvent();
-			expect(ev.data as TicketAssignedEventData).toEqual({ ticket_id: t1.id, assigned_to: "term1", flight_id: w.f1Id, callsign: "f1" });
+			expect(ev.data as TicketAssignedEventData).toEqual({ ticket_id: t1.id, assigned_to: "f1", flight_id: w.f1Id, callsign: "f1" });
 
 			const w1 = await api<Ticket>(w.url, `/api/v1/tickets/${t1.id}/assignment`, "DELETE", bearer(w.ctrl1));
 			expect(w1.status).toBe(200);
@@ -467,7 +471,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 
 			// Re-assign unblocks term1
 			const a2 = await api<AssignTicketResponse>(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), {
-				terminal_key: "term1",
+				flight_id: w.f1Id,
 			});
 			expect(a2.status).toBe(200);
 			expect(a2.body.recorded).toBe(true);
@@ -486,7 +490,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			`/api/v1/tickets/${t1.id}/assignment`,
 			"PUT",
 			bearer(w.ctrl1),
-			{ terminal_key: "term1" },
+			{ flight_id: w.f1Id },
 		);
 		expect(sameTerm.status).toBe(200);
 		expect(sameTerm.body.recorded).toBe(true);
@@ -497,7 +501,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			`/api/v1/tickets/${t1.id}/assignment`,
 			"PUT",
 			bearer(w.ctrl1),
-			{ terminal_key: "term2", seen_holder: null },
+			{ flight_id: w.f2Id, seen_holder: null },
 		);
 		expect(mismatch.status).toBe(200);
 		expect(mismatch.body.recorded).toBe(false);
@@ -509,17 +513,17 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			`/api/v1/tickets/${t1.id}/assignment`,
 			"PUT",
 			bearer(w.ctrl1),
-			{ terminal_key: "term2", seen_holder: `${w.t1}/f1@term1` },
+			{ flight_id: w.f2Id, seen_holder: `${w.t1}/f1@term1` },
 		);
 		expect(handoff.status).toBe(200);
 		expect(handoff.body.recorded).toBe(true);
-		expect(handoff.body.ticket.assigned_to).toBe("term2");
+		expect(handoff.body.ticket.assigned_to).toBe("f2");
 		expect((await postUpdate(w.url, w.pilot1b, t1.id, { state: "claimed", text: "takeover" })).status).toBe(201);
 
 		expect(
 			(
 				await api(w.url, `/api/v1/tickets/${t2.id}/assignment`, "PUT", bearer(w.ctrl1), {
-					terminal_key: "term1",
+					flight_id: w.f1Id,
 				})
 			).status,
 		).toBe(409);
@@ -596,25 +600,25 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		expect((await api(w.url, `/api/v1/tickets/${t1.id}/metadata`, "PATCH", bearer(w.pilot1a), { parent: t1.id })).status).toBe(403);
 		expect((await api(w.url, `/api/v1/tickets/${t1.id}/metadata`, "PATCH", bearer(w.pilot1a), { clear_parent: true })).status).toBe(403);
 		expect((await api(w.url, `/api/v1/tickets/${t1.id}/metadata`, "PATCH", bearer(w.pilot1a), { waits_for: [] })).status).toBe(403);
-		expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.pilot1a), { terminal_key: "term1" })).status).toBe(403);
+		expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.pilot1a), { flight_id: w.f1Id })).status).toBe(403);
 		expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "DELETE", bearer(w.pilot1a))).status).toBe(403);
 		expect((await api(w.url, "/api/v1/labels/only-t1", "PATCH", bearer(w.pilot1a), { colour: "green" })).status).toBe(403);
 
 		// Cross-place Pilot B forbidden on Tower A's metadata, assignment, labels, and recolour.
 		expect((await api(w.url, `/api/v1/tickets/${t1.id}/metadata`, "PATCH", bearer(w.pilot2), { labels: ["x"] })).status).toBe(403);
-		expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.pilot2), { terminal_key: "term9" })).status).toBe(403);
+		expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.pilot2), { flight_id: w.f9Id })).status).toBe(403);
 		expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "DELETE", bearer(w.pilot2))).status).toBe(403);
 		expect((await api(w.url, `/api/v1/labels?place=${encodeURIComponent("/work/repo-t1")}`, "GET", bearer(w.pilot2))).status).toBe(403);
 		expect((await api(w.url, "/api/v1/labels/only-t1", "PATCH", bearer(w.pilot2), { colour: "cyan" })).status).toBe(403);
 
 		// Controller B may act on unheld tickets/labels across places, wait_for across places, and list explicit place,
-		// but cannot assign to another tower's terminal.
-		expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl2), { terminal_key: "term1" })).status).toBe(403);
+		// but cannot assign to another tower's flight.
+		expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl2), { flight_id: w.f1Id })).status).toBe(403);
 		await postUpdate(w.url, w.ctrl1, t1.id, { state: "ready", text: "ready" });
-		const crossAssign = await api<AssignTicketResponse>(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl2), { terminal_key: "term9" });
+		const crossAssign = await api<AssignTicketResponse>(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl2), { flight_id: w.f9Id });
 		expect(crossAssign.status).toBe(200);
 		expect(crossAssign.body.recorded).toBe(true);
-		expect(crossAssign.body.ticket.assigned_to).toBe("term9");
+		expect(crossAssign.body.ticket.assigned_to).toBe("f9");
 		const crossWithdraw = await api<Ticket>(w.url, `/api/v1/tickets/${t1.id}/assignment`, "DELETE", bearer(w.ctrl2));
 		expect(crossWithdraw.status).toBe(200);
 		expect(crossWithdraw.body.assigned_to).toBeNull();
@@ -633,7 +637,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		const tOther = await mkTicket(w.url, w.ctrl2, { place_key: "/work/repo-t2", place_label: "Repo T2", title: "T2" });
 		const tThird = await mkTicket(w.url, w.humanToken, { place_key: "/work/repo-t3", place_label: "Repo T3", title: "T3" });
 		await postUpdate(w.url, w.ctrl1, tReady.id, { state: "ready", text: "ready" });
-		await api(w.url, `/api/v1/tickets/${tReady.id}/assignment`, "PUT", bearer(w.ctrl1), { terminal_key: "term2" });
+		await api(w.url, `/api/v1/tickets/${tReady.id}/assignment`, "PUT", bearer(w.ctrl1), { flight_id: w.f2Id });
 		await postUpdate(w.url, w.ctrl1, tClaimed.id, { state: "ready", text: "ready" });
 		await postUpdate(w.url, w.pilot1a, tClaimed.id, { state: "claimed", text: "mine" });
 		await postUpdate(w.url, w.ctrl1, tClosed.id, { state: "closed", text: "done", closed_as: "dropped" });
@@ -661,7 +665,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		);
 		expect(byHolder.body.tickets.map(x => x.ticket.id)).toEqual([tClaimed.id]);
 
-		const byAssigned = await api<TicketListResponse>(w.url, "/api/v1/tickets?assigned_to=term2", "GET", bearer(w.ctrl1));
+		const byAssigned = await api<TicketListResponse>(w.url, "/api/v1/tickets?assigned_to=f2", "GET", bearer(w.ctrl1));
 		expect(byAssigned.body.tickets.map(x => x.ticket.id)).toEqual([tReady.id]);
 
 		const byLabel = await api<TicketListResponse>(w.url, "/api/v1/tickets?label=Bug", "GET", bearer(w.ctrl1));
@@ -681,18 +685,18 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		const w = await setupWorld();
 		const t1b = await mkTower(w.url, w.humanToken, "/work/repo-t1b");
 		const ctrl1b = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: t1b, terminal_key: "ctrl1b" });
-		await mkFlight(w.url, ctrl1b, t1b, "f1", "term-t1b", "/work/repo-t1b");
+		const f1b = await mkFlight(w.url, ctrl1b, t1b, "f1", "term-t1b", "/work/repo-t1b");
 		await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: t1b, flight_id: "f1", terminal_key: "term-t1b" });
 
 		// 1. New ticket: 403 for cross-tower terminal runs before 409 for new state.
 		const tNew = await mkTicket(w.url, w.ctrl1, { title: "Still new" });
 		const crossTower = await api<ErrBody>(w.url, `/api/v1/tickets/${tNew.id}/assignment`, "PUT", bearer(w.ctrl1), {
-			terminal_key: "term9",
+			flight_id: w.f9Id,
 		});
 		expect(crossTower.status).toBe(403);
 
 		const newRefused = await api<ErrBody>(w.url, `/api/v1/tickets/${tNew.id}/assignment`, "PUT", bearer(w.ctrl1), {
-			terminal_key: "term1",
+			flight_id: w.f1Id,
 		});
 		expect(newRefused.status).toBe(409);
 		expect(newRefused.body.message).toBe(`ticket #${tNew.id} is new: promote it with \`ticket ready\` first`);
@@ -716,39 +720,40 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			expect(res.body.sent_back).toBe(payloadSentBack);
 			return payloadSentBack;
 		};
-
-		// 2. Non-done states (ready, claimed, blocked) always deliver sent_back: false even when raw JSON passes sent_back: true.
+		// 2. Unknown fields like sent_back are rejected with 400, and non-done states (ready, claimed, blocked) always deliver sent_back: false.
 		await postUpdate(w.url, w.ctrl1, tNew.id, { state: "ready", text: "ready" });
-		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { terminal_key: "term1", sent_back: true })).toBe(false);
+		expect((await api(w.url, `/api/v1/tickets/${tNew.id}/assignment`, "PUT", bearer(w.ctrl1), { flight_id: w.f1Id, sent_back: true })).status).toBe(400);
+		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { flight_id: w.f1Id })).toBe(false);
 		await postUpdate(w.url, w.pilot1a, tNew.id, { state: "claimed", text: "" });
-		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { terminal_key: "term1", sent_back: true })).toBe(false);
+		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { flight_id: w.f1Id })).toBe(false);
 		await postUpdate(w.url, w.pilot1a, tNew.id, { state: "blocked", text: "waiting" });
-		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { terminal_key: "term1", sent_back: true })).toBe(false);
+		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { flight_id: w.f1Id })).toBe(false);
 
 		// 3. Done ticket reported by t1/f1@term1, followed by a controller note (pins kind = 'done' filter):
-		//    same terminal and sibling terminal -> true; other flight / other tower -> false.
+		//    same flight -> true; other flight / other tower -> false.
 		await postUpdate(w.url, w.pilot1a, tNew.id, { state: "done", text: "done" });
 		await postUpdate(w.url, w.ctrl1, tNew.id, { state: "done", text: "review note after done" });
-		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { terminal_key: "term1" })).toBe(true);
-		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { terminal_key: "term2", sent_back: true })).toBe(false);
-		expect(await assignAndReadSentBack(ctrl1b, tNew.id, { terminal_key: "term-t1b", sent_back: true })).toBe(false);
-
-		// 4. Revoke term1's token for t1/f1: open flight f1 on term1 still resolves as sent_back: true.
-		const tokens = await api<{ tokens: Array<{ token_id: string; terminal_key: string | null }> }>(
+		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { flight_id: w.f1Id })).toBe(true);
+		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { flight_id: w.f2Id })).toBe(false);
+		expect(await assignAndReadSentBack(ctrl1b, tNew.id, { flight_id: f1b.id })).toBe(false);
+		// 4. Revoke f1's pilot tokens: open flight f1 still resolves as sent_back: true.
+		const tokens = await api<{ tokens: Array<{ token_id: string; flight_id: string | null }> }>(
 			w.url,
 			"/api/v1/tokens",
 			"GET",
 			bearer(w.humanToken),
 		);
-		const term1Token = tokens.body.tokens.find(t => t.terminal_key === "term1");
-		expect(term1Token).toBeDefined();
-		expect((await api(w.url, `/api/v1/tokens/${term1Token!.token_id}`, "DELETE", bearer(w.humanToken))).status).toBe(204);
-		expect(await assignAndReadSentBack(w.humanToken, tNew.id, { terminal_key: "term1" })).toBe(true);
+		const f1Tokens = tokens.body.tokens.filter(t => t.flight_id === w.f1Id);
+		expect(f1Tokens.length).toBeGreaterThan(0);
+		for (const tok of f1Tokens) {
+			expect((await api(w.url, `/api/v1/tokens/${tok.token_id}`, "DELETE", bearer(w.humanToken))).status).toBe(204);
+		}
+		expect(await assignAndReadSentBack(w.humanToken, tNew.id, { flight_id: w.f1Id })).toBe(true);
 		// 6. Flights-table ownership check without pilot tokens:
-		//    register flight f3 on term-f3 (other owner -> false), and flight f1 on term-f1-live (same flight -> true).
-		await mkFlight(w.url, w.ctrl1, w.t1, "f3", "term-f3", "/work/repo-t1");
-		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { terminal_key: "term-f3", sent_back: true })).toBe(false);
-		await mkFlight(w.url, w.ctrl1, w.t1, "f1", "term-f1-live", "/work/repo-t1");
-		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { terminal_key: "term-f1-live" })).toBe(true);
+		//    register flight f3 (other owner -> false), and update flight f1's terminal (same flight -> true).
+		const f3 = await mkFlight(w.url, w.ctrl1, w.t1, "f3", "term-f3", "/work/repo-t1");
+		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { flight_id: f3.id })).toBe(false);
+		const f1Live = await mkFlight(w.url, w.ctrl1, w.t1, "f1", "term-f1-live", "/work/repo-t1");
+		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { flight_id: f1Live.id })).toBe(true);
 	});
 });

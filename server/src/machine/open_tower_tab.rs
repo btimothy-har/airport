@@ -339,7 +339,6 @@ pub(super) async fn ensure_controller(
                         workspace_id: None,
                         space_folder: None,
                         repo: cf.repo,
-                        controller_terminal_key: None,
                         controller: None,
                     },
                     &state.events_tx,

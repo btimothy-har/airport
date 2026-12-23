@@ -142,7 +142,7 @@ pub(crate) const TICKET_SELECT: &str = concat!(
     t.holding_flight_id,
     t.holding_agent_id,
     ha.tower_id,
-    COALESCE(aast.terminal, af.callsign),
+    af.callsign,
     t.assigned_flight_id,
     t.claimed_at,
     (SELECT l.value FROM ticket_links l WHERE l.ticket_id = t.id AND l.kind = 'branch' ORDER BY l.id DESC LIMIT 1),
@@ -158,9 +158,7 @@ pub(crate) const TICKET_FROM: &str = "
     LEFT JOIN agents ha ON ha.id = t.holding_agent_id
     LEFT JOIN agent_state hast ON hast.agent_id = ha.id
     LEFT JOIN flights hf ON hf.id = t.holding_flight_id
-    LEFT JOIN flights af ON af.id = t.assigned_flight_id
-    LEFT JOIN agents aa ON aa.flight_id = af.id AND aa.kind = 'pilot'
-    LEFT JOIN agent_state aast ON aast.agent_id = aa.id";
+    LEFT JOIN flights af ON af.id = t.assigned_flight_id";
 
 pub(crate) const UPDATE_SELECT: &str = concat!(
     "u.id, u.ticket_id, u.state, u.kind, ",
@@ -182,6 +180,8 @@ pub(crate) fn row_to_stored_ticket(r: &rusqlite::Row<'_>) -> rusqlite::Result<St
         .get::<_, Option<String>>(18)?
         .map(|s| str_to_close(&s))
         .transpose()?;
+    let holding_flight_id = r.get::<_, Option<String>>(10)?.map(FlightId::new);
+    let assigned_flight_id = r.get::<_, Option<String>>(14)?.map(FlightId::new);
     Ok(StoredTicket {
         ticket: Ticket {
             id: r.get(0)?,
@@ -193,7 +193,9 @@ pub(crate) fn row_to_stored_ticket(r: &rusqlite::Row<'_>) -> rusqlite::Result<St
             rank: r.get(6)?,
             filed_by: r.get(7)?,
             holder: r.get(8)?,
+            holding_flight_id: holding_flight_id.clone(),
             assigned_to: r.get(13)?,
+            assigned_flight_id: assigned_flight_id.clone(),
             claimed_at: r.get(15)?,
             branch: r.get(16)?,
             pull: r.get(17)?,
@@ -203,10 +205,10 @@ pub(crate) fn row_to_stored_ticket(r: &rusqlite::Row<'_>) -> rusqlite::Result<St
             updated_at: r.get(21)?,
         },
         holder_kind,
-        holding_flight_id: r.get::<_, Option<String>>(10)?.map(FlightId::new),
+        holding_flight_id,
         holding_agent_id: r.get::<_, Option<String>>(11)?.map(AgentId::new),
         holder_tower_id: r.get(12)?,
-        assigned_flight_id: r.get::<_, Option<String>>(14)?.map(FlightId::new),
+        assigned_flight_id,
     })
 }
 
@@ -334,38 +336,41 @@ pub fn resolve_caller(
     }
 }
 
-/// Resolves an open flight for assignment by its current terminal key.
-/// Checks cross-tower ownership before reporting missing open flights.
-pub(crate) fn resolve_open_flight_for_terminal(
+/// Resolves an open flight for assignment by its opaque `FlightId`.
+/// Works even when the flight has no terminal recorded.
+pub(crate) fn resolve_open_flight_by_id(
     conn: &Connection,
     caller_tower_id: Option<&str>,
-    terminal_key: &str,
+    flight_id: &FlightId,
 ) -> Result<(FlightId, Callsign), StoreError> {
+    if !crate::identifiers::is_flight_id_shape(flight_id.as_str()) {
+        return Err(StoreError::BadRequest(format!(
+            "flight_id '{}' must be a flight id (fl_<16 hex>)",
+            flight_id.as_str()
+        )));
+    }
     let found: Option<(String, String, String)> = conn
         .query_row(
             "SELECT f.id, f.tower_id, f.callsign
              FROM flights f
              JOIN flight_state fs ON fs.flight_id = f.id AND fs.status = 'open'
-             JOIN agents a ON a.flight_id = f.id AND a.kind = 'pilot'
-             JOIN agent_state ast ON ast.agent_id = a.id
-             WHERE ast.terminal = ?1
-             ORDER BY CASE WHEN f.tower_id = ?2 THEN 0 ELSE 1 END, f.created_at DESC
-             LIMIT 1",
-            params![terminal_key, caller_tower_id],
+             WHERE f.id = ?1",
+            params![flight_id.as_str()],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()
         .map_err(internal)?;
     let Some((fid, flight_tower, callsign)) = found else {
         return Err(StoreError::NotFound(format!(
-            "no open flight for terminal '{terminal_key}'"
+            "no open flight for id '{}'",
+            flight_id.as_str()
         )));
     };
     if let Some(tid) = caller_tower_id
         && flight_tower != tid
     {
         return Err(StoreError::Forbidden(
-            "cannot assign a ticket to a terminal outside your tower".into(),
+            "cannot assign a ticket to a flight outside your tower".into(),
         ));
     }
     Ok((FlightId::new(fid), Callsign::new(callsign)))
@@ -404,12 +409,10 @@ pub(crate) fn load_tower_status_tickets(
     let mut stmt = conn
         .prepare(
             "SELECT t.id, t.title, t.state, t.holder_kind IS NOT NULL, t.holding_flight_id,
-                    t.assigned_flight_id, COALESCE(aast.terminal, af.callsign), t.place_key
+                    t.assigned_flight_id, af.callsign, t.place_key
              FROM tickets t
              LEFT JOIN agents ha ON ha.id = t.holding_agent_id
              LEFT JOIN flights af ON af.id = t.assigned_flight_id
-             LEFT JOIN agents aa ON aa.flight_id = af.id AND aa.kind = 'pilot'
-             LEFT JOIN agent_state aast ON aast.agent_id = aa.id
              WHERE t.state != 'closed'
                AND (t.place_key = ?1 OR ha.tower_id = ?2)
              ORDER BY t.id ASC",

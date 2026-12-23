@@ -56,9 +56,9 @@ async function controllerAgentIdOf(running: RunningServer, towerId: string): Pro
 	return agents[0]!.id;
 }
 
-async function upsertPilot(admin: AirportClient, towerId: string, callsign = "a", terminal = "t7"): Promise<string> {
+async function upsertPilot(admin: AirportClient, towerId: string, callsign = "a", terminal = "t7"): Promise<{ flightId: string; pilotAgentId: string }> {
 	const existing = (await admin.agents.listFlights(towerId)).find(f => f.callsign === callsign && f.status === "open");
-	if (existing) return existing.pilot_agent_id;
+	if (existing) return { flightId: existing.id, pilotAgentId: existing.pilot_agent_id };
 	const flight = await admin.agents.upsertFlight(towerId, callsign, {
 		callsign,
 		title: `Flight ${callsign}`,
@@ -68,15 +68,15 @@ async function upsertPilot(admin: AirportClient, towerId: string, callsign = "a"
 		launched: Date.now(),
 		copy: { path: `/tmp/wt-${towerId}-${callsign}`, branch: `wt/${callsign}`, base: "main" },
 	});
-	return flight.pilot_agent_id;
+	return { flightId: flight.id, pilotAgentId: flight.pilot_agent_id };
 }
 
-async function startFlight(): Promise<{ rig: Rig; pilotAgentId: string; controllerAgentId: string }> {
+async function startFlight(): Promise<{ rig: Rig; flightId: string; pilotAgentId: string; controllerAgentId: string }> {
 	const rig = await boot(SERVER_FLIGHT_ENV);
-	const pilotAgentId = await upsertPilot(rig.server!.admin, rig.space);
+	const { flightId, pilotAgentId } = await upsertPilot(rig.server!.admin, rig.space);
 	const controllerAgentId = await controllerAgentIdOf(rig.server!.running, rig.space);
 	await rig.fire("session_start");
-	return { rig, pilotAgentId, controllerAgentId };
+	return { rig, flightId, pilotAgentId, controllerAgentId };
 }
 
 const sampleDelivery = (overrides: Partial<Delivery> = {}): Delivery => ({
@@ -271,9 +271,9 @@ describe("flight server mailbox", () => {
 	});
 
 	test("real ticket assignment and peer busy delivery arrive and ack queued_aside over the real server", async () => {
-		const { rig, pilotAgentId } = await startFlight();
+		const { rig, flightId, pilotAgentId } = await startFlight();
 		const ctrl = await mintController(rig);
-		const peerAgentId = await upsertPilot(rig.server!.admin, rig.space, "b", "t9");
+		const { pilotAgentId: peerAgentId } = await upsertPilot(rig.server!.admin, rig.space, "b", "t9");
 		const peer = await mintPeer(rig, "b", "t9");
 		rig.idle = () => false;
 
@@ -287,7 +287,7 @@ describe("flight server mailbox", () => {
 		await ctrl.tickets.postUpdate(ticket.id, { state: "ready", text: "ready" });
 		const assigned = await ctrl.tickets.assign(
 			ticket.id,
-			{ terminal_key: "t7", text: "check edge case" },
+			{ flight_id: flightId, text: "check edge case" },
 			{ wait: true },
 		);
 		expect(assigned.delivery_outcome).toBe("queued_aside");
@@ -317,7 +317,7 @@ describe("flight server mailbox", () => {
 		const human = rig.server!.admin;
 		const ctrl = await mintController(rig);
 
-		const pilotAgentId = await upsertPilot(human, rig.space);
+		const { pilotAgentId } = await upsertPilot(human, rig.space);
 		const controllerAgentId = await controllerAgentIdOf(rig.server!.running, rig.space);
 		const refused = await human.deliveries.create({
 			tower_id: rig.space,
@@ -416,7 +416,7 @@ describe("flight server mailbox", () => {
 		const rig = await boot(SERVER_FLIGHT_ENV, { server: true });
 		const ctrl = await mintController(rig);
 
-		const pilotAgentId = await upsertPilot(rig.server!.admin, rig.space);
+		const { pilotAgentId } = await upsertPilot(rig.server!.admin, rig.space);
 		const controllerAgentId = await controllerAgentIdOf(rig.server!.running, rig.space);
 		const d1 = await ctrl.deliveries.create({
 			tower_id: rig.space,
@@ -548,7 +548,7 @@ describe("flight server mailbox", () => {
 			() => rig.notifications.some(([msg, level]) => msg === "the airport's mailbox: the airport server could not be reached" && level === "error"),
 		);
 
-		const pilotAgentId = await upsertPilot(admin, rig.space);
+		const { pilotAgentId } = await upsertPilot(admin, rig.space);
 		const controllerAgentId = await controllerAgentIdOf(running, rig.space);
 		const created = await ctrl.deliveries.create({
 			tower_id: rig.space,

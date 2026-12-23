@@ -327,7 +327,7 @@ describe("flight", () => {
 					{ status: 200, headers: { "content-type": "application/json" } },
 				);
 			}
-			if (url.endsWith("/api/v1/plans/by-flight/a")) {
+			if (url.endsWith("/api/v1/plans/by-flight/fl_0000000000000001")) {
 				return new Response(JSON.stringify({ error: "internal_error", message: "boom" }), { status: 500, headers: { "content-type": "application/json" } });
 			}
 			return realFetch(input, init);

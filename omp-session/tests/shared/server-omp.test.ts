@@ -79,6 +79,7 @@ const toolTurns = (requests: ProviderRequest[]): ProviderRequest[] =>
 
 interface TestWorld {
 	towerId: string;
+	flightId: string;
 	controllerAgentId: string;
 	pilotAgentId?: string;
 	repo: string;
@@ -163,6 +164,7 @@ async function startWorld(): Promise<TestWorld> {
 
 	return {
 		towerId,
+		flightId: flight.id,
 		controllerAgentId,
 		pilotAgentId,
 		repo,
@@ -255,7 +257,7 @@ describe("a real omp against the real Rust server", () => {
 		await waitForPilotRegistered(world);
 
 		const assigned = await world.controller.tickets.assign(ticket.id, {
-			terminal_key: TERMINAL,
+			flight_id: world.flightId,
 			text: "Please start on this.",
 		});
 		expect(assigned.delivery_id).toBeNumber();

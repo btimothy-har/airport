@@ -113,40 +113,27 @@ fn rival_warning_suffix(
     tower_id: &str,
     flights: &[FlightRecord],
     flight: &FlightRecord,
-    assigned_to: Option<&str>,
+    assigned_flight_id: Option<&airport_protocol::FlightId>,
     live: &HashMap<String, Terminal>,
     now: i64,
 ) -> String {
-    let Some(assigned) = assigned_to else {
+    let Some(assigned_id) = assigned_flight_id else {
         return String::new();
     };
-    let handed_to = flights
-        .iter()
-        .find(|f| f.terminal == assigned)
-        .map(|f| flight_session_key(tower_id, &f.callsign, &f.terminal))
-        .unwrap_or_else(|| assigned.to_string());
-    let (own_space, own_flight) = (
-        tower_session_prefix(tower_id),
-        flight_session_prefix(tower_id, &flight.callsign),
-    );
-    if handed_to.starts_with(&own_flight) || !handed_to.starts_with(&own_space) {
+    if assigned_id == &flight.id {
         return String::new();
     }
-    match flights
-        .iter()
-        .find(|o| o.callsign.as_str() == flight_of_session(&handed_to))
-    {
+    match flights.iter().find(|o| o.id == *assigned_id) {
         Some(r)
-            if flight_session_key(tower_id, &r.callsign, &r.terminal) == handed_to
-                && session_state_of_terminal(
-                    flight_terminal(live, tower_id, &r.callsign, &r.terminal),
-                    r.launched,
-                    now,
-                ) != SessionState::Ended =>
+            if session_state_of_terminal(
+                flight_terminal(live, tower_id, &r.callsign, &r.terminal),
+                r.launched,
+                now,
+            ) != SessionState::Ended =>
         {
             format!(
                 "; it was assigned to {} too, which has not claimed it: tell its pilot with `flight send`",
-                r.callsign.as_str()
+                r.callsign
             )
         }
         _ => String::new(),
@@ -277,12 +264,12 @@ pub async fn assign_flight(
         &tower_id,
         &flights,
         flight,
-        view.ticket.assigned_to.as_deref(),
+        view.ticket.assigned_flight_id.as_ref(),
         &live,
         now,
     );
     let assign_req = AssignTicketRequest {
-        terminal_key: flight.terminal.clone(),
+        flight_id: flight.id.clone(),
         text: (!text.is_empty()).then_some(text),
         seen_holder: view.ticket.holder,
     };

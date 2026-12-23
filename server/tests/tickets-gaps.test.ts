@@ -111,10 +111,13 @@ async function setupWorld() {
 	const pilot1a = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term1" });
 	const pilot1a2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term1b" });
 	const pilot1b = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f2", terminal_key: "term2" });
+	const t1Flights = await api<{ flights: Array<{ id: string; callsign: string }> }>(s.url, `/api/v1/towers/${t1}/flights`, "GET", bearer(ctrl1));
+	const f1Id = t1Flights.body.flights.find(f => f.callsign === "f1")!.id;
+	const f2Id = t1Flights.body.flights.find(f => f.callsign === "f2")!.id;
 	const ctrl2 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t2, terminal_key: "ctrl2" });
-	await mkFlight(s.url, ctrl2, t2, "f9", "term9", "/work/repo-t2");
+	const f9 = await mkFlight(s.url, ctrl2, t2, "f9", "term9", "/work/repo-t2");
 	const pilot2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t2, flight_id: "f9", terminal_key: "term9" });
-	return { ...s, t1, t2, ctrl1, pilot1a, pilot1a2, pilot1b, ctrl2, pilot2 };
+	return { ...s, t1, t2, f1Id, f2Id, f9Id: f9.id, ctrl1, pilot1a, pilot1a2, pilot1b, ctrl2, pilot2 };
 }
 
 async function mustUpdate(url: string, tok: string, id: number, body: Record<string, unknown>) {
@@ -489,8 +492,9 @@ describe("releasing, claiming, and closing", () => {
 		const t = await mkTicket(w.url, w.ctrl1);
 		await mustUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "r" });
 		await mustUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "c" });
-		const assigned = await assignTicket(w.url, w.ctrl1, t.id, { terminal_key: "term2", seen_holder: `${w.t1}/f1@term1` });
-		expect(assigned.body.ticket.assigned_to).toBe("term2");
+		const assigned = await assignTicket(w.url, w.ctrl1, t.id, { flight_id: w.f2Id, seen_holder: `${w.t1}/f1@term1` });
+		expect(assigned.body.ticket.assigned_to).toBe("f2");
+		expect(assigned.body.ticket.assigned_flight_id).toBe(w.f2Id);
 
 		await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1b");
 		const rel = await mustUpdate(w.url, w.pilot1a2, t.id, { state: "ready", text: "released from sibling terminal" });
@@ -620,27 +624,28 @@ describe("validation, notes, assignments, and concurrency", () => {
 
 	test("controller note preserves assignment, assigning a missing ticket returns 404, and stale seen_holder after release and reclaim is refused", async () => {
 		const w = await setupWorld();
-		const missing = await assignTicket(w.url, w.ctrl1, 99999, { terminal_key: "term1" });
+		const missing = await assignTicket(w.url, w.ctrl1, 99999, { flight_id: w.f1Id });
 		expect(missing.status).toBe(404);
 		expect(missing.body.message).toBe("no ticket #99999");
 
 		const t = await mkTicket(w.url, w.ctrl1);
 		await mustUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "r" });
-		expect((await assignTicket(w.url, w.ctrl1, t.id, { terminal_key: "term1" })).body.recorded).toBe(true);
-		expect((await mustUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "controller guidance" })).ticket.assigned_to).toBe("term1");
+		expect((await assignTicket(w.url, w.ctrl1, t.id, { flight_id: w.f1Id })).body.recorded).toBe(true);
+		expect((await mustUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "controller guidance" })).ticket.assigned_to).toBe("f1");
 
 		await mustUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "c1" });
 		await mustUpdate(w.url, w.pilot1a, t.id, { state: "ready", text: "rel" });
 		await mustUpdate(w.url, w.pilot1b, t.id, { state: "claimed", text: "c2" });
 
-		const stale = await assignTicket(w.url, w.ctrl1, t.id, { terminal_key: "term1", seen_holder: `${w.t1}/f1@term1` });
+		const stale = await assignTicket(w.url, w.ctrl1, t.id, { flight_id: w.f1Id, seen_holder: `${w.t1}/f1@term1` });
 		expect(stale.status).toBe(200);
 		expect(stale.body.recorded).toBe(false);
 		expect(stale.body.ticket).toMatchObject({ holder: `${w.t1}/f2@term2`, assigned_to: null });
 
-		const fresh = await assignTicket(w.url, w.ctrl1, t.id, { terminal_key: "term1", seen_holder: `${w.t1}/f2@term2` });
+		const fresh = await assignTicket(w.url, w.ctrl1, t.id, { flight_id: w.f1Id, seen_holder: `${w.t1}/f2@term2` });
 		expect(fresh.body.recorded).toBe(true);
-		expect(fresh.body.ticket.assigned_to).toBe("term1");
+		expect(fresh.body.ticket.assigned_to).toBe("f1");
+		expect(fresh.body.ticket.assigned_flight_id).toBe(w.f1Id);
 	});
 
 	test("competing done vs release-all, competing closes, concurrent first label use, and concurrent filings serialize cleanly", async () => {
@@ -879,8 +884,8 @@ describe("controller news, state, and session rows", () => {
 		await stopServer(w.proc);
 		const restarted = await startAt(w.home);
 		expect((await getCtrl(restarted.url, w.ctrl1, w.t1)).body.conditions).toEqual([
-			{ flight_terminal: "f1@term1", condition: "blocked" },
-			{ flight_terminal: "f2@term2", condition: "ended" },
+			{ flight_id: w.f1Id, flight_terminal: "f1@term1", condition: "blocked" },
+			{ flight_id: w.f2Id, flight_terminal: "f2@term2", condition: "ended" },
 		]);
 		expect((await getCtrl(restarted.url, w.ctrl2, w.t2)).body.conditions).toEqual([]);
 	});

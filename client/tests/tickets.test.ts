@@ -51,18 +51,20 @@ describe("tickets client", () => {
 		expect(viewAfterMeta.labels.map(l => l.name)).toEqual(["bug", "urgent"]);
 
 		await ctrl.tickets.postUpdate(child.id, { state: "ready", text: "promote" });
-		const assigned = await ctrl.tickets.assign(child.id, { terminal_key: "p1", text: "take it" });
+		const assigned = await ctrl.tickets.assign(child.id, { flight_id: flight.id, text: "take it" });
 		expect(assigned.recorded).toBe(true);
-		expect(assigned.ticket.assigned_to).toBe("p1");
+		expect(assigned.ticket.assigned_to).toBe("f1");
+		expect(assigned.ticket.assigned_flight_id).toBe(flight.id);
 
 		const withdrawn = await ctrl.tickets.withdrawAssignment(child.id);
 		expect(withdrawn.assigned_to).toBeNull();
+		expect(withdrawn.assigned_flight_id).toBeUndefined();
 		await expect(pilot.tickets.postUpdate(child.id, { state: "claimed", text: "blocked" })).rejects.toMatchObject({
 			status: 403,
 			code: "forbidden",
 		});
 
-		await ctrl.tickets.assign(child.id, { terminal_key: "p1" });
+		await ctrl.tickets.assign(child.id, { flight_id: flight.id });
 		const claimed = await pilot.tickets.postUpdate(child.id, {
 			state: "claimed",
 			text: "starting",

@@ -20,9 +20,8 @@ test("creating a tower always mints an ID, refuses requests carrying id, and enf
 
 	const created = await create("/work/project");
 	expect(created.status).toBe(201);
-	const tower = (await created.json()) as { id: string; controller_terminal_key: string; ended_at: number | null };
+	const tower = (await created.json()) as { id: string; ended_at: number | null };
 	expect(tower.id).toMatch(/^tw_[0-9a-f]{16}$/);
-	expect(tower.controller_terminal_key).toBeNull();
 	expect(tower.ended_at).toBeNull();
 
 	const samePlace = await create("/work/project");
@@ -37,14 +36,14 @@ test("creating a tower always mints an ID, refuses requests carrying id, and enf
 		expect(err.message).toContain("unknown field `id`");
 	}
 
-	const withKey = await create("/work/another", { controller_terminal_key: "custom-key" });
-	expect(withKey.status).toBe(201);
-	const withKeyTower = (await withKey.json()) as { id: string; controller_terminal_key: string };
-	expect(withKeyTower.id).toMatch(/^tw_[0-9a-f]{16}$/);
-	expect(withKeyTower.controller_terminal_key).toBe("custom-key");
+	const other = await create("/work/another");
+	expect(other.status).toBe(201);
+	const otherTower = (await other.json()) as { id: string };
+	expect(otherTower.id).toMatch(/^tw_[0-9a-f]{16}$/);
+	expect(otherTower.id).not.toBe(tower.id);
 
 	const listed = (await (await fetch(`${url}/api/v1/towers`, { headers: hdrs })).json()) as { towers: Array<{ id: string }> };
-	expect(listed.towers.map(t => t.id).sort()).toEqual([tower.id, withKeyTower.id].sort());
+	expect(listed.towers.map(t => t.id).sort()).toEqual([tower.id, otherTower.id].sort());
 });
 
 test("create tower rejects '.', '..', padded dots, and backslashes in workspace_id while allowing non-traversal dots", async () => {

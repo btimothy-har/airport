@@ -66,7 +66,6 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
     let mk_tower = |id: &str, label: &str, term: &str| Tower {
         id: id.into(),
         place_key: "/r".into(),
-        controller_terminal_key: Some(format!("controller:{id}")),
         ended_at: None,
         workspace_id: None,
         reports_enabled: false,

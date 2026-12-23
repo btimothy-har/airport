@@ -673,7 +673,7 @@ pub fn list_tickets(
                 "SELECT {TICKET_SELECT} {TICKET_FROM}
                  WHERE (?1 = 0 OR t.state <> 'closed')
                    AND (?2 IS NULL OR {HOLDER_DISPLAY_SQL} = ?2)
-                   AND (?3 IS NULL OR COALESCE(aast.terminal, af.callsign) = ?3)
+                  AND (?3 IS NULL OR af.callsign = ?3 OR t.assigned_flight_id = ?3)
                    AND (?4 IS NULL OR EXISTS (
                        SELECT 1 FROM ticket_labels g WHERE g.ticket_id = t.id AND g.label = ?4
                    ))

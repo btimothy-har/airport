@@ -70,7 +70,6 @@ async fn recover_disk_result_applies_valid_report_and_enqueues_plan_check_withou
                 folder: Some(wt_str.clone()),
                 label: None,
                 reports_enabled: None,
-                controller_terminal_key: Some("controller:tw".into()),
                 workspace_id: None,
                 space_folder: None,
                 repo: None,
@@ -197,7 +196,6 @@ async fn stale_try_one_report_is_rejected_once_try_two_is_active() {
                 folder: Some(wt_str.clone()),
                 label: None,
                 reports_enabled: None,
-                controller_terminal_key: Some("controller:tw".into()),
                 workspace_id: None,
                 space_folder: None,
                 repo: None,
@@ -372,7 +370,6 @@ async fn external_post_deliveries_refuses_plan_check_for_all_roles() {
                 folder: Some("/tmp/repo".into()),
                 label: None,
                 reports_enabled: None,
-                controller_terminal_key: Some("controller:tw".into()),
                 workspace_id: None,
                 space_folder: None,
                 repo: None,
@@ -482,5 +479,119 @@ async fn external_post_deliveries_refuses_plan_check_for_all_roles() {
             "role {role} must be refused plan_check"
         );
     }
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[tokio::test]
+async fn checker_agent_creation_error_is_propagated_not_swallowed() {
+    let home = std::env::temp_dir().join(format!(
+        "airport-plan-checker-agent-err-{}-{}",
+        std::process::id(),
+        now_ms()
+    ));
+    let wt = home.join("wt");
+    fs::create_dir_all(&wt).unwrap();
+    let store = Arc::new(
+        Store::open_for_test(&home.join("airport.db"), &home, StoreConfig::default()).unwrap(),
+    );
+    let (events_tx, _) = broadcast::channel(16);
+    let (shutdown_tx, _) = watch::channel(false);
+    let coord = PlanCheckCoordinator::new(
+        Arc::clone(&store),
+        events_tx.clone(),
+        shutdown_tx,
+        HerdrFeed::new(),
+        Arc::new(MachineRuntime::for_tests()),
+    );
+
+    // Missing plan returns an error rather than None.
+    let missing = coord.create_checker_agent(999_999, "t-check");
+    assert!(
+        missing.is_err(),
+        "missing plan must fail checker agent creation"
+    );
+
+    // Valid tower + flight + plan, then a trigger blocking checker agent inserts simulates a store failure.
+    let wt_str = wt.to_string_lossy().into_owned();
+    let tower = store
+        .create_tower(
+            CreateTowerRequest {
+                place_key: wt_str.clone(),
+                folder: Some(wt_str.clone()),
+                label: None,
+                reports_enabled: None,
+                workspace_id: None,
+                space_folder: None,
+                repo: None,
+                controller: None,
+            },
+            &events_tx,
+        )
+        .unwrap();
+    let flight = flights_store::upsert_flight(
+        &store,
+        &events_tx,
+        &tower.id,
+        "wren-9",
+        UpsertFlightRequest {
+            callsign: Callsign::new("wren-9"),
+            title: "Test".into(),
+            charter: "Test".into(),
+            repo: PlaceRef {
+                key: wt_str.clone(),
+                label: "wt".into(),
+                main: wt_str.clone(),
+                folder: None,
+            },
+            effort: Some(FlightEffort::Med),
+            terminal: "t1".into(),
+            launched: 1_000,
+            copy: WorkingCopyRecord {
+                kind: WorkingCopyKind::Full,
+                path: wt_str.clone(),
+                branch: "feat/wren".into(),
+                base: "main".into(),
+                subfolder: None,
+            },
+        },
+        None,
+    )
+    .unwrap();
+    let plan = create_flight_plan(
+        &store,
+        &events_tx,
+        CreateFlightPlanRequest {
+            flight_id: flight.id.as_str().to_string(),
+            objectives: vec![PlanText("o".into())],
+            tickets: vec![],
+            steps: vec![build_step("build", None)],
+            base: "main".into(),
+        },
+        PlanOwner {
+            tower_id: Some(tower.id.clone()),
+            flight_id: Some(flight.id.clone()),
+            callsign: Some("wren-9".into()),
+        },
+        false,
+        |_| true,
+    )
+    .unwrap();
+    store
+        .with_conn(|conn| {
+            conn.execute_batch(
+                "CREATE TRIGGER fail_checker_agent_insert BEFORE INSERT ON agents
+                 WHEN NEW.kind = 'checker'
+                 BEGIN SELECT RAISE(ABORT, 'simulated checker insert failure'); END;",
+            )
+            .map_err(crate::store::internal)
+        })
+        .unwrap();
+    let err = coord
+        .create_checker_agent(plan.id, "t-check")
+        .expect_err("checker agent creation failure must not be swallowed");
+    assert!(
+        err.contains("could not create checker agent"),
+        "unexpected error: {err}"
+    );
     let _ = fs::remove_dir_all(&home);
 }

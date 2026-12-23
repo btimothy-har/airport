@@ -163,8 +163,6 @@ pub struct Tower {
     pub repo: Option<PlaceRef>,
     pub reports_enabled: bool,
     #[serde(default)]
-    pub controller_terminal_key: Option<String>,
-    #[serde(default)]
     pub controller: Option<ControllerRecord>,
 }
 
@@ -246,8 +244,6 @@ pub struct CreateTowerRequest {
     pub space_folder: Option<String>,
     #[serde(default)]
     pub repo: Option<PlaceRef>,
-    #[serde(default)]
-    pub controller_terminal_key: Option<String>,
     #[serde(default)]
     pub controller: Option<ControllerRecord>,
 }

@@ -31,6 +31,7 @@ pub(super) fn sample_plan(steps: Vec<PlanStep>) -> Plan {
     Plan {
         id: 7,
         flight_id: Some("flight-1".to_string()),
+        callsign: None,
         state: PlanState::Active,
         base: "feat/plan-checks".to_string(),
         filed: 100,

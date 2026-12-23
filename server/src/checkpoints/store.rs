@@ -6,7 +6,7 @@ use crate::checkpoints::contract::{
 };
 use crate::checkpoints::resolve::resolve_checkpoint_session;
 use crate::store::{Store, StoreError, internal, now_ms};
-use airport_protocol::{AgentId, AgentKind, SessionId};
+use airport_protocol::{AgentId, AgentKind, Callsign, FlightId, SessionId};
 use rusqlite::{OptionalExtension, params, params_from_iter, types::ToSql};
 
 pub const MAX_ID_CHARS: usize = 128;
@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS checkpoints (
 CREATE INDEX IF NOT EXISTS idx_checkpoints_session ON checkpoints (session_id, at, id);";
 
 const SELECT_COLS: &str = "
-    c.tower_id, c.seq, c.session_id, a.id, a.kind, f.callsign, s.terminal,
+    c.tower_id, c.seq, c.session_id, a.id, a.kind, f.id, f.callsign, s.terminal,
     c.at, c.omp_session_id, c.compaction_entry_id, c.first_kept_entry_id,
     c.reason, c.tokens_before, c.tokens_after, c.short_summary, c.summary, c.summary_truncated
 ";
@@ -222,9 +222,10 @@ fn row_to_checkpoint(r: &rusqlite::Row<'_>) -> rusqlite::Result<CompactionCheckp
     let session_id = SessionId::new(r.get::<_, String>(2)?);
     let agent_id = AgentId::new(r.get::<_, String>(3)?);
     let agent_kind = parse_agent_kind_col(4, r.get(4)?)?;
-    let flight_callsign: Option<String> = r.get(5)?;
-    let terminal: Option<String> = r.get(6)?;
-    let reason = parse_reason_col(11, r.get(11)?)?;
+    let flight_id = r.get::<_, Option<String>>(5)?.map(FlightId::new);
+    let flight_callsign: Option<String> = r.get(6)?;
+    let terminal: Option<String> = r.get(7)?;
+    let reason = parse_reason_col(12, r.get(12)?)?;
     let session_key = project_session_key(
         &tower_id,
         agent_kind,
@@ -237,18 +238,19 @@ fn row_to_checkpoint(r: &rusqlite::Row<'_>) -> rusqlite::Result<CompactionCheckp
         seq: r.get(1)?,
         session_id,
         agent_id,
-        at: r.get(7)?,
+        at: r.get(8)?,
         session_key,
-        flight_id: flight_callsign,
-        omp_session_id: r.get(8)?,
-        compaction_entry_id: r.get(9)?,
-        first_kept_entry_id: r.get(10)?,
+        flight_id,
+        callsign: flight_callsign.map(Callsign::new),
+        omp_session_id: r.get(9)?,
+        compaction_entry_id: r.get(10)?,
+        first_kept_entry_id: r.get(11)?,
         reason,
-        tokens_before: r.get(12)?,
-        tokens_after: r.get(13)?,
-        short_summary: r.get(14)?,
-        summary: r.get(15)?,
-        summary_truncated: r.get(16)?,
+        tokens_before: r.get(13)?,
+        tokens_after: r.get(14)?,
+        short_summary: r.get(15)?,
+        summary: r.get(16)?,
+        summary_truncated: r.get(17)?,
     })
 }
 
@@ -283,6 +285,7 @@ fn row_to_summary(r: &rusqlite::Row<'_>) -> rusqlite::Result<CompactionCheckpoin
         at: cp.at,
         session_key: cp.session_key,
         flight_id: cp.flight_id,
+        callsign: cp.callsign,
         omp_session_id: cp.omp_session_id,
         compaction_entry_id: cp.compaction_entry_id,
         first_kept_entry_id: cp.first_kept_entry_id,
@@ -356,7 +359,8 @@ pub fn create_checkpoint(
             agent_id: resolved.agent_id,
             at,
             session_key,
-            flight_id: resolved.flight_callsign,
+            flight_id: resolved.flight_id,
+            callsign: resolved.flight_callsign.map(Callsign::new),
             omp_session_id,
             compaction_entry_id: req.compaction_entry_id,
             first_kept_entry_id: req.first_kept_entry_id,
@@ -410,8 +414,11 @@ pub fn list_checkpoints(
             conditions.push("f.callsign = ?".to_string());
             bind_values.push(own_callsign.to_string());
         } else if let Some(req_flight) = filter.flight_id {
-            conditions.push("(f.id = ? OR f.callsign = ?)".to_string());
-            bind_values.push(req_flight.to_string());
+            if crate::identifiers::is_flight_id_shape(req_flight) {
+                conditions.push("f.id = ?".to_string());
+            } else {
+                conditions.push("f.callsign = ?".to_string());
+            }
             bind_values.push(req_flight.to_string());
         }
 

@@ -156,7 +156,7 @@ describe("plan access, session ownership, and SSE isolation", () => {
 	});
 
 	test("plan_updated SSE events reach human and same-tower controller, never another tower", async () => {
-		const { url, human, t1, pilot1, ctrl1, ctrl2 } = await setupWorld();
+		const { url, human, t1, f1Id, pilot1, ctrl1, ctrl2 } = await setupWorld();
 		const sseHuman = await openSse(`${url}/api/v1/events`, bearer(human));
 		const sseCtrl1 = await openSse(`${url}/api/v1/events`, bearer(ctrl1));
 		const sseCtrl2 = await openSse(`${url}/api/v1/events`, bearer(ctrl2));
@@ -171,16 +171,17 @@ describe("plan access, session ownership, and SSE isolation", () => {
 			});
 			expect(res.status).toBe(201);
 			const plan = (await res.json()) as Plan;
+			const update = { plan_id: plan.id, flight_id: f1Id, callsign: "f1", state: "active", holds: 0 };
 			const hEv = await sseHuman.nextEvent();
 			const c1Ev = await sseCtrl1.nextEvent();
 			const c2Ev = await sseCtrl2.nextEvent(250);
 
 			expect(hEv?.event).toBe("plan_updated");
 			expect(hEv?.data?.tower_id).toBe(t1);
-			expect(hEv?.data?.data).toEqual({ plan_id: plan.id, flight_id: "f1", state: "active", holds: 0 });
+			expect(hEv?.data?.data).toEqual(update);
 			expect(c1Ev?.event).toBe("plan_updated");
 			expect(c1Ev?.data?.tower_id).toBe(t1);
-			expect(c1Ev?.data?.data).toEqual({ plan_id: plan.id, flight_id: "f1", state: "active", holds: 0 });
+			expect(c1Ev?.data?.data).toEqual(update);
 			expect(c2Ev).toBeNull();
 		} finally {
 			sseHuman.close();

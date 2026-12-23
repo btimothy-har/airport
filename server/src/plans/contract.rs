@@ -41,6 +41,8 @@ pub struct PlanEventData {
     pub plan_id: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flight_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callsign: Option<airport_protocol::Callsign>,
     pub state: PlanState,
     pub holds: i64,
 }

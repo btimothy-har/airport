@@ -173,7 +173,6 @@ mod tests {
                     place_key: "/tmp/repo".into(),
                     folder: Some("/tmp/repo".into()),
                     label: None,
-                    controller_terminal_key: Some("controller:tw".into()),
                     workspace_id: None,
                     reports_enabled: None,
                     space_folder: None,

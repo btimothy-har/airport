@@ -27,6 +27,17 @@ type ReleaseAllTicketsResponse = components["schemas"]["ReleaseAllTicketsRespons
 const { startServer, setupWorld, cleanup } = createTicketHarness("airport-tickets-");
 afterEach(cleanup);
 
+async function flightId(url: string, tok: string, towerId: string, callsign: string): Promise<string> {
+	const r = await api<{ flights: Array<{ id: string; callsign: string; status: string }> }>(
+		url,
+		`/api/v1/towers/${towerId}/flights`,
+		"GET",
+		bearer(tok),
+	);
+	expect(r.status).toBe(200);
+	return r.body.flights.find(f => f.callsign === callsign && f.status === "open")!.id;
+}
+
 async function openSse(url: string, tok: string, scope?: string) {
 	const ac = new AbortController();
 	const qs = scope ? `?scope=${encodeURIComponent(scope)}` : "";
@@ -355,7 +366,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect((await postUpdate(w.url, w.pilot1b, child.id, { state: "done", text: "not mine" })).status).toBe(403);
 
 		expect((await postUpdate(w.url, w.pilot1a2, child.id, { state: "claimed", text: "unassigned" })).status).toBe(409);
-		expect((await api(w.url, `/api/v1/tickets/${child.id}/assignment`, "PUT", bearer(w.ctrl1), { terminal_key: "term1", text: "rework" })).status).toBe(200);
+		expect((await api(w.url, `/api/v1/tickets/${child.id}/assignment`, "PUT", bearer(w.ctrl1), { flight_id: await flightId(w.url, w.ctrl1, w.t1, "f1"), text: "rework" })).status).toBe(200);
 		expect((await postUpdate(w.url, w.pilot1a2, child.id, { state: "claimed", text: "rework" })).status).toBe(201);
 		expect((await postUpdate(w.url, w.pilot1a2, child.id, { state: "blocked", text: "pause" })).status).toBe(201);
 		expect((await postUpdate(w.url, w.pilot1b, child.id, { state: "blocked", text: "nope" })).status).toBe(403);
@@ -630,7 +641,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		).toBe(201);
 	});
 
-	test("release-all keeps an assignment to another terminal and clears one to the released holder's own terminal", async () => {
+	test("release-all keeps an assignment to another flight and clears one to the released holder's own flight", async () => {
 		const w = await setupWorld();
 		const fileTicket = async (title: string): Promise<Ticket> => {
 			const res = await api<Ticket>(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl1), {
@@ -648,13 +659,15 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect((await postUpdate(w.url, w.ctrl1, tReassigned.id, { state: "ready", text: "go" })).status).toBe(201);
 		expect((await postUpdate(w.url, w.pilot1a, tReassigned.id, { state: "claimed", text: "start" })).status).toBe(201);
 
+		const f1Id = await flightId(w.url, w.ctrl1, w.t1, "f1");
+		const f2Id = await flightId(w.url, w.ctrl1, w.t1, "f2");
 		const assignRes = await api<{ recorded: boolean; ticket: Ticket }>(
 			w.url,
 			`/api/v1/tickets/${tReassigned.id}/assignment`,
 			"PUT",
 			bearer(w.ctrl1),
 			{
-				terminal_key: "term2",
+				flight_id: f2Id,
 				seen_holder: `${w.t1}/f1@term1`,
 				text: "take over from ended session",
 			},
@@ -662,8 +675,8 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(assignRes.status).toBe(200);
 		expect(assignRes.body.recorded).toBe(true);
 
-		// Ticket 2: claimed by pilot1a (term1), then assigned to term1 itself so assigned_to is set before release-all.
-		const tOwn = await fileTicket("Assigned to own terminal");
+		// Ticket 2: claimed by pilot1a (term1), then assigned to f1 itself so assigned_to is set before release-all.
+		const tOwn = await fileTicket("Assigned to own flight");
 		expect((await postUpdate(w.url, w.ctrl1, tOwn.id, { state: "ready", text: "go" })).status).toBe(201);
 		expect((await postUpdate(w.url, w.pilot1a, tOwn.id, { state: "claimed", text: "start" })).status).toBe(201);
 		const assignOwn = await api<{ recorded: boolean; ticket: Ticket }>(
@@ -671,17 +684,18 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			`/api/v1/tickets/${tOwn.id}/assignment`,
 			"PUT",
 			bearer(w.ctrl1),
-			{ terminal_key: "term1" },
+			{ flight_id: f1Id },
 		);
 		expect(assignOwn.status).toBe(200);
-		expect(assignOwn.body.ticket.assigned_to).toBe("term1");
+		expect(assignOwn.body.ticket.assigned_to).toBe("f1");
+		expect(assignOwn.body.ticket.assigned_flight_id).toBe(f1Id);
 		// Release everything held by t1/f1@term1.
 		const relRes = await api<{ tickets: Ticket[] }>(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
 			holder: `${w.t1}/f1@term1`,
 			reason: "session ended",
 		});
 		expect(relRes.status).toBe(200);
-		expect(relRes.body.tickets.find(t => t.id === tReassigned.id)?.assigned_to).toBe("term2");
+		expect(relRes.body.tickets.find(t => t.id === tReassigned.id)?.assigned_to).toBe("f2");
 		expect(relRes.body.tickets.find(t => t.id === tOwn.id)?.assigned_to).toBeNull();
 
 		// Second flight (pilot1b on term2) can claim the reassigned ticket.
@@ -728,13 +742,15 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		await post(w.ctrl1, { state: "ready", text: "context" }, "note");
 		await post(w.pilot1a, { state: "claimed", text: "" }, "claim");
 		await post(w.pilot1a, { state: "claimed", text: "progress" }, "note");
-		expect((await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), { terminal_key: "term2", seen_holder: `${w.t1}/f1@term1` })).status).toBe(200);
+		const f1Id = await flightId(w.url, w.ctrl1, w.t1, "f1");
+		const f2Id = await flightId(w.url, w.ctrl1, w.t1, "f2");
+		expect((await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), { flight_id: f2Id, seen_holder: `${w.t1}/f1@term1` })).status).toBe(200);
 		await post(w.pilot1b, { state: "claimed", text: "taking over" }, "takeover");
 		await post(w.pilot1b, { state: "claimed", text: "note right after takeover" }, "note");
 		await post(w.pilot1b, { state: "blocked", text: "waiting" }, "block");
 		await post(w.pilot1b, { state: "claimed", text: "resumed" }, "claim");
 		await post(w.pilot1b, { state: "blocked", text: "waiting again" }, "block");
-		expect((await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), { terminal_key: "term1", seen_holder: `${w.t1}/f2@term2` })).status).toBe(200);
+		expect((await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), { flight_id: f1Id, seen_holder: `${w.t1}/f2@term2` })).status).toBe(200);
 		await post(w.pilot1a, { state: "claimed", text: "takeover blocked" }, "takeover");
 		await post(w.pilot1a, { state: "done", text: "finished" }, "done");
 		await post(w.ctrl1, { state: "ready", text: "reopen" }, "return");
@@ -837,9 +853,11 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		const t1 = await mkTicket(w.url, w.ctrl1, { title: "Done lifecycle" });
 		await postUpdate(w.url, w.ctrl1, t1.id, { state: "ready", text: "ready" });
 		await postUpdate(w.url, w.pilot1a, t1.id, { state: "claimed", text: "start" });
-		const preDoneAssign = await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), { terminal_key: "term2", seen_holder: `${w.t1}/f1@term1`, text: "handover" });
+		const f1Id = await flightId(w.url, w.ctrl1, w.t1, "f1");
+		const f2Id = await flightId(w.url, w.ctrl1, w.t1, "f2");
+		const preDoneAssign = await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), { flight_id: f2Id, seen_holder: `${w.t1}/f1@term1`, text: "handover" });
 		expect(preDoneAssign.status).toBe(200);
-		expect(preDoneAssign.body).toMatchObject({ recorded: true, ticket: { assigned_to: "term2" } });
+		expect(preDoneAssign.body).toMatchObject({ recorded: true, ticket: { assigned_to: "f2", assigned_flight_id: f2Id } });
 
 		const done = await postUpdate(w.url, w.pilot1a, t1.id, { state: "done", text: "shipped" });
 		expect(done.status).toBe(201);
@@ -864,9 +882,8 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect((await postUpdate(w.url, w.ctrl1, t1.id, { state: "done", text: "controller note" })).status).toBe(201);
 		expect((await postUpdate(w.url, w.humanToken, t1.id, { state: "done", text: "human note" })).status).toBe(201);
 
-		// Controller assigns done ticket to another flight without closing pilot1a; assigned pilot claims it.
 		const assigned = await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), {
-			terminal_key: "term2",
+			flight_id: f2Id,
 			text: "follow-up",
 		});
 		expect(assigned.status).toBe(200);
@@ -885,12 +902,12 @@ describe("tickets lifecycle HTTP behaviour", () => {
 
 		// Closing a claimed ticket clears holder, claimed_at, and assigned_to.
 		const preCloseAssign = await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), {
-			terminal_key: "term1",
+			flight_id: f1Id,
 			seen_holder: `${w.t1}/f2@term2`,
 			text: "queued handover",
 		});
 		expect(preCloseAssign.status).toBe(200);
-		expect(preCloseAssign.body).toMatchObject({ recorded: true, ticket: { assigned_to: "term1" } });
+		expect(preCloseAssign.body).toMatchObject({ recorded: true, ticket: { assigned_to: "f1", assigned_flight_id: f1Id } });
 		const closed = await postUpdate(w.url, w.ctrl1, t1.id, {
 			state: "closed",
 			text: "merged",
@@ -939,7 +956,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			}
 			if (startState === "done_assigned") {
 				expect(
-					(await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), { terminal_key: "term1" })).status,
+					(await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), { flight_id: await flightId(w.url, w.ctrl1, w.t1, "f1") })).status,
 				).toBe(200);
 			}
 			const tok = callerKind === "ctrl" ? w.ctrl1 : w.pilot1a;
@@ -984,7 +1001,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(sameFlightNoop.body.ticket.holder).toBe(`${w.t1}/f1@term1`);
 		expect(sameFlightNoop.body.update.id).toBe(claimed.body.update.id);
 		// A different assigned flight claiming with empty text is a real takeover.
-		expect((await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), { terminal_key: "term2", seen_holder: `${w.t1}/f1@term1` })).status).toBe(200);
+		expect((await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), { flight_id: await flightId(w.url, w.ctrl1, w.t1, "f2"), seen_holder: `${w.t1}/f1@term1` })).status).toBe(200);
 		const takeover = await postUpdate(w.url, w.pilot1b, t.id, { state: "claimed", text: "  " });
 		expect(takeover.status).toBe(201);
 		expect(takeover.body.ticket.holder).toBe(`${w.t1}/f2@term2`);
@@ -997,9 +1014,10 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "" });
 		await postUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "" });
 		await postUpdate(w.url, w.pilot1a, t.id, { state: "blocked", text: "waiting" });
-		const preAssign = await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), { terminal_key: "term2", seen_holder: `${w.t1}/f1@term1` });
+		const f2Id = await flightId(w.url, w.ctrl1, w.t1, "f2");
+		const preAssign = await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), { flight_id: f2Id, seen_holder: `${w.t1}/f1@term1` });
 		expect(preAssign.status).toBe(200);
-		expect(preAssign.body).toMatchObject({ recorded: true, ticket: { assigned_to: "term2" } });
+		expect(preAssign.body).toMatchObject({ recorded: true, ticket: { assigned_to: "f2", assigned_flight_id: f2Id } });
 
 		const done = await postUpdate(w.url, w.pilot1a, t.id, { state: "done", text: "resolved" });
 		expect(done.status).toBe(201);

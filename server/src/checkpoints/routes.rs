@@ -254,7 +254,7 @@ async fn get_checkpoint(
         Err(e) => return map_err(e),
     };
     if let ReadCaller::Pilot(own_flight) = caller
-        && cp.flight_id.as_deref() != Some(own_flight)
+        && cp.callsign.as_ref().map(|c| c.as_str()) != Some(own_flight)
     {
         return api_error(
             StatusCode::FORBIDDEN,

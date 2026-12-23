@@ -211,7 +211,7 @@ describe("flights identity, retention, and resolution", () => {
 		}
 	});
 
-	test("concurrent creates leave one open flight, status omits closed reused callsign, and closed terminal is refused by ticket assignment", async () => {
+	test("concurrent creates leave one open flight, status omits closed reused callsign, and closed flight is refused by ticket assignment", async () => {
 		const { url, token } = await startServer();
 		const tower = (await (
 			await fetch(`${url}/api/v1/towers`, {
@@ -259,7 +259,6 @@ describe("flights identity, retention, and resolution", () => {
 		expect(status.flights[0].callsign).toBe("race-1");
 		expect(status.flights[0].terminal).toBe("t-new");
 
-		// Closed flight's old terminal is refused by ticket assignment.
 		const filed = (await (
 			await fetch(`${url}/api/v1/tickets`, {
 				method: "POST",
@@ -275,9 +274,9 @@ describe("flights identity, retention, and resolution", () => {
 		const badAssign = await fetch(`${url}/api/v1/tickets/${filed.id}/assignment`, {
 			method: "PUT",
 			headers: { ...bearer(token), "content-type": "application/json" },
-			body: JSON.stringify({ assigned_to: fOld.terminal }),
+			body: JSON.stringify({ flight_id: fOld.id }),
 		});
-		expect(badAssign.status).toBe(400);
+		expect(badAssign.status).toBe(404);
 
 		// Monotone close across repeated open/close cycles (HTTP-only check).
 		const all = (await (

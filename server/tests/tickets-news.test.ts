@@ -22,8 +22,8 @@ type ScrubContextResponse = components["schemas"]["ScrubContextResponse"];
 const { startServer, setupWorld, cleanup } = createTicketHarness("airport-tickets-news-");
 afterEach(cleanup);
 
-async function putFlight(url: string, tok: string, towerId: string, flightId: string, repoKey: string) {
-	const r = await api(url, `/api/v1/towers/${towerId}/flights/${flightId}`, "PUT", bearer(tok), {
+async function putFlight(url: string, tok: string, towerId: string, flightId: string, repoKey: string): Promise<string> {
+	const r = await api<{ id: string }>(url, `/api/v1/towers/${towerId}/flights/${flightId}`, "PUT", bearer(tok), {
 		callsign: flightId,
 		title: `Work ${flightId}`,
 		charter: `Charter ${flightId}`,
@@ -34,14 +34,25 @@ async function putFlight(url: string, tok: string, towerId: string, flightId: st
 		copy: { path: `/tmp/wt/${flightId}`, branch: `wt/${flightId}`, base: "refs/remotes/origin/main" },
 	});
 	expect(r.status).toBe(200);
+	return r.body.id;
 }
 
+async function flightId(url: string, tok: string, towerId: string, callsign: string): Promise<string> {
+	const r = await api<{ flights: Array<{ id: string; callsign: string; status: string }> }>(
+		url,
+		`/api/v1/towers/${towerId}/flights`,
+		"GET",
+		bearer(tok),
+	);
+	expect(r.status).toBe(200);
+	return r.body.flights.find(f => f.callsign === callsign && f.status === "open")!.id;
+}
 async function setupNewsHistory() {
 	const w = await setupWorld();
 	const t1b = await mkTower(w.url, w.humanToken, "/work/repo-t1b");
 	const ctrl1b = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: t1b, terminal_key: "ctrl-t1b" });
 	await mkFlight(w.url, ctrl1b, t1b, "fb", "termb", "/work/repo-t1b");
-	await putFlight(w.url, w.ctrl1, w.t1, "falcon-1", "/work/repo-t2");
+	const falconId = await putFlight(w.url, w.ctrl1, w.t1, "falcon-1", "/work/repo-t2");
 	const db = new Database(path.join(w.home, "airport.db"));
 	try {
 		const ag = (sql: string, ...p: string[]) => db.query<{ id: string }, string[]>(sql).get(...p)!.id;
@@ -74,7 +85,7 @@ async function setupNewsHistory() {
 		db.close();
 	}
 	expect((await markRead(w.url, w.ctrl1, { cursor: 10 }, w.t1)).status).toBe(200);
-	return w;
+	return { ...w, falconId };
 }
 
 const getInbox = (url: string, tok: string, tower: string) =>
@@ -124,7 +135,7 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 		expect(news.status).toBe(200);
 		expect(news.body.updates.map(u => u.id)).toEqual([11]);
 		expect(news.body.cursor).toBe(23);
-		expect(news.body.conditions).toEqual([{ flight_terminal: "falcon-1@term-falcon-1", condition: "unregistered" }]);
+		expect(news.body.conditions).toEqual([{ flight_id: w.falconId, flight_terminal: "falcon-1@term-falcon-1", condition: "unregistered" }]);
 	});
 
 	test("a flight repository and controller filing history do not bring in away pilot filings", async () => {
@@ -317,12 +328,13 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 			).status,
 		).toBe(200);
 		const otherRelId = (await api<TicketView>(w.url, `/api/v1/tickets/${tOtherTower.id}`, "GET", bearer(ctrl1b))).body.updates.at(-1)!.id;
-		// 6. Controller self-claims tSelf, assigns to term1 (pilot takes over claimed -> claimed), then release-all -> news for t1.
+		// 6. Controller self-claims tSelf, assigns to f1 (pilot takes over claimed -> claimed), then release-all -> news for t1.
 		expect((await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "claimed", text: "self claim 3" })).status).toBe(201);
+		const f1Id = await flightId(w.url, w.ctrl1, w.t1, "f1");
 		expect(
 			(
 				await api(w.url, `/api/v1/tickets/${tSelf.id}/assignment`, "PUT", bearer(w.ctrl1), {
-					terminal_key: "term1",
+					flight_id: f1Id,
 					seen_holder: `controller:${w.t1}`,
 				})
 			).status,

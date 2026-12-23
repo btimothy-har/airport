@@ -100,7 +100,7 @@ async function holdTicket(
 	pilot: string,
 	place: string,
 	state: "claimed" | "blocked",
-	assignAfter?: { terminal_key: string; seen_holder: string },
+	assignAfter?: { flight_id: string; seen_holder: string },
 ): Promise<Ticket> {
 	const tk = (await (await post(`${url}/api/v1/tickets`, human, { place_key: place, place_label: place, title: "w", body: "b" })).json()) as Ticket;
 	await post(`${url}/api/v1/tickets/${tk.id}/updates`, human, { state: "ready", text: "go" });
@@ -154,11 +154,11 @@ describe("Herdr feed automatic reconciliation", () => {
 		await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f2@p2`, terminal: "p2", run_id: "r2" });
 		await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f3@p3`, terminal: "p3", run_id: "r3" });
 
-		const tk1 = await holdTicket(srv.url, tok, pilot1, "/tmp/p1", "claimed", { terminal_key: "p1", seen_holder: `${t1}/f1@p1` });
-		const tk2 = await holdTicket(srv.url, tok, pilot1, "/tmp/p1", "blocked", { terminal_key: "p2", seen_holder: `${t1}/f1@p1` });
+		const tk1 = await holdTicket(srv.url, tok, pilot1, "/tmp/p1", "claimed", { flight_id: f1, seen_holder: `${t1}/f1@p1` });
+		const tk2 = await holdTicket(srv.url, tok, pilot1, "/tmp/p1", "blocked", { flight_id: f2, seen_holder: `${t1}/f1@p1` });
 		await putFlight(srv.url, tok, t1, "fo", "p1");
 		const tkOrphan = await holdTicket(srv.url, tok, pilotOrphan, "/tmp/p1", "blocked");
-		const tk3 = await holdTicket(srv.url, tok, pilot2, "/tmp/p1", "claimed", { terminal_key: "p2", seen_holder: `${t1}/f2@p2` });
+		const tk3 = await holdTicket(srv.url, tok, pilot2, "/tmp/p1", "claimed", { flight_id: f2, seen_holder: `${t1}/f2@p2` });
 		const tk4 = await holdTicket(srv.url, tok, pilot3, "/tmp/p1", "claimed");
 
 		const pilotAc = new AbortController();
@@ -204,10 +204,11 @@ describe("Herdr feed automatic reconciliation", () => {
 
 		const v1 = await ticketOf(srv.url, tok, tk1.id);
 		expect(v1.ticket).toMatchObject({ state: "ready", holder: null, assigned_to: null });
+		expect(v1.ticket.assigned_flight_id).toBeUndefined();
 		expect(v1.updates.at(-1)).toMatchObject({ kind: "release_session_end", author: "program", text: "the flight's session ended" });
-		expect((await ticketOf(srv.url, tok, tk2.id)).ticket).toMatchObject({ state: "ready", holder: null, assigned_to: "p2" });
+		expect((await ticketOf(srv.url, tok, tk2.id)).ticket).toMatchObject({ state: "ready", holder: null, assigned_to: "f2", assigned_flight_id: f2 });
 		expect((await ticketOf(srv.url, tok, tkOrphan.id)).ticket.state).toBe("ready");
-		expect((await ticketOf(srv.url, tok, tk3.id)).ticket).toMatchObject({ state: "claimed", holder: `${t1}/f2@p2`, assigned_to: "p2" });
+		expect((await ticketOf(srv.url, tok, tk3.id)).ticket).toMatchObject({ state: "claimed", holder: `${t1}/f2@p2`, assigned_to: "f2", assigned_flight_id: f2 });
 
 		standIn.sendEvent("p3", "lost", { reason: "signaled", exit_code: null, signal: 9, finished_ms: null });
 		await waitUntil("p3 lost", async () => (await sessionsOf(srv.url, tok, t1)).find(s => s.key === `${t1}/f3@p3`)?.presence === "ended");

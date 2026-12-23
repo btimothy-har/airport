@@ -21,7 +21,6 @@ async fn post_ack_hook_fires_once_on_delivered_modes_and_not_on_failed_or_409() 
                 place_key: "/tmp/repo".into(),
                 folder: Some("/tmp/repo".into()),
                 label: None,
-                controller_terminal_key: Some("controller:t1".into()),
                 workspace_id: None,
                 reports_enabled: None,
                 space_folder: None,

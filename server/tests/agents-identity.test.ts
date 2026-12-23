@@ -199,12 +199,13 @@ describe("agents identity, uniqueness, and nullable terminal", () => {
 			body: JSON.stringify(sampleUpsert("owl-10", "term-10")),
 		});
 		expect(createRes.status).toBe(200);
+		const flight = (await createRes.json()) as FlightRecord;
 
 		const ackRes = await fetch(`${url}/api/v1/towers/${tower.id}/inbox/read`, {
 			method: "POST",
 			headers: { ...bearer(token), "content-type": "application/json" },
 			body: JSON.stringify({
-				conditions: [{ flight_terminal: "owl-10@term-10", condition: "unregistered" }],
+				conditions: [{ flight_id: flight.id, flight_terminal: "owl-10@term-10", condition: "unregistered" }],
 			}),
 		});
 		expect(ackRes.status).toBe(200);
@@ -212,7 +213,7 @@ describe("agents identity, uniqueness, and nullable terminal", () => {
 		const ctrlBefore = (await (
 			await fetch(`${url}/api/v1/towers/${tower.id}/controller`, { headers: bearer(token) })
 		).json()) as ControllerState;
-		expect(ctrlBefore.conditions.map(c => `${c.flight_terminal}:${c.condition}`)).toEqual(["owl-10@term-10:unregistered"]);
+		expect(ctrlBefore.conditions).toEqual([{ flight_id: flight.id, flight_terminal: "owl-10@term-10", condition: "unregistered" }]);
 
 		const moveRes = await fetch(`${url}/api/v1/towers/${tower.id}/flights/owl-10`, {
 			method: "PUT",
@@ -229,6 +230,6 @@ describe("agents identity, uniqueness, and nullable terminal", () => {
 		const inboxAfter = (await (
 			await fetch(`${url}/api/v1/towers/${tower.id}/inbox`, { headers: bearer(token) })
 		).json()) as ControllerInboxResponse;
-		expect(inboxAfter.conditions).toContainEqual({ flight_terminal: "owl-10@term-11", condition: "unregistered" });
+		expect(inboxAfter.conditions).toContainEqual({ flight_id: flight.id, flight_terminal: "owl-10@term-11", condition: "unregistered" });
 	});
 });

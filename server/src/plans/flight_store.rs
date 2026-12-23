@@ -35,9 +35,8 @@ pub fn create_flight_plan(
     let owner_flight_id = owner.flight_id.clone().ok_or_else(|| {
         StoreError::BadRequest("flight_id is required to file a flight plan".into())
     })?;
-    if let Some(cs) = owner.callsign.clone() {
-        plan.flight_id = Some(cs);
-    }
+    plan.flight_id = Some(owner_flight_id.as_str().to_string());
+    plan.callsign = owner.callsign.clone().map(airport_protocol::Callsign::new);
     let tower_id = owner.tower_id.clone();
     let cfg = store.cfg();
 
@@ -125,15 +124,9 @@ pub fn get_plan_by_flight(
                 |r| r.get(0),
             )
         } else {
-            conn.query_row(
-                "SELECT p.id FROM plans p
-                 JOIN flights f ON f.id = p.flight_id
-                 JOIN flight_state fs ON fs.flight_id = f.id
-                 WHERE f.callsign = ?1
-                 ORDER BY (fs.status = 'open') DESC, p.state IN ('active', 'held') DESC, p.id DESC LIMIT 1",
-                params![flight_ref],
-                |r| r.get(0),
-            )
+            return Err(StoreError::BadRequest(
+                "tower_id is required when looking up a plan by callsign".into(),
+            ));
         }
         .optional()
         .map_err(internal)?;

@@ -90,7 +90,11 @@ describe("what a check is given", () => {
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan)).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
 		const end = api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a" });
-		const planOf = async (token: string) => (await api<Plan>(ctx.srv, token, "GET", "/api/v1/plans/by-flight/owl-1")).body;
+		const planOf = async (token: string) => {
+			const plan = await api<Plan>(ctx.srv, token, "GET", `/api/v1/plans/by-flight/${ctx.flightId}`);
+			expect(plan.status).toBe(200);
+			return plan.body;
+		};
 		let shown = await planOf(ctx.ctrl);
 		while (!shown.steps[0]!.check_state?.result_file) {
 			await Bun.sleep(15); // polling the live server until its checker is recorded

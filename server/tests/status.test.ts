@@ -30,7 +30,7 @@ interface TowerStatusResponse {
 		hold_number?: number | null;
 		plan: { id: number; state: string; holds: number; active_step: string | null } | null;
 		holds: Array<{ id: number; title: string; state: string }>;
-		assigned: Array<{ id: number; title: string; state: string; assigned_to?: string | null }>;
+		assigned: Array<{ id: number; title: string; state: string; assigned_to?: string | null; assigned_flight_id?: string | null }>;
 	}>;
 	queue: {
 		ready: Array<{ id: number; title: string; state: string }>;
@@ -188,7 +188,7 @@ describe("read-only tower status endpoint", () => {
 		).toBe(200);
 
 		// f1: live, working, active plan, holds a claimed ticket.
-		await putFlight(url, humanToken, t1, "f1", "p1");
+		const f1Id = await putFlight(url, humanToken, t1, "f1", "p1");
 		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
 			method: "POST",
 			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" }),
@@ -200,7 +200,7 @@ describe("read-only tower status endpoint", () => {
 		const plan = await req<{ id: number }>(`${url}/api/v1/plans/flight`, pilot1, {
 			method: "POST",
 			body: JSON.stringify({
-				flight_id: "f1",
+				flight_id: f1Id,
 				base: "main",
 				objectives: ["obj"],
 				tickets: [],
@@ -261,7 +261,7 @@ describe("read-only tower status endpoint", () => {
 			(
 				await req(`${url}/api/v1/tickets/${tAssigned.body.id}/assignment`, ctrl, {
 					method: "PUT",
-					body: JSON.stringify({ terminal_key: "p1" }),
+					body: JSON.stringify({ flight_id: f1Id }),
 				})
 			).status,
 		).toBe(200);
@@ -390,7 +390,7 @@ describe("read-only tower status endpoint", () => {
 		const t1 = await createTower(url, humanToken, "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", t1);
 
-		// Simulate airport open: PATCH /towers/{id} saves the Herdr tab terminal id ("t3") into controller_terminal_key.
+		// Simulate airport open: PATCH /towers/{id} saves the Herdr tab terminal id ("t3") into controller.terminal.
 		expect(
 			(
 				await req(`${url}/api/v1/towers/${t1}`, humanToken, {

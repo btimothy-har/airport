@@ -128,6 +128,7 @@ pub fn new_flight_plan(req: CreateFlightPlanRequest, at: i64) -> Result<Plan, St
     Ok(Plan {
         id: 0,
         flight_id: Some(flight_id),
+        callsign: None,
         state: PlanState::Active,
         base: req.base,
         filed: at,

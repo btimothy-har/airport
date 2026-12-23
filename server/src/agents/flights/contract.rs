@@ -19,6 +19,8 @@ pub enum FlightCondition {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ConditionEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flight_id: Option<FlightId>,
     pub flight_terminal: String,
     pub condition: FlightCondition,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -27,6 +29,8 @@ pub struct ConditionEntry {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct InboxConditionEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flight_id: Option<FlightId>,
     pub flight_terminal: String,
     pub condition: InboxCondition,
     #[serde(default, skip_serializing_if = "Option::is_none")]

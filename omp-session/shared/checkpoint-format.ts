@@ -5,7 +5,7 @@ import { AirportError } from "../../core/store/store.ts";
 import { AGENT_TEXT_MARK } from "../../core/store/tickets/types.ts";
 import type { SessionStore } from "./store.ts";
 
-const ownerOf = (cp: { flight_id?: string | null }): string => cp.flight_id ? `flight ${promptLine(cp.flight_id)}` : "controller";
+const ownerOf = (cp: { flight_id?: string | null; callsign?: string | null }): string => (cp.callsign || cp.flight_id) ? `flight ${promptLine((cp.callsign || cp.flight_id)!)}` : "controller";
 
 /** Formats a chronological list of compaction checkpoints grouped by session. */
 export function formatCheckpointList(res: CompactionCheckpointListResponse): string {

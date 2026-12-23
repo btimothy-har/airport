@@ -96,7 +96,7 @@ async function setupWithHeldPlan(holdKind: "request" | "failed") {
 			db.close();
 		}
 	}
-	return { srv, towerId, place, ctrl, pilot, pilotAgentId, mint, planId };
+	return { srv, towerId, place, ctrl, pilot, pilotAgentId, mint, planId, flightId: putFl.body.id };
 }
 
 describe("POST /api/v1/machine/towers/{tower_id}/plans/{plan_id}/answer", () => {
@@ -144,7 +144,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/plans/{plan_id}/answer", () => 
 		expect(r2.status).toBe(200);
 		expect(r2.body.delivered).toBe(false);
 		expect(r2.body.outcome).toBe("failed");
-		expect(r2.body.text).toContain("answered, but flight owl-1 did not take the message: tell it with flight send");
+		expect(r2.body.text).toContain(`answered, but flight ${failed.flightId} did not take the message: tell it with flight send`);
 		expect(r2.body.text).toContain("Step build has now been continued 1 time.");
 		expect(d2.sender).toBe("controller");
 		expect(String(d2.payload)).toStartWith("The controller let the held step of your flight plan continue: fix the parser directly\nNext: ");

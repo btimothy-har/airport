@@ -250,12 +250,13 @@ pub(super) fn load_plan_conn(
 
     let owner = PlanOwner {
         tower_id: Some(tower_id),
-        flight_id: Some(airport_protocol::FlightId::new(flight_id)),
+        flight_id: Some(airport_protocol::FlightId::new(flight_id.clone())),
         callsign: Some(callsign.clone()),
     };
     let plan = Plan {
         id,
-        flight_id: Some(callsign),
+        flight_id: Some(flight_id),
+        callsign: Some(airport_protocol::Callsign::new(callsign)),
         state: parse_plan_state(&state_s)?,
         base,
         filed,

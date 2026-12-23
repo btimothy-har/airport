@@ -744,7 +744,6 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		expect(got.status).toBe(200);
 		const tower = (await got.json()) as Tower;
 		expect(tower.reports_enabled).toBe(true);
-		expect(tower.controller_terminal_key).toBe("t1m0");
 		expect(tower.controller).toMatchObject({ terminal: "t1m0", tab: "tab-1", since: 1000, launched: 1001 });
 		expect(tower.space_folder).toBe("/tmp/space-t1");
 		expect(tower.repo).toEqual(repoRef);
@@ -848,16 +847,15 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			message_cursor: messageId,
 		});
 
-		// Seed controller_condition_acks rows and verify cleared_conditions deletes only exact (flight_terminal, condition, hold_number) matches.
-		await putTestFlight(url, auth, towerId, "f2", { terminal: "t2" });
-		await putTestFlight(url, auth, towerId, "f3", { terminal: "t3" });
+		// Seed controller_condition_acks rows and verify cleared_conditions deletes only exact (flight_id, condition, hold_number) matches.
+		const f2Id = await putTestFlight(url, auth, towerId, "f2", { terminal: "t2" });
+		const f3Id = await putTestFlight(url, auth, towerId, "f3", { terminal: "t3" });
 		const seedDb = new Database(path.join(home, "airport.db"));
 		try {
 			const ctrlId = seedDb.query<{ id: string }, [string]>("SELECT id FROM agents WHERE tower_id = ? AND kind = 'controller'").get(towerId)!.id;
-			const fid = (c: string) => seedDb.query<{ id: string }, [string, string]>("SELECT id FROM flights WHERE tower_id = ? AND callsign = ?").get(towerId, c)!.id;
 			seedDb.run(
 				"INSERT INTO controller_condition_acks (agent_id, flight_id, condition, hold_number) VALUES (?, ?, 'error', NULL), (?, ?, 'ended', NULL), (?, ?, 'held', 1)",
-				[ctrlId, fid("f1"), ctrlId, fid("f2"), ctrlId, fid("f3")],
+				[ctrlId, f1Id, ctrlId, f2Id, ctrlId, f3Id],
 			);
 		} finally {
 			seedDb.close();
@@ -866,9 +864,9 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			(
 				await postJson(`/api/v1/towers/${towerId}/inbox/read`, {
 					cleared_conditions: [
-						{ flight_terminal: "f2@t2", condition: "idle" }, // wrong condition: must stay
-						{ flight_terminal: "f1@t1", condition: "error" }, // exact match: must delete
-						{ flight_terminal: "f3@t3", condition: "held", hold_number: 2 }, // wrong hold_number: must stay
+						{ flight_id: f2Id, flight_terminal: "f2@t2", condition: "idle" }, // wrong condition: must stay
+						{ flight_id: f1Id, flight_terminal: "f1@t1", condition: "error" }, // exact match: must delete
+						{ flight_id: f3Id, flight_terminal: "f3@t3", condition: "held", hold_number: 2 }, // wrong hold_number: must stay
 					],
 				})
 			).status,
@@ -878,29 +876,29 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			log_cursor: 2,
 			message_cursor: messageId,
 			conditions: [
-				{ flight_terminal: "f2@t2", condition: "ended" },
-				{ flight_terminal: "f3@t3", condition: "held", hold_number: 1 },
+				{ flight_id: f2Id, flight_terminal: "f2@t2", condition: "ended" },
+				{ flight_id: f3Id, flight_terminal: "f3@t3", condition: "held", hold_number: 1 },
 			],
 		});
 		expect(
 			(
 				await postJson(`/api/v1/towers/${towerId}/inbox/read`, {
-					cleared_conditions: [{ flight_terminal: "f3@t3", condition: "held", hold_number: 1 }],
+					cleared_conditions: [{ flight_id: f3Id, flight_terminal: "f3@t3", condition: "held", hold_number: 1 }],
 				})
 			).status,
 		).toBe(200);
 		const t1AfterClear: ControllerState = await (
 			await fetch(`${url}/api/v1/towers/${towerId}/controller`, { headers: auth })
 		).json();
-		expect(t1AfterClear.conditions).toEqual([{ flight_terminal: "f2@t2", condition: "ended" }]);
+		expect(t1AfterClear.conditions).toEqual([{ flight_id: f2Id, flight_terminal: "f2@t2", condition: "ended" }]);
 
 		// Invalid cursor, blank flight_terminal, negative message_cursor, hold_number on non-held, and hold_number < 1 return 400.
 		for (const badBody of [
 			{ cursor: -1 },
 			{ conditions: [{ flight_terminal: "   ", condition: "idle" }] },
 			{ message_cursor: -1 },
-			{ conditions: [{ flight_terminal: "f1@t1", condition: "idle", hold_number: 1 }] },
-			{ conditions: [{ flight_terminal: "f1@t1", condition: "held", hold_number: 0 }] },
+			{ conditions: [{ flight_id: f1Id, flight_terminal: "f1@t1", condition: "idle", hold_number: 1 }] },
+			{ conditions: [{ flight_id: f1Id, flight_terminal: "f1@t1", condition: "held", hold_number: 0 }] },
 		]) {
 			expect((await postJson(`/api/v1/towers/${towerId}/inbox/read`, badBody)).status).toBe(400);
 		}
@@ -917,7 +915,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			watch_seconds: 45,
 			log_cursor: 2,
 			message_cursor: messageId,
-			conditions: [{ flight_terminal: "f2@t2", condition: "ended" }],
+			conditions: [{ flight_id: f2Id, flight_terminal: "f2@t2", condition: "ended" }],
 		});
 		const t1InboxAfter: ControllerInboxResponse = await (
 			await fetch(`${second.url}/api/v1/towers/${towerId}/inbox`, { headers: second.auth })

@@ -131,6 +131,7 @@ pub(super) fn plan_event_data(plan: &Plan) -> PlanEventData {
     PlanEventData {
         plan_id: plan.id,
         flight_id: plan.flight_id.clone(),
+        callsign: plan.callsign.clone(),
         state: plan.state,
         holds: plan.holds,
     }

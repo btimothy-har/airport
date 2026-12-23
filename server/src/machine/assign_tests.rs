@@ -84,6 +84,8 @@ fn ticket(state: TicketState, holder: Option<&str>) -> Ticket {
         filed_by: "controller".into(),
         holder: holder.map(Into::into),
         assigned_to: None,
+        holding_flight_id: None,
+        assigned_flight_id: None,
         claimed_at: None,
         branch: None,
         pull: None,
@@ -305,31 +307,52 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
         ""
     );
     assert_eq!(
-        rival_warning_suffix("tw_1", &flights, owl, Some("tw_1/owl-1@t1"), &live, now),
+        rival_warning_suffix("tw_1", &flights, owl, Some(&flights[0].id), &live, now),
         ""
     );
     assert_eq!(
-        rival_warning_suffix("tw_1", &flights, owl, Some("tw_1/owl-1@t0"), &live, now),
+        rival_warning_suffix(
+            "tw_1",
+            &flights,
+            owl,
+            Some(&airport_protocol::FlightId::new("fl_0000000000000010")),
+            &live,
+            now,
+        ),
         ""
     );
     assert!(
-        rival_warning_suffix("tw_1", &flights, owl, Some("tw_1/wren-2@t2"), &live, now)
+        rival_warning_suffix("tw_1", &flights, owl, Some(&flights[1].id), &live, now)
             .contains("it was assigned to wren-2 too")
     );
     assert!(
-        rival_warning_suffix("tw_1", &flights, owl, Some("tw_1/hawk-4@t4"), &live, now)
+        rival_warning_suffix("tw_1", &flights, owl, Some(&flights[3].id), &live, now)
             .contains("it was assigned to hawk-4 too")
     );
     assert_eq!(
-        rival_warning_suffix("tw_1", &flights, owl, Some("tw_1/lark-3@t3"), &live, now),
+        rival_warning_suffix("tw_1", &flights, owl, Some(&flights[2].id), &live, now),
         ""
     );
     assert_eq!(
-        rival_warning_suffix("tw_1", &flights, owl, Some("tw_1/gone-9@t9"), &live, now),
+        rival_warning_suffix(
+            "tw_1",
+            &flights,
+            owl,
+            Some(&airport_protocol::FlightId::new("fl_0000000000000009")),
+            &live,
+            now,
+        ),
         ""
     );
     assert_eq!(
-        rival_warning_suffix("tw_1", &flights, owl, Some("tw_2/crow-5@t9"), &live, now),
+        rival_warning_suffix(
+            "tw_1",
+            &flights,
+            owl,
+            Some(&airport_protocol::FlightId::new("fl_0000000000000099")),
+            &live,
+            now,
+        ),
         ""
     );
 }

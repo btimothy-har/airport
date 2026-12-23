@@ -2,7 +2,7 @@ use crate::auth::TokenRole;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::events::insert_event_tx;
 use crate::store::{Store, StoreError, internal, now_ms};
-use crate::tickets::actors::resolve_open_flight_for_terminal;
+use crate::tickets::actors::resolve_open_flight_by_id;
 use crate::tickets::contract::{
     AssignTicketRequest, LabelColour, LabelInUse, LabelName, Ticket, TicketAssignedEventData,
     TicketLabel, TicketMetadataUpdateRequest, TicketMetadataUpdatedEventData, TicketState,
@@ -15,7 +15,6 @@ use crate::tickets::store::{
 };
 use crate::tickets::text::{
     MAX_ASSIGN_TEXT_LEN, colour_to_str, normalize_label_single, normalize_labels, str_to_colour,
-    validate_non_empty,
 };
 use airport_protocol::FlightId;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -218,7 +217,7 @@ pub fn record_assignment(
     if caller.role == TokenRole::Pilot {
         return Err(StoreError::Forbidden("pilots cannot assign tickets".into()));
     }
-    let terminal_key = validate_non_empty(&req.terminal_key, "terminal_key")?;
+    let flight_id_req = req.flight_id.clone();
     let text = match req.text.as_deref() {
         Some(raw) => {
             let s = raw.trim();
@@ -246,12 +245,12 @@ pub fn record_assignment(
                 "ticket #{ticket_id} is closed"
             )));
         }
-        let (target_flight_id, target_callsign) = resolve_open_flight_for_terminal(
+        let (target_flight_id, target_callsign) = resolve_open_flight_by_id(
             &tx,
             (caller.role == TokenRole::Controller)
                 .then_some(caller.tower_id.as_deref())
                 .flatten(),
-            &terminal_key,
+            &flight_id_req,
         )?;
         if holder_belongs_to_other_tower(caller, &stored) {
             return Err(StoreError::Forbidden(format!(
@@ -271,7 +270,7 @@ pub fn record_assignment(
                 recorded: false,
                 ticket: stored.ticket,
                 delivery_tower_id: None,
-                terminal_key,
+                terminal_key: target_callsign.as_str().to_string(),
                 sent_back: false,
                 text,
                 rollback: None,
@@ -314,9 +313,9 @@ pub fn record_assignment(
             now,
             ServerEventData::TicketAssigned(TicketAssignedEventData {
                 ticket_id,
-                assigned_to: Some(terminal_key.clone()),
+                assigned_to: Some(target_callsign.as_str().to_string()),
                 flight_id: Some(target_flight_id.clone()),
-                callsign: Some(target_callsign),
+                callsign: Some(target_callsign.clone()),
             }),
         )?;
         tx.commit().map_err(internal)?;
@@ -332,7 +331,7 @@ pub fn record_assignment(
                 prev_assigned_to,
                 cleared_withdrawal_at,
             }),
-            terminal_key,
+            terminal_key: target_callsign.as_str().to_string(),
             sent_back,
             text,
         })

@@ -39,7 +39,6 @@ async function setupTower() {
 		place_key: repo,
 		folder: repo,
 		label: "Repo",
-		controller_terminal_key: "ctrl-term",
 	});
 	expect(created.status).toBe(201);
 	const towerId = created.body.id;
@@ -240,7 +239,7 @@ describe("deliveries and messages bound to agent IDs", () => {
 		).toBe(404);
 	});
 
-	test("assigning a ticket to a terminal with a token but no open flight returns 404 without recording or emitting ticket_assigned", async () => {
+	test("assigning a ticket to a flight_id with no open flight returns 404 without recording or emitting ticket_assigned", async () => {
 		const { home, srv, towerId, ctrlToken, putFlight } = await setupTower();
 		const repo = path.join(home, "repo");
 		const owl = await putFlight("owl-1", "t1");
@@ -273,15 +272,21 @@ describe("deliveries and messages bound to agent IDs", () => {
 		})();
 
 		const assignRes = await api(srv, ctrlToken, "PUT", `/api/v1/tickets/${created.body.id}/assignment`, {
-			terminal_key: "term-no-flight",
+			flight_id: "fl_deadbeefdeadbeef",
 		});
 		expect(assignRes.status).toBe(404);
 		// Sentinel event flushes the SSE stream deterministically with no fixed sleep.
 		expect((await api(srv, owlTok, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: "controller", text: "sentinel" })).status).toBe(200);
 		await readUntilSentinel;
 
-		const ticketAfter = await api<{ ticket: { assigned_to: string | null } }>(srv, ctrlToken, "GET", `/api/v1/tickets/${created.body.id}`);
+		const ticketAfter = await api<{ ticket: { assigned_to: string | null; assigned_flight_id?: string | null } }>(
+			srv,
+			ctrlToken,
+			"GET",
+			`/api/v1/tickets/${created.body.id}`,
+		);
 		expect(ticketAfter.body.ticket.assigned_to).toBeNull();
+		expect(ticketAfter.body.ticket.assigned_flight_id ?? null).toBeNull();
 		expect(chunks).not.toContain("event: ticket_assigned");
 	});
 });
