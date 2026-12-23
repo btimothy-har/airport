@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { ClientError, createClient, readUrlFile } from "../../client/index.ts";
+import { formatPlanStatus } from "../../core/format/plans.ts";
 import { promptLine, scrub } from "../../core/format/text.ts";
 import { ADMIN_TOKEN_FILE_ENV, serverConfigOf } from "../../core/host/server-env.ts";
 import {
@@ -13,19 +14,18 @@ import {
 	type FileInput,
 	headline,
 	isOpen,
-	type Item,
 	type ItemAnswer,
 	nextText,
 	type Plan,
 	type Result as PlanResult,
 	type StartStepResult,
+	type Step,
 	type StepState,
 	type Who,
 } from "../../core/store/plans.ts";
 import { actOnFlightPlan, toPlan } from "../../core/store/plan-map.ts";
 import { fixedServerErrorMessage } from "../shared/server/index.ts";
 import { openSessionStore, type SessionStore } from "../shared/store.ts";
-import { renderStatus } from "./plan-report.ts";
 import { showPlan } from "./plan-view.ts";
 import { flightplanTool } from "./tool.ts";
 
@@ -36,7 +36,7 @@ export interface AsyncPlans {
 	start(flightId: string, stepId: string, spec?: string): Promise<StartStepResult | { why: string }>;
 	answer(flightId: string, stepId: string, answers: ItemAnswer[]): Promise<PlanResult>;
 	end(flightId: string, stepId: string, result: string, signal?: AbortSignal): Promise<EndStepResult | { why: string }>;
-	item(flightId: string, stepId: string, itemId: string): Promise<{ item: Item } | { why: string }>;
+	step(flightId: string, stepId: string): Promise<{ planId: number; step: Step } | { why: string }>;
 	act(flightId: string, act: Act, who: Who): Promise<PlanResult>;
 }
 
@@ -47,7 +47,7 @@ export function sessionPlans(store: SessionStore, space: string): AsyncPlans {
 		start: (flightId, stepId, spec) => store.planStartStep(space, flightId, stepId, spec),
 		answer: (flightId, stepId, answers) => store.planAnswerItems(space, flightId, stepId, answers),
 		end: (flightId, stepId, result, signal) => store.planEndStep(space, flightId, stepId, result, signal),
-		item: (flightId, stepId, itemId) => store.planItem(space, flightId, stepId, itemId),
+		step: (flightId, stepId) => store.planStep(space, flightId, stepId),
 		act: (flightId, act, who) => store.planActFlight(space, flightId, act, who),
 	};
 }
@@ -113,7 +113,7 @@ export function flightplanEngine(pi: ExtensionAPI, flight: Flight): void {
 		const seq = ++widgetSeq;
 		try {
 			const plan = await planOf();
-			if (isOpen(plan)) pi.sendMessage({ customType: "airport.flightplan.status", content: renderStatus(plan, flight.now()), display: true, attribution: "agent" }, { deliverAs: "aside" });
+			if (isOpen(plan)) pi.sendMessage({ customType: "airport.flightplan.status", content: formatPlanStatus(plan, flight.now()), display: true, attribution: "agent" }, { deliverAs: "aside" });
 			if (seq === widgetSeq) showWidget(ctx, plan);
 		} catch (error) {
 			if (ctx.hasUI) ctx.ui.notify(scrub(`flightplan: the plan store could not be used: ${error instanceof Error ? error.message : String(error)}`), "warning");
@@ -164,7 +164,7 @@ export function flightplanEngine(pi: ExtensionAPI, flight: Flight): void {
 					if (plan !== undefined) return flight.show(ctx, () => planOf());
 				// falls through: with no plan there is nothing to open
 				case "status":
-					return ctx.ui.notify(plan === undefined ? "no flight plan" : renderStatus(plan, flight.now()), "info");
+					return ctx.ui.notify(plan === undefined ? "no flight plan" : formatPlanStatus(plan, flight.now()), "info");
 				case "resume": {
 					if (!isOpen(plan)) return ctx.ui.notify("no open flight plan", "info");
 					if (plan.state !== "held") return ctx.ui.notify("the flight plan is not held", "info");

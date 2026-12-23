@@ -5,6 +5,7 @@ import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { type AirportClient, createClient } from "../../../client/index.ts";
 import type { Plan as ServerPlan, PlanItem as ServerPlanItem } from "../../../client/plans.ts";
+import { type CapturedZod, OPAQUE_ZOD } from "../../../testing/extension-rig.ts";
 import { serverPlans } from "../../shared/server/plans.ts";
 import { sessionPlans } from "../../flight/index.ts";
 import { flightplanTool } from "../../flight/tool.ts";
@@ -12,18 +13,10 @@ import type { ToolOut } from "../../flight/util.ts";
 
 type RegisteredTool = {
 	name: string;
+	description: string;
+	parameters: CapturedZod;
 	execute: (id: string, params: unknown, signal: AbortSignal | undefined, onUpdate: unknown, ctx: ExtensionContext) => Promise<ToolOut>;
 };
-
-const OPAQUE_ZOD = new Proxy(
-	{},
-	{
-		get: function chain(): unknown {
-			return new Proxy(() => {}, { get: chain, apply: () => new Proxy({}, { get: chain }) });
-		},
-	},
-);
-
 export const FLIGHT_ID = "flight-a";
 
 export function makeStep(id: string, kind: "research" | "design" | "spec" | "build", state: ServerPlan["steps"][number]["state"], items: ServerPlanItem[] = []): ServerPlan["steps"][number] {
@@ -53,7 +46,7 @@ interface StandInHandlers {
 	onStart?: (stepId: string, body: Record<string, unknown>) => Response;
 	onAnswer?: (stepId: string, body: Record<string, unknown>) => Response;
 	onEnd?: (stepId: string, body: Record<string, unknown>, req: Request) => Response | Promise<Response>;
-	onItem?: (stepId: string, itemId: string) => Response;
+	onStep?: (stepId: string) => Response;
 	onAct?: (body: Record<string, unknown>) => Response;
 	timeoutMs?: number;
 }
@@ -86,7 +79,7 @@ export function bindTool(client: AirportClient, cwd: string, flightId = FLIGHT_I
 		const out = await tool.execute("call", params, opts.signal, undefined, ctx);
 		return { text: out.content.map(part => part.text).join("\n"), isError: out.isError === true };
 	};
-	return { run, sent };
+	return { run, sent, tool };
 }
 
 export function createToolFixture() {
@@ -152,7 +145,7 @@ export function createToolFixture() {
 					});
 					return json(currentPlan);
 				}
-				if (req.method === "GET" && url.pathname === `/api/v1/plans/by-flight/${FLIGHT_ID}`) {
+				if (req.method === "GET" && (url.pathname === `/api/v1/plans/by-flight/${FLIGHT_ID}` || /^\/api\/v1\/plans\/\d+$/.exec(url.pathname))) {
 					if (!currentPlan) return json({ error: "not_found", message: "no plan" }, 404);
 					return json(currentPlan);
 				}
@@ -179,14 +172,13 @@ export function createToolFixture() {
 					if (handlers.onEnd) return handlers.onEnd(stepId, body!, req);
 					return json({ error: "not_implemented", message: "unhandled end" }, 501);
 				}
-				const itemMatch = /^\/api\/v1\/plans\/\d+\/steps\/([^/]+)\/items\/([^/]+)$/.exec(url.pathname);
-				if (req.method === "GET" && itemMatch) {
-					const stepId = decodeURIComponent(itemMatch[1]!);
-					const itemId = decodeURIComponent(itemMatch[2]!);
-					if (handlers.onItem) return handlers.onItem(stepId, itemId);
-					const item = currentPlan?.steps.find(s => s.id === stepId)?.items?.find(i => i.id === itemId);
-					if (!item) return json({ error: "not_found", message: `item ${itemId} not found` }, 404);
-					return json(item);
+				const stepMatch = /^\/api\/v1\/plans\/\d+\/steps\/([^/]+)$/.exec(url.pathname);
+				if (req.method === "GET" && stepMatch) {
+					const stepId = decodeURIComponent(stepMatch[1]!);
+					if (handlers.onStep) return handlers.onStep(stepId);
+					const step = currentPlan?.steps.find(s => s.id === stepId);
+					if (!step) return json({ error: "not_found", message: `step ${stepId} not found` }, 404);
+					return json(step);
 				}
 				if (req.method === "POST" && /^\/api\/v1\/plans\/\d+\/act$/.exec(url.pathname)) {
 					if (handlers.onAct) return handlers.onAct(body!);

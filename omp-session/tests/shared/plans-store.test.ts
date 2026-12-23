@@ -50,9 +50,8 @@ describe("serverPlans flight-keyed store", () => {
 		};
 		let fileStatus = 200;
 		let fileBody: unknown = PLAN;
-		let itemStatus = 200;
-		let itemBody: unknown = PLAN.steps[0].items[0];
-
+		let stepStatus = 200;
+		let stepBody: unknown = PLAN.steps[0];
 		const client = createClient({
 			baseUrl: "http://127.0.0.1:7420",
 			token: "tok",
@@ -61,8 +60,11 @@ describe("serverPlans flight-keyed store", () => {
 				if (url.pathname === "/api/v1/plans/flight") {
 					return new Response(JSON.stringify(fileBody), { status: fileStatus, headers: { "content-type": "application/json" } });
 				}
-				if (url.pathname === "/api/v1/plans/by-flight/flight-a") {
+				if (url.pathname === "/api/v1/plans/by-flight/flight-a" || url.pathname === "/api/v1/plans/9") {
 					return new Response(JSON.stringify(PLAN), { status: 200, headers: { "content-type": "application/json" } });
+				}
+				if (url.pathname === "/api/v1/plans/9/steps/build") {
+					return new Response(JSON.stringify(stepBody), { status: stepStatus, headers: { "content-type": "application/json" } });
 				}
 				if (url.pathname === "/api/v1/plans/9/steps/build/start") {
 					return new Response(JSON.stringify({ plan: PLAN, prompt: "Start build prompt" }), { status: 200, headers: { "content-type": "application/json" } });
@@ -74,9 +76,6 @@ describe("serverPlans flight-keyed store", () => {
 				if (url.pathname === "/api/v1/plans/9/steps/build/end") {
 					return new Response(JSON.stringify(endBody), { status: endStatus, headers: { "content-type": "application/json" } });
 				}
-				if (url.pathname === "/api/v1/plans/9/steps/build/items/S1") {
-					return new Response(JSON.stringify(itemBody), { status: itemStatus, headers: { "content-type": "application/json" } });
-				}
 				if (url.pathname === "/api/v1/plans/9/act" && init?.method === "POST") {
 					return new Response(JSON.stringify(PLAN), { status: 200, headers: { "content-type": "application/json" } });
 				}
@@ -87,6 +86,8 @@ describe("serverPlans flight-keyed store", () => {
 		const plans = serverPlans(client);
 		const found = await plans.planByFlight("sp", "flight-a");
 		expect(found?.flightId).toBe("flight-a");
+		expect((await plans.planById("sp", 9))?.id).toBe(9);
+		expect(await plans.planById("sp", 999)).toBeUndefined();
 		expect(found?.steps[0].items).toEqual([
 			{
 				id: "S1",
@@ -116,9 +117,11 @@ describe("serverPlans flight-keyed store", () => {
 			sizeNotice: "build patch is 450 lines",
 		});
 
-		const item = await plans.planItem("sp", "flight-a", "build", "S1");
-		expect("item" in item && item.item.evidence).toBe("src/a.ts:10");
+		const step = await plans.planStep("sp", "flight-a", "build");
+		expect("step" in step && step.planId === 9 && step.step.items?.[0]?.evidence).toBe("src/a.ts:10");
 
+		const stepById = await plans.planStepById("sp", 9, "build");
+		expect("step" in stepById && stepById.step.items?.[0]?.evidence).toBe("src/a.ts:10");
 		const acted = await plans.planActFlight("sp", "flight-a", { do: "drop", id: "build", reason: "done" }, "pilot");
 		expect("plan" in acted && acted.plan.id).toBe(9);
 
@@ -143,8 +146,9 @@ describe("serverPlans flight-keyed store", () => {
 			}),
 		).toEqual({ why: "flight already has an open plan" });
 
-		itemStatus = 404;
-		itemBody = { error: "not_found", message: "item S1 not found" };
-		expect(await plans.planItem("sp", "flight-a", "build", "S1")).toEqual({ why: "item S1 not found" });
+		stepStatus = 404;
+		stepBody = { error: "not_found", message: "step build not found" };
+		expect(await plans.planStep("sp", "flight-a", "build")).toEqual({ why: "step build not found" });
+		expect(await plans.planStepById("sp", 9, "build")).toEqual({ why: "step build not found" });
 	});
 });

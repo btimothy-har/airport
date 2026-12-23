@@ -72,8 +72,25 @@ describe("plans client", () => {
 		await expect(unmatchedRoute.plans.getByFlight("flight-bad-url")).rejects.toMatchObject({ status: 404, code: "http_error" });
 	});
 
-	test("flight-keyed plan routes (createFlight, getByFlight, startStep, answerItems, endStep, getItem) hit the contract endpoints and map 404 not_found to undefined", async () => {
+	test("flight-keyed plan routes (createFlight, getByFlight, getById, getStep, startStep, answerItems, endStep) hit the contract endpoints and map 404 not_found to undefined", async () => {
 		const seen: { method: string; path: string; body?: unknown }[] = [];
+		const sampleStep = {
+			id: "build",
+			kind: "build",
+			state: "open",
+			goal: "Build it",
+			criteria: ["passes"],
+			items: [
+				{
+					id: "S1",
+					kind: "suggestion",
+					title: "Extract helper",
+					evidence: "src/a.ts:10",
+					state: "open",
+					history: [{ at: 1000, by: "checker", event: "raised", look: 1 }],
+				},
+			],
+		};
 		const samplePlan = {
 			id: 7,
 			omp_session_id: "sess-1",
@@ -84,16 +101,8 @@ describe("plans client", () => {
 			holds: 0,
 			objectives: ["Ship checks"],
 			tickets: [12],
-			steps: [],
+			steps: [sampleStep],
 			log: [],
-		};
-		const sampleItem = {
-			id: "S1",
-			kind: "suggestion",
-			title: "Extract helper",
-			evidence: "src/a.ts:10",
-			state: "open",
-			history: [{ at: 1000, by: "checker", event: "raised", look: 1 }],
 		};
 		let missingMode: "not_found" | "http_error" = "not_found";
 		const client = createClient({
@@ -106,14 +115,17 @@ describe("plans client", () => {
 				if (url.pathname === "/api/v1/plans/flight") {
 					return new Response(JSON.stringify(samplePlan), { status: 200, headers: { "content-type": "application/json" } });
 				}
-				if (url.pathname === "/api/v1/plans/by-flight/flight-a") {
+				if (url.pathname === "/api/v1/plans/by-flight/flight-a" || url.pathname === "/api/v1/plans/7") {
 					return new Response(JSON.stringify(samplePlan), { status: 200, headers: { "content-type": "application/json" } });
 				}
-				if (url.pathname === "/api/v1/plans/by-flight/missing") {
+				if (url.pathname === "/api/v1/plans/by-flight/missing" || url.pathname === "/api/v1/plans/999") {
 					if (missingMode === "not_found") {
 						return new Response(JSON.stringify({ error: "not_found", message: "no plan" }), { status: 404, headers: { "content-type": "application/json" } });
 					}
 					return new Response("Not Found", { status: 404, statusText: "Not Found" });
+				}
+				if (url.pathname === "/api/v1/plans/7/steps/build") {
+					return new Response(JSON.stringify(sampleStep), { status: 200, headers: { "content-type": "application/json" } });
 				}
 				if (url.pathname === "/api/v1/plans/7/steps/build/start") {
 					return new Response(JSON.stringify({ plan: samplePlan, prompt: "Build prompt." }), { status: 200, headers: { "content-type": "application/json" } });
@@ -126,9 +138,6 @@ describe("plans client", () => {
 						JSON.stringify({ plan: samplePlan, outcome: "completed", blocking: [], suggestions: [] }),
 						{ status: 200, headers: { "content-type": "application/json" } },
 					);
-				}
-				if (url.pathname === "/api/v1/plans/7/steps/build/items/S1") {
-					return new Response(JSON.stringify(sampleItem), { status: 200, headers: { "content-type": "application/json" } });
 				}
 				return new Response("unexpected", { status: 500 });
 			},
@@ -144,8 +153,12 @@ describe("plans client", () => {
 		expect(created.flight_id).toBe("flight-a");
 		expect(await client.plans.getByFlight("flight-a")).toMatchObject({ id: 7, flight_id: "flight-a" });
 		expect(await client.plans.getByFlight("missing")).toBeUndefined();
+		expect(await client.plans.getById(7)).toMatchObject({ id: 7, flight_id: "flight-a" });
+		expect(await client.plans.getById(999)).toBeUndefined();
 		missingMode = "http_error";
 		await expect(client.plans.getByFlight("missing")).rejects.toMatchObject({ status: 404, code: "http_error" });
+		await expect(client.plans.getById(999)).rejects.toMatchObject({ status: 404, code: "http_error" });
+		expect(await client.plans.getStep(7, "build")).toMatchObject({ id: "build", items: [{ id: "S1", evidence: "src/a.ts:10" }] });
 		expect(await client.plans.startStep(7, "build", { spec: "local://s.md" })).toMatchObject({ prompt: "Build prompt." });
 		expect(
 			await client.plans.answerItems(7, "build", {
@@ -153,16 +166,18 @@ describe("plans client", () => {
 			}),
 		).toMatchObject({ id: 7, flight_id: "flight-a" });
 		expect(await client.plans.endStep(7, "build", { result: "Done." })).toMatchObject({ outcome: "completed" });
-		expect(await client.plans.getItem(7, "build", "S1")).toMatchObject({ id: "S1", evidence: "src/a.ts:10" });
 		expect(seen.map(call => `${call.method} ${call.path}`)).toEqual([
 			"POST /api/v1/plans/flight",
 			"GET /api/v1/plans/by-flight/flight-a",
 			"GET /api/v1/plans/by-flight/missing",
+			"GET /api/v1/plans/7",
+			"GET /api/v1/plans/999",
 			"GET /api/v1/plans/by-flight/missing",
+			"GET /api/v1/plans/999",
+			"GET /api/v1/plans/7/steps/build",
 			"POST /api/v1/plans/7/steps/build/start",
 			"POST /api/v1/plans/7/steps/build/answers",
 			"POST /api/v1/plans/7/steps/build/end",
-			"GET /api/v1/plans/7/steps/build/items/S1",
 		]);
 		expect(seen.find(call => call.path === "/api/v1/plans/7/steps/build/answers")?.body).toEqual({
 			answers: [{ item: "B1", disposition: "fixed", places: ["src/a.ts:10"] }],

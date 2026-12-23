@@ -172,7 +172,7 @@ pub struct AssignFlightResponse {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct AnswerPlanRequest {
     pub action: PlanAnswerAction,
-    pub holds: i64,
+    pub hold: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(max_length = 2000))]
     pub words: Option<String>,
@@ -224,13 +224,13 @@ mod tests {
 
         let answer = AnswerPlanRequest {
             action: PlanAnswerAction::Approve,
-            holds: 2,
+            hold: 2,
             words: None,
         };
         let answer_json = serde_json::to_value(&answer).expect("serialize answer");
         assert_eq!(
             answer_json,
-            serde_json::json!({ "action": "approve", "holds": 2 })
+            serde_json::json!({ "action": "approve", "hold": 2 })
         );
 
         let entry = MachineSessionEntry {

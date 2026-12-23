@@ -33,7 +33,7 @@ A flight in a folder that is in no repository flies no plan: the program refuses
 Each step has one list of items, each with a short id (`B1`, `S1`) and its own history, in two kinds with no priority ranks:
 
 - **Blocking** (`B…`): the step is not complete or the code does something wrong (a criterion does not hold, a test or typecheck fails, a fault in behaviour). Returned with id, title and evidence. Answer each by id with `flightplan answer`: `fixed` (with `places`, optional `reason`), `declined` (with `reason`), or `duplicate` (with `duplicate_of`).
-- **Suggestion** (`S…`): the code works and could be better (at most five on the first look, none on later looks). Returned with id and title only, one line each (read an item's evidence on request). Answer each by id with `flightplan answer`: `actioned` (with `places`, optional `reason`), `ignored` (with `reason`), or `duplicate` (with `duplicate_of`).
+- **Suggestion** (`S…`): the code works and could be better (at most five on the first look, none on later looks). Returned with id and title only, one line each (use `flightplan step {id}` for evidence). Answer each by id with `flightplan answer`: `actioned` (with `places`, optional `reason`), `ignored` (with `reason`), or `duplicate` (with `duplicate_of`).
 
 Every open item must be answered before a step can close: the program refuses an `end` that leaves an item unanswered and names it. Record answers with `flightplan answer {id, answers: [{item, disposition, places?, reason?, duplicate_of?}]}` (in one call or several), then call `flightplan end {id, result}`:
 
@@ -53,16 +53,18 @@ A plan is held when: you declined a blocking item, a third or later look left bl
 
 Each of these takes a `reason`: why the plan changes. While a step is being checked, no change goes through: wait for its result.
 
-- `add {step, goal, criteria?, after?, reason}` adds a step right after `after`, else right after the open step, or right before the next step not done when none is open. Nothing goes before the open step or before the last completed one.
-- `move {id, after?, reason}` moves a step that has not started, with the same placement.
-- `drop {id, reason}` drops a step that has not started at once. Dropping the open step is a request.
-- `criteria {id, criteria, reason}` replaces a step's criteria in full, at once for a step that has not started. For the open step it is a request; a checked step keeps at least one criterion.
-- `objective {objectives, reason}` replaces the plan's objectives. It is always a request.
+- `step-add {step, goal, criteria?, after?, reason}` adds a step right after `after`, else right after the open step, or right before the next step not done when none is open. Nothing goes before the open step or before the last completed one.
+- `step-move {id, after?, reason}` moves a step that has not started, with the same placement.
+- `step-drop {id, reason}` drops a step that has not started at once. Dropping the open step is a request.
+- `step-criteria {id, criteria, reason}` replaces a step's criteria in full, at once for a step that has not started. For the open step it is a request; a checked step keeps at least one criterion.
+- `plan-objective {objectives, reason}` replaces the plan's objectives. It is always a request.
 
-When what is asked changes while a step is open, ask for the `criteria` or `objective` change before you `end` that step: a check against the old criteria is spent for nothing. A request holds the plan until the controller decides. Tell the controller with `flight send` what you ask and why, and wait. A completed or dropped step cannot be changed at all and stays in the plan, and the plan keeps at least one step that is not dropped.
+When what is asked changes while a step is open, ask for the `step-criteria` or `plan-objective` change before you `end` that step: a check against the old criteria is spent for nothing. A request holds the plan until the controller decides. Tell the controller with `flight send` what you ask and why, and wait. A completed or dropped step cannot be changed at all and stays in the plan, and the plan keeps at least one step that is not dropped.
 
 ## Status
 
-`status` shows everything the plan holds: its objectives, tickets, base, each step with its state, criteria and items (with where each item stands), a hold and what to do next.
+`flightplan status` gives a compact overview: step states, item counts by kind and state, open items by id and title, the last check, and what to do next. When the plan is held, it shows the hold and its items in full; it omits evidence and history for all other items.
+
+`flightplan step {id}` shows a step's goal, criteria, state, look count, result, and all items with their evidence and history, including answers with their places or reasons.
 
 When every step has passed or closed, the program says the plan is complete: report it as your assignment says.

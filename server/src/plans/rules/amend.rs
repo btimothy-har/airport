@@ -66,7 +66,7 @@ pub(super) fn change_criteria(
 ) -> Result<(), StoreError> {
     if reason.trim().is_empty() {
         return Err(StoreError::BadRequest(
-            "criteria needs reason: why the criteria change".into(),
+            "step-criteria needs reason: why the criteria change".into(),
         ));
     }
     if let Some(err) = waiting_for(next, ", then ask to change its criteria") {
@@ -105,7 +105,7 @@ pub(super) fn change_objective(
 ) -> Result<(), StoreError> {
     if reason.trim().is_empty() {
         return Err(StoreError::BadRequest(
-            "objective needs reason: why the objective changes".into(),
+            "plan-objective needs reason: why the objective changes".into(),
         ));
     }
     if let Some(err) = waiting_for(next, ", then ask to change the objective") {
@@ -114,7 +114,7 @@ pub(super) fn change_objective(
     let objectives = filled_texts(objectives);
     if objectives.is_empty() {
         return Err(StoreError::BadRequest(
-            "objective needs objectives: the work you were given, one or more".into(),
+            "plan-objective needs objectives: the work you were given, one or more".into(),
         ));
     }
     hold_plan(
@@ -144,7 +144,7 @@ pub fn add_flight_step(
     }
     if reason.trim().is_empty() {
         return Err(StoreError::BadRequest(
-            "add needs reason: why the plan gets this step".into(),
+            "step-add needs reason: why the plan gets this step".into(),
         ));
     }
     let mut next = plan.clone();
@@ -207,7 +207,7 @@ pub fn move_flight_step(
     }
     if reason.trim().is_empty() {
         return Err(StoreError::BadRequest(
-            "move needs reason: why the step moves".into(),
+            "step-move needs reason: why the step moves".into(),
         ));
     }
     let mut next = plan.clone();
@@ -253,7 +253,7 @@ pub fn drop_flight_step(
     }
     if reason.trim().is_empty() {
         return Err(StoreError::BadRequest(
-            "drop needs reason: why the step goes".into(),
+            "step-drop needs reason: why the step goes".into(),
         ));
     }
     let mut next = plan.clone();

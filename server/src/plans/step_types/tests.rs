@@ -224,6 +224,7 @@ fn step_specific_rulings_cover_research_design_estimates_blank_spec_and_whole_ch
     let d_prompt = provider.start_prompt(&plan, &design).expect("design");
     assert!(d_prompt.contains("one rough total of changed lines per build step"));
     assert!(!d_prompt.contains("400"));
+    assert!(d_prompt.contains("`step-add`, `step-drop` and `step-criteria`"));
 
     let d_check = provider
         .check_spec(&plan, &design, 1, false, &sample_patches())
