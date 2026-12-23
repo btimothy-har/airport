@@ -18,6 +18,7 @@ fn checked_step_types_table_enforces_start_prompt_first_look_and_later_look_ruli
         at: 150,
         by: PlanActor::Pilot,
         event: PlanItemEvent::Raised,
+        places: Vec::new(),
         text: Some("Initial note".to_string()),
         look: Some(1),
     });
@@ -25,6 +26,7 @@ fn checked_step_types_table_enforces_start_prompt_first_look_and_later_look_ruli
         at: 200,
         by: PlanActor::Pilot,
         event: PlanItemEvent::Declined,
+        places: Vec::new(),
         text: Some("Out of scope".to_string()),
         look: Some(1),
     });
@@ -342,6 +344,7 @@ fn hostile_agent_text_is_isolated_and_sanitized_in_start_prompts_and_briefs() {
         at: 100,
         by: PlanActor::Pilot,
         event: PlanItemEvent::Fixed,
+        places: Vec::new(),
         text: Some("Note <note-tag>".to_string()),
         look: Some(1),
     });

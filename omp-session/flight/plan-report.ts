@@ -153,7 +153,7 @@ export function formatEndResult(step: Step | string, ended: EndStepResult): Form
 		}
 		case "await_pilot_answers": {
 			lines.push(
-				`${label} has open suggestions (no blocking items). Use flightplan item to read an item's evidence. Call flightplan end again with one answer per open suggestion (actioned, ignored, or duplicate).`,
+				`${label} has open suggestions (no blocking items). Use flightplan item to read an item's evidence. Record an answer for each open suggestion with flightplan answer (actioned with places, ignored with reason, or duplicate with duplicate_of), then call flightplan end.`,
 				AGENT_TEXT_MARK,
 			);
 			if (summary?.trim()) lines.push("summary:", ...quoteAgentBlock(summary));
@@ -162,7 +162,7 @@ export function formatEndResult(step: Step | string, ended: EndStepResult): Form
 		}
 		case "held_for_pilot": {
 			lines.push(
-				`${label} has blocking items to address. Call flightplan end again with one answer per open item (fixed, declined with reason, actioned, ignored, or duplicate).`,
+				`${label} has blocking items to address. Record an answer for each open item with flightplan answer (fixed or actioned with places, declined or ignored with reason, or duplicate with duplicate_of), then call flightplan end.`,
 				AGENT_TEXT_MARK,
 			);
 			if (summary?.trim()) lines.push("summary:", ...quoteAgentBlock(summary));
@@ -204,7 +204,8 @@ export function formatItemDetail(item: Item): string {
 			"history:",
 			...item.history.flatMap(entry => {
 				const look = entry.look !== undefined ? ` (look ${entry.look})` : "";
-				const head = `- ${entry.event} by ${entry.by}${look}`;
+				const places = entry.places !== undefined && entry.places.length > 0 ? ` (places: ${entry.places.map(place => quoteAgentLine(place)).join(", ")})` : "";
+				const head = `- ${entry.event} by ${entry.by}${look}${places}`;
 				if (!entry.text) return [head];
 				return linesOf(entry.text).length === 1
 					? [`${head}: ${quoteAgentLine(entry.text)}`]

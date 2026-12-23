@@ -31,7 +31,7 @@ describe("flight-keyed plan broken waits, live terminal delivery, and restart re
 
 		const abort = new AbortController();
 		const abortedEnd = api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, {
-			result: "step a", item_answers: [],
+			result: "step a",
 		}, abort.signal).catch(() => null); // expected AbortError when client disconnects mid-check
 		while (ctx.herdr.runs.length === 0) await Bun.sleep(15); // waiting for live server to start checker
 		abort.abort();
@@ -73,9 +73,9 @@ describe("flight-keyed plan broken waits, live terminal delivery, and restart re
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/b/start`, {});
 
-		const firstEnd = api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/b/end`, { result: "first", item_answers: [] });
+		const firstEnd = api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/b/end`, { result: "first" });
 		while (ctx.herdr.runs.length === 0) await Bun.sleep(15); // hold checker open so calls genuinely overlap
-		const secondEnd = await api<ErrBody>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/b/end`, { result: "", item_answers: [] });
+		const secondEnd = await api<ErrBody>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/b/end`, { result: "" });
 		expect(secondEnd.status).toBe(409);
 
 		releaseChecker();
@@ -99,7 +99,7 @@ describe("flight-keyed plan broken waits, live terminal delivery, and restart re
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
 
 		const endP = api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, {
-			result: "before restart", item_answers: [],
+			result: "before restart",
 		}).catch(() => null); // expected disconnect when server stops mid-check
 		while (ctx.herdr.runs.length === 0) await Bun.sleep(15); // waiting for live server to start checker
 		await Bun.sleep(50); // allow server to persist check terminal before stop
@@ -121,7 +121,7 @@ describe("flight-keyed plan broken waits, live terminal delivery, and restart re
 
 		// Re-sent end after restart is refused 409 and never starts a second checker (Point 2 + 9).
 		const retryEnd = await api<ErrBody>(srv2, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, {
-			result: "", item_answers: [],
+			result: "",
 		});
 		expect(retryEnd.status).toBe(409);
 
@@ -151,7 +151,7 @@ describe("flight-keyed plan broken waits, live terminal delivery, and restart re
 
 		const abort = new AbortController();
 		const abortedEnd = api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, {
-			result: "step a", item_answers: [],
+			result: "step a",
 		}, abort.signal).catch(() => null); // expected AbortError when client disconnects mid-check
 		while (ctx.herdr.runs.length === 0) await Bun.sleep(15); // waiting for live server to start checker
 		abort.abort();

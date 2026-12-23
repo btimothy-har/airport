@@ -108,7 +108,7 @@ describe("controller text and launch line", () => {
 		expect(skill).toContain("A check the assignment names for the work (a command that must pass, a done line) goes into the criteria of the step that delivers it, in its words: when you think it cannot be met, tell the controller and keep it.");
 		expect(skill).toContain("starts the checker itself, and waits until the check finishes, returning the report as its result.");
 		expect(skill).toContain("in two kinds with no priority ranks:");
-		expect(skill).toContain("`ignored` (no reason needed)");
+		expect(skill).toContain("`flightplan answer`: `actioned` (with `places`, optional `reason`), `ignored` (with `reason`), or `duplicate` (with `duplicate_of`).");
 		expect(skill).toContain("declining a blocking item (with a reason)");
 		expect(skill).toContain("Third or later look with blocking items:");
 		expect(skill).toContain("Nothing in a flight plan reviews a change through lenses; the controller's independent review of a risky change stays as it is.");

@@ -59,7 +59,7 @@ describe("what a check is given", () => {
 		const pilotIndexBefore = fs.readFileSync(indexPath);
 		const pilotHeadBefore = runGit(ctx.wt, "rev-parse", "HEAD");
 
-		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a", item_answers: [] });
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a" });
 
 		expect(runGit(ctx.wt, "rev-parse", "HEAD")).toBe(pilotHeadBefore);
 		expect(fs.readFileSync(indexPath)).toEqual(pilotIndexBefore);
@@ -89,7 +89,7 @@ describe("what a check is given", () => {
 		});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan)).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
-		const end = api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a", item_answers: [] });
+		const end = api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a" });
 		const planOf = async (token: string) => (await api<Plan>(ctx.srv, token, "GET", "/api/v1/plans/by-flight/owl-1")).body;
 		let shown = await planOf(ctx.ctrl);
 		while (!shown.steps[0]!.check_state?.result_file) {

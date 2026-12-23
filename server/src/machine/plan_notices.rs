@@ -147,6 +147,7 @@ mod tests {
                     event: airport_protocol::PlanItemEvent::Raised,
                     at: 1,
                     by: airport_protocol::PlanActor::Checker,
+                    places: Vec::new(),
                     text: None,
                 }],
             },
@@ -236,7 +237,7 @@ mod tests {
             .unwrap()
             .plan;
         let EndStepDecision::StartCheck { plan: p, .. } =
-            end_flight_step(&p, "build", "done".into(), vec![], 20).unwrap()
+            end_flight_step(&p, "build", "done".into(), 20).unwrap()
         else {
             panic!("expected StartCheck");
         };

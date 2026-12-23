@@ -2197,6 +2197,105 @@
         }
       }
     },
+    "/api/v1/plans/{plan_id}/steps/{step_id}/answers": {
+      "post": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "answer_plan_items",
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "step_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerPlanItemsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Plan"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/plans/{plan_id}/steps/{step_id}/end": {
       "post": {
         "tags": [
@@ -5554,6 +5653,21 @@
           "failed"
         ]
       },
+      "AnswerPlanItemsRequest": {
+        "type": "object",
+        "required": [
+          "answers"
+        ],
+        "properties": {
+          "answers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanItemAnswer"
+            },
+            "minItems": 1
+          }
+        }
+      },
       "AnswerPlanRequest": {
         "type": "object",
         "required": [
@@ -6630,17 +6744,12 @@
           "result"
         ],
         "properties": {
-          "item_answers": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PlanItemAnswer"
-            }
-          },
           "result": {
             "type": "string",
             "maxLength": 4000
           }
-        }
+        },
+        "additionalProperties": false
       },
       "EndPlanStepResponse": {
         "type": "object",
@@ -8397,7 +8506,7 @@
       "PlanItemAnswer": {
         "type": "object",
         "required": [
-          "id",
+          "item",
           "disposition"
         ],
         "properties": {
@@ -8410,8 +8519,14 @@
               "null"
             ]
           },
-          "id": {
+          "item": {
             "type": "string"
+          },
+          "places": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "reason": {
             "type": [
@@ -8471,6 +8586,12 @@
               "null"
             ],
             "format": "int64"
+          },
+          "places": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "text": {
             "type": [

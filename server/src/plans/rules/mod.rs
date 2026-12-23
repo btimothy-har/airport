@@ -12,7 +12,7 @@ mod tests;
 pub use amend::{add_flight_step, drop_flight_step, move_flight_step};
 pub use filing::{headline, new_flight_plan};
 pub use holds::answer_flight_hold;
-pub use steps::{end_flight_step, start_flight_step};
+pub use steps::{answer_flight_items, end_flight_step, start_flight_step};
 
 use crate::plans::contract::{
     NewFlightPlanStep, Plan, PlanActor, PlanLogEntry, PlanLogWhat, PlanState, PlanStep,

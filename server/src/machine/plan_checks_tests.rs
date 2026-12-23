@@ -127,7 +127,7 @@ async fn recover_disk_result_applies_valid_report_and_enqueues_plan_check_withou
         |p, at| {
             let p = start_flight_step(p, "build", None, at)?.plan;
             let EndStepDecision::StartCheck { plan: p, .. } =
-                end_flight_step(&p, "build", "done".into(), vec![], at + 1)?
+                end_flight_step(&p, "build", "done".into(), at + 1)?
             else {
                 panic!("expected StartCheck");
             };
@@ -226,7 +226,7 @@ async fn stale_try_one_report_is_rejected_once_try_two_is_active() {
         |p, at| {
             let p = start_flight_step(p, "build", None, at)?.plan;
             let EndStepDecision::StartCheck { plan: p, .. } =
-                end_flight_step(&p, "build", "done".into(), vec![], at + 1)?
+                end_flight_step(&p, "build", "done".into(), at + 1)?
             else {
                 panic!("expected StartCheck");
             };

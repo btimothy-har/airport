@@ -42,21 +42,23 @@ pub fn single_build_plan(estimate_lines: Option<i64>) -> Plan {
 }
 
 pub fn start_check(plan: &Plan, step_id: &str, at: i64) -> Plan {
-    match end_flight_step(plan, step_id, "ready".into(), vec![], at).unwrap() {
+    match end_flight_step(plan, step_id, "ready".into(), at).unwrap() {
         EndStepDecision::StartCheck { plan, .. } => plan,
         other => panic!("expected StartCheck, got {other:?}"),
     }
 }
 
 pub fn ans(
-    id: &str,
+    item: &str,
     disposition: PlanItemDisposition,
+    places: &[&str],
     reason: Option<&str>,
     dup: Option<&str>,
 ) -> PlanItemAnswer {
     PlanItemAnswer {
-        id: id.into(),
+        item: item.into(),
         disposition,
+        places: places.iter().map(|p| (*p).into()).collect(),
         reason: reason.map(String::from),
         duplicate_of: dup.map(String::from),
     }

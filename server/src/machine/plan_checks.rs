@@ -20,7 +20,7 @@ use crate::machine::plan_notices::{build_end_response, plan_check_delivery, post
 use crate::machine::{HerdrFeed, MachineRuntime};
 use crate::plans::checks::record_check_tree;
 use crate::plans::contract::{
-    EndPlanStepResponse, EndStepOutcome, PlanItemAnswer, PlanState, PlanStepPatch, PlanStepState,
+    EndPlanStepResponse, EndStepOutcome, PlanState, PlanStepPatch, PlanStepState,
 };
 use crate::plans::flight_store::{update_flight_plan, update_flight_plan_with_delivery};
 use crate::plans::items::record_step_patch;
@@ -335,7 +335,6 @@ impl PlanCheckCoordinator {
         plan_id: i64,
         step_id: String,
         result_text: String,
-        item_answers: Vec<PlanItemAnswer>,
         authorize: impl Fn(&PlanOwner) -> Result<(), StoreError>,
     ) -> Result<EndPlanStepResponse, StoreError> {
         let lock = self.plan_lock(plan_id);
@@ -359,13 +358,7 @@ impl PlanCheckCoordinator {
         }
 
         // Validate before touching git or writing any patch file.
-        end_flight_step(
-            &record.plan,
-            &step_id,
-            result_text.clone(),
-            item_answers.clone(),
-            now_ms(),
-        )?;
+        end_flight_step(&record.plan, &step_id, result_text.clone(), now_ms())?;
 
         let worktree = self.flight_worktree(&owner)?;
         let next_look = step_meta.looks.unwrap_or(0) + 1;
@@ -387,13 +380,7 @@ impl PlanCheckCoordinator {
             plan_id,
             |_| Ok(()),
             |plan, at| {
-                let decision = end_flight_step(
-                    plan,
-                    &step_id_tx,
-                    result_text.clone(),
-                    item_answers.clone(),
-                    at,
-                )?;
+                let decision = end_flight_step(plan, &step_id_tx, result_text.clone(), at)?;
                 match decision {
                     EndStepDecision::Completed { plan: p } => {
                         let (p, notice) =

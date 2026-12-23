@@ -32,10 +32,13 @@ describe("flight-keyed plan holds, answers, and size notices", () => {
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
-		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "done", item_answers: [] });
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "done" });
 
+		expect((await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/answers`, {
+			answers: [{ item: "B1", disposition: "declined", reason: "handled upstream" }],
+		})).status).toBe(200);
 		const held = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, {
-			result: "declining", item_answers: [{ id: "B1", disposition: "declined", reason: "handled upstream" }],
+			result: "declining",
 		});
 		expect(held.body.outcome).toBe("held_for_controller");
 
@@ -49,9 +52,10 @@ describe("flight-keyed plan holds, answers, and size notices", () => {
 		expect(refused.status).toBe(200);
 		expect(String((await ackRefuse).payload)).toContain("Please fix it here");
 
-		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, {
-			result: "declining again", item_answers: [{ id: "B1", disposition: "declined", reason: "really upstream" }],
-		});
+		expect((await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/answers`, {
+			answers: [{ item: "B1", disposition: "declined", reason: "really upstream" }],
+		})).status).toBe(200);
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "declining again" });
 		const ackApprove = ackPlanHold(ctx.srv, ctx.pilot, "t1");
 		const approved = await api<AnswerRes>(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/flights/owl-1/plan-answer`, {
 			action: "approve", holds: 2, words: "Accepted upstream",
@@ -84,14 +88,14 @@ describe("flight-keyed plan holds, answers, and size notices", () => {
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
-		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "l1", item_answers: [] });
-		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, {
-			result: "fixed B1, declining B2",
-			item_answers: [
-				{ id: "B1", disposition: "fixed" },
-				{ id: "B2", disposition: "declined", reason: "accepted risk" },
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "l1" });
+		expect((await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/answers`, {
+			answers: [
+				{ item: "B1", disposition: "fixed", places: ["app.txt:1"] },
+				{ item: "B2", disposition: "declined", reason: "accepted risk" },
 			],
-		});
+		})).status).toBe(200);
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "fixed B1, declining B2" });
 
 		// Pilot and controller cannot use /act answer.
 		expect((await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/act`, {
@@ -135,13 +139,15 @@ describe("flight-keyed plan holds, answers, and size notices", () => {
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
-		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "l1", item_answers: [] });
-		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, {
-			result: "l2", item_answers: [{ id: "B1", disposition: "fixed" }],
-		});
-		const r3 = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, {
-			result: "l3", item_answers: [{ id: "B1", disposition: "fixed" }],
-		});
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "l1" });
+		expect((await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/answers`, {
+			answers: [{ item: "B1", disposition: "fixed", places: ["app.txt:1"] }],
+		})).status).toBe(200);
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "l2" });
+		expect((await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/answers`, {
+			answers: [{ item: "B1", disposition: "fixed", places: ["app.txt:1"] }],
+		})).status).toBe(200);
+		const r3 = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "l3" });
 		expect(r3.body.outcome).toBe("held_for_controller");
 		expect(r3.body.plan.hold?.reason).toBe("blocking_standing");
 
@@ -167,7 +173,7 @@ describe("flight-keyed plan holds, answers, and size notices", () => {
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
 		fs.writeFileSync(path.join(ctx.wt, "big.txt"), Array.from({ length: 220 }, (_, i) => `line ${i}`).join("\n") + "\n");
-		const done = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "big", item_answers: [] });
+		const done = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "big" });
 		expect(done.body.outcome).toBe("completed");
 
 		const topics = (await api<TopicList>(ctx.srv, ctx.ctrl, "GET", `/api/v1/towers/${ctx.towerId}/message-board/topics`)).body.topics;

@@ -20,6 +20,7 @@ export type CreateFlightPlanRequest = components["schemas"]["CreateFlightPlanReq
 export type NewFlightPlanStep = components["schemas"]["NewFlightPlanStep"];
 export type StartPlanStepRequest = components["schemas"]["StartPlanStepRequest"];
 export type StartPlanStepResponse = components["schemas"]["StartPlanStepResponse"];
+export type AnswerPlanItemsRequest = components["schemas"]["AnswerPlanItemsRequest"];
 export type EndPlanStepRequest = components["schemas"]["EndPlanStepRequest"];
 export type EndPlanStepResponse = components["schemas"]["EndPlanStepResponse"];
 export type EndStepOutcome = components["schemas"]["EndStepOutcome"];
@@ -39,6 +40,7 @@ export interface PlansClient {
 	createFlight(req: CreateFlightPlanRequest): Promise<Plan>;
 	getByFlight(flightId: string, opts?: { signal?: AbortSignal }): Promise<Plan | undefined>;
 	startStep(planId: number, stepId: string, req?: StartPlanStepRequest): Promise<StartPlanStepResponse>;
+	answerItems(planId: number, stepId: string, req: AnswerPlanItemsRequest): Promise<Plan>;
 	endStep(planId: number, stepId: string, req: EndPlanStepRequest, opts?: { signal?: AbortSignal; onDelivery?: (state: RequestDelivery) => void }): Promise<EndPlanStepResponse>;
 	getItem(planId: number, stepId: string, itemId: string): Promise<PlanItem>;
 	act(planId: number, req: PlanActRequest): Promise<Plan>;
@@ -72,6 +74,14 @@ export function createPlansClient(http: HttpClient): PlansClient {
 			return http.request<StartPlanStepResponse>({
 				method: "POST",
 				path: `/api/v1/plans/${encodeSegment(planId)}/steps/${encodeSegment(stepId)}/start`,
+				body: req,
+				errorClass: PlanError,
+			});
+		},
+		answerItems(planId, stepId, req) {
+			return http.request<Plan>({
+				method: "POST",
+				path: `/api/v1/plans/${encodeSegment(planId)}/steps/${encodeSegment(stepId)}/answers`,
 				body: req,
 				errorClass: PlanError,
 			});
