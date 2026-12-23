@@ -341,6 +341,30 @@ pub async fn handle_new_flight(
                     .into_response()
             }
             Err(err) => {
+                if !err.still_running
+                    && let Some(created) = recorded.lock().unwrap().take()
+                    && let Ok(settlement) =
+                        crate::agents::flights::close_store::settle_and_delete_flight(
+                            &state.store,
+                            &tower.id,
+                            &created.id,
+                            &created.callsign,
+                            &created.terminal,
+                        )
+                {
+                    for (tok_id, tok_file) in settlement.revoked_tokens {
+                        state.connections.close_token(&tok_id);
+                        if let Some(path) = tok_file {
+                            let _ = std::fs::remove_file(path);
+                        }
+                    }
+                    for (sk, rid) in settlement.ended_sessions {
+                        state.connections.close_session_run(&tower.id, &sk, &rid);
+                    }
+                    for ev in settlement.events {
+                        let _ = state.events_tx.send(ev);
+                    }
+                }
                 let msg = drop_worktree(err.message, err.still_running).await;
                 if upsert_conflict.load(Ordering::SeqCst)
                     || err.kind == LaunchErrorKind::SharedWorktree

@@ -277,6 +277,20 @@ impl LaunchHarness {
         }
     }
 
+    pub(crate) fn seed_flight(&self, tower_id: &str, callsign: &str, terminal: &str) {
+        let mut req = self.flight(callsign, None).to_upsert();
+        req.terminal = terminal.into();
+        req.launched = 1000;
+        crate::agents::flights::store::upsert_flight(
+            &self.state.store,
+            &self.state.events_tx,
+            tower_id,
+            callsign,
+            req,
+            None,
+        )
+        .unwrap();
+    }
     pub(crate) fn spec(&self) -> LaunchSpec<'_> {
         let mut s = LaunchSpec::new("repo-a", &self.main, Some(&self.worktree));
         s.wait_timeout = Duration::from_secs(2);

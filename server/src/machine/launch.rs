@@ -228,13 +228,16 @@ where
         let session = flight_session_key(&tower_owned.id, &flight_owned.callsign, &address);
         let mut exited = false;
         let outcome: Result<(), (LaunchErrorKind, String)> = async {
+            let mut next = flight_owned.clone();
+            next.terminal = address.clone();
+            next.launched = now_ms();
+            record(&next).map_err(|m| (LaunchErrorKind::Launch, m))?;
             mint_flight_token(
                 &state_owned.store,
                 &state_owned.connections,
                 home,
                 &tower_owned.id,
                 &flight_owned.callsign,
-                &address,
             )
             .map_err(|m| (LaunchErrorKind::Internal, m))?;
             let waited = client_owned
@@ -307,10 +310,7 @@ where
                     }
                 }
             }
-            let mut next = flight_owned.clone();
-            next.terminal = address.clone();
-            next.launched = now_ms();
-            record(&next).map_err(|m| (LaunchErrorKind::Launch, m))
+            Ok(())
         }
         .await;
 

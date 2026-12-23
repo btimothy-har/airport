@@ -25,13 +25,13 @@ async fn happy_path_writes_role_spawns_mints_token_closes_stale_conn_and_records
 
     // Seed a stale token with an active SSE connection so pre-spawn revoke closes it.
     let cs = Callsign::new("falcon-10");
+    h.seed_flight("tw_1", "falcon-10", "t_old");
     mint_flight_token(
         &h.state.store,
         &h.state.connections,
         &h.state.machine.airport_home,
         "tw_1",
         &cs,
-        "t_old",
     )
     .unwrap();
     let stale_id = fs::read_to_string(flight_token_id_path(
@@ -44,8 +44,10 @@ async fn happy_path_writes_role_spawns_mints_token_closes_stale_conn_and_records
     .to_string();
     let pilot_id = AuthIdentity {
         role: TokenRole::Pilot,
+        agent_id: Some(airport_protocol::AgentId::new("ag_0000000000000010")),
         tower_id: Some("tw_1".into()),
-        flight_id: Some("falcon-10".into()),
+        flight_id: Some(airport_protocol::FlightId::new("fl_0000000000000010")),
+        flight_callsign: Some(Callsign::new("falcon-10")),
         terminal_key: Some("t_old".into()),
     };
     let (_stale_conn, stale_close_rx) = h
@@ -252,6 +254,7 @@ async fn continued_restart_rejects_sibling_worktree() {
     })
     .await;
 
+    h.seed_flight("tw_1", "falcon-10", "t_prev");
     let flight = h.flight("falcon-10", None).to_upsert();
     let mut spec = h.spec();
     spec.restart = Some(&LaunchRestart::Continued);
@@ -373,6 +376,8 @@ async fn launch_turn_spaces_concurrent_and_failed_launches_across_towers() {
     })
     .await;
 
+    h.seed_flight("tw_1", "falcon-10", "t_0");
+    h.seed_flight("tw_2", "heron-11", "t_0");
     let f1 = h.flight("falcon-10", None).to_upsert();
     let f2 = h.flight("heron-11", None).to_upsert();
     let spec = h.spec();

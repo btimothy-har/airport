@@ -19,8 +19,10 @@ use crate::store::Store;
 fn tower_controller_identity(space: &str) -> AuthIdentity {
     AuthIdentity {
         role: TokenRole::Controller,
+        agent_id: None,
         tower_id: Some(space.into()),
         flight_id: None,
+        flight_callsign: None,
         terminal_key: None,
     }
 }
@@ -86,15 +88,14 @@ pub fn mint_flight_token(
     airport_home: &Path,
     space: &str,
     callsign: &Callsign,
-    terminal: &str,
 ) -> Result<(), String> {
     let minted = mint_token(
         store,
         MintTokenRequest {
             role: TokenRole::Pilot,
+            agent_id: None,
             tower_id: Some(space.into()),
             flight_id: Some(callsign.as_str().into()),
-            terminal_key: Some(terminal.into()),
         },
     )
     .map_err(|e| format!("cannot mint pilot token: {e:?}"))?;
@@ -217,14 +218,22 @@ mod tests {
             .with_conn(|c| {
                 c.execute_batch(
                     "INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('tw_1', '/repo', '/repo', '', 1000);
-                     INSERT INTO tower_state (tower_id, ended_at) VALUES ('tw_1', NULL);",
+                     INSERT INTO tower_state (tower_id, ended_at) VALUES ('tw_1', NULL);
+                     INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, created_at)
+                       VALUES ('fl_0000000000000010', 'tw_1', 'falcon-10', 'Build launch', 'Ship it', '{\"key\":\"/repo\",\"label\":\"repo-a\",\"main\":\"/repo\"}', 1000);
+                     INSERT INTO flight_state (flight_id, status, copy_json, launched)
+                       VALUES ('fl_0000000000000010', 'open', '{\"kind\":\"full\",\"path\":\"/repo-wt\",\"branch\":\"flight/falcon-10\",\"base\":\"main\"}', 1000);
+                     INSERT INTO agents (id, tower_id, flight_id, kind, created_at)
+                       VALUES ('ag_0000000000000010', 'tw_1', 'fl_0000000000000010', 'pilot', 1000);
+                     INSERT INTO agent_state (agent_id, present, since, terminal)
+                       VALUES ('ag_0000000000000010', 0, 1000, 't_new');",
                 )
                 .map_err(internal)
             })
             .unwrap();
         let connections = ConnectionRegistry::new();
         let cs = Callsign::new("falcon-10");
-        mint_flight_token(&store, &connections, &ap_home, "tw_1", &cs, "t_new").unwrap();
+        mint_flight_token(&store, &connections, &ap_home, "tw_1", &cs).unwrap();
         let id_file = flight_token_id_path(&ap_home, "tw_1", &cs);
         let link = flight_token_path(&ap_home, "tw_1", &cs);
         assert_eq!(
@@ -254,8 +263,10 @@ mod tests {
 
         let pilot_id = AuthIdentity {
             role: TokenRole::Pilot,
+            agent_id: Some(airport_protocol::AgentId::new("ag_0000000000000010")),
             tower_id: Some("tw_1".into()),
-            flight_id: Some("falcon-10".into()),
+            flight_id: Some(airport_protocol::FlightId::new("fl_0000000000000010")),
+            flight_callsign: Some(Callsign::new("falcon-10")),
             terminal_key: Some("t_new".into()),
         };
         let (_conn_guard, close_rx) = connections.register(&token_id, &pilot_id, None, None);
@@ -284,12 +295,12 @@ mod tests {
 
         // Rollback when symlink rename fails (existing directory at link path): revokes token and removes id file.
         fs::create_dir_all(&link).unwrap();
-        assert!(mint_flight_token(&store, &connections, &ap_home, "tw_1", &cs, "t_fail").is_err());
+        assert!(mint_flight_token(&store, &connections, &ap_home, "tw_1", &cs).is_err());
         assert!(!id_file.exists());
         let live_count: i64 = store
             .with_conn(|c| {
                 c.query_row(
-                    "SELECT COUNT(*) FROM tokens WHERE flight_id = 'falcon-10' AND revoked_at IS NULL",
+                    "SELECT COUNT(*) FROM tokens WHERE agent_id = 'ag_0000000000000010' AND revoked_at IS NULL",
                     [],
                     |r| r.get(0),
                 )
