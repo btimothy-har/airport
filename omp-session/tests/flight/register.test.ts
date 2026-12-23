@@ -59,6 +59,12 @@ describe("the flight's session", () => {
 		});
 		const link = path.join(flight.dir, "link");
 		fs.symlinkSync(first, link);
+		await flight.server!.admin.agents.registerSession(flight.space, { key: sessionKeyOf(flight, "a", "t9"), terminal: "t9" });
+		const [a] = await flight.server!.admin.agents.listFlights(flight.space);
+		await flight.server!.admin.agents.upsertFlight(flight.space, a.id, {
+			callsign: a.callsign, title: a.title, charter: a.charter, repo: a.repo,
+			effort: a.effort, terminal: "t7", launched: a.launched, copy: a.copy,
+		});
 		await flight.fire("session_start");
 		await flight.server!.admin.agents.upsertFlight(flight.space, "b", {
 			callsign: "b",
@@ -88,7 +94,8 @@ describe("the flight's session", () => {
 		await turn("/nonexistent//flight/../flight/worktree/");
 		expect(await placed()).toBe("/nonexistent//flight/../flight/worktree/");
 		expect(await turn("/nonexistent//flight/../flight/worktree/")).toBeUndefined();
-		// The row of another flight in this terminal is not touched.
+		// The row of this flight in another terminal, and of another flight in this one, are not touched.
+		expect((await sessionRowOf(flight, flight.space, sessionKeyOf(flight, "a", "t9")))?.worktree).toBeNull();
 		expect((await sessionRowOf(flight, flight.space, sessionKeyOf(flight, "b", "t7")))?.worktree).toBeNull();
 	});
 

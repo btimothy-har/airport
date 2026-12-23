@@ -151,7 +151,7 @@ describe("server sign-in tokens and role auth", () => {
 		const { id: t1 } = (await t1Res.json()) as { id: string };
 		const fl = await seedFlight(url, token, t1, "kestrel-11", "p1");
 
-		const { res, data } = await mint(url, token, { role: "pilot", tower_id: t1, flight_id: "kestrel-11" });
+		const { res, data } = await mint(url, token, { role: "pilot", tower_id: t1, flight_id: fl.id });
 		expect(res.status).toBe(201);
 		expect(data.agent_id).toBe(fl.pilot_agent_id);
 		expect(data.terminal_key).toBe("p1");
@@ -253,8 +253,8 @@ describe("server sign-in tokens and role auth", () => {
 			body: JSON.stringify({ place_key: "/work/r-link", folder: "/tmp/link" }),
 		});
 		const { id: tAuth } = (await tAuthRes.json()) as { id: string };
-		await seedFlight(url, token, tAuth, "hawk-12", "p1");
-		const { data: pilotForAuth } = await mint(url, token, { role: "pilot", tower_id: tAuth, flight_id: "hawk-12" });
+		const flAuth = await seedFlight(url, token, tAuth, "hawk-12", "p1");
+		const { data: pilotForAuth } = await mint(url, token, { role: "pilot", tower_id: tAuth, flight_id: flAuth.id });
 		const pilotAuthTok = fs.readFileSync(pilotForAuth.token_file, "utf8").trim();
 		for (const badPath of ["/auth?t=", `/auth?t=${revokedTok}`, `/auth?t=${pilotAuthTok}`]) {
 			expect((await fetch(`${url}${badPath}`, { redirect: "manual" })).status, badPath).toBe(401);
@@ -301,9 +301,9 @@ describe("server sign-in tokens and role auth", () => {
 		});
 		expect(t1Res.status).toBe(201);
 		const { id: t1 } = (await t1Res.json()) as { id: string };
-		await seedFlight(url, token, t1, "f1", "p1");
+		const fl1 = await seedFlight(url, token, t1, "f1", "p1");
 		const ctrlMint = await mint(url, token, { role: "controller", tower_id: t1 });
-		const pilotMint = await mint(url, token, { role: "pilot", tower_id: t1, flight_id: "f1" });
+		const pilotMint = await mint(url, token, { role: "pilot", tower_id: t1, flight_id: fl1.id });
 		const ctrlTok = fs.readFileSync(ctrlMint.data.token_file, "utf8").trim();
 		const pilotTok = fs.readFileSync(pilotMint.data.token_file, "utf8").trim();
 
@@ -388,27 +388,27 @@ describe("server sign-in tokens and role auth", () => {
 			towerIds.push(id);
 		}
 		const [t1, t2] = towerIds as [string, string];
-		await seedFlight(url, token, t1, "f1", "p1");
-		await seedFlight(url, token, t2, "f2", "p2");
+		const fl1 = await seedFlight(url, token, t1, "f1", "p1");
+		const fl2 = await seedFlight(url, token, t2, "f2", "p2");
 		const ctrl1Mint = await mint(url, token, { role: "controller", tower_id: t1 });
 		const ctrl1Tok = fs.readFileSync(ctrl1Mint.data.token_file, "utf8").trim();
-		const pilot2Mint = await mint(url, token, { role: "pilot", tower_id: t2, flight_id: "f2" });
+		const pilot2Mint = await mint(url, token, { role: "pilot", tower_id: t2, flight_id: fl2.id });
 
-		const minted = await mint(url, ctrl1Tok, { role: "pilot", tower_id: t1, flight_id: "f1" });
+		const minted = await mint(url, ctrl1Tok, { role: "pilot", tower_id: t1, flight_id: fl1.id });
 		expect(minted.res.status).toBe(201);
 		const pilot1Tok = fs.readFileSync(minted.data.token_file, "utf8").trim();
 
 		for (const [label, body, status] of [
 			["controller mints human", { role: "human" }, 403],
 			["controller mints controller", { role: "controller", tower_id: t1 }, 403],
-			["controller mints other tower pilot", { role: "pilot", tower_id: t2, flight_id: "f2" }, 403],
-			["controller mints pilot without tower_id", { role: "pilot", tower_id: null, flight_id: "f1" }, 403],
+			["controller mints other tower pilot", { role: "pilot", tower_id: t2, flight_id: fl2.id }, 403],
+			["controller mints pilot without tower_id", { role: "pilot", tower_id: null, flight_id: fl1.id }, 403],
 			["controller mints pilot without flight_id", { role: "pilot", tower_id: t1, flight_id: null }, 400],
 		] as const) {
 			const r = await mint(url, ctrl1Tok, body);
 			expect(r.res.status, label).toBe(status);
 		}
-		expect((await mint(url, pilot1Tok, { role: "pilot", tower_id: t1, flight_id: "f9" })).res.status).toBe(403);
+		expect((await mint(url, pilot1Tok, { role: "pilot", tower_id: t1, flight_id: "fl_000000000000dead" })).res.status).toBe(403);
 
 		const listed = (await (await fetch(`${url}/api/v1/tokens`, { headers: bearer(token) })).json()) as TokenListResponse;
 		const bootstrapId = listed.tokens.find((t) => t.role === "human")!.token_id;
@@ -504,13 +504,13 @@ describe("server sign-in tokens and role auth", () => {
 			).status,
 		).toBe(200);
 
-		await seedFlight(url, token, t1, "f1", "p1");
+		const fl1 = await seedFlight(url, token, t1, "f1", "p1");
 		const ctrl1 = fs.readFileSync(
 			(await mint(url, token, { role: "controller", tower_id: t1 })).data.token_file,
 			"utf8",
 		).trim();
 		const pilot1 = fs.readFileSync(
-			(await mint(url, token, { role: "pilot", tower_id: t1, flight_id: "f1" })).data.token_file,
+			(await mint(url, token, { role: "pilot", tower_id: t1, flight_id: fl1.id })).data.token_file,
 			"utf8",
 		).trim();
 		const humanList = (await (await fetch(`${url}/api/v1/towers`, { headers: bearer(token) })).json()) as { towers: { id: string }[] };

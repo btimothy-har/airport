@@ -28,7 +28,7 @@ export const mintController = (rig: Rig): Promise<AirportClient> =>
 	mintClient(rig, { role: "controller", tower_id: rig.space, flight_id: null });
 /** Mints a peer pilot client on `rig`'s running test server. */
 export const mintPeer = async (rig: Rig, flightId: string, terminal: string): Promise<AirportClient> => {
-	await rig.server!.admin.agents.upsertFlight(rig.space, flightId, {
+	const flight = await rig.server!.admin.agents.upsertFlight(rig.space, flightId, {
 		callsign: flightId,
 		title: `Flight ${flightId}`,
 		charter: "Work",
@@ -38,5 +38,5 @@ export const mintPeer = async (rig: Rig, flightId: string, terminal: string): Pr
 		launched: NOW,
 		copy: { kind: "full", path: `/work/wt/${flightId}`, branch: `wt/${flightId}`, base: "main" },
 	});
-	return mintClient(rig, { role: "pilot", tower_id: rig.space, flight_id: flightId });
+	return mintClient(rig, { role: "pilot", tower_id: rig.space, flight_id: flight.id });
 };

@@ -3,6 +3,7 @@
  * over a real server and real git repositories, with a scripted `pi` and context.
  */
 import { expect } from "bun:test";
+import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -349,7 +350,7 @@ export async function boot(
 			const running = opts.running ?? (ownServer = await startServer(path.join(dir, "server")));
 			const admin = createClient({ baseUrl: running.url, token: running.humanToken });
 			let mintTowerId = effectiveSpace;
-			if (ownServer && tower) {
+			if (ownServer) {
 				const place = opts.place;
 				const created = await admin.agents.createTower({
 					place_key: place?.key ?? ALPHA.main,
@@ -364,30 +365,39 @@ export async function boot(
 					reports_enabled: opts.reportsEnabled ?? true,
 				});
 			}
-			let tokenFile: string;
-			if (ownServer && !tower) {
-				tokenFile = path.join(dir, "human.token");
-				fs.writeFileSync(tokenFile, `${running.humanToken}\n`, { mode: 0o600 });
-			} else {
-				if (env.AIRPORT_ROLE === "flight") {
-					const callsign = env.AIRPORT_FLIGHT ?? "a";
-					const existing = (await admin.agents.listFlights(mintTowerId)).find(f => f.callsign === callsign);
-					if (!existing) {
-						await admin.agents.upsertFlight(mintTowerId, callsign, {
-							callsign,
-							title: opts.flightTitle ?? `Flight ${callsign}`,
-							charter: "Work",
-							repo: opts.place?.repo ?? { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
-							effort: "med",
-							terminal: env.HC_TERMINAL_ID ?? "t7",
-							launched: NOW,
-							copy: { kind: "full", path: path.join(dir, `wt-${callsign}`), branch: `wt/${callsign}`, base: "main" },
-						});
-					}
+			let pilotFlightId: string | undefined;
+			if (env.AIRPORT_ROLE === "flight") {
+				const callsign = env.AIRPORT_FLIGHT ?? "a";
+				const existing = (await admin.agents.listFlights(mintTowerId)).find(f => f.callsign === callsign);
+				if (existing) {
+					pilotFlightId = existing.id;
+				} else {
+					const createdFlight = await admin.agents.upsertFlight(mintTowerId, callsign, {
+						callsign,
+						title: opts.flightTitle ?? `Flight ${callsign}`,
+						charter: "Work",
+						repo: opts.place?.repo ?? { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+						effort: "med",
+						terminal: env.HC_TERMINAL_ID ?? "t7",
+						launched: NOW,
+						copy: { kind: "full", path: path.join(dir, `wt-${callsign}`), branch: `wt/${callsign}`, base: "main" },
+					});
+					pilotFlightId = createdFlight.id;
 				}
-				({ tokenFile } = await mintTokenFile(running, env.AIRPORT_ROLE === "flight"
-					? { role: "pilot", tower_id: mintTowerId, flight_id: env.AIRPORT_FLIGHT ?? "a" }
-					: { role: "controller", tower_id: mintTowerId }));
+			}
+			const { tokenFile } = await mintTokenFile(running, env.AIRPORT_ROLE === "flight"
+				? { role: "pilot", tower_id: mintTowerId, flight_id: pilotFlightId! }
+				: { role: "controller", tower_id: mintTowerId });
+			if (ownServer && !tower) {
+				// Remove the tower row after minting so the session keeps a real role-scoped token while seeing no tower.
+				const db = new Database(path.join(running.home, "airport.db"), { create: false });
+				try {
+					db.run("PRAGMA foreign_keys = OFF");
+					db.run("DELETE FROM tower_state WHERE tower_id = ?", [effectiveSpace]);
+					db.run("DELETE FROM towers WHERE id = ?", [effectiveSpace]);
+				} finally {
+					db.close();
+				}
 			}
 			if (opts.directUrl) serverVars[SERVER_URL_ENV] = running.url;
 			else serverVars[SERVER_URL_FILE_ENV] = running.urlFile;
@@ -408,7 +418,7 @@ export async function boot(
 		OMPCODE: "1",
 		...serverVars,
 		...env,
-		...(ownServer && tower && env.AIRPORT_SPACE !== undefined && env.AIRPORT_SPACE.trim() !== "" ? { AIRPORT_SPACE: effectiveSpace } : {}),
+		...(ownServer && env.AIRPORT_SPACE !== undefined && env.AIRPORT_SPACE.trim() !== "" ? { AIRPORT_SPACE: effectiveSpace } : {}),
 	};
 	for (const name of ENV_NAMES) {
 		if (vars[name] === undefined) delete process.env[name];

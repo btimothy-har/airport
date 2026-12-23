@@ -245,7 +245,7 @@ describe("events stream", () => {
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 		const tower = await human.agents.createTower({ place_key: "/work/repo-t1", folder: "/work/repo-t1" });
-		await human.agents.upsertFlight(tower.id, "f1", {
+		const flight = await human.agents.upsertFlight(tower.id, "f1", {
 			callsign: "f1",
 			title: "f1",
 			charter: "work",
@@ -258,7 +258,7 @@ describe("events stream", () => {
 		const pilot = await mintTokenFile(srv, {
 			role: "pilot",
 			tower_id: tower.id,
-			flight_id: "f1",
+			flight_id: flight.id,
 		});
 		const pilotClient = createClient({ baseUrl: srv.url, tokenFile: pilot.tokenFile });
 
@@ -283,7 +283,7 @@ describe("events stream", () => {
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 		const tower = await human.agents.createTower({ place_key: "/work/repo-t1", folder: "/work/repo-t1" });
-		await human.agents.upsertFlight(tower.id, "f1", {
+		const flight = await human.agents.upsertFlight(tower.id, "f1", {
 			callsign: "f1",
 			title: "F1",
 			charter: "Work",
@@ -295,7 +295,7 @@ describe("events stream", () => {
 		const pilot = await mintTokenFile(srv, {
 			role: "pilot",
 			tower_id: tower.id,
-			flight_id: "f1",
+			flight_id: flight.id,
 		});
 		const pilotClient = createClient({ baseUrl: srv.url, tokenFile: pilot.tokenFile });
 		await pilotClient.agents.registerSession(tower.id, { key: `${tower.id}/f1@p1`, terminal: "p1", run_id: "run_0000000000000011" });

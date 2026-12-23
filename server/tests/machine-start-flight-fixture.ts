@@ -20,6 +20,7 @@ export interface StandInOpts {
 	failEndAfterExit?: string[];
 	emitEndedOnKill?: boolean;
 	onRun?: (params: Record<string, unknown>, address: string) => Promise<void> | void;
+	onWait?: (terminal: string) => Promise<void> | void;
 }
 
 export async function startStandIn(home: string, initialTerms: StandInTerminal[], opts: StandInOpts = {}) {
@@ -48,19 +49,21 @@ export async function startStandIn(home: string, initialTerms: StandInTerminal[]
 				reply({ address, state: "live", labels: req.params?.labels ?? {}, argv: req.params?.argv ?? [], cwd: req.params?.cwd ?? "/w" });
 			});
 		} else if (req.method === "terminal.wait") {
-			if (opts.failWaitExit && term === opts.failWaitExit.terminal) {
-				reply({
-					terminal: term,
-					ended: true,
-					reason: "exit",
-					exit_code: opts.failWaitExit.exitCode,
-					signal: null,
-					status: null,
-					turn: 0,
-				});
-			} else {
-				reply({ terminal: term, ended: false, reason: "timeout", exit_code: null, signal: null, status: null, turn: 0 });
-			}
+			Promise.resolve(term ? opts.onWait?.(term) : undefined).then(() => {
+				if (opts.failWaitExit && term === opts.failWaitExit.terminal) {
+					reply({
+						terminal: term,
+						ended: true,
+						reason: "exit",
+						exit_code: opts.failWaitExit.exitCode,
+						signal: null,
+						status: null,
+						turn: 0,
+					});
+				} else {
+					reply({ terminal: term, ended: false, reason: "timeout", exit_code: null, signal: null, status: null, turn: 0 });
+				}
+			});
 		} else if (req.method === "terminal.read") {
 			reply({ text: opts.failWaitExit?.tail ?? "boot error\n", complete: true, how: "history", why: null });
 		} else if (req.method === "terminal.rm") {
@@ -132,6 +135,7 @@ export async function putFlight(
 		}),
 	});
 	expect(res.status).toBe(200);
+	return (await readJson<{ id: string }>(res)).id;
 }
 
 export const isolatedEnv = (home: string, extra: Record<string, string> = {}) => {

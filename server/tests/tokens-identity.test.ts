@@ -94,11 +94,10 @@ describe("tokens point at agents(id)", () => {
 			terminal_key: `controller:${tower.id}`,
 		});
 
-		// Mint pilot token by agent_id, by opaque flight_id, and by callsign.
+		// Mint pilot token by agent_id and by opaque flight_id (callsign is rejected with 400).
 		for (const req of [
 			{ role: "pilot", agent_id: fl.pilot_agent_id },
 			{ role: "pilot", tower_id: tower.id, flight_id: fl.id },
-			{ role: "pilot", tower_id: tower.id, flight_id: fl.callsign },
 		]) {
 			const minted = await mintRaw(srv.url, srv.humanToken, req);
 			expect(minted.res.status, JSON.stringify(req)).toBe(201);
@@ -148,13 +147,15 @@ describe("tokens point at agents(id)", () => {
 		const cases: Array<[string, string, Record<string, unknown>, number]> = [
 			["terminal_key rejected on controller", srv.humanToken, { role: "controller", tower_id: t1.id, terminal_key: "x" }, 400],
 			["terminal_key rejected on pilot", srv.humanToken, { role: "pilot", tower_id: t2.id, flight_id: fl2.id, terminal_key: "term-2" }, 400],
+			["callsign rejected in flight_id -> 400", srv.humanToken, { role: "pilot", tower_id: t2.id, flight_id: fl2.callsign }, 400],
 			["unknown agent_id -> 404", srv.humanToken, { role: "pilot", agent_id: "ag_000000000000dead" }, 404],
+			["controller minting unknown agent_id -> 404", ctrl1Tok, { role: "pilot", agent_id: "ag_000000000000dead" }, 404],
 			["missing tower -> 404", srv.humanToken, { role: "controller", tower_id: "tw_000000000000dead" }, 404],
-			["missing flight -> 404", srv.humanToken, { role: "pilot", tower_id: t2.id, flight_id: "missing-99" }, 404],
+			["missing flight -> 404", srv.humanToken, { role: "pilot", tower_id: t2.id, flight_id: "fl_000000000000dead" }, 404],
 			["controller agent for pilot role -> 400", srv.humanToken, { role: "pilot", agent_id: t2.controller_agent_id }, 400],
 			["pilot agent for controller role -> 400", srv.humanToken, { role: "controller", agent_id: fl2.pilot_agent_id }, 400],
 			["agent_id + mismatched tower_id -> 400", srv.humanToken, { role: "pilot", agent_id: fl2.pilot_agent_id, tower_id: t1.id }, 400],
-			["agent_id + mismatched flight_id -> 400", srv.humanToken, { role: "pilot", agent_id: fl2.pilot_agent_id, flight_id: "other-99" }, 400],
+			["agent_id + mismatched flight_id -> 400", srv.humanToken, { role: "pilot", agent_id: fl2.pilot_agent_id, flight_id: fl1.id }, 400],
 			["controller role with flight_id -> 400", srv.humanToken, { role: "controller", tower_id: t2.id, flight_id: fl2.id }, 400],
 			["closed flight by agent_id -> 409", srv.humanToken, { role: "pilot", agent_id: fl1.pilot_agent_id }, 409],
 			["closed flight by opaque flight_id -> 409", srv.humanToken, { role: "pilot", tower_id: t1.id, flight_id: fl1.id }, 409],

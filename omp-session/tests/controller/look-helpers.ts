@@ -16,7 +16,7 @@ export const activeTimers = (rig: Rig, ms?: number) =>
 	rig.delayed.filter(t => !t.cleared && (ms === undefined || t.ms === ms));
 export const pilotClient = async (rig: Rig, flightId = "a", terminal = "t7") => {
 	const srv = rig.server!;
-	await srv.admin.agents.upsertFlight(rig.space, flightId, {
+	const flight = await srv.admin.agents.upsertFlight(rig.space, flightId, {
 		callsign: flightId,
 		title: `Flight ${flightId}`,
 		charter: "c",
@@ -26,7 +26,7 @@ export const pilotClient = async (rig: Rig, flightId = "a", terminal = "t7") => 
 		launched: Date.now(),
 		copy: { kind: "full", path: `/work/wt/${flightId}`, branch: `feat/${flightId}`, base: "refs/remotes/origin/main" },
 	});
-	const mint = await srv.admin.http.mintToken({ role: "pilot", tower_id: rig.space, flight_id: flightId });
+	const mint = await srv.admin.http.mintToken({ role: "pilot", tower_id: rig.space, flight_id: flight.id });
 	return createClient({ baseUrl: srv.running.url, tokenFile: mint.token_file });
 };
 

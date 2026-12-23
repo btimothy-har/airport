@@ -269,7 +269,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 			launched: 100,
 			copy: { kind: "full", path: path.join(home, "old-wt-heron"), branch: "wt/old-heron", base: "main" },
 		});
-		const pilotHeron = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "heron-13" });
+		const pilotHeron = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: oldHeron.id });
 		const pilotHeronClient = createClient({ baseUrl: srv.url, token: pilotHeron.token });
 		const tk = await human.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Held", body: "b" });
 		await human.tickets.postUpdate(tk.id, { state: "ready", text: "r" });
@@ -326,7 +326,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 			launched: 100,
 			copy: { kind: "full", path: path.join(home, "old-wt-jay"), branch: "wt/old-jay", base: "main" },
 		});
-		const pilotJay = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "jay-19" });
+		const pilotJay = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: oldJay.id });
 		const pilotJayClient = createClient({ baseUrl: srv.url, token: pilotJay.token });
 		const tkJay = await human.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Jay work", body: "b" });
 		await human.tickets.postUpdate(tkJay.id, { state: "ready", text: "r" });
@@ -423,7 +423,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(listWts()).toEqual(wtsBeforeInternal);
 
 		// Authorization matrix (including malformed body rejected with 403 before JSON parse).
-		const livePilot = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "falcon-10" });
+		const livePilot = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: created.flight.id });
 		for (const [hdrs, rawBody, want] of [
 			[{ "content-type": "application/json" }, JSON.stringify({ title: "T", charter: "C" }), 401],
 			[{ authorization: `Bearer ${livePilot.token}`, "content-type": "application/json" }, "not-json", 403],

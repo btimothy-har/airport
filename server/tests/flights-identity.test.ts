@@ -142,7 +142,7 @@ describe("flights identity, retention, and resolution", () => {
 			await fetch(`${url}/api/v1/tokens`, {
 				method: "POST",
 				headers: { ...bearer(token), "content-type": "application/json" },
-				body: JSON.stringify({ role: "pilot", tower_id: t1.id, flight_id: "falcon-11" }),
+				body: JSON.stringify({ role: "pilot", tower_id: t1.id, flight_id: f1.id }),
 			})
 		).json()) as MintTokenResponse;
 		const pilotSecret = fs.readFileSync(pilotTok.token_file, "utf8").trim();

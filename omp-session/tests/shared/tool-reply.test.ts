@@ -139,9 +139,7 @@ describe("ticket and flight checks", () => {
 		const id = (await controller.server!.admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Fix the parser", body: "Make it accept tabs." })).id;
 		const asked = [{ op: "list" }, { op: "file", title: "t", text: "b" }, { op: "note", ticket: id, text: "x" }, { op: "ready", tickets: [id] }, { op: "close", ticket: id, as: "dropped" }];
 		for (const params of asked) expect(await controller.run("ticket", params)).toEqual(refused("this workspace has no tower yet"));
-		const read = await controller.run("ticket", { op: "read", ticket: id });
-		expect(read.isError).toBeUndefined();
-		expect(read.text).toContain("Title: Fix the parser");
+		expect(await controller.run("ticket", { op: "read", ticket: id })).toEqual(refused(`unknown tower '${controller.space}'`));
 		const flights = [{ op: "new", flight: "a", title: "t", charter: "c" }, { op: "start", flight: "a" }, { op: "assign", flight: "a", ticket: id }, { op: "send", flight: "a", text: "x" }, { op: "close", flight: "a" }, { op: "status" }, { op: "updates" }, { op: "watch", seconds: 10 }];
 		for (const params of flights) expect(await controller.run("flight", params)).toEqual(refused("this workspace has no tower yet"));
 		expect((await controller.server!.admin.tickets.get(id)).ticket.state).toBe("new");

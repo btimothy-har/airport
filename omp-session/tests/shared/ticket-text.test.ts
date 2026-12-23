@@ -44,10 +44,13 @@ async function asClient(rig: Rig, who: string, place = ALPHA.main): Promise<Airp
 	const match = who.match(/^([^/]+)\/([^@]+)@(.+)$/);
 	const towerId = who.startsWith("controller:") ? who.slice("controller:".length) : match?.[1];
 	if (!towerId) throw new Error(`unsupported actor: ${who}`);
+	let flightId: string | undefined;
 	if (match) {
 		const existing = (await srv.admin.agents.listFlights(towerId)).find(f => f.callsign === match[2]);
-		if (!existing) {
-			await srv.admin.agents.upsertFlight(towerId, match[2], {
+		if (existing) {
+			flightId = existing.id;
+		} else {
+			const created = await srv.admin.agents.upsertFlight(towerId, match[2], {
 				callsign: match[2],
 				title: `Flight ${match[2]}`,
 				charter: "Work",
@@ -57,10 +60,11 @@ async function asClient(rig: Rig, who: string, place = ALPHA.main): Promise<Airp
 				launched: Date.now(),
 				copy: { kind: "full", path: `/work/wt/${match[2]}`, branch: `wt/${match[2]}`, base: "main" },
 			});
+			flightId = created.id;
 		}
 	}
 	const minted = await mintTokenFile(srv.running, match
-		? { role: "pilot", tower_id: towerId, flight_id: match[2] }
+		? { role: "pilot", tower_id: towerId, flight_id: flightId! }
 		: { role: "controller", tower_id: towerId });
 	if (towerId !== rig.space) {
 		const db = new Database(path.join(srv.running.home, "airport.db"));

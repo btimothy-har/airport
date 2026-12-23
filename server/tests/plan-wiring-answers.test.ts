@@ -169,14 +169,15 @@ describe("plan step item answers and end", () => {
 			fs.writeFileSync(resultFile, JSON.stringify({ summary: "ok", items: [] }));
 			finish(0);
 		});
-		expect((await api(ctx.srv, ctx.ctrl, "PUT", `/api/v1/towers/${ctx.towerId}/flights/jay-2`, {
+		const jayFl = await api<{ id: string }>(ctx.srv, ctx.ctrl, "PUT", `/api/v1/towers/${ctx.towerId}/flights/jay-2`, {
 			callsign: "jay-2", title: "jay-2", charter: "work",
 			repo: { key: ctx.repo, label: "repo", main: ctx.repo, folder: null },
 			effort: "med", terminal: "t2", launched: Date.now(),
 			copy: { kind: "full", path: `${ctx.wt}-jay`, branch: "wt/jay-2", base: "main" },
-		})).status).toBe(200);
+		});
+		expect(jayFl.status).toBe(200);
 		const otherPilot = (await mintTokenFile(ctx.srv, {
-			role: "pilot", tower_id: ctx.towerId, flight_id: "jay-2",
+			role: "pilot", tower_id: ctx.towerId, flight_id: jayFl.body.id,
 		})).token;
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
 			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],

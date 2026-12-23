@@ -72,12 +72,13 @@ async function api<T>(url: string, p: string, method = "GET", headers: Record<st
 async function mintToken(url: string, adminTok: string, body: Record<string, unknown>): Promise<string> {
 	const { terminal_key, ...reqBody } = body;
 	if (reqBody.role === "pilot" && typeof reqBody.tower_id === "string" && typeof reqBody.flight_id === "string") {
-		const fl = await api(url, `/api/v1/towers/${reqBody.tower_id}/flights/${reqBody.flight_id}`, "PUT", bearer(adminTok), {
+		const fl = await api<{ id: string }>(url, `/api/v1/towers/${reqBody.tower_id}/flights/${reqBody.flight_id}`, "PUT", bearer(adminTok), {
 			callsign: reqBody.flight_id, title: reqBody.flight_id, charter: "c", terminal: typeof terminal_key === "string" ? terminal_key : "p1", launched: 1000,
 			repo: { key: `/work/${reqBody.tower_id}`, label: "repo", main: `/work/${reqBody.tower_id}` },
 			copy: { kind: "full", path: `/tmp/wt-${reqBody.flight_id}`, branch: `wt/${reqBody.flight_id}`, base: "main" },
 		});
 		expect(fl.status).toBe(200);
+		reqBody.flight_id = fl.body.id;
 	}
 	const r = await api<MintResp>(url, "/api/v1/tokens", "POST", bearer(adminTok), reqBody);
 	expect(r.status).toBe(201);

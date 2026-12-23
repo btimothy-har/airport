@@ -515,16 +515,20 @@ async function mintRoles(
 	towerId: string,
 	otherTowerId: string,
 ): Promise<RoleHeaders> {
-	expect((await fetch(`${url}/api/v1/towers/${towerId}/flights/falcon-10`, {
+	const f1Res = await fetch(`${url}/api/v1/towers/${towerId}/flights/falcon-10`, {
 		method: "PUT",
 		headers: { ...humanAuth, "content-type": "application/json" },
 		body: JSON.stringify({ ...sampleFlight("falcon-10"), terminal: "p1" }),
-	})).status).toBe(200);
-	expect((await fetch(`${url}/api/v1/towers/${otherTowerId}/flights/heron-20`, {
+	});
+	expect(f1Res.status).toBe(200);
+	const f1 = (await f1Res.json()) as { id: string };
+	const f2Res = await fetch(`${url}/api/v1/towers/${otherTowerId}/flights/heron-20`, {
 		method: "PUT",
 		headers: { ...humanAuth, "content-type": "application/json" },
 		body: JSON.stringify({ ...sampleFlight("heron-20"), terminal: "p2" }),
-	})).status).toBe(200);
+	});
+	expect(f2Res.status).toBe(200);
+	const f2 = (await f2Res.json()) as { id: string };
 	const ctrl1 = bearer(
 		await mintToken(url, humanAuth, { role: "controller", tower_id: towerId }),
 	);
@@ -535,14 +539,14 @@ async function mintRoles(
 		await mintToken(url, humanAuth, {
 			role: "pilot",
 			tower_id: towerId,
-			flight_id: "falcon-10",
+			flight_id: f1.id,
 		}),
 	);
 	const pilot2 = bearer(
 		await mintToken(url, humanAuth, {
 			role: "pilot",
 			tower_id: otherTowerId,
-			flight_id: "heron-20",
+			flight_id: f2.id,
 		}),
 	);
 	return { humanAuth, ctrl1, ctrl2, pilot1, pilot2 };
@@ -811,11 +815,11 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		expect(
 			(await postJson("/api/v1/tickets", { place_key: "/work/repo-t1", place_label: "Repo T1", title: "T2", body: "b" })).status,
 		).toBe(201);
-		await putTestFlight(url, auth, towerId, "f1", { terminal: "t1" });
+		const f1Id = await putTestFlight(url, auth, towerId, "f1", { terminal: "t1" });
 		const pilotTokRes = await postJson("/api/v1/tokens", {
 			role: "pilot",
 			tower_id: towerId,
-			flight_id: "f1",
+			flight_id: f1Id,
 		});
 		expect(pilotTokRes.status).toBe(201);
 		const pilotTokData: { token_file: string } = await pilotTokRes.json();
@@ -1016,11 +1020,11 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			const data: { token_file: string } = await res.json();
 			return { authorization: `Bearer ${fs.readFileSync(data.token_file, "utf8").trim()}` };
 		};
-		await putTestFlight(url, auth, towerId, "falcon-1", { terminal: "p1" });
-		await putTestFlight(url, auth, otherTowerId, "heron-2", { terminal: "p2" });
+		const f1Id = await putTestFlight(url, auth, towerId, "falcon-1", { terminal: "p1" });
+		const f2Id = await putTestFlight(url, auth, otherTowerId, "heron-2", { terminal: "p2" });
 		const ctrl1 = await mint({ role: "controller", tower_id: towerId });
-		const pilot1 = await mint({ role: "pilot", tower_id: towerId, flight_id: "falcon-1" });
-		const pilot2 = await mint({ role: "pilot", tower_id: otherTowerId, flight_id: "heron-2" });
+		const pilot1 = await mint({ role: "pilot", tower_id: towerId, flight_id: f1Id });
+		const pilot2 = await mint({ role: "pilot", tower_id: otherTowerId, flight_id: f2Id });
 
 		const post = (base: string, p: string, headers: Record<string, string>, body: unknown) =>
 			fetch(`${base}${p}`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) });

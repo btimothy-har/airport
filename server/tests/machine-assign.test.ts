@@ -97,17 +97,20 @@ async function setupTower(herdr?: FakeTerm[]) {
 	const towerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: place, folder: place });
 	expect(towerRes.status).toBe(201);
 	const towerId = towerRes.body.id;
+	const flightIds = new Map<string, string>();
 	const mint = (role: "controller" | "pilot", tower_id: string, flight_id: string | null, _terminal_key?: string) =>
-		mintTokenFile(srv, { role, tower_id, flight_id }).then(r => r.token);
+		mintTokenFile(srv, { role, tower_id, flight_id: flight_id ? (flightIds.get(flight_id) ?? flight_id) : null }).then(r => r.token);
 	const ctrl = await mint("controller", towerId, null);
 	const putFlight = async (id: string, terminal: string, launched = Date.now(), worktree?: string) => {
 		const wt = worktree ?? path.join(place, `wt-${id}`);
 		fs.mkdirSync(wt, { recursive: true });
 		setLabels?.(terminal, { "airport.tower": towerId, "airport.flight": id });
-		expect((await api(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/${id}`, {
+		const r = await api<{ id: string }>(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/${id}`, {
 			callsign: id, title: id, charter: "work", repo: { key: place, label: "repo", main: place, folder: null },
 			effort: "med", terminal, launched, copy: { kind: "full", path: wt, branch: `wt/${id}`, base: "origin/main" },
-		})).status).toBe(200);
+		});
+		expect(r.status).toBe(200);
+		flightIds.set(id, r.body.id);
 		return wt;
 	};
 	await Promise.all([putFlight("owl-1", "t1"), putFlight("wren-2", "t2")]);
@@ -208,11 +211,12 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/assign", ()
 		expect(tw2Res.status).toBe(201);
 		const tw2 = tw2Res.body.id;
 		const otherCtrl = await mint("controller", tw2, null);
-		expect((await api(srv, otherCtrl, "PUT", `/api/v1/towers/${tw2}/flights/owl-1`, {
+		const otherFl = await api<{ id: string }>(srv, otherCtrl, "PUT", `/api/v1/towers/${tw2}/flights/owl-1`, {
 			callsign: "owl-1", title: "owl-1", charter: "work", repo: { key: place, label: "repo", main: place, folder: null },
 			effort: "med", terminal: "t9", launched: Date.now(), copy: { kind: "full", path: `${place}-tw2/wt-owl-1`, branch: "wt/owl-1", base: "origin/main" },
-		})).status).toBe(200);
-		const otherPilot = await mint("pilot", tw2, "owl-1");
+		});
+		expect(otherFl.status).toBe(200);
+		const otherPilot = await mint("pilot", tw2, otherFl.body.id);
 		expect((await api(srv, pilotA, "POST", `/api/v1/towers/${towerId}/sessions`, { key: `${towerId}/owl-1@t1`, terminal: "t1", worktree: wt1 })).status).toBe(201);
 		expect((await api(srv, pilotB, "POST", `/api/v1/towers/${towerId}/sessions`, { key: `${towerId}/wren-2@t2`, terminal: "t2", worktree: wt2 })).status).toBe(201);
 		expect((await api(srv, pilotD, "POST", `/api/v1/towers/${towerId}/sessions`, { key: `${towerId}/hawk-4@t4`, terminal: "t4", worktree: place })).status).toBe(201);

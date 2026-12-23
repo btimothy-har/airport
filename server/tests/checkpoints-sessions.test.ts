@@ -97,7 +97,7 @@ describe("checkpoints linked to sessions(id)", () => {
 			await fetch(`${url}/api/v1/tokens`, {
 				method: "POST",
 				headers: { ...bearer(token), "content-type": "application/json" },
-				body: JSON.stringify({ role: "pilot", tower_id: tower.id, flight_id: "wren-33" }),
+				body: JSON.stringify({ role: "pilot", tower_id: tower.id, flight_id: fl.id }),
 			})
 		).json()) as MintTokenResponse;
 		const pilotSecret = fs.readFileSync(pilotTok.token_file, "utf8").trim();

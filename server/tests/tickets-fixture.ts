@@ -41,7 +41,7 @@ export async function setFlightTerminal(
 		title: flightId,
 		charter: "c",
 		terminal,
-		launched: 1000,
+		launched: Date.now(),
 		repo: { key: `/work/repo-${towerId}`, label: "repo", main: `/work/repo-${towerId}` },
 		copy: { kind: "full", path: `/tmp/wt-${flightId}`, branch: `wt/${flightId}`, base: "main" },
 	});
@@ -52,7 +52,7 @@ export async function setFlightTerminal(
 export async function mintToken(url: string, adminTok: string, body: Record<string, unknown>): Promise<string> {
 	const { terminal_key, ...reqBody } = body;
 	if (reqBody.role === "pilot" && typeof reqBody.tower_id === "string" && typeof reqBody.flight_id === "string") {
-		await setFlightTerminal(url, adminTok, reqBody.tower_id, reqBody.flight_id, typeof terminal_key === "string" ? terminal_key : "p1");
+		reqBody.flight_id = await setFlightTerminal(url, adminTok, reqBody.tower_id, reqBody.flight_id, typeof terminal_key === "string" ? terminal_key : "p1");
 	}
 	const r = await api<MintResp>(url, "/api/v1/tokens", "POST", bearer(adminTok), reqBody);
 	expect(r.status).toBe(201);

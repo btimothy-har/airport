@@ -30,7 +30,7 @@ async function createTower(url: string, humanToken: string, placeKey: string): P
 	return id;
 }
 
-async function createFlight(url: string, humanToken: string, towerId: string, callsign: string, terminal: string): Promise<void> {
+async function createFlight(url: string, humanToken: string, towerId: string, callsign: string, terminal: string): Promise<string> {
 	const res = await fetch(`${url}/api/v1/towers/${towerId}/flights/${callsign}`, {
 		method: "PUT",
 		headers: { ...bearer(humanToken), "content-type": "application/json" },
@@ -45,6 +45,8 @@ async function createFlight(url: string, humanToken: string, towerId: string, ca
 		}),
 	});
 	expect(res.status).toBe(200);
+	const body = (await res.json()) as { id: string };
+	return body.id;
 }
 
 async function mintToken(
@@ -123,9 +125,9 @@ describe("server folder claims", () => {
 		const srv = await startServer(mkHome());
 		const sp1 = await createTower(srv.url, srv.humanToken, "/work/repo");
 		const sp2 = await createTower(srv.url, srv.humanToken, "/work/other");
-		await createFlight(srv.url, srv.humanToken, sp1, "f1", "p1");
+		const f1Id = await createFlight(srv.url, srv.humanToken, sp1, "f1", "p1");
 		const ctrl2 = await mintToken(srv.url, srv.humanToken, "controller", sp2);
-		const pilot1 = await mintToken(srv.url, srv.humanToken, "pilot", sp1, "f1");
+		const pilot1 = await mintToken(srv.url, srv.humanToken, "pilot", sp1, f1Id);
 
 		for (const [label, tok, tower] of [
 			["human token", srv.humanToken, sp1],
@@ -147,9 +149,9 @@ describe("server folder claims", () => {
 	test("listing folder claims is human-only and rejects an empty place_key query", async () => {
 		const srv = await startServer(mkHome());
 		const sp1 = await createTower(srv.url, srv.humanToken, "/work/repo");
-		await createFlight(srv.url, srv.humanToken, sp1, "f1", "p1");
+		const f1Id = await createFlight(srv.url, srv.humanToken, sp1, "f1", "p1");
 		const ctrl1 = await mintToken(srv.url, srv.humanToken, "controller", sp1);
-		const pilot1 = await mintToken(srv.url, srv.humanToken, "pilot", sp1, "f1");
+		const pilot1 = await mintToken(srv.url, srv.humanToken, "pilot", sp1, f1Id);
 
 		expect((await fetch(`${srv.url}/api/v1/folder-claims`, { headers: bearer(ctrl1.token) })).status).toBe(403);
 		expect((await fetch(`${srv.url}/api/v1/folder-claims`, { headers: bearer(pilot1.token) })).status).toBe(403);
@@ -194,11 +196,11 @@ describe("server folder claims", () => {
 		const srv = await startServer(mkHome());
 		const sp1 = await createTower(srv.url, srv.humanToken, "/work/repo");
 		const sp2 = await createTower(srv.url, srv.humanToken, "/work/other");
-		await createFlight(srv.url, srv.humanToken, sp1, "f1", "p1");
+		const f1Id = await createFlight(srv.url, srv.humanToken, sp1, "f1", "p1");
 		const ctrl1 = await mintToken(srv.url, srv.humanToken, "controller", sp1);
 		const ctrl1b = await mintToken(srv.url, srv.humanToken, "controller", sp1);
 		const ctrl2 = await mintToken(srv.url, srv.humanToken, "controller", sp2);
-		const pilot1 = await mintToken(srv.url, srv.humanToken, "pilot", sp1, "f1");
+		const pilot1 = await mintToken(srv.url, srv.humanToken, "pilot", sp1, f1Id);
 
 		await fetch(`${srv.url}/api/v1/towers/${sp1}/claim`, { method: "POST", headers: bearer(ctrl1.token) });
 
@@ -250,9 +252,9 @@ describe("server folder claims", () => {
 	test("POST /api/v1/towers refuses controller and pilot tokens with 403", async () => {
 		const srv = await startServer(mkHome());
 		const sp1 = await createTower(srv.url, srv.humanToken, "/work/repo");
-		await createFlight(srv.url, srv.humanToken, sp1, "f1", "p1");
+		const f1Id = await createFlight(srv.url, srv.humanToken, sp1, "f1", "p1");
 		const ctrl1 = await mintToken(srv.url, srv.humanToken, "controller", sp1);
-		const pilot1 = await mintToken(srv.url, srv.humanToken, "pilot", sp1, "f1");
+		const pilot1 = await mintToken(srv.url, srv.humanToken, "pilot", sp1, f1Id);
 
 		for (const tok of [ctrl1.token, pilot1.token]) {
 			const res = await fetch(`${srv.url}/api/v1/towers`, {

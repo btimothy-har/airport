@@ -165,7 +165,7 @@ describe("agents client", () => {
 		const srv = await startServer(mkHome());
 		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
 		const tower = await admin.agents.createTower({ place_key: "/tmp/t1", folder: "/tmp/t1" });
-		await admin.agents.upsertFlight(tower.id, "a", {
+		const flight = await admin.agents.upsertFlight(tower.id, "a", {
 			callsign: "a",
 			title: "Inbox",
 			charter: "work",
@@ -174,7 +174,7 @@ describe("agents client", () => {
 			launched: 1_000,
 			copy: { path: "/tmp/wt-a", branch: "wt/a", base: "main" },
 		});
-		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: tower.id, flight_id: "a" });
+		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: tower.id, flight_id: flight.id });
 		const pilot = createClient({ baseUrl: srv.url, tokenFile: pilotMint.token_file });
 		await pilot.agents.registerSession(tower.id, { key: `${tower.id}/a@t7`, terminal: "t7" });
 		const ticket = await pilot.tickets.create({ place_key: "/tmp/t1", place_label: "t1", title: "inbox item", body: "b" });
@@ -205,7 +205,7 @@ describe("agents client", () => {
 		const srv = await startServer(home, { PI_CODING_AGENT_DIR: agentDir });
 		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
 		const t1 = (await admin.agents.createTower({ place_key: "/tmp/t1", folder: "/tmp/t1" })).id;
-		await admin.agents.upsertFlight(t1, "a", {
+		const flight = await admin.agents.upsertFlight(t1, "a", {
 			callsign: "a",
 			title: "Parser",
 			charter: "work",
@@ -214,7 +214,7 @@ describe("agents client", () => {
 			launched: 1_000,
 			copy: { path: "/tmp/wt-a", branch: "wt/a", base: "main" },
 		});
-		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: t1, flight_id: "a" });
+		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: t1, flight_id: flight.id });
 		const pilot = createClient({ baseUrl: srv.url, tokenFile: pilotMint.token_file });
 		await pilot.agents.registerSession(t1, { key: `${t1}/a@t7`, terminal: "t7" });
 		await pilot.agents.updateSession(t1, `${t1}/a@t7`, { terminal: "t7", omp_session_id: "omp-status-1" });

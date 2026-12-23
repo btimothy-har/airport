@@ -91,12 +91,12 @@ async function setupWorld() {
 			 INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES ('ag_ctrl_t1', 't1', NULL, 'controller', 1), ('ag_ctrl_t2', 't2', NULL, 'controller', 1);
 			 INSERT INTO agent_state (agent_id, present, since, terminal) VALUES ('ag_ctrl_t1', 0, 1, 'controller:t1'), ('ag_ctrl_t2', 0, 1, 'controller:t2');
 			 INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, effort, created_at) VALUES
-			   ('fl_f1', 't1', 'f1', 'f1', 'c', '{"key":"/work/t1","label":"t1","main":"/work/t1"}', 'med', 1),
-			   ('fl_f2', 't1', 'f2', 'f2', 'c', '{"key":"/work/t1","label":"t1","main":"/work/t1"}', 'med', 1);
+			   ('fl_0000000000000001', 't1', 'f1', 'f1', 'c', '{"key":"/work/t1","label":"t1","main":"/work/t1"}', 'med', 1),
+			   ('fl_0000000000000002', 't1', 'f2', 'f2', 'c', '{"key":"/work/t1","label":"t1","main":"/work/t1"}', 'med', 1);
 			 INSERT INTO flight_state (flight_id, status, copy_json, launched, closed_at) VALUES
-			   ('fl_f1', 'open', '{"kind":"full","path":"/work/t1/wt-f1","branch":"wt/f1","base":"main"}', 1, NULL),
-			   ('fl_f2', 'open', '{"kind":"full","path":"/work/t1/wt-f2","branch":"wt/f2","base":"main"}', 1, NULL);
-			 INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES ('ag_p1', 't1', 'fl_f1', 'pilot', 1), ('ag_p2', 't1', 'fl_f2', 'pilot', 1);
+			   ('fl_0000000000000001', 'open', '{"kind":"full","path":"/work/t1/wt-f1","branch":"wt/f1","base":"main"}', 1, NULL),
+			   ('fl_0000000000000002', 'open', '{"kind":"full","path":"/work/t1/wt-f2","branch":"wt/f2","base":"main"}', 1, NULL);
+			 INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES ('ag_p1', 't1', 'fl_0000000000000001', 'pilot', 1), ('ag_p2', 't1', 'fl_0000000000000002', 'pilot', 1);
 			 INSERT INTO agent_state (agent_id, present, since, terminal) VALUES ('ag_p1', 0, 1, 'p1'), ('ag_p2', 0, 1, 'p2');`,
 		);
 	} finally {
@@ -115,12 +115,12 @@ async function setupWorld() {
 	const pilot1 = await mintRole(srv.url, srv.human, {
 		role: "pilot",
 		tower_id: "t1",
-		flight_id: "f1",
+		flight_id: "fl_0000000000000001",
 	});
 	const pilot2 = await mintRole(srv.url, srv.human, {
 		role: "pilot",
 		tower_id: "t1",
-		flight_id: "f2",
+		flight_id: "fl_0000000000000002",
 	});
 	return { home, ...srv, ctrl1, ctrl2, pilot1, pilot2 };
 }
@@ -687,10 +687,11 @@ describe("deliveries queue and CAS protocol", () => {
 			}),
 		});
 		expect(putF9.status).toBe(200);
+		const f9 = (await putF9.json()) as { id: string };
 		const pilotT2 = await mintRole(url, human, {
 			role: "pilot",
 			tower_id: "t2",
-			flight_id: "f9",
+			flight_id: f9.id,
 		});
 		const crossTower = (
 			await postDelivery(url, ctrl1, {

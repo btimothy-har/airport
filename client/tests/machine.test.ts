@@ -9,7 +9,7 @@ describe("machine client", () => {
 		const srv = await startServer(mkHome());
 		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 		const tower = await admin.agents.createTower({ place_key: "/work/t1", folder: "/work/t1" });
-		await admin.agents.upsertFlight(tower.id, "falcon-10", {
+		const flight = await admin.agents.upsertFlight(tower.id, "falcon-10", {
 			callsign: "falcon-10",
 			title: "falcon-10",
 			charter: "work",
@@ -27,7 +27,7 @@ describe("machine client", () => {
 		const ownPilot = await mintTokenFile(srv, {
 			role: "pilot",
 			tower_id: tower.id,
-			flight_id: "falcon-10",
+			flight_id: flight.id,
 		});
 		const rec = recordFetch();
 		const humanClient = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile, fetch: rec.fetch });

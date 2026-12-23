@@ -76,13 +76,12 @@ describeCli("caller-token selection", target => {
 		const { ctrlTerm, admin, towerId } = await setupTower(f);
 		const owlTerm = f.world.shell(f.repo);
 		f.world.setState(owlTerm, "finished", "idle");
-		await admin.agents.upsertFlight(towerId, "owl-1", {
+		const owl = await admin.agents.upsertFlight(towerId, "owl-1", {
 			callsign: "owl-1", title: "Existing flight", charter: "Work",
 			repo: { key: f.placeKey, label: "alpha", main: f.repo }, terminal: owlTerm, launched: 1000,
 			copy: { kind: "full", path: f.repo, branch: "wt/owl-1", base: "refs/heads/main" },
 		});
-		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: towerId, flight_id: "owl-1" });
-
+		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: towerId, flight_id: owl.id });
 		const pilotEnv = {
 			AIRPORT_TOKEN_FILE: pilotMint.token_file, AIRPORT_SPACE: towerId,
 			HC_TERMINAL_ID: ctrlTerm, AIRPORT_FLIGHT: "", AIRPORT_ROLE: "", OMPCODE: "",
@@ -107,7 +106,7 @@ describeCli("caller-token selection", target => {
 		const mintResp = await fetch(`${f.server!.url}/api/v1/tokens`, {
 			method: "POST",
 			headers: { authorization: `Bearer ${pilotTok}`, "content-type": "application/json" },
-			body: JSON.stringify({ role: "pilot", tower_id: towerId, flight_id: "kestrel-99999" }),
+			body: JSON.stringify({ role: "pilot", tower_id: towerId, flight_id: "fl_000000000000dead" }),
 		});
 		expect(mintResp.status).toBe(403);
 		expect(await mintResp.text()).toContain("pilots cannot mint tokens");

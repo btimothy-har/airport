@@ -102,6 +102,8 @@ async function mkFlight(url: string, humanTok: string, towerId: string, callsign
 		}),
 	});
 	expect(res.status).toBe(200);
+	const { id } = (await res.json()) as { id: string };
+	return id;
 }
 
 async function mint(url: string, adminTok: string, body: Record<string, unknown>) {
@@ -145,7 +147,7 @@ describe("server open event connection registry", () => {
 	test("pilot SSE auto-binds session_key, exposes no raw secret, and cleans up on disconnect", async () => {
 		const { url, humanToken } = await startServer();
 		const t1 = await mkTower(url, humanToken, "t1");
-		await mkFlight(url, humanToken, t1, "f1", "p1");
+		const f1 = await mkFlight(url, humanToken, t1, "f1", "p1");
 		const ctrl = await mint(url, humanToken, {
 			role: "controller",
 			tower_id: t1,
@@ -154,7 +156,7 @@ describe("server open event connection registry", () => {
 		const pilot = await mint(url, humanToken, {
 			role: "pilot",
 			tower_id: t1,
-			flight_id: "f1",
+			flight_id: f1,
 		});
 
 		const stream = await openSse(url, pilot.raw, `?tower_id=${t1}&scope=delivery_created`);
@@ -183,11 +185,11 @@ describe("server open event connection registry", () => {
 	test("tracks two concurrent connections for one session independently", async () => {
 		const { url, humanToken } = await startServer();
 		const t1 = await mkTower(url, humanToken, "t1");
-		await mkFlight(url, humanToken, t1, "f1", "p1");
+		const f1 = await mkFlight(url, humanToken, t1, "f1", "p1");
 		const pilot = await mint(url, humanToken, {
 			role: "pilot",
 			tower_id: t1,
-			flight_id: "f1",
+			flight_id: f1,
 		});
 
 		const s1 = await openSse(url, pilot.raw, `?tower_id=${t1}`);
@@ -211,7 +213,7 @@ describe("server open event connection registry", () => {
 		const { url, humanToken } = await startServer();
 		const t1 = await mkTower(url, humanToken, "t1");
 		const t2 = await mkTower(url, humanToken, "t2");
-		await mkFlight(url, humanToken, t1, "f1", "p1");
+		const f1 = await mkFlight(url, humanToken, t1, "f1", "p1");
 		const ctrl1 = await mint(url, humanToken, {
 			role: "controller",
 			tower_id: t1,
@@ -225,7 +227,7 @@ describe("server open event connection registry", () => {
 		const pilot1 = await mint(url, humanToken, {
 			role: "pilot",
 			tower_id: t1,
-			flight_id: "f1",
+			flight_id: f1,
 		});
 
 		expect((await openSse(url, humanToken, `?session_key=${t1}/f1@p1`)).res.status).toBe(400);

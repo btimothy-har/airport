@@ -115,6 +115,8 @@ async function mint(url: string, tok: string, body: Record<string, unknown>, see
 			}),
 		});
 		expect(fl.status).toBe(200);
+		const flBody = (await fl.json()) as { id: string };
+		reqBody.flight_id = flBody.id;
 	}
 	const res = await fetch(`${url}/api/v1/tokens`, {
 		method: "POST",
@@ -323,12 +325,12 @@ describe("server session presence", () => {
 			}),
 		});
 		expect(putRes.status).toBe(200);
+		const flightBefore = (await putRes.json()) as Record<string, unknown>;
 		const pilot = await mint(url, humanToken, {
 			role: "pilot",
 			tower_id: towerId,
-			flight_id: "falcon-10",
+			flight_id: flightBefore.id,
 		}, false);
-		const flightBefore = (await putRes.json()) as Record<string, unknown>;
 		expect("presence" in flightBefore).toBe(false);
 		const towerBefore = (await (await fetch(`${url}/api/v1/towers/${towerId}`, { headers: bearer(humanToken) })).json()) as Record<string, unknown>;
 		expect("controller_presence" in towerBefore).toBe(false);

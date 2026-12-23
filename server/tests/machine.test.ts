@@ -57,10 +57,12 @@ describe("machine routes authorization and 501 stubs", () => {
 				}),
 			});
 			expect(r.status).toBe(200);
+			const body = (await r.json()) as { id: string };
+			return body.id;
 		};
 		const t1 = await mkTower("t1");
 		const t2 = await mkTower("t2");
-		await Promise.all([
+		const [fl1, fl2, fl3] = await Promise.all([
 			mkFlight(t1, "falcon-10", "term-1"),
 			mkFlight(t1, "wren-20", "term-2"),
 			mkFlight(t2, "falcon-10", "term-3"),
@@ -85,21 +87,21 @@ describe("machine routes authorization and 501 stubs", () => {
 				await mintTokenFile(srv, {
 					role: "pilot",
 					tower_id: t1,
-					flight_id: "falcon-10",
+					flight_id: fl1,
 				})
 			).token,
 			otherFlightPilot: (
 				await mintTokenFile(srv, {
 					role: "pilot",
 					tower_id: t1,
-					flight_id: "wren-20",
+					flight_id: fl2,
 				})
 			).token,
 			otherTowerPilot: (
 				await mintTokenFile(srv, {
 					role: "pilot",
 					tower_id: t2,
-					flight_id: "falcon-10",
+					flight_id: fl3,
 				})
 			).token,
 		};

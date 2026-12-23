@@ -86,22 +86,25 @@ function readLogLines(home: string): string[] {
 		.filter((line) => line.length > 0);
 }
 async function mintToken(url: string, auth: Record<string, string>, payload: Record<string, unknown>): Promise<string> {
-	if (payload.role === "pilot" && typeof payload.tower_id === "string" && typeof payload.flight_id === "string") {
-		const fl = await fetch(`${url}/api/v1/towers/${payload.tower_id}/flights/${payload.flight_id}`, {
+	const reqPayload = { ...payload };
+	if (reqPayload.role === "pilot" && typeof reqPayload.tower_id === "string" && typeof reqPayload.flight_id === "string") {
+		const fl = await fetch(`${url}/api/v1/towers/${reqPayload.tower_id}/flights/${reqPayload.flight_id}`, {
 			method: "PUT",
 			headers: { ...auth, "content-type": "application/json" },
 			body: JSON.stringify({
-				callsign: payload.flight_id, title: payload.flight_id, charter: "c", terminal: `flight:${payload.flight_id}`, launched: 1000,
+				callsign: reqPayload.flight_id, title: reqPayload.flight_id, charter: "c", terminal: `flight:${reqPayload.flight_id}`, launched: 1000,
 				repo: { key: "/work/repo", label: "repo", main: "/work/repo" },
-				copy: { kind: "full", path: `/tmp/wt/${payload.flight_id}`, branch: `wt/${payload.flight_id}`, base: "main" },
+				copy: { kind: "full", path: `/tmp/wt/${reqPayload.flight_id}`, branch: `wt/${reqPayload.flight_id}`, base: "main" },
 			}),
 		});
 		expect(fl.status).toBe(200);
+		const flBody = (await fl.json()) as { id: string };
+		reqPayload.flight_id = flBody.id;
 	}
 	const res = await fetch(`${url}/api/v1/tokens`, {
 		method: "POST",
 		headers: { ...auth, "content-type": "application/json" },
-		body: JSON.stringify(payload),
+		body: JSON.stringify(reqPayload),
 	});
 	expect(res.status).toBe(201);
 	const body = (await res.json()) as { token_file: string };

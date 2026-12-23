@@ -12,13 +12,13 @@ describe("plans client", () => {
 		const tower = await humanClient.agents.createTower({ place_key: "/work/r-t1", folder: "/work/r-t1" });
 		const ctrl = await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null });
 		const ctrlClient = createClient({ baseUrl: srv.url, tokenFile: ctrl.tokenFile });
-		await ctrlClient.agents.upsertFlight(tower.id, "f1", {
+		const flight = await ctrlClient.agents.upsertFlight(tower.id, "f1", {
 			callsign: "f1", title: "f1", charter: "work",
 			repo: { key: "/work/r-t1", label: "repo", main: "/work/r-t1", folder: null },
 			effort: "med", terminal: "p1", launched: Date.now(),
 			copy: { kind: "full", path: "/work/r-t1", branch: "wt/f1", base: "main" },
 		});
-		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "f1" });
+		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: flight.id });
 		const pilotClient = createClient({ baseUrl: srv.url, tokenFile: pilot.tokenFile });
 		expect(await pilotClient.plans.getByFlight("f1")).toBeUndefined();
 		const created = await pilotClient.plans.createFlight({

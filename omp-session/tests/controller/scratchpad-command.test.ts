@@ -2,7 +2,6 @@
  * The controller's `/scratchpad` command.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bun:test";
-import { Database } from "bun:sqlite";
 import * as path from "node:path";
 import { createClient } from "../../../client/index.ts";
 import { entryHead, scratchpadSummary } from "../../../core/format/text.ts";
@@ -177,15 +176,7 @@ describe("the /scratchpad command", () => {
 	});
 
 	test("a boot with no tower opens the view, headed by the workspace alone, with no notification", async () => {
-		const rig = await boot(CONTROLLER_ENV);
-		const db = new Database(path.join(rig.server!.running.home, "airport.db"), { create: false });
-		try {
-			db.run("PRAGMA foreign_keys = OFF");
-			db.run("DELETE FROM tower_state WHERE tower_id = ?", [rig.space]);
-			db.run("DELETE FROM towers WHERE id = ?", [rig.space]);
-		} finally {
-			db.close();
-		}
+		const rig = await boot(CONTROLLER_ENV, { tower: false });
 		const { closed } = await openView(rig);
 		expect(rig.overlays).toHaveLength(1);
 		expect(rig.overlays[0].component.render(200)[0]).toStartWith(`Scratchpad of workspace ${rig.space}: `);

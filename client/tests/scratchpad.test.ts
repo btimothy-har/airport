@@ -52,7 +52,7 @@ describe("scratchpad client", () => {
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 		const tower = await human.agents.createTower({ place_key: "/work/repo-t1", folder: "/tmp/t1" });
 
-		await human.agents.upsertFlight(tower.id, "f1", {
+		const flight = await human.agents.upsertFlight(tower.id, "f1", {
 			callsign: "f1",
 			title: "f1",
 			charter: "work",
@@ -62,7 +62,7 @@ describe("scratchpad client", () => {
 			launched: Date.now(),
 			copy: { kind: "full", path: "/work/wt-f1", branch: "wt/f1", base: "main" },
 		});
-		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "f1" });
+		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: flight.id });
 		const ctrl = await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null });
 		const pilotClient = createClient({ baseUrl: srv.url, tokenFile: pilot.tokenFile });
 		const ctrlClient = createClient({ baseUrl: srv.url, tokenFile: ctrl.tokenFile });

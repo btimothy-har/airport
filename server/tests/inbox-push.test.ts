@@ -111,15 +111,16 @@ async function mintToken(
 	flight_id?: string,
 	flightOpts?: { title?: string; terminal?: string },
 ): Promise<string> {
+	let resolvedFlightId: string | null = flight_id ?? null;
 	if (role === "pilot" && flight_id) {
-		await putTestFlight(baseUrl, humanToken, tower_id, flight_id, flightOpts);
+		resolvedFlightId = await putTestFlight(baseUrl, humanToken, tower_id, flight_id, flightOpts);
 	}
 	const res = await req<{ token_file: string }>(`${baseUrl}/api/v1/tokens`, humanToken, {
 		method: "POST",
 		body: JSON.stringify({
 			role,
 			tower_id,
-			flight_id: flight_id ?? null,
+			flight_id: resolvedFlightId,
 		}),
 	});
 	expect(res.status).toBe(201);

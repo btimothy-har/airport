@@ -106,10 +106,10 @@ async function setupWorld() {
 			   ('ag_ctrl_t2', 0, 1, 'controller:t2'),
 			   ('ag_ctrl_t3', 0, 1, 'controller:t3');
 			 INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, effort, created_at) VALUES
-			   ('fl_f1', 't1', 'f1', 'f1', 'c', '{"key":"/work/t1","label":"t1","main":"/work/t1"}', 'med', 1);
+			   ('fl_0000000000000001', 't1', 'f1', 'f1', 'c', '{"key":"/work/t1","label":"t1","main":"/work/t1"}', 'med', 1);
 			 INSERT INTO flight_state (flight_id, status, copy_json, launched, closed_at) VALUES
-			   ('fl_f1', 'open', '{"kind":"full","path":"/work/t1/wt-f1","branch":"wt/f1","base":"main"}', 1, NULL);
-			 INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES ('ag_p1', 't1', 'fl_f1', 'pilot', 1);
+			   ('fl_0000000000000001', 'open', '{"kind":"full","path":"/work/t1/wt-f1","branch":"wt/f1","base":"main"}', 1, NULL);
+			 INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES ('ag_p1', 't1', 'fl_0000000000000001', 'pilot', 1);
 			 INSERT INTO agent_state (agent_id, present, since, terminal) VALUES ('ag_p1', 0, 1, 'p1');`,
 		);
 	} finally {
@@ -128,7 +128,7 @@ async function setupWorld() {
 		mintRole(srv.url, srv.human, {
 			role: "pilot",
 			tower_id: "t1",
-			flight_id: "f1",
+			flight_id: "fl_0000000000000001",
 		}),
 	]);
 	return { home, ...srv, ctrl1, ctrl2, ctrl3, pilot1 };

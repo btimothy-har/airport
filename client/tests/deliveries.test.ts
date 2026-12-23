@@ -6,7 +6,7 @@ afterEach(cleanupTestServers);
 
 async function seedTowerAndFlight(admin: AirportClient) {
 	const tower = await admin.agents.createTower({ place_key: "/work/t1", folder: "/work/t1" });
-	await admin.agents.upsertFlight(tower.id, "f1", {
+	const flight = await admin.agents.upsertFlight(tower.id, "f1", {
 		callsign: "f1",
 		title: "f1",
 		charter: "work",
@@ -16,16 +16,16 @@ async function seedTowerAndFlight(admin: AirportClient) {
 		launched: Date.now(),
 		copy: { kind: "full", path: "/work/wt-f1", branch: "wt/f1", base: "main" },
 	});
-	return tower.id;
+	return { towerId: tower.id, flightId: flight.id };
 }
 
 describe("deliveries client", () => {
 	test("create, list, get, claim, ack, and withdraw work end to end against the real server", async () => {
 		const home = mkHome();
 		const srv = await startServer(home);
-		const towerId = await seedTowerAndFlight(createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile }));
+		const { towerId, flightId } = await seedTowerAndFlight(createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile }));
 		const ctrl = await mintTokenFile(srv, { role: "controller", tower_id: towerId, flight_id: null });
-		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: "f1" });
+		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: flightId });
 
 		const ctrlClient = createClient({ baseUrl: srv.url, tokenFile: ctrl.tokenFile });
 		const pilotClient = createClient({ baseUrl: srv.url, tokenFile: pilot.tokenFile });
@@ -72,9 +72,9 @@ describe("deliveries client", () => {
 	test("create with wait=true resolves with the ack outcome once claimed and acked", async () => {
 		const home = mkHome();
 		const srv = await startServer(home);
-		const towerId = await seedTowerAndFlight(createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile }));
+		const { towerId, flightId } = await seedTowerAndFlight(createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile }));
 		const ctrl = await mintTokenFile(srv, { role: "controller", tower_id: towerId, flight_id: null });
-		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: "f1" });
+		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: flightId });
 
 		const ctrlClient = createClient({ baseUrl: srv.url, tokenFile: ctrl.tokenFile });
 		const pilotClient = createClient({ baseUrl: srv.url, tokenFile: pilot.tokenFile });
@@ -110,9 +110,9 @@ describe("deliveries client", () => {
 	test("server 404 and 409 errors map to DeliveryError with status and code", async () => {
 		const home = mkHome();
 		const srv = await startServer(home);
-		const towerId = await seedTowerAndFlight(createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile }));
+		const { towerId, flightId } = await seedTowerAndFlight(createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile }));
 		const ctrl = await mintTokenFile(srv, { role: "controller", tower_id: towerId, flight_id: null });
-		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: "f1" });
+		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: flightId });
 
 		const ctrlClient = createClient({ baseUrl: srv.url, tokenFile: ctrl.tokenFile });
 		const pilotClient = createClient({ baseUrl: srv.url, tokenFile: pilot.tokenFile });

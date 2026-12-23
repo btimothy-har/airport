@@ -133,7 +133,7 @@ async function rig(withChecker = false) {
 	const place = { key: repo, label: "alpha", main: repo };
 	const towerId = (await admin.agents.createTower({ place_key: place.key, folder: repo, label: "alpha" })).id;
 	const session = `${towerId}/a@t1`;
-	await admin.agents.upsertFlight(towerId, "a", {
+	const flight = await admin.agents.upsertFlight(towerId, "a", {
 		callsign: "a",
 		title: "Nightly export",
 		charter: "Build the nightly export.",
@@ -142,7 +142,7 @@ async function rig(withChecker = false) {
 		launched: Date.now(),
 		copy: { kind: "full", path: worktree, branch: "side", base: "main" },
 	});
-	const pilotTokenFile = (await mintTokenFile(server, { role: "pilot", tower_id: towerId, flight_id: "a" })).tokenFile;
+	const pilotTokenFile = (await mintTokenFile(server, { role: "pilot", tower_id: towerId, flight_id: flight.id })).tokenFile;
 
 	const baseEnv: Record<string, string> = cleanHostEnv({
 		GIT_CONFIG_NOSYSTEM: "1",

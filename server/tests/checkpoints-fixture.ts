@@ -103,10 +103,11 @@ export async function mintPilot(
 		}),
 	});
 	expect(putFlight.status).toBe(200);
+	const fl = (await putFlight.json()) as { id: string };
 	const minted = await mintTokenFile(srv, {
 		role: "pilot",
 		tower_id: towerId,
-		flight_id: flightId,
+		flight_id: fl.id,
 	});
 	if (register) {
 		await registerSession(srv, towerId, minted.token, key, terminalKey, ompSessionId);

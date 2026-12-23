@@ -144,7 +144,7 @@ async function startOmpServer(reportsEnabled = true): Promise<{
 			[TOKEN_FILE_ENV]: ctrlMint.tokenFile,
 		}),
 		flightEnv: async (home: string, main: string = ALPHA.main) => {
-			await admin.agents.upsertFlight(towerId, "a", {
+			const flight = await admin.agents.upsertFlight(towerId, "a", {
 				callsign: "a",
 				title: "Flight a",
 				charter: "Work",
@@ -154,7 +154,7 @@ async function startOmpServer(reportsEnabled = true): Promise<{
 				launched: Date.now(),
 				copy: { kind: "full", path: path.join(home, "wt-a"), branch: "wt/a", base: "main" },
 			});
-			const minted = await mintTokenFile(running, { role: "pilot", tower_id: towerId, flight_id: "a" });
+			const minted = await mintTokenFile(running, { role: "pilot", tower_id: towerId, flight_id: flight.id });
 			return { ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId, AIRPORT_HOME: home, AIRPORT_MAIN: main, [SERVER_URL_FILE_ENV]: running.urlFile, [TOKEN_FILE_ENV]: minted.tokenFile };
 		},
 	};

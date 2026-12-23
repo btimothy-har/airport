@@ -48,8 +48,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start rollb
 		await standIn.standIn.waitConnected(2);
 		await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
 		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/hawk-1@t1`, terminal: "t1", run_id: "r1", worktree: repo });
-		await putFlight(srv, tw1, repo, "owl-2", "t2", goneWt);
-		const owlTok = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "owl-2" })).token;
+		const owlId = await putFlight(srv, tw1, repo, "owl-2", "t2", goneWt);
+		const owlTok = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: owlId })).token;
 		const tk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "held", body: "b" }));
 		await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, human, { state: "ready", text: "go" });
 		await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, owlTok, { state: "claimed", text: "mine" });
@@ -94,9 +94,9 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start rollb
 		await standIn.waitConnected();
 		const human = srv.humanToken;
 		tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
-		await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
+		const hawkId = await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
 		await putFlight(srv, tw1, repo, "wren-3", "t3", wt);
-		const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "hawk-1" })).token;
+		const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: hawkId })).token;
 		const tk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "rel", body: "b" }));
 		await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, human, { state: "ready", text: "go" });
 		await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, pilot, { state: "claimed", text: "mine" });
@@ -227,17 +227,20 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start rollb
 		fs.symlinkSync(sharedDir, sharedLink);
 		let srv3!: RunningServer;
 		let tw3a!: string;
+		let postedSession = false;
 		const standIn3 = await startStandIn(
 			home3,
 			[],
 			{
-				onRun: async (_params, address) => {
-					await post(`${srv3.url}/api/v1/towers/${tw3a}/sessions`, srv3.humanToken, {
+				onWait: async (address) => {
+					if (!address.startsWith("tnew") || postedSession) return;
+					postedSession = true;
+					expect((await post(`${srv3.url}/api/v1/towers/${tw3a}/sessions`, srv3.humanToken, {
 						key: `${tw3a}/hawk-1@${address}`,
 						terminal: address,
 						run_id: "rnew",
 						worktree: sharedDir,
-					});
+					})).status).toBe(201);
 				},
 			},
 		);

@@ -111,15 +111,16 @@ async function mintToken(
 	flight_id?: string,
 	terminal_key?: string,
 ): Promise<string> {
+	let resolvedFlightId: string | null = flight_id ?? null;
 	if (role === "pilot" && flight_id) {
-		await putFlight(baseUrl, humanToken, tower_id, flight_id, terminal_key ?? "p1");
+		resolvedFlightId = await putFlight(baseUrl, humanToken, tower_id, flight_id, terminal_key ?? "p1");
 	}
 	const res = await req<{ token_file: string }>(`${baseUrl}/api/v1/tokens`, humanToken, {
 		method: "POST",
 		body: JSON.stringify({
 			role,
 			tower_id,
-			flight_id: flight_id ?? null,
+			flight_id: resolvedFlightId,
 		}),
 	});
 	expect(res.status).toBe(201);
@@ -134,7 +135,7 @@ async function putFlight(
 	terminal: string,
 	launched = Date.now(),
 ) {
-	const res = await req(`${baseUrl}/api/v1/towers/${towerId}/flights/${id}`, token, {
+	const res = await req<{ id: string }>(`${baseUrl}/api/v1/towers/${towerId}/flights/${id}`, token, {
 		method: "PUT",
 		body: JSON.stringify({
 			callsign: id,
@@ -149,6 +150,7 @@ async function putFlight(
 	});
 	expect(res.status).toBe(200);
 	standIns.at(-1)?.sendLabels(terminal, { "airport.tower": towerId, "airport.flight": id });
+	return res.body.id;
 }
 
 async function connectSse(baseUrl: string, token: string, query: string) {

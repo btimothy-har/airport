@@ -10,9 +10,11 @@ import { ALPHA, CONTROLLER_ENV, boot, closeRigs, type Rig } from "../../../testi
 
 afterEach(closeRigs);
 afterAll(closeRigs);
-const pilotClient = async (rig: Rig, flightId = "a", terminal = "t7", space = rig.space) => {
+const pilotClient = async (rig: Rig, flightId = "a", _terminal = "t7", space = rig.space) => {
 	const srv = rig.server!;
-	const mint = await srv.admin.http.mintToken({ role: "pilot", tower_id: space, flight_id: flightId });
+	const flight = (await srv.admin.agents.listFlights(space)).find(f => f.callsign === flightId);
+	if (!flight) throw new Error(`flight ${flightId} not found in tower ${space}`);
+	const mint = await srv.admin.http.mintToken({ role: "pilot", tower_id: space, flight_id: flight.id });
 	return createClient({ baseUrl: srv.running.url, tokenFile: mint.token_file });
 };
 

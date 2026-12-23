@@ -37,6 +37,7 @@ describe("POST /api/v1/machine/towers/open — auth, validation, plain omp, and 
 			}),
 		});
 		expect(putFl.status).toBe(200);
+		const fl = await readJson<{ id: string }>(putFl);
 		const ctrl = await mintTokenFile(srvOff, {
 			role: "controller",
 			tower_id: twId,
@@ -45,7 +46,7 @@ describe("POST /api/v1/machine/towers/open — auth, validation, plain omp, and 
 		const pilot = await mintTokenFile(srvOff, {
 			role: "pilot",
 			tower_id: twId,
-			flight_id: "f1",
+			flight_id: fl.id,
 		});
 
 		const unauth = await fetch(`${srvOff.url}/api/v1/machine/towers/open`, { method: "POST" });
