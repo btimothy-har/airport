@@ -248,21 +248,19 @@ async fn continued_restart_rejects_sibling_worktree() {
     let (client, _) = spawn_herdr(&h.dir, move |m, _| match m {
         "terminal.run" => json!({ "result": wire_terminal("t_cont") }),
         "terminal.wait" => {
-            register_session(
-                &store_cb,
-                &events_cb,
-                "tw_1",
-                RegisterSessionRequest {
-                    agent_id: None,
-                    key: Some("tw_1/falcon-10@t_cont".into()),
-                    terminal: Some("t_cont".into()),
-                    worktree: Some(wt_cb.clone()),
-                    omp_session_id: None,
-                    transcript_path: None,
-                    run_id: None,
-                },
-            )
-            .unwrap();
+            let _ = &events_cb;
+            store_cb
+                .with_conn(|c| {
+                    c.execute(
+                        "INSERT OR IGNORE INTO sessions (id, agent_id, run_id, terminal, worktree, started_at)
+                         SELECT 'run_1111111111111111', a.id, 'r_cont', 't_cont', ?1, 1000
+                         FROM agents a JOIN flights f ON f.id = a.flight_id
+                         WHERE f.tower_id = 'tw_1' AND f.callsign = 'falcon-10' AND a.kind = 'pilot'",
+                        [&wt_cb],
+                    )
+                    .map_err(internal)
+                })
+                .unwrap();
             json!({ "result": { "terminal": "t_cont", "ended": false, "reason": "timeout", "turn": 1 } })
         }
         "terminal.kill" => json!({ "result": wire_terminal("t_cont") }),
@@ -296,21 +294,16 @@ async fn continued_restart_rejects_sibling_worktree() {
     let (client2, _) = spawn_herdr(&h.dir, move |m, _| match m {
         "terminal.run" => json!({ "result": wire_terminal("t_cont2") }),
         "terminal.wait" => {
-            register_session(
-                &store_cb2,
-                &events_cb2,
-                "tw_1",
-                RegisterSessionRequest {
-                    agent_id: None,
-                    key: Some("tw_1/falcon-10@t_cont2".into()),
-                    terminal: Some("t_cont2".into()),
-                    worktree: Some(crafted_wt.into()),
-                    omp_session_id: None,
-                    transcript_path: None,
-                    run_id: None,
-                },
-            )
-            .unwrap();
+            let _ = &events_cb2;
+            store_cb2
+                .with_conn(|c| {
+                    c.execute(
+                        "UPDATE sessions SET terminal = 't_cont2', worktree = ?1 WHERE id = 'run_1111111111111111'",
+                        [crafted_wt],
+                    )
+                    .map_err(internal)
+                })
+                .unwrap();
             json!({ "result": { "terminal": "t_cont2", "ended": false, "reason": "timeout", "turn": 1 } })
         }
         "terminal.kill" => json!({ "result": wire_terminal("t_cont2") }),

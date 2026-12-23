@@ -330,6 +330,13 @@ pub fn upsert_flight(
                 params![cur.id.as_str(), copy_json, req.launched],
             )
             .map_err(internal)?;
+            if req.terminal != cur.terminal {
+                tx.execute(
+                    "DELETE FROM controller_condition_acks WHERE flight_id = ?1",
+                    params![cur.id.as_str()],
+                )
+                .map_err(internal)?;
+            }
             let pilot_agent_id =
                 ensure_pilot_agent_tx(&tx, tower_id, &cur.id, &req.terminal, req.launched)?;
             FlightRecord {

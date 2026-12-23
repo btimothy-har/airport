@@ -5,7 +5,7 @@ use crate::agents::sessions::contract::{
     AgentId, RegisterSessionRequest, SessionEndedReason, SessionId, SessionPresence,
     SessionPresenceEventData, SessionView,
 };
-use crate::agents::sessions::log_store;
+use crate::agents::sessions::{log_store, register, resolve};
 use crate::agents::towers::TowerView;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::events::insert_event_tx;
@@ -28,7 +28,7 @@ pub(crate) fn project_session_key(
     terminal: Option<&str>,
 ) -> String {
     match kind {
-        AgentKind::Controller => format!("{tower_id}/controller"),
+        AgentKind::Controller => format!("controller:{tower_id}"),
         AgentKind::Pilot => format!(
             "{tower_id}/{}@{}",
             callsign.unwrap_or(""),
@@ -66,7 +66,7 @@ pub(crate) fn find_live_session_by_key_tx(
     tower_id: &str,
     session_key: &str,
 ) -> Result<Option<(Option<String>, i64)>, StoreError> {
-    let Some(agent) = log_store::resolve_agent_by_key_conn(tx, tower_id, session_key)? else {
+    let Some(agent) = resolve::resolve_agent_by_key_conn(tx, tower_id, session_key)? else {
         return Ok(None);
     };
     let row: Option<(String, Option<String>, i64)> = tx
@@ -165,7 +165,7 @@ pub fn register_session(
     tower_id: &str,
     req: RegisterSessionRequest,
 ) -> Result<(SessionView, Option<String>, bool), StoreError> {
-    log_store::register_session(store, events_tx, tower_id, req)
+    register::register_session(store, events_tx, tower_id, req)
 }
 
 pub fn check_sse_session_run(
@@ -175,7 +175,7 @@ pub fn check_sse_session_run(
     req_run_id: Option<&str>,
 ) -> Result<Option<String>, StoreError> {
     store.with_conn(|conn| {
-        let Some(agent) = log_store::resolve_agent_by_key_conn(conn, tower_id, session_key)? else {
+        let Some(agent) = resolve::resolve_agent_by_key_conn(conn, tower_id, session_key)? else {
             return Ok(None);
         };
         let live_run: Option<String> = conn

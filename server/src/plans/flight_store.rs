@@ -1,16 +1,15 @@
-//! Flight-keyed plan persistence helpers sharing the `flight_plans` table with `store.rs`.
+//! Flight-keyed plan persistence helpers backed by the normalized plan tables.
 
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::events::insert_event_tx;
 use crate::plans::contract::{CreateFlightPlanRequest, Plan, PlanState};
 use crate::plans::rules::new_flight_plan;
 use crate::plans::store::{
-    PlanOwner, PlanRecord, SELECT_COLS, plan_event_data, row_to_record, state_to_str,
+    PlanOwner, PlanRecord, insert_plan_tx, load_plan_conn, plan_event_data, save_plan_tx,
 };
 use crate::store::{Store, StoreError, internal, now_ms};
-use rusqlite::{ErrorCode, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use tokio::sync::broadcast;
-
 pub fn create_flight_plan(
     store: &Store,
     events_tx: &broadcast::Sender<ServerEvent>,
@@ -40,7 +39,7 @@ pub fn create_flight_plan(
 
         let existing: Option<(i64, PlanOwner)> = tx
             .query_row(
-                "SELECT id, tower_id, flight_id, terminal_key FROM flight_plans
+                "SELECT id, tower_id, flight_id, terminal_key FROM plans
                  WHERE tower_id IS ?1 AND flight_id = ?2 AND state IN ('active', 'held')",
                 params![&tower_id, &flight_id],
                 |r| {
@@ -67,39 +66,7 @@ pub fn create_flight_plan(
             ));
         }
 
-        let insert_res: rusqlite::Result<(i64, i64)> = tx.query_row(
-            "INSERT INTO flight_plans (tower_id, flight_id, terminal_key, state, holds, doc)
-             VALUES (?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(holds), 0) FROM flight_plans WHERE tower_id IS ?1 AND flight_id = ?2), '{}')
-             RETURNING id, holds",
-            params![
-                &tower_id,
-                &flight_id,
-                &owner.terminal_key,
-                state_to_str(plan.state)
-            ],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        );
-        let (id, holds) = match insert_res {
-            Ok(pair) => pair,
-            Err(rusqlite::Error::SqliteFailure(f, _))
-                if matches!(f.code, ErrorCode::ConstraintViolation) =>
-            {
-                return Err(StoreError::Conflict(
-                    "flight already has an open flight plan".into(),
-                ));
-            }
-            Err(e) => return Err(internal(e)),
-        };
-
-        plan.id = id;
-        plan.holds = holds;
-        let doc = serde_json::to_string(&plan).map_err(internal)?;
-        tx.execute(
-            "UPDATE flight_plans SET doc = ?1 WHERE id = ?2",
-            params![doc, plan.id],
-        )
-        .map_err(internal)?;
-
+        insert_plan_tx(&tx, &mut plan, &owner)?;
         let event = insert_event_tx(
             &tx,
             cfg,
@@ -120,26 +87,29 @@ pub fn get_plan_by_flight(
     flight_id: &str,
 ) -> Result<Option<PlanRecord>, StoreError> {
     store.with_conn(|conn| {
-        let sql = if tower_id.is_some() {
-            format!(
-                "SELECT {SELECT_COLS} FROM flight_plans
+        let plan_id: Option<i64> = if let Some(tid) = tower_id {
+            conn.query_row(
+                "SELECT id FROM plans
                  WHERE tower_id = ?1 AND flight_id = ?2
-                 ORDER BY state IN ('active', 'held') DESC, id DESC LIMIT 1"
+                 ORDER BY state IN ('active', 'held') DESC, id DESC LIMIT 1",
+                params![tid, flight_id],
+                |r| r.get(0),
             )
         } else {
-            format!(
-                "SELECT {SELECT_COLS} FROM flight_plans
+            conn.query_row(
+                "SELECT id FROM plans
                  WHERE flight_id = ?1
-                 ORDER BY state IN ('active', 'held') DESC, id DESC LIMIT 1"
+                 ORDER BY state IN ('active', 'held') DESC, id DESC LIMIT 1",
+                params![flight_id],
+                |r| r.get(0),
             )
-        };
-        if let Some(tid) = tower_id {
-            conn.query_row(&sql, params![tid, flight_id], row_to_record)
-        } else {
-            conn.query_row(&sql, params![flight_id], row_to_record)
         }
         .optional()
-        .map_err(internal)
+        .map_err(internal)?;
+        match plan_id {
+            Some(id) => load_plan_conn(conn, id),
+            None => Ok(None),
+        }
     })
 }
 
@@ -182,15 +152,7 @@ pub fn update_flight_plan_with_delivery<R>(
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
-        let Some(record) = tx
-            .query_row(
-                &format!("SELECT {SELECT_COLS} FROM flight_plans WHERE id = ?1"),
-                params![plan_id],
-                row_to_record,
-            )
-            .optional()
-            .map_err(internal)?
-        else {
+        let Some(record) = load_plan_conn(&tx, plan_id)? else {
             return Err(StoreError::NotFound(format!("plan {plan_id} not found")));
         };
         authorize(&record.owner)?;
@@ -220,17 +182,7 @@ pub fn update_flight_plan_with_delivery<R>(
             .or_else(|| record.owner.terminal_key.clone());
         let mut events = Vec::new();
         if let Some(next_plan) = &maybe_next {
-            let next_doc = serde_json::to_string(next_plan).map_err(internal)?;
-            tx.execute(
-                "UPDATE flight_plans SET state = ?1, holds = ?2, doc = ?3 WHERE id = ?4",
-                params![
-                    state_to_str(next_plan.state),
-                    next_plan.holds,
-                    next_doc,
-                    next_plan.id
-                ],
-            )
-            .map_err(internal)?;
+            save_plan_tx(&tx, &record.plan, next_plan)?;
             if record.plan.state == PlanState::Held
                 && next_plan.state != PlanState::Held
                 && let Some((open_flight_id, _)) = &open_flight
@@ -283,22 +235,22 @@ pub fn update_flight_plan_with_delivery<R>(
 /// Lists all active flight-keyed plans that currently have a step in `Checking` state.
 pub fn list_checking_flight_plans(store: &Store) -> Result<Vec<PlanRecord>, StoreError> {
     store.with_conn(|conn| {
-        let sql = format!(
-            "SELECT {SELECT_COLS} FROM flight_plans
-             WHERE state = 'active'
-             ORDER BY id ASC"
-        );
-        let mut stmt = conn.prepare(&sql).map_err(internal)?;
-        let rows = stmt.query_map([], row_to_record).map_err(internal)?;
-        let mut out = Vec::new();
-        for row in rows {
-            let rec = row.map_err(internal)?;
-            if rec
-                .plan
-                .steps
-                .iter()
-                .any(|s| s.state == crate::plans::contract::PlanStepState::Checking)
-            {
+        let mut stmt = conn
+            .prepare(
+                "SELECT DISTINCT p.id FROM plans p
+                 JOIN steps s ON s.plan_id = p.id
+                 WHERE p.state = 'active' AND s.state = 'checking'
+                 ORDER BY p.id ASC",
+            )
+            .map_err(internal)?;
+        let ids: Vec<i64> = stmt
+            .query_map([], |r| r.get(0))
+            .map_err(internal)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(internal)?;
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(rec) = load_plan_conn(conn, id)? {
                 out.push(rec);
             }
         }

@@ -376,13 +376,13 @@ describe("airport HTTP server", () => {
 			const s2 = await fetch(`${url}/api/v1/towers/${t2.id}/sessions`, {
 				method: "POST",
 				headers: { ...auth, "content-type": "application/json" },
-				body: JSON.stringify({ key: `${t2.id}/controller`, terminal: "p1" }),
+				body: JSON.stringify({ key: `controller:${t2.id}`, terminal: "p1" }),
 			});
 			expect(s2.status).toBe(201);
 			const s1 = await fetch(`${url}/api/v1/towers/${t1.id}/sessions`, {
 				method: "POST",
 				headers: { ...auth, "content-type": "application/json" },
-				body: JSON.stringify({ key: `${t1.id}/controller`, terminal: "p1" }),
+				body: JSON.stringify({ key: `controller:${t1.id}`, terminal: "p1" }),
 			});
 			expect(s1.status).toBe(201);
 			const ev = await sse.nextEvent();

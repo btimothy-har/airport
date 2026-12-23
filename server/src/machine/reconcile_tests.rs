@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
-fn snap(address: &str, state: TerminalState) -> StreamEvent {
+pub(super) fn snap(address: &str, state: TerminalState) -> StreamEvent {
     snap_for(address, "f1", state)
 }
 
@@ -47,7 +47,7 @@ fn snap_for(address: &str, flight: &str, state: TerminalState) -> StreamEvent {
     })
 }
 
-fn setup() -> (PathBuf, ReconcileDeps, broadcast::Receiver<ServerEvent>) {
+pub(super) fn setup() -> (PathBuf, ReconcileDeps, broadcast::Receiver<ServerEvent>) {
     let seq = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("as-rec-{}-{seq}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -72,7 +72,7 @@ fn setup() -> (PathBuf, ReconcileDeps, broadcast::Receiver<ServerEvent>) {
     (dir, deps, events_rx)
 }
 
-fn ensure_pilot(store: &Store, tower_id: &str, callsign: &str, terminal: &str) {
+pub(super) fn ensure_pilot(store: &Store, tower_id: &str, callsign: &str, terminal: &str) {
     store
         .with_conn(|c| {
             let exists: bool = c
@@ -117,7 +117,7 @@ fn ensure_pilot(store: &Store, tower_id: &str, callsign: &str, terminal: &str) {
         .unwrap();
 }
 
-fn reg(deps: &ReconcileDeps, key: &str, terminal: &str, run_id: &str) {
+pub(super) fn reg(deps: &ReconcileDeps, key: &str, terminal: &str, run_id: &str) {
     if let Some(rest) = key.strip_prefix("t1/")
         && let Some((callsign, _)) = rest.split_once('@')
     {
@@ -135,7 +135,7 @@ fn reg(deps: &ReconcileDeps, key: &str, terminal: &str, run_id: &str) {
     register_session(&deps.store, &deps.events_tx, "t1", req).unwrap();
 }
 
-fn seed_ticket(deps: &ReconcileDeps, holder: &str, assigned_to: Option<&str>) -> i64 {
+pub(super) fn seed_ticket(deps: &ReconcileDeps, holder: &str, assigned_to: Option<&str>) -> i64 {
     deps.store
         .with_conn(|c| {
             c.execute(
@@ -149,7 +149,10 @@ fn seed_ticket(deps: &ReconcileDeps, holder: &str, assigned_to: Option<&str>) ->
         .unwrap()
 }
 
-fn ticket_state(deps: &ReconcileDeps, id: i64) -> (String, Option<String>, Option<String>) {
+pub(super) fn ticket_state(
+    deps: &ReconcileDeps,
+    id: i64,
+) -> (String, Option<String>, Option<String>) {
     deps.store
         .with_conn(|c| {
             c.query_row(
@@ -408,7 +411,7 @@ fn reconcile_snapshot_keeps_labelled_controller_and_ends_foreign_or_unlabelled_c
         ])));
     reconcile_snapshot(&deps).unwrap();
     assert_eq!(
-        list_sessions(&deps.store, "t1", Some("t1/controller")).unwrap()[0].presence,
+        list_sessions(&deps.store, "t1", Some("controller:t1")).unwrap()[0].presence,
         SessionPresence::Live
     );
     // Foreign controller labels end controller:t1 across snapshot.
@@ -419,7 +422,7 @@ fn reconcile_snapshot_keeps_labelled_controller_and_ends_foreign_or_unlabelled_c
         ])));
     reconcile_snapshot(&deps).unwrap();
     assert_eq!(
-        list_sessions(&deps.store, "t1", Some("t1/controller")).unwrap()[0].presence,
+        list_sessions(&deps.store, "t1", Some("controller:t1")).unwrap()[0].presence,
         SessionPresence::Ended
     );
     // Unlabelled terminal also ends controller:t1 across snapshot.
@@ -428,85 +431,8 @@ fn reconcile_snapshot_keeps_labelled_controller_and_ends_foreign_or_unlabelled_c
         .apply_for_test(snap_with(std::collections::BTreeMap::new()));
     reconcile_snapshot(&deps).unwrap();
     assert_eq!(
-        list_sessions(&deps.store, "t1", Some("t1/controller")).unwrap()[0].presence,
+        list_sessions(&deps.store, "t1", Some("controller:t1")).unwrap()[0].presence,
         SessionPresence::Ended
     );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn reconcile_snapshot_spares_newer_sessions_spans_towers_and_continues_past_faults() {
-    let (dir, deps, _rx) = setup();
-    deps.store
-        .with_conn(|c| {
-            c.execute_batch(
-                "INSERT INTO towers(id, place_key, folder, label, created_at) VALUES ('t2', '/p2', '/p2', '', 1);
-                 INSERT INTO tower_state(tower_id, ended_at) VALUES ('t2', NULL);
-                 INSERT INTO agents(id, tower_id, flight_id, kind, created_at) VALUES ('ag_00000000000000c2', 't2', NULL, 'controller', 1);
-                 INSERT INTO agent_state(agent_id, present, since, current_session_id, terminal, tab) VALUES ('ag_00000000000000c2', 0, 1, NULL, NULL, NULL);",
-            )
-            .map_err(internal)
-        })
-        .unwrap();
-    reg(&deps, "t1/a@p1", "p1", "ra");
-    reg(&deps, "t1/b@p1", "p1", "rb");
-    reg(&deps, "t1/new@p9", "p9", "rnew");
-    ensure_pilot(&deps.store, "t2", "f", "p1");
-    register_session(
-        &deps.store,
-        &deps.events_tx,
-        "t2",
-        RegisterSessionRequest {
-            agent_id: None,
-            key: Some("t2/f@p1".into()),
-            terminal: Some("p1".into()),
-            run_id: Some("rt2".into()),
-            worktree: None,
-            omp_session_id: None,
-            transcript_path: None,
-        },
-    )
-    .unwrap();
-    let tid_a = seed_ticket(&deps, "t1/a@p1", None);
-    let tid_b = seed_ticket(&deps, "t1/b@p1", None);
-    let tid_new = seed_ticket(&deps, "t1/new@p9", None);
-    let future = now_ms() + 60_000;
-    deps.store
-        .with_conn(|c| {
-            c.execute(
-                "UPDATE sessions SET started_at = ?1 WHERE terminal = 'p9'",
-                params![future],
-            )
-            .map_err(internal)?;
-            c.execute_batch(
-                "CREATE TRIGGER abort_a BEFORE UPDATE ON tickets WHEN OLD.holder = 't1/a@p1' BEGIN SELECT RAISE(ABORT, 'fault'); END;",
-            )
-            .map_err(internal)
-        })
-        .unwrap();
-    deps.feed
-        .apply_for_test(snap("p_live", TerminalState::Live));
-
-    assert!(reconcile_snapshot(&deps).is_err());
-    let s1 = list_sessions(&deps.store, "t1", None).unwrap();
-    assert_ne!(
-        s1.iter().find(|s| s.key == "t1/a@p1").unwrap().presence,
-        SessionPresence::Ended
-    );
-    assert_eq!(
-        s1.iter().find(|s| s.key == "t1/b@p1").unwrap().presence,
-        SessionPresence::Ended
-    );
-    assert_ne!(
-        s1.iter().find(|s| s.key == "t1/new@p9").unwrap().presence,
-        SessionPresence::Ended
-    );
-    assert_eq!(
-        list_sessions(&deps.store, "t2", None).unwrap()[0].presence,
-        SessionPresence::Ended
-    );
-    assert_eq!(ticket_state(&deps, tid_a).0, "claimed");
-    assert_eq!(ticket_state(&deps, tid_b).0, "ready");
-    assert_eq!(ticket_state(&deps, tid_new).0, "claimed");
     let _ = std::fs::remove_dir_all(&dir);
 }
