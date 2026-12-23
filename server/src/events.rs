@@ -9,7 +9,7 @@ pub(crate) const EVENTS_DDL: &str = "
 CREATE TABLE events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     event_type TEXT NOT NULL,
-    tower_id TEXT REFERENCES towers(id) ON DELETE RESTRICT,
+    tower_id TEXT,
     at INTEGER NOT NULL,
     data_json TEXT NOT NULL
 );
