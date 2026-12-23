@@ -1,11 +1,11 @@
 /**
  * Compatibility check against the installed omp: every rule must load through
- * `omp ttsr test`, pattern rules must fire on a violating snippet and stay
- * quiet on a clean one, and judged rules must register their question (and
- * compile any prefilter). `ttsr test` never calls the judge, so whether a
- * judged question fires is verified live, not here.
+ * `.omp/rules`, pattern rules must fire on a violating snippet and stay quiet
+ * on a clean one (`omp ttsr scan`), tool-edit scope filtering must hold
+ * (`omp ttsr test --source tool --tool edit`), and judged rules must register
+ * their question and prefilter without firing (`omp ttsr test`).
  */
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -25,28 +25,18 @@ interface TtsrReport {
 	notTriggered: RuleReport[];
 }
 
-function ttsrTest(rule: string, filePath: string, snippet: string): TtsrReport {
-	const omp = Bun.which("omp");
-	if (!omp) throw new Error("`omp` not found on PATH");
-	const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "rules-test-"));
-	try {
-		const proc = Bun.spawnSync(
-			[omp, "ttsr", "test", "--rule", path.join(RULES_DIR, `${rule}.md`), "--source", "tool", "--tool", "edit", "--path", filePath, "--file", "-", "--json"],
-			{
-				stdin: Buffer.from(snippet),
-				env: cleanHostEnv({ HOME: tmpHome, PI_CODING_AGENT_DIR: path.join(tmpHome, "agent"), PI_CONFIG_DIR: path.join(tmpHome, "cfg") }),
-			},
-		);
-		if (proc.exitCode !== 0) throw new Error(`omp ttsr test failed for ${rule}: ${proc.stderr.toString()}`);
-		return JSON.parse(proc.stdout.toString());
-	} finally {
-		fs.rmSync(tmpHome, { recursive: true, force: true });
-	}
+interface ScanReport {
+	files: Array<{ filePath: string; matches: Array<{ name: string }> }>;
 }
 
-function fires(rule: string, filePath: string, snippet: string): boolean {
-	return ttsrTest(rule, filePath, snippet).triggered.some(r => r.name === rule);
-}
+/** [rule, path, snippet] */
+const SCOPE_CASES: [string, string, string][] = [
+	["py-no-bare-except", "a.ts", "try:\n    f()\nexcept:\n    recover()\n"],
+	// The Ruby rules are judged, so `ttsr` never reports them as
+	// triggered anywhere; their scope is verified live with jev instead.
+	["rb-rescue-and-continue", "a.py", "begin\n  f()\nrescue\n  log()\nend\n"],
+	["ts-no-empty-catch", "a.rb", "fetch().catch(() => {});\n"],
+];
 
 /** [rule, path, violating snippet, clean snippet] */
 const PATTERN_CASES: [string, string, string, string][] = [
@@ -92,28 +82,102 @@ const ruleSources: Record<string, string> = Object.fromEntries(
 const judgedRules = Object.keys(ruleSources).filter(rule => /^question:/m.test(ruleSources[rule]));
 const patternRules = Object.keys(ruleSources).filter(rule => !judgedRules.includes(rule));
 
+let tmpHome: string;
+const matchedByFile = new Map<string, Set<string>>();
+const judgedByName = new Map<string, RuleReport>();
+let toolEditTriggered = new Set<string>();
+beforeAll(() => {
+	const omp = Bun.which("omp");
+	if (!omp) throw new Error("`omp` not found on PATH");
+	tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "rules-test-"));
+	const proj = path.join(tmpHome, "proj");
+	const snippets = path.join(proj, "snippets");
+	fs.mkdirSync(path.join(proj, ".omp"), { recursive: true });
+	fs.mkdirSync(snippets, { recursive: true });
+	fs.symlinkSync(RULES_DIR, path.join(proj, ".omp", "rules"));
+
+	for (let i = 0; i < PATTERN_CASES.length; i++) {
+		const [, filePath, violating, clean] = PATTERN_CASES[i]!;
+		const ext = path.extname(filePath);
+		fs.writeFileSync(path.join(snippets, `v-${i}${ext}`), violating);
+		fs.writeFileSync(path.join(snippets, `c-${i}${ext}`), clean);
+	}
+	for (let i = 0; i < SCOPE_CASES.length; i++) {
+		const [, filePath, snippet] = SCOPE_CASES[i]!;
+		const ext = path.extname(filePath);
+		fs.writeFileSync(path.join(snippets, `s-${i}${ext}`), snippet);
+	}
+
+	const env = cleanHostEnv({
+		HOME: tmpHome,
+		PI_CODING_AGENT_DIR: path.join(tmpHome, "agent"),
+		PI_CONFIG_DIR: path.join(tmpHome, "cfg"),
+	});
+
+	const scan = Bun.spawnSync([omp, "ttsr", "scan", "snippets", "--no-gitignore", "--json"], { cwd: proj, env });
+	if (scan.exitCode !== 0) throw new Error(`omp ttsr scan failed: ${scan.stderr.toString()}`);
+	const scanReport = JSON.parse(scan.stdout.toString()) as ScanReport;
+	for (const file of scanReport.files) {
+		matchedByFile.set(path.basename(file.filePath), new Set(file.matches.map(m => m.name)));
+	}
+
+	const judged = Bun.spawnSync(
+		[omp, "ttsr", "test", "--source", "tool", "--tool", "edit", "--path", "a.py", "--file", "-", "--json"],
+		{ cwd: proj, stdin: Buffer.from("x = 1\n"), env },
+	);
+	if (judged.exitCode !== 0) throw new Error(`omp ttsr test failed: ${judged.stderr.toString()}`);
+	const judgedReport = JSON.parse(judged.stdout.toString()) as TtsrReport;
+	for (const r of judgedReport.notTriggered) {
+		judgedByName.set(r.name, r);
+	}
+
+	const toolEdit = Bun.spawnSync(
+		[omp, "ttsr", "test", "--source", "tool", "--tool", "edit", "--path", "a.ts", "--file", "-", "--json"],
+		{
+			cwd: proj,
+			stdin: Buffer.from("const rows = await fetchRows().catch(() => {});\ntry:\n    f()\nexcept:\n    recover()\n"),
+			env,
+		},
+	);
+	if (toolEdit.exitCode !== 0) throw new Error(`omp ttsr test (tool edit) failed: ${toolEdit.stderr.toString()}`);
+	const toolEditReport = JSON.parse(toolEdit.stdout.toString()) as TtsrReport;
+	toolEditTriggered = new Set(toolEditReport.triggered.map(r => r.name));
+}, 30_000);
+
+afterAll(() => {
+	if (tmpHome) fs.rmSync(tmpHome, { recursive: true, force: true });
+});
+
+function fired(fileName: string, rule: string): boolean {
+	return matchedByFile.get(fileName)?.has(rule) ?? false;
+}
+
 describe("pattern rules", () => {
 	test("every pattern rule has a case", () => {
 		expect([...new Set(PATTERN_CASES.map(([rule]) => rule))].sort()).toEqual(patternRules.sort());
 	});
 
-	test.each(PATTERN_CASES)("%s fires on the violation only", (rule, filePath, violating, clean) => {
-		expect(fires(rule, filePath, violating)).toBe(true);
-		expect(fires(rule, filePath, clean)).toBe(false);
-	});
+	test.each(PATTERN_CASES.map((c, i) => [c[0], path.extname(c[1]), i] as const))(
+		"%s fires on the violation only",
+		(rule, ext, i) => {
+			expect(fired(`v-${i}${ext}`, rule)).toBe(true);
+			expect(fired(`c-${i}${ext}`, rule)).toBe(false);
+		},
+	);
 
 	test("scope keeps rules off other languages", () => {
-		expect(fires("py-no-bare-except", "a.ts", "try:\n    f()\nexcept:\n    recover()\n")).toBe(false);
-		// The Ruby rules are judged, so `ttsr test` never reports them as
-		// triggered anywhere; their scope is verified live with jev instead.
-		expect(fires("rb-rescue-and-continue", "a.py", "begin\n  f()\nrescue\n  log()\nend\n")).toBe(false);
-		expect(fires("ts-no-empty-catch", "a.rb", "fetch().catch(() => {});\n")).toBe(false);
+		for (let i = 0; i < SCOPE_CASES.length; i++) {
+			const [rule, filePath] = SCOPE_CASES[i]!;
+			expect(fired(`s-${i}${path.extname(filePath)}`, rule)).toBe(false);
+		}
+		expect(toolEditTriggered.has("ts-no-empty-catch")).toBe(true);
+		expect(toolEditTriggered.has("py-no-bare-except")).toBe(false);
 	});
 });
 
 describe("judged rules", () => {
 	test.each(judgedRules)("%s registers its question and prefilter", rule => {
-		const report = ttsrTest(rule, "a.py", "x = 1\n").notTriggered.find(r => r.name === rule);
+		const report = judgedByName.get(rule);
 		expect(report?.question).toBeTruthy();
 		expect((report?.defined.regex.length ?? 0) > 0).toBe(/^condition:/m.test(ruleSources[rule]));
 	});

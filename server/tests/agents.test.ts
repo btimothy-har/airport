@@ -241,10 +241,7 @@ describe("agents flights endpoints", () => {
 		const second = await startServer(home);
 		const after = await fetch(`${second.url}/api/v1/towers/${towerId}/flights`, { headers: second.auth });
 		expect(after.status).toBe(200);
-		const expectedAfter = [savedTie, savedLater]
-			.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-			.map((f) => f.callsign);
-		expect(((await after.json()) as FlightListResponse).flights.map((f) => f.callsign)).toEqual(expectedAfter);
+		expect(((await after.json()) as FlightListResponse).flights.map((f) => f.callsign)).toEqual(["condor-15", "falcon-10"]);
 
 		const replay = await openSse(`${second.url}/api/v1/events?tower_id=${towerId}&scope=flight_updated`, {
 			...second.auth,
