@@ -73,9 +73,11 @@ export function registerFlight(s: AirportSession): void {
 		}
 	};
 	const tryRecord = async (ctx: ExtensionContext, placeWorktree = true): Promise<void> => {
+		const hadAgentId = Boolean(s.agentId);
 		try {
 			await record(ctx, placeWorktree);
 			refusedReason = undefined;
+			if (!hadAgentId && s.agentId && mailbox.isOpen()) s.repairMailbox?.();
 		} catch (error) {
 			if (error instanceof AirportError && error.kind === "conflict") {
 				refusedReason = error.message;

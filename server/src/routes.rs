@@ -448,6 +448,14 @@ async fn stream_events(
         (!set.is_empty()).then_some(set)
     });
     let tower_id = query.tower_id;
+    let caller_agent_id = if auth.identity.role == TokenRole::Pilot {
+        match deliveries::routes::resolve_caller_agent_id(&state.store, &auth) {
+            Ok(a) => a,
+            Err(resp) => return resp,
+        }
+    } else {
+        None
+    };
     let identity = auth.identity;
     let own_place = if identity.role == TokenRole::Controller {
         identity.tower_id.as_deref().and_then(|tid| {
@@ -457,17 +465,6 @@ async fn stream_events(
                 .ok()
                 .flatten()
         })
-    } else {
-        None
-    };
-    let caller_agent_id = if identity.role == TokenRole::Pilot {
-        state
-            .store
-            .with_conn(|c| {
-                crate::agents::identities::store::agent_by_token_id_conn(c, &auth.token_id)
-            })
-            .ok()
-            .flatten()
     } else {
         None
     };

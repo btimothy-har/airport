@@ -53,7 +53,10 @@ fn fetch_or_404(store: &Store, id: i64) -> Result<DeliveryRow, Response> {
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "not_found", "delivery not found"))
 }
 
-fn resolve_caller_agent_id(store: &Store, auth: &AuthUser) -> Result<Option<AgentId>, Response> {
+pub(crate) fn resolve_caller_agent_id(
+    store: &Store,
+    auth: &AuthUser,
+) -> Result<Option<AgentId>, Response> {
     if auth.identity.role == TokenRole::Human {
         return Ok(None);
     }

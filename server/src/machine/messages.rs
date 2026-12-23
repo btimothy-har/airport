@@ -58,6 +58,18 @@ pub async fn send_message(
             return api_error(StatusCode::FORBIDDEN, "forbidden", msg);
         }
         let own = own_flight.expect("checked above");
+        let caller_agent =
+            match crate::deliveries::routes::resolve_caller_agent_id(&state.store, &auth) {
+                Ok(a) => a,
+                Err(resp) => return resp,
+            };
+        if caller_agent.as_ref() != Some(&own.pilot_agent_id) {
+            return api_error(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "pilot token does not match the live flight for this callsign",
+            );
+        }
         if req.to.is_empty() || req.text.is_empty() {
             return bad_request("send needs flight, text");
         }

@@ -242,6 +242,36 @@ pub(crate) async fn assign_ticket_op(
         });
     };
 
+    struct RollbackAssignmentOnDrop<'a> {
+        state: &'a AppState,
+        caller: &'a CallerScope,
+        ticket_id: i64,
+        rb: AssignmentRollback,
+        armed: bool,
+    }
+
+    impl Drop for RollbackAssignmentOnDrop<'_> {
+        fn drop(&mut self) {
+            if self.armed {
+                let _ = store::rollback_assignment(
+                    &self.state.store,
+                    &self.state.events_tx,
+                    self.caller,
+                    self.ticket_id,
+                    &self.rb,
+                );
+            }
+        }
+    }
+
+    let mut rb_guard = rec.rollback.map(|rb| RollbackAssignmentOnDrop {
+        state,
+        caller: &caller,
+        ticket_id,
+        rb,
+        armed: true,
+    });
+
     let (recipient_agent_id, sender_kind, sender_agent_id) = state
         .store
         .with_conn(|conn| {
@@ -294,36 +324,6 @@ pub(crate) async fn assign_ticket_op(
         ttl_ms: None,
         expect_report: Some(true),
     };
-    struct RollbackAssignmentOnDrop<'a> {
-        state: &'a AppState,
-        caller: &'a CallerScope,
-        ticket_id: i64,
-        rb: AssignmentRollback,
-        armed: bool,
-    }
-
-    impl Drop for RollbackAssignmentOnDrop<'_> {
-        fn drop(&mut self) {
-            if self.armed {
-                let _ = store::rollback_assignment(
-                    &self.state.store,
-                    &self.state.events_tx,
-                    self.caller,
-                    self.ticket_id,
-                    &self.rb,
-                );
-            }
-        }
-    }
-
-    let mut rb_guard = rec.rollback.map(|rb| RollbackAssignmentOnDrop {
-        state,
-        caller: &caller,
-        ticket_id,
-        rb,
-        armed: true,
-    });
-
     let deliv_resp = create_delivery_op(state, deliv_req, wait).await?;
 
     if wait

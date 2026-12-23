@@ -159,6 +159,9 @@ describe("deliveries and messages bound to agent IDs", () => {
 		).toBe(403);
 		expect((await api(srv, oldToken, "GET", `/api/v1/deliveries/${deliveryId}`)).status).toBe(403);
 		expect((await api(srv, oldToken, "POST", `/api/v1/deliveries/${deliveryId}/claim`)).status).toBe(403);
+		expect(
+			(await api(srv, oldToken, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: "controller", text: "impersonate" })).status,
+		).toBe(403);
 
 		const newAgentList = await api<DeliveryListResponse>(
 			srv,
