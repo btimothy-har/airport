@@ -15,30 +15,68 @@ const onePlan = {
 const env = cleanHostEnv({ GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" });
 
 describe("what a check is given", () => {
-	test("the brief's scratch copy command reproduces the pilot's files, committed or not", async () => {
+	test("the checker's nested checkout reproduces the pilot's files, committed or not, without touching the pilot's index", async () => {
+		const expectedLatin = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]);
+		const expectedImage = Buffer.from([0, 1, 2, 255, 0]);
+		const expectedRun = "echo hi  \n";
 		let brief = "";
-		const ctx = await setupFlight(({ resultFile, finish }) => {
+		let checkerCwd = "";
+		let checkerTree = "";
+		let copiedEarlier = "";
+		let copiedLatin: Buffer = Buffer.alloc(0);
+		let copiedImage: Buffer = Buffer.alloc(0);
+		let copiedRun = "";
+		let copiedRunMode = 0;
+
+		const ctx = await setupFlight(({ resultFile, cwd, finish }) => {
 			brief = fs.readFileSync(path.join(path.dirname(resultFile), "prompt.txt"), "utf8");
+			checkerCwd = fs.realpathSync(cwd);
+			copiedEarlier = fs.readFileSync(path.join(cwd, "earlier.txt"), "utf8");
+			copiedLatin = fs.readFileSync(path.join(cwd, "latin.txt"));
+			copiedImage = fs.readFileSync(path.join(cwd, "image.bin"));
+			copiedRun = fs.readFileSync(path.join(cwd, "run.sh"), "utf8");
+			copiedRunMode = fs.statSync(path.join(cwd, "run.sh")).mode;
+			const add = Bun.spawnSync(["git", "-c", "core.fsmonitor=false", "add", "-A"], { cwd, env });
+			expect(add.exitCode).toBe(0);
+			const tree = Bun.spawnSync(["git", "-c", "core.fsmonitor=false", "write-tree"], { cwd, env });
+			expect(tree.exitCode).toBe(0);
+			checkerTree = tree.stdout.toString().trim();
 			fs.writeFileSync(resultFile, JSON.stringify({ summary: "ok", items: [] }));
 			finish(0);
 		});
+
 		const file = (name: string) => path.join(ctx.wt, name);
 		fs.writeFileSync(file("earlier.txt"), "committed before the step\n");
 		runGit(ctx.wt, "add", "-A");
 		runGit(ctx.wt, "commit", "-qm", "earlier");
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan)).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
-		fs.writeFileSync(file("latin.txt"), Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]));
-		fs.writeFileSync(file("image.bin"), Buffer.from([0, 1, 2, 255, 0]));
-		fs.writeFileSync(file("run.sh"), "echo hi  \n", { mode: 0o755 });
+		fs.writeFileSync(file("latin.txt"), expectedLatin);
+		fs.writeFileSync(file("image.bin"), expectedImage);
+		fs.writeFileSync(file("run.sh"), expectedRun, { mode: 0o755 });
+
+		const indexPath = runGit(ctx.wt, "rev-parse", "--path-format=absolute", "--git-path", "index");
+		const pilotIndexBefore = fs.readFileSync(indexPath);
+		const pilotHeadBefore = runGit(ctx.wt, "rev-parse", "HEAD");
 
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a" });
 
-		const command = /scratch copy of the pilot's files: `(.+)`/.exec(brief)![1]!;
-		const made = Bun.spawnSync(["sh", "-c", `${command} && cd "$d" && git add -A && git write-tree && rm -rf "$d"`], { cwd: ctx.wt, env });
-		expect(made.stderr.toString()).toBe("");
+		expect(runGit(ctx.wt, "rev-parse", "HEAD")).toBe(pilotHeadBefore);
+		expect(fs.readFileSync(indexPath)).toEqual(pilotIndexBefore);
+
+		const checkRoot = path.join(fs.realpathSync(ctx.wt), ".airport-check");
+		const rel = path.relative(checkRoot, checkerCwd);
+		expect(rel.length > 0 && !rel.startsWith("..") && !path.isAbsolute(rel)).toBe(true);
+		expect(copiedEarlier).toBe("committed before the step\n");
+		expect(copiedLatin).toEqual(expectedLatin);
+		expect(copiedImage).toEqual(expectedImage);
+		expect(copiedRun).toBe(expectedRun);
+		expect(copiedRunMode & 0o111).not.toBe(0);
+		expect(brief).not.toContain("mktemp -d");
+		expect(brief).not.toContain("scratch copy of the pilot's files");
+
 		runGit(ctx.wt, "add", "-A");
-		expect(made.stdout.toString().trim()).toBe(runGit(ctx.wt, "write-tree"));
+		expect(checkerTree).toBe(runGit(ctx.wt, "write-tree"));
 	});
 
 	test("where the check's files lie is shown to the controller and a person, and never to the pilot", async () => {

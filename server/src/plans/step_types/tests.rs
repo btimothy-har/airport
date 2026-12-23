@@ -91,7 +91,6 @@ fn checked_step_types_table_enforces_start_prompt_first_look_and_later_look_ruli
                 && above1.contains("- blocking (at most 50)")
                 && above1.contains("- suggestion (at most 5")
                 && !above1.contains("git worktree add")
-                && above1.contains("counts as a changed file and discards your result")
                 && !above1.contains("later look")
                 && !above1.contains("Raise no suggestions"),
             "{id}: first-look brief ruling mismatch"
@@ -131,6 +130,31 @@ fn checked_step_types_table_enforces_start_prompt_first_look_and_later_look_ruli
             "{id}: missing later-look ruling"
         );
         for (look, above) in [(1, above1), (2, above2)] {
+            for obsolete in [
+                "mktemp -d",
+                "git clone",
+                "scratch copy",
+                "git state shared with the pilot's repository",
+            ] {
+                assert!(
+                    !above.contains(obsolete),
+                    "{id}#{look}: still contains {obsolete:?}"
+                );
+            }
+            for required in [
+                "your own disposable checkout of the pilot's exact files, removed when the check ends",
+                "The pilot's working copy is above this folder and is not yours to write",
+                "NEVER edit, write, or otherwise change any file in the pilot's working copy",
+                "Any change to the pilot's files discards your result and names the changed files to the pilot",
+                "Build in your own build folders here: NEVER point a build at the pilot's build output",
+                "Run commands with standard input closed (for example `< /dev/null`)",
+                "if a command asks a question or fails for want of input, report it as a failed command rather than answering it",
+            ] {
+                assert!(
+                    above.contains(required),
+                    "{id}#{look}: missing {required:?}"
+                );
+            }
             assert!(
                 above.contains("`timeout` parameter (up to 3600 seconds)")
                     && above.contains("leave time to report")

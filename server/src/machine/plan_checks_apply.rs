@@ -8,6 +8,7 @@ use airport_machine::run::SystemRunner;
 use airport_machine::text::prompt_line;
 
 use crate::machine::checker::{self, WorktreeSnapshot};
+use crate::machine::checker_checkout;
 use crate::machine::plan_checks::{CheckKey, PlanCheckCoordinator};
 use crate::machine::plan_notices::{build_end_response, plan_check_delivery};
 use crate::plans::checks::{
@@ -64,9 +65,15 @@ fn name_files(files: &[String]) -> String {
     }
 }
 
-fn remove_run(done_with: Option<&Path>) {
+async fn cleanup_run(worktree: Option<&Path>, done_with: Option<&Path>) {
     if let Some(dir) = done_with {
+        let ids = checker_checkout::check_ids_in_run_dir(dir);
         let _ = fs::remove_dir_all(dir);
+        if let Some(wt) = worktree {
+            for id in ids {
+                checker_checkout::remove_checkout(wt.to_path_buf(), id).await;
+            }
+        }
     }
 }
 
@@ -82,12 +89,12 @@ impl PlanCheckCoordinator {
         base_fallback: bool,
     ) {
         let Some(rec) = get_plan(&self.store, key.plan_id).ok().flatten() else {
-            remove_run(done_with);
+            cleanup_run(Some(worktree), done_with).await;
             self.fail_waiter(key, StoreError::NotFound("plan not found".into()));
             return;
         };
         if self.answer_waiter_if_not_current(key, &rec.plan) {
-            remove_run(done_with);
+            cleanup_run(Some(worktree), done_with).await;
             return;
         }
         let cs = rec
@@ -173,7 +180,7 @@ impl PlanCheckCoordinator {
         );
         match applied {
             Ok((next_plan, (resp, messaged))) => {
-                remove_run(done_with);
+                cleanup_run(Some(worktree), done_with).await;
                 let closed = matches!(next_plan.state, PlanState::Complete | PlanState::Ended);
                 self.hand_over(key, resp, messaged);
                 drop(_guard);
@@ -187,7 +194,7 @@ impl PlanCheckCoordinator {
                     .await;
             }
             Err(err) => {
-                remove_run(done_with);
+                cleanup_run(Some(worktree), done_with).await;
                 self.fail_waiter(key, err);
             }
         }
@@ -235,21 +242,25 @@ impl PlanCheckCoordinator {
                 Ok((Some(out.plan), (out.next_action, held), message))
             },
         );
+        let worktree = get_plan(&self.store, key.plan_id)
+            .ok()
+            .flatten()
+            .and_then(|r| self.flight_worktree(&r.owner).ok());
         match res {
             Ok((_, (CheckNextAction::RetryCheck { attempt }, _))) => {
-                remove_run(done_with);
+                cleanup_run(worktree.as_deref(), done_with).await;
                 drop(_guard);
                 self.take_up_check(key.with_attempt(attempt), true);
             }
             Ok((_, (_, Some((resp, messaged))))) => {
-                remove_run(done_with);
+                cleanup_run(worktree.as_deref(), done_with).await;
                 self.hand_over(key, resp, messaged);
             }
             Ok(_) => {
-                remove_run(done_with);
+                cleanup_run(worktree.as_deref(), done_with).await;
             }
             Err(err) => {
-                remove_run(done_with);
+                cleanup_run(worktree.as_deref(), done_with).await;
                 self.cleanup_if_closed(key.plan_id);
                 self.fail_waiter(key, err);
             }
