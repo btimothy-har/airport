@@ -35,7 +35,7 @@ record the estimate. There is no fixed line limit.
 For a large or risky design, an adversarial round is advised: dispatch one `{ADVOCATE_AGENT}` task on the design file.
 For each objection that would change a decision, change the design or write why not under Approach & decisions in
 the file, naming the objection.
-When the design is settled, reshape the steps that follow it with `add`, `drop` and `criteria` so they match the
+When the design is settled, reshape the steps that follow it with `step-add`, `step-drop` and `step-criteria` so they match the
 design, then end this step. Each step you add gets criteria a checker can run.
 When this work is done, call flightplan end {{id: \"{id}\", result: \"<…>\"}}. You do not need to commit to be checked and you do not start a checker: ending the step waits for the check and returns the report. Result: The design file's path, the chosen approach in one sentence, the decisions that constrain later steps, the steps you added, dropped or gave new criteria, and, after an adversarial round, each objection that would change a decision with the decision that answers it."
         ),

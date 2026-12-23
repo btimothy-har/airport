@@ -46,7 +46,7 @@ pub fn routes() -> Router<AppState> {
             post(assign::assign_flight),
         )
         .route(
-            "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/plan-answer",
+            "/api/v1/machine/towers/{tower_id}/plans/{plan_id}/answer",
             post(plans::answer_plan),
         )
 }

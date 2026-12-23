@@ -16,7 +16,7 @@ import type {
 	TowerStatusResponse,
 } from "../../client/index.ts";
 import { serverConfigOf } from "../../core/host/server-env.ts";
-import { type Act, type EndStepResult, type FileInput, type Item, type ItemAnswer, type Plan, PlanError, type StartStepResult, type Who } from "../../core/store/plans.ts";
+import { type Act, type EndStepResult, type FileInput, type ItemAnswer, type Plan, PlanError, type StartStepResult, type Step, type Who } from "../../core/store/plans.ts";
 import type { Entry as PadEntry, Found } from "../../core/store/scratchpad.ts";
 import { AirportError, type Tower } from "../../core/store/store.ts";
 import type { CloseReason, FileTicketInput, Label, LabelColour, LabelInUse, ListedTicket, LogEntry, LogKind, Note, SessionRow, Ticket, TicketDetail, TicketState, WaitRef } from "../../core/store/tickets/types.ts";
@@ -84,11 +84,13 @@ export interface SessionStore {
 
 	// Plans
 	planByFlight(space: string, flightId: string): Promise<Plan | undefined>;
+	planById(space: string, planId: number): Promise<Plan | undefined>;
 	planFileFlight(space: string, flightId: string, input: FileInput): Promise<{ plan: Plan } | { why: string }>;
 	planStartStep(space: string, flightId: string, stepId: string, spec?: string): Promise<StartStepResult | { why: string }>;
 	planAnswerItems(space: string, flightId: string, stepId: string, answers: ItemAnswer[]): Promise<{ plan: Plan } | { why: string }>;
 	planEndStep(space: string, flightId: string, stepId: string, result: string, signal?: AbortSignal): Promise<EndStepResult | { why: string }>;
-	planItem(space: string, flightId: string, stepId: string, itemId: string): Promise<{ item: Item } | { why: string }>;
+	planStep(space: string, flightId: string, stepId: string): Promise<{ planId: number; step: Step } | { why: string }>;
+	planStepById(space: string, planId: number, stepId: string): Promise<{ step: Step } | { why: string }>;
 	planActFlight(space: string, flightId: string, act: Act, who: Who): Promise<{ plan: Plan } | { why: string }>;
 	// Scratchpad
 	writeScratchpad(space: string, text: string, standingRule: boolean, evidence?: string): Promise<PadEntry>;
@@ -132,7 +134,7 @@ export interface SessionStore {
 	sendMessage(space: string, req: SendMessageRequest, opts?: { signal?: AbortSignal }): Promise<string>;
 	listMachineSessions(space: string, opts?: { flight?: string; limit?: number; signal?: AbortSignal }): Promise<string>;
 	assignFlight(space: string, flightId: string, req: AssignFlightRequest, opts?: { signal?: AbortSignal }): Promise<string>;
-	answerPlan(space: string, flightId: string, req: AnswerPlanRequest, opts?: { signal?: AbortSignal }): Promise<string>;
+	answerPlan(space: string, planId: number, req: AnswerPlanRequest, opts?: { signal?: AbortSignal }): Promise<string>;
 	parkFlight(space: string, flightId: string): Promise<string>;
 	closeFlight(space: string, flightId: string): Promise<string>;
 	newFlight(space: string, req: NewFlightRequest): Promise<string>;

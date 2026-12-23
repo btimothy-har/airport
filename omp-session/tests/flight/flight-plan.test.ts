@@ -216,7 +216,7 @@ async function rig(withChecker = false) {
 }
 
 describe("a flight plan, end to end", () => {
-	test("a real flight omp registers on the server, exposes the item/answers flightplan schema without commits, and refuses removed review steps", async () => {
+	test("a real flight omp registers on the server, exposes the step/answers flightplan schema without commits or item, and refuses removed review steps", async () => {
 		const { towerId, session, worktree, admin, fly } = await rig();
 		const flight = fly([
 			{ tool: "flight", input: { op: "status" } },
@@ -233,7 +233,8 @@ describe("a flight plan, end to end", () => {
 		const first = flight.provider.requests.find(request => request.tools?.length);
 		const fpSchema = first?.tools?.find(tool => tool.name.replace(/^_/, "") === "flightplan")?.input_schema?.properties;
 		expect(fpSchema).toBeDefined();
-		expect(Object.keys(fpSchema!)).toEqual(expect.arrayContaining(["op", "objectives", "steps", "id", "item", "result", "answers"]));
+		expect(Object.keys(fpSchema!)).toEqual(expect.arrayContaining(["op", "objectives", "steps", "id", "result", "answers"]));
+		expect("item" in fpSchema!).toBe(false);
 		expect("commits" in fpSchema!).toBe(false);
 
 		const results = toolResultsOf(flight.provider.requests);
@@ -371,7 +372,7 @@ describe("a flight plan, end to end", () => {
 		expect(suggested).toEqual({
 			isError: false,
 			text: [
-				"build has open suggestions (no blocking items). Use flightplan item to read an item's evidence. Record an answer for each open suggestion with flightplan answer (actioned with places, ignored with reason, or duplicate with duplicate_of), then call flightplan end.",
+				"build has open suggestions (no blocking items). Use flightplan step to read an item's evidence. Record an answer for each open suggestion with flightplan answer (actioned with places, ignored with reason, or duplicate with duplicate_of), then call flightplan end.",
 				AGENT_TEXT_MARK,
 				"summary:",
 				"| Looks clean with one idea",

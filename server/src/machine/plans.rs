@@ -5,9 +5,10 @@ use crate::contract::api_error;
 use crate::deliveries::routes::create_delivery_op;
 use crate::machine::live::{conflict, flight_of, load_active_tower};
 use crate::machine::plan_checks::CheckKey;
-use crate::plans::flight_store::{get_plan_by_flight, update_flight_plan};
+use crate::plans::flight_store::update_flight_plan;
 use crate::plans::rules::answer_flight_hold;
 use crate::plans::seams::HoldAnswerDecision;
+use crate::plans::store::get_plan;
 use crate::routes::{AppState, map_err};
 use crate::store::StoreError;
 use airport_machine::flight_state::{DELIVERY_MS, is_delivered};
@@ -88,7 +89,7 @@ pub fn answer_flight_plan_hold(
 pub async fn answer_plan(
     State(state): State<AppState>,
     auth: AuthUser,
-    Path((tower_id, flight_id)): Path<(String, String)>,
+    Path((tower_id, plan_id)): Path<(String, i64)>,
     payload: Result<Json<AnswerPlanRequest>, JsonRejection>,
 ) -> Response {
     if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
@@ -98,31 +99,23 @@ pub async fn answer_plan(
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
-    if req.holds < 1 {
+    if req.hold < 1 {
         return api_error(
             StatusCode::BAD_REQUEST,
             "bad_request",
-            "holds must be a positive integer",
+            "hold must be a positive integer",
         );
     }
     if let Err(resp) = load_active_tower(&state, &tower_id) {
         return resp;
     }
-    let flights = match flights_store::list_flights(&state.store, &tower_id) {
-        Ok(f) => f,
-        Err(e) => return map_err(e),
-    };
-    let flight = match flight_of(&flights, &flight_id) {
-        Ok(f) => f,
-        Err(resp) => return resp,
-    };
-    let record = match get_plan_by_flight(&state.store, Some(&tower_id), &flight_id) {
-        Ok(Some(rec)) => rec,
-        Ok(None) => {
+    let record = match get_plan(&state.store, plan_id) {
+        Ok(Some(rec)) if rec.owner.tower_id.as_deref() == Some(tower_id.as_str()) => rec,
+        Ok(_) => {
             return api_error(
                 StatusCode::NOT_FOUND,
                 "not_found",
-                format!("flight {flight_id} has no flight plan"),
+                format!("plan {plan_id} not found"),
             );
         }
         Err(e) => return map_err(e),
@@ -130,6 +123,21 @@ pub async fn answer_plan(
     if !matches!(record.plan.state, PlanState::Active | PlanState::Held) {
         return conflict(next_text(&record.plan));
     }
+    let Some(flight_id) = record.plan.flight_id.as_deref() else {
+        return api_error(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            format!("plan {plan_id} has no flight"),
+        );
+    };
+    let flights = match flights_store::list_flights(&state.store, &tower_id) {
+        Ok(f) => f,
+        Err(e) => return map_err(e),
+    };
+    let flight = match flight_of(&flights, flight_id) {
+        Ok(f) => f,
+        Err(resp) => return resp,
+    };
     let (op_name, verb) = match req.action {
         PlanAnswerAction::Continue => (
             "flightplan continue",
@@ -169,7 +177,7 @@ pub async fn answer_plan(
         by,
         req.action,
         words.clone(),
-        req.holds,
+        req.hold,
     ) {
         Ok(p) => p,
         Err(StoreError::BadRequest(m)) => {
@@ -205,7 +213,7 @@ pub async fn answer_plan(
         .ok()
         .and_then(|r| r.outcome);
     let delivered = is_delivered(outcome);
-    let text = format_answer_output(req.action, &answered, held_step, &flight_id, delivered);
+    let text = format_answer_output(req.action, &answered, held_step, flight_id, delivered);
     (
         StatusCode::OK,
         Json(AnswerPlanResponse {

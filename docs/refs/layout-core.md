@@ -6,7 +6,9 @@
 
 - `core/store/deliveries.ts`: shared delivery timing constants (`DELIVERY_MS` = 5000, `ACCEPT_MS` = 2000: how long the drain waits on an idle hand-off before the drain ends, settling nothing while keeping the entry in the waiting set until a late `message_start`, a rejection, `LINGER_MS` or shutdown, and `LINGER_MS` = `DELIVERY_MS + GRACE_MS` = 10000: how long after the call an idle hand-off can still be settled `delivered` by a late `message_start`). Delivery storage and API live on the server (`server/src/deliveries/`). See [Delivering a message](rules-delivery.md).
 
-- `core/store/plans.ts`: shared flight plan types, step kinds, item states, and status text. Plan transitions and persistence live on the server (`server/src/plans/`).
+- `core/store/plans.ts`: shared flight plan types, step kinds, item states, and the plan line for `flight status`. Plan transitions and persistence live on the server (`server/src/plans/`).
+
+- `core/format/plans.ts`: `formatPlanStatus` (compact overview and full held items) and `formatPlanStep` (one step with full item details), shared by pilot and controller.
 
 - `core/store/store.ts`: shared tower and flight types and helpers (`Condition`, `DEFAULT_SESSIONS`, `MAX_SESSIONS`, `Repo`, `EFFORTS`, `Effort`, `WorkingCopyKind`, `WorkingCopy`, `Flight`, `Controller`, `Tower`, `AirportError`, `FLIGHT_ID`). `copy` is the flight's `WorkingCopy` (`kind?`, `path`, `branch`, `base`, `subfolder?`), the working copy the airport made. A flight has no local state field: `flight status` reads its session presence from the server (derived from Herdr core's live feed). `Repo` is a place: a repository, or, with `folder: true`, a folder in no repository, whose key is `folder:<real path>`. A tower's stored `repo` is never a folder place, and a flight is never made in one.
 
