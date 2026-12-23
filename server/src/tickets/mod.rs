@@ -5,6 +5,7 @@ pub(crate) mod links;
 mod links_tests;
 pub mod metadata;
 pub(crate) mod news;
+pub(crate) mod release;
 pub(crate) mod reserved;
 pub mod routes;
 pub mod store;

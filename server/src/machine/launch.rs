@@ -20,7 +20,8 @@ use crate::machine::launch_files::{mint_flight_token, revoke_flight_token, write
 use crate::machine::live::{others_in_worktree, read_live_terminals};
 use crate::routes::AppState;
 use crate::store::{StoreError, internal, now_ms};
-use crate::tickets::updates::{ReleaseTarget, release_tickets_for_target_tx};
+use crate::tickets::release::ReleaseTarget;
+use crate::tickets::updates::release_tickets_for_target_tx;
 
 pub const LAUNCH_WAIT: Duration = Duration::from_secs(5);
 pub const END_WAIT: Duration = Duration::from_secs(5);

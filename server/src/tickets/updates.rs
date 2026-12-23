@@ -3,15 +3,16 @@ use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::events::insert_event_tx;
 use crate::store::{Store, StoreConfig, StoreError, internal, now_ms};
 use crate::tickets::actors::{
-    ActorRef, UPDATE_FROM, UPDATE_SELECT, caller_holder_cols, held_tickets_for_target_tx,
-    is_same_holder, resolve_holder_target_tx,
+    ActorRef, UPDATE_FROM, UPDATE_SELECT, caller_holder_cols, is_same_holder,
 };
-pub(crate) use crate::tickets::actors::{ReleaseTarget, release_target_for_agent_tx};
 use crate::tickets::contract::{
     CloseReason, PostTicketUpdateRequest, PostTicketUpdateResponse, ReleaseAllTicketsRequest,
     Ticket, TicketLinkKind, TicketState, TicketUpdateKind, TicketUpdatedEventData,
 };
 use crate::tickets::links::insert_link_tx;
+use crate::tickets::release::{
+    ReleaseTarget, held_tickets_for_target_tx, resolve_holder_target_tx,
+};
 use crate::tickets::store::{
     CallerScope, NewUpdate, StoredTicket, check_place_access, event_tower_for_place,
     event_tower_or_newest_for_place, holder_belongs_to_other_tower, insert_update_tx,
