@@ -155,7 +155,11 @@ describe("flightplan: the controller's tool", () => {
 				}),
 			});
 			const pilotCtx = { cwd: "/tmp", agent: { kind: "main" } } as unknown as ExtensionContext;
-			expect((await pilotExecute("t", { op: "status" }, undefined, undefined, pilotCtx)).content[0]?.text).toBe(ctrlStatus.text);
+			const pilotStatus = (await pilotExecute("t", { op: "status" }, undefined, undefined, pilotCtx)).content[0]?.text ?? "";
+			expect(ctrlStatus.text).toContain("approve:");
+			expect(pilotStatus).toContain("Stop all work and wait for the controller's answer");
+			expect(pilotStatus).not.toContain("approve:");
+			expect(pilotStatus.replace("Stop all work and wait for the controller's answer; a person at this terminal can lift it with /flightplan resume.", "approve: the decline stands and the item is closed; refuse (with words): the pilot must fix it.")).toBe(ctrlStatus.text);
 			expect((await pilotExecute("t", { op: "step", id: "build" }, undefined, undefined, pilotCtx)).content[0]?.text).toBe(ctrlStep.text);
 		} finally {
 			globalThis.fetch = realFetch;

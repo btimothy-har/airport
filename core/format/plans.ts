@@ -91,12 +91,17 @@ function lastCheckLines(plan: Plan, working: Step | undefined): string[] {
 	];
 }
 
-function holdLines(plan: Plan, now: number): string[] {
+export type PlanStatusRole = "pilot" | "controller";
+
+const PILOT_WAIT_SERVER_HOLD = "Stop all work and wait for the controller's answer; a person at this terminal can lift it with /flightplan resume.";
+const PILOT_WAIT_REQUEST_HOLD = "Stop all work: tell the controller with flight send what you ask and why, and wait for its answer; a person at this terminal can lift it with /flightplan resume.";
+
+function holdLines(plan: Plan, now: number, role: PlanStatusRole): string[] {
 	const { hold } = plan;
 	if (hold === undefined) return [];
 	const step = hold.step === undefined ? "" : cleanOneLine(hold.step, TITLE_MAX);
 	const holdStep = plan.steps.find(candidate => candidate.id === hold.step);
-	const quoted = quoteAgentLine(hold.text, REASON_MAX);
+	const quoted = quoteAgentLine(hold.text);
 	const headPrefix = `hold ${plan.holds} (${duration(now - hold.since)}):`;
 	if (hold.reason === "declined") {
 		const stepItems = holdStep?.items ?? [];
@@ -106,7 +111,9 @@ function holdLines(plan: Plan, now: number): string[] {
 		);
 		return [
 			`${headPrefix} step ${step} has a declined blocking item: ${quoted}`,
-			"approve: the decline stands and the item is closed; refuse (with words): the pilot must fix it.",
+			role === "controller"
+				? "approve: the decline stands and the item is closed; refuse (with words): the pilot must fix it."
+				: PILOT_WAIT_SERVER_HOLD,
 			...declined.flatMap(item => formatItemFull(item, "  ")),
 		];
 	}
@@ -114,26 +121,32 @@ function holdLines(plan: Plan, now: number): string[] {
 		const standing = (holdStep?.items ?? []).filter(item => item.kind === "blocking" && (item.state === "open" || item.state === "still_standing"));
 		return [
 			`${headPrefix} step ${step} still has blocking items after look ${holdStep?.looks ?? 3}: ${quoted}`,
-			'continue (with a direction that changes what the pilot does, never "try again"): the pilot fixes and another look follows; approve (with words): the step ends as it is and your words are recorded on the items you accepted.',
+			role === "controller"
+				? 'continue (with a direction that changes what the pilot does, never "try again"): the pilot fixes and another look follows; approve (with words): the step ends as it is and your words are recorded on the items you accepted.'
+				: PILOT_WAIT_SERVER_HOLD,
 			...standing.flatMap(item => formatItemFull(item, "  ")),
 		];
 	}
 	if (hold.reason === "checker_failed") {
 		return [
 			`${headPrefix} step ${step}'s checker failed: ${quoted}`,
-			"continue (with words): the step reopens and the pilot ends it again, which starts a new check; bring it to the user when the checker cannot run.",
+			role === "controller"
+				? "continue (with words): the step reopens and the pilot ends it again, which starts a new check; bring it to the user when the checker cannot run."
+				: PILOT_WAIT_SERVER_HOLD,
 		];
 	}
 	const ask = hold.reason === "drop" ? `to drop step ${step}` : hold.reason === "criteria" ? `to change the criteria of step ${step}` : "to change the objective";
 	const proposed = hold.value !== undefined && hold.value.length > 0 ? `; proposed: ${hold.value.map(value => quoteAgentLine(value)).join(" | ")}` : "";
 	return [
 		`${headPrefix} the pilot asked ${ask}: ${quoted}${proposed}`,
-		"approve: applies the request as asked; refuse (with words): leaves the plan as it was.",
+		role === "controller"
+			? "approve: applies the request as asked; refuse (with words): leaves the plan as it was."
+			: PILOT_WAIT_REQUEST_HOLD,
 	];
 }
 
 /** Universal plan status overview shared by pilot and controller. */
-export function formatPlanStatus(plan: Plan, now: number): string {
+export function formatPlanStatus(plan: Plan, now: number, role: PlanStatusRole = "pilot"): string {
 	const working = current(plan);
 	const flight = plan.flightId ? ` · flight ${scrub(plan.flightId)}` : "";
 	const lines = [
@@ -161,12 +174,12 @@ export function formatPlanStatus(plan: Plan, now: number): string {
 		}
 	}
 	lines.push(...lastCheckLines(plan, working));
-	lines.push(...holdLines(plan, now));
+	lines.push(...holdLines(plan, now, role));
 	const answers = plan.log.filter(entry => entry.what === "continued" || entry.what === "approved" || entry.what === "refused");
 	if (answers.length > 0) {
 		lines.push(
 			"answers:",
-			...answers.map(entry => `- ${entry.who} ${entry.what}${entry.step === undefined ? "" : ` ${cleanOneLine(entry.step, TITLE_MAX)}`}: ${quoteAgentLine(entry.text, REASON_MAX)}`),
+			...answers.map(entry => `- ${entry.who} ${entry.what}${entry.step === undefined ? "" : ` ${cleanOneLine(entry.step, TITLE_MAX)}`}: ${quoteAgentLine(entry.text)}`),
 		);
 	}
 	if (plan.ended !== undefined) lines.push(`ended by ${plan.ended.by}: ${quoteAgentLine(plan.ended.reason, REASON_MAX)}`);
