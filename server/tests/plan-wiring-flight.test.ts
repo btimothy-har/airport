@@ -65,13 +65,14 @@ describe("a flight plan when its flight is closed or started again", () => {
 		expect(ctx.herdr.removed).toContain(checker);
 		expect(fs.readdirSync(checksDir)).toEqual([]);
 
-		expect((await api(ctx.srv, ctx.ctrl, "PUT", `/api/v1/towers/${ctx.towerId}/flights/owl-1`, {
+		const nextFl = await api<{ id: string }>(ctx.srv, ctx.ctrl, "PUT", `/api/v1/towers/${ctx.towerId}/flights/owl-1`, {
 			callsign: "owl-1", title: "owl-1", charter: "work",
 			repo: { key: ctx.repo, label: "repo", main: ctx.repo, folder: null },
 			effort: "med", terminal: "t2", launched: Date.now(),
 			copy: { kind: "full", path: ctx.wt, branch: "wt/owl-1", base: "main" },
-		})).status).toBe(200);
-		const nextPilot = (await mintTokenFile(ctx.srv, { role: "pilot", tower_id: ctx.towerId, flight_id: "owl-1", terminal_key: "t2" })).token;
+		});
+		expect(nextFl.status).toBe(200);
+		const nextPilot = (await mintTokenFile(ctx.srv, { role: "pilot", tower_id: ctx.towerId, flight_id: nextFl.body.id })).token;
 		expect((await api(ctx.srv, nextPilot, "POST", "/api/v1/plans/flight", onePlan)).status).toBe(201);
 	});
 

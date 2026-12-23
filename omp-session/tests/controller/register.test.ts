@@ -136,7 +136,7 @@ describe("the controller's session", () => {
 
 	test("a non-tui controller registers without opening an event stream, retries when its tower appears, and subagents do not register", async () => {
 		const sessionRow = async (rig: Rig) =>
-			(await rig.server!.admin.agents.listSessions(rig.space, `controller:${rig.space}`)).find(r => r.key === `controller:${rig.space}`);
+			(await rig.server!.admin.agents.listSessions(rig.space, `controller:${rig.space}`)).findLast(r => r.key === `controller:${rig.space}`);
 		const subOnly = await boot(CONTROLLER_ENV);
 		await subOnly.fire("session_start", {}, subOnly.ctx({ agent: { kind: "sub" } }));
 		expect(await sessionRow(subOnly)).toBeUndefined();
@@ -171,7 +171,7 @@ describe("the controller's standing rules", () => {
 	const heads = (entry: { id: number; at: number }): string => `S${entry.id} · ${stamp(entry.at)}`;
 	const ONE_PLAIN = "1 other entry stands: read it with `scratchpad search` before you act on what you remember.";
 	const padFor = async (rig: Rig, towerId = rig.space) => {
-		const { token } = await mintTokenFile(rig.server!.running, { role: "controller", tower_id: towerId, terminal_key: "t1" });
+		const { token } = await mintTokenFile(rig.server!.running, { role: "controller", tower_id: towerId });
 		return createClient({ baseUrl: rig.server!.running.url, token }).scratchpad;
 	};
 

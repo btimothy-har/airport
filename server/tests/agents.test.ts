@@ -515,26 +515,38 @@ async function mintRoles(
 	towerId: string,
 	otherTowerId: string,
 ): Promise<RoleHeaders> {
+	const f1Res = await fetch(`${url}/api/v1/towers/${towerId}/flights/falcon-10`, {
+		method: "PUT",
+		headers: { ...humanAuth, "content-type": "application/json" },
+		body: JSON.stringify({ ...sampleFlight("falcon-10"), terminal: "p1" }),
+	});
+	expect(f1Res.status).toBe(200);
+	const f1 = (await f1Res.json()) as { id: string };
+	const f2Res = await fetch(`${url}/api/v1/towers/${otherTowerId}/flights/heron-20`, {
+		method: "PUT",
+		headers: { ...humanAuth, "content-type": "application/json" },
+		body: JSON.stringify({ ...sampleFlight("heron-20"), terminal: "p2" }),
+	});
+	expect(f2Res.status).toBe(200);
+	const f2 = (await f2Res.json()) as { id: string };
 	const ctrl1 = bearer(
-		await mintToken(url, humanAuth, { role: "controller", tower_id: towerId, terminal_key: "c1" }),
+		await mintToken(url, humanAuth, { role: "controller", tower_id: towerId }),
 	);
 	const ctrl2 = bearer(
-		await mintToken(url, humanAuth, { role: "controller", tower_id: otherTowerId, terminal_key: "c2" }),
+		await mintToken(url, humanAuth, { role: "controller", tower_id: otherTowerId }),
 	);
 	const pilot1 = bearer(
 		await mintToken(url, humanAuth, {
 			role: "pilot",
 			tower_id: towerId,
-			flight_id: "falcon-10",
-			terminal_key: "p1",
+			flight_id: f1.id,
 		}),
 	);
 	const pilot2 = bearer(
 		await mintToken(url, humanAuth, {
 			role: "pilot",
 			tower_id: otherTowerId,
-			flight_id: "heron-20",
-			terminal_key: "p2",
+			flight_id: f2.id,
 		}),
 	);
 	return { humanAuth, ctrl1, ctrl2, pilot1, pilot2 };
@@ -571,7 +583,7 @@ describe("agents flights and sessions role matrix", () => {
 		const roles = await mintRoles(url, humanAuth, towerId, otherTowerId);
 		const { ctrl1, ctrl2, pilot1 } = roles;
 
-		const f = sampleFlight("falcon-10");
+		const f = { ...sampleFlight("falcon-10"), terminal: "p1" };
 		const encKey = encodeURIComponent(`${towerId}/falcon-10@p1`);
 
 		// Seed one flight and one session via controller 1 so GET/PATCH/DELETE hit real rows.
@@ -803,16 +815,15 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		expect(
 			(await postJson("/api/v1/tickets", { place_key: "/work/repo-t1", place_label: "Repo T1", title: "T2", body: "b" })).status,
 		).toBe(201);
+		const f1Id = await putTestFlight(url, auth, towerId, "f1", { terminal: "t1" });
 		const pilotTokRes = await postJson("/api/v1/tokens", {
 			role: "pilot",
 			tower_id: towerId,
-			flight_id: "f1",
-			terminal_key: "t1",
+			flight_id: f1Id,
 		});
 		expect(pilotTokRes.status).toBe(201);
 		const pilotTokData: { token_file: string } = await pilotTokRes.json();
 		const pilotAuth = { authorization: `Bearer ${fs.readFileSync(pilotTokData.token_file, "utf8").trim()}` };
-		await putTestFlight(url, auth, towerId, "f1", { terminal: "t1" });
 		await sendDirectMessage(url, pilotAuth, towerId, "controller", "Hello");
 		const preInbox = (await (await fetch(`${url}/api/v1/towers/${towerId}/inbox`, { headers: auth })).json()) as ControllerInboxResponse;
 		const messageId = preInbox.messages[0]!.id;
@@ -1009,12 +1020,11 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			const data: { token_file: string } = await res.json();
 			return { authorization: `Bearer ${fs.readFileSync(data.token_file, "utf8").trim()}` };
 		};
-		const ctrl1 = await mint({ role: "controller", tower_id: towerId, terminal_key: "ctrl1" });
-		const pilot1 = await mint({ role: "pilot", tower_id: towerId, flight_id: "falcon-1", terminal_key: "p1" });
-		const pilot2 = await mint({ role: "pilot", tower_id: otherTowerId, flight_id: "heron-2", terminal_key: "p2" });
-
-		await putTestFlight(url, auth, towerId, "falcon-1", { terminal: "p1" });
-		await putTestFlight(url, auth, otherTowerId, "heron-2", { terminal: "p2" });
+		const f1Id = await putTestFlight(url, auth, towerId, "falcon-1", { terminal: "p1" });
+		const f2Id = await putTestFlight(url, auth, otherTowerId, "heron-2", { terminal: "p2" });
+		const ctrl1 = await mint({ role: "controller", tower_id: towerId });
+		const pilot1 = await mint({ role: "pilot", tower_id: towerId, flight_id: f1Id });
+		const pilot2 = await mint({ role: "pilot", tower_id: otherTowerId, flight_id: f2Id });
 
 		const post = (base: string, p: string, headers: Record<string, string>, body: unknown) =>
 			fetch(`${base}${p}`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) });

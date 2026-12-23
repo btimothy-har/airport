@@ -116,21 +116,19 @@ describe("towers identity and state split", () => {
 			expect(res.status).toBe(400);
 		}
 
-		// Scratchpad entry for a nonexistent tower fails with 404.
-		const badCtrlTok = (await (
-			await fetch(`${url}/api/v1/tokens`, {
-				method: "POST",
-				headers: { ...bearer(token), "content-type": "application/json" },
-				body: JSON.stringify({ role: "controller", tower_id: "tw_missing", terminal_key: "t0" }),
-			})
-		).json()) as MintTokenResponse;
-		const badCtrlSecret = fs.readFileSync(badCtrlTok.token_file, "utf8").trim();
+		// Minting a controller token or posting a scratchpad entry for a nonexistent tower fails with 404.
+		const badMint = await fetch(`${url}/api/v1/tokens`, {
+			method: "POST",
+			headers: { ...bearer(token), "content-type": "application/json" },
+			body: JSON.stringify({ role: "controller", tower_id: "tw_missing" }),
+		});
+		expect(badMint.status).toBe(404);
 		const badScratch = await fetch(`${url}/api/v1/towers/tw_missing/scratchpad`, {
 			method: "POST",
-			headers: { ...bearer(badCtrlSecret), "content-type": "application/json" },
+			headers: { ...bearer(token), "content-type": "application/json" },
 			body: JSON.stringify({ text: "note", standing_rule: true }),
 		});
-		expect(badScratch.status).toBe(404);
+		expect(badScratch.status).toBe(403);
 	});
 
 	test("end_tower refuses while an open flight exists and succeeds when only closed flights remain", async () => {

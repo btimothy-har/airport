@@ -207,8 +207,7 @@ pub async fn create_delivery(
         TokenRole::Pilot => {
             let expected_sender = auth
                 .identity
-                .flight_id
-                .as_deref()
+                .callsign()
                 .or(auth.identity.terminal_key.as_deref());
             req.kind == DeliveryKind::Direct
                 && auth.identity.tower_id.as_deref() == Some(tower_trim)
@@ -419,8 +418,10 @@ mod tests {
             token_id: "tok_ctrl".into(),
             identity: AuthIdentity {
                 role: TokenRole::Controller,
+                agent_id: Some(airport_protocol::AgentId::new("ag_0000000000000001")),
                 tower_id: Some("t1".into()),
                 flight_id: None,
+                flight_callsign: None,
                 terminal_key: Some("controller:t1".into()),
             },
         };

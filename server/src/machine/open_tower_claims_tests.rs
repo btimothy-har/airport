@@ -49,9 +49,9 @@ fn stale_claim_release_uses_cas_on_token_and_preserves_newer_claim() {
         &state.store,
         MintTokenRequest {
             role: TokenRole::Controller,
+            agent_id: None,
             tower_id: Some(t.id.clone()),
             flight_id: None,
-            terminal_key: Some(format!("controller:{}", t.id)),
         },
     )
     .unwrap();
@@ -136,9 +136,9 @@ fn claim_before_open_handles_lost_race_to_other_tower_and_own_earlier_token_recl
         &state.store,
         MintTokenRequest {
             role: TokenRole::Controller,
+            agent_id: None,
             tower_id: Some(t_a.id.clone()),
             flight_id: None,
-            terminal_key: Some(format!("controller:{}", t_a.id)),
         },
     )
     .unwrap();

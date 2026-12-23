@@ -44,9 +44,28 @@ async function asClient(rig: Rig, who: string, place = ALPHA.main): Promise<Airp
 	const match = who.match(/^([^/]+)\/([^@]+)@(.+)$/);
 	const towerId = who.startsWith("controller:") ? who.slice("controller:".length) : match?.[1];
 	if (!towerId) throw new Error(`unsupported actor: ${who}`);
+	let flightId: string | undefined;
+	if (match) {
+		const existing = (await srv.admin.agents.listFlights(towerId)).find(f => f.callsign === match[2]);
+		if (existing) {
+			flightId = existing.id;
+		} else {
+			const created = await srv.admin.agents.upsertFlight(towerId, match[2], {
+				callsign: match[2],
+				title: `Flight ${match[2]}`,
+				charter: "Work",
+				repo: { key: place, label: path.basename(place), main: place, folder: null },
+				effort: "med",
+				terminal: match[3],
+				launched: Date.now(),
+				copy: { kind: "full", path: `/work/wt/${match[2]}`, branch: `wt/${match[2]}`, base: "main" },
+			});
+			flightId = created.id;
+		}
+	}
 	const minted = await mintTokenFile(srv.running, match
-		? { role: "pilot", tower_id: towerId, flight_id: match[2], terminal_key: match[3] }
-		: { role: "controller", tower_id: towerId, terminal_key: "t1" });
+		? { role: "pilot", tower_id: towerId, flight_id: flightId! }
+		: { role: "controller", tower_id: towerId });
 	if (towerId !== rig.space) {
 		const db = new Database(path.join(srv.running.home, "airport.db"));
 		try {
@@ -75,13 +94,40 @@ async function fileTicket(rig: Rig, over: Partial<{ place: string; label: string
 	return created.id;
 }
 
+function setFlightTerminal(dbPath: string, towerId: string, callsign: string, terminal: string): void {
+	const db = new Database(dbPath);
+	try {
+		db.run("PRAGMA busy_timeout = 5000");
+		db.run(
+			"UPDATE agent_state SET terminal = ? WHERE agent_id IN (SELECT a.id FROM agents a JOIN flights f ON f.id = a.flight_id JOIN flight_state fs ON fs.flight_id = f.id WHERE f.tower_id = ? AND f.callsign = ? AND fs.status = 'open' AND a.kind = 'pilot')",
+			[terminal, towerId, callsign],
+		);
+	} finally {
+		db.close();
+	}
+}
+
 async function claimTicket(rig: Rig, holder = sessionOf(rig), over: Parameters<typeof fileTicket>[1] = {}): Promise<number> {
 	const id = await fileTicket(rig, over);
 	const place = over.place ?? ALPHA.main;
 	const ctrl = await asClient(rig, controllerOf(rig), place);
 	await ctrl.tickets.postUpdate(id, { state: "ready", text: "" });
+	const srv = rig.server!;
+	const match = holder.match(/^([^/]+)\/([^@]+)@(.+)$/);
+	const existing = match ? (await srv.admin.agents.listFlights(match[1])).find(f => f.callsign === match[2]) : undefined;
+	const dbPath = path.join(srv.running.home, "airport.db");
 	const pilot = await asClient(rig, holder, place);
-	await pilot.tickets.postUpdate(id, { state: "claimed", text: "" });
+	const changedTerminal = Boolean(match && existing && existing.terminal !== match[3]);
+	if (changedTerminal && match) setFlightTerminal(dbPath, match[1], match[2], match[3]);
+	try {
+		await pilot.tickets.postUpdate(id, { state: "claimed", text: "" });
+	} finally {
+		if (changedTerminal && match && existing) setFlightTerminal(dbPath, match[1], match[2], existing.terminal);
+		if (match && !existing) {
+			await srv.admin.agents.deleteFlight(match[1], match[2]);
+			serverClients.get(srv.running)?.delete(holder);
+		}
+	}
 	return id;
 }
 

@@ -241,13 +241,13 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(runParams[1].parent).toBeUndefined();
 
 		// Own-tower controller is permitted (201) and cannot redirect new flights by patching tower.repo.
-		const ownCtrl = await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null, terminal_key: `controller:${tower.id}` });
+		const ownCtrl = await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null });
 		const ctrlRes = await postNew(tower.id, { id: "ctrl-1", title: "Ctrl", charter: "From ctrl" }, ownCtrl.token);
 		expect(ctrlRes.status).toBe(201);
 
 		const repoC = initRepo(path.join(home, "repo-c"));
 		const patchedTower = await human.agents.createTower({ place_key: repoC, folder: repoC, label: "repo-c" });
-		const patchedCtrl = await mintTokenFile(srv, { role: "controller", tower_id: patchedTower.id, flight_id: null, terminal_key: `controller:${patchedTower.id}` });
+		const patchedCtrl = await mintTokenFile(srv, { role: "controller", tower_id: patchedTower.id, flight_id: null });
 		const patchedCtrlClient = createClient({ baseUrl: srv.url, token: patchedCtrl.token });
 		await expect(
 			patchedCtrlClient.agents.updateTower(patchedTower.id, { repo: { key: repoB, label: "repo-b", main: repoB } }),
@@ -269,12 +269,12 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 			launched: 100,
 			copy: { kind: "full", path: path.join(home, "old-wt-heron"), branch: "wt/old-heron", base: "main" },
 		});
-		await human.agents.deleteFlight(tower.id, oldHeron.id);
-		const pilotHeron = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "heron-13", terminal_key: "t0" });
+		const pilotHeron = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: oldHeron.id });
 		const pilotHeronClient = createClient({ baseUrl: srv.url, token: pilotHeron.token });
 		const tk = await human.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Held", body: "b" });
 		await human.tickets.postUpdate(tk.id, { state: "ready", text: "r" });
 		await pilotHeronClient.tickets.postUpdate(tk.id, { state: "claimed", text: "c" });
+		await human.agents.deleteFlight(tower.id, oldHeron.id);
 		// Validation (400) and conflict (409) errors create no flight row or worktree.
 		const flightsBeforeErrors = (await human.agents.listFlights(tower.id)).map(f => f.id);
 		const wtsBeforeErrors = listWts();
@@ -326,7 +326,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 			launched: 100,
 			copy: { kind: "full", path: path.join(home, "old-wt-jay"), branch: "wt/old-jay", base: "main" },
 		});
-		const pilotJay = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "jay-19", terminal_key: "t0" });
+		const pilotJay = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: oldJay.id });
 		const pilotJayClient = createClient({ baseUrl: srv.url, token: pilotJay.token });
 		const tkJay = await human.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Jay work", body: "b" });
 		await human.tickets.postUpdate(tkJay.id, { state: "ready", text: "r" });
@@ -359,8 +359,9 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(sawRunOverlap).toBe(false);
 		expect(seq - seqBeforeConc).toBe(1);
 
-		// Mid-launch race on upsert_flight(expected_terminal="none") returns 409 and removes fresh worktree.
+		// Mid-launch concurrent PUT while new_flight is waiting on terminal.wait gets 409 because new_flight already recorded race-1.
 		const wtsBeforeRace = listWts();
+		let racePutStatus = 0;
 		mode = "race";
 		raceHook = async () => {
 			const putRes = await fetch(`${srv.url}/api/v1/towers/${tower.id}/flights/race-1`, {
@@ -373,12 +374,12 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 					copy: { kind: "full", path: repoA, branch: "b", base: "main" },
 				}),
 			});
-			expect(putRes.ok).toBe(true);
+			racePutStatus = putRes.status;
 		};
 		const rRace = await postNew(tower.id, { id: "race-1", title: "Race", charter: "Go" });
-		expect(rRace.status).toBe(409);
-		expect(((await rRace.json()) as ErrorBody).message).toContain("flight race-1 exists already");
-		expect(listWts()).toEqual(wtsBeforeRace);
+		expect(racePutStatus).toBe(409);
+		expect(rRace.status).toBe(201);
+		expect(listWts().length).toBeGreaterThan(wtsBeforeRace.length);
 
 		// Launch exit returns 502 launch_failed, removes fresh worktree, leaves no flight row.
 		mode = "exit";
@@ -395,12 +396,12 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect((await human.agents.listFlights(tower.id)).map(f => f.callsign)).not.toContain("falcon-99");
 		expect(listWts()).toEqual(beforeWts);
 
-		// Kill failure (still_running): 502, worktree kept, no flight row, held tickets stay claimed.
+		// Kill failure (still_running): 502, worktree and flight row kept, held tickets stay claimed.
 		mode = "still";
 		const rStill = await postNew(tower.id, { id: "falcon-98", title: "Still", charter: "Go" });
 		expect(rStill.status).toBe(502);
 		expect(((await rStill.json()) as ErrorBody).message).toContain("may still run");
-		expect((await human.agents.listFlights(tower.id)).map(f => f.callsign)).not.toContain("falcon-98");
+		expect((await human.agents.listFlights(tower.id)).map(f => f.callsign)).toContain("falcon-98");
 		expect(listWts().length).toBeGreaterThan(beforeWts.length);
 		expect((await human.tickets.get(tk.id)).ticket.state).toBe("claimed");
 
@@ -422,11 +423,11 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(listWts()).toEqual(wtsBeforeInternal);
 
 		// Authorization matrix (including malformed body rejected with 403 before JSON parse).
-		const otherCtrl = await mintTokenFile(srv, { role: "controller", tower_id: "tw_other", flight_id: null, terminal_key: "controller:tw_other" });
+		const livePilot = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: created.flight.id });
 		for (const [hdrs, rawBody, want] of [
 			[{ "content-type": "application/json" }, JSON.stringify({ title: "T", charter: "C" }), 401],
-			[{ authorization: `Bearer ${pilotHeron.token}`, "content-type": "application/json" }, "not-json", 403],
-			[{ authorization: `Bearer ${otherCtrl.token}`, "content-type": "application/json" }, JSON.stringify({ title: "T", charter: "C" }), 403],
+			[{ authorization: `Bearer ${livePilot.token}`, "content-type": "application/json" }, "not-json", 403],
+			[{ authorization: `Bearer ${patchedCtrl.token}`, "content-type": "application/json" }, JSON.stringify({ title: "T", charter: "C" }), 403],
 		] as const) {
 			const r = await fetch(`${srv.url}/api/v1/machine/towers/${tower.id}/flights`, { method: "POST", headers: hdrs, body: rawBody });
 			expect(r.status).toBe(want);

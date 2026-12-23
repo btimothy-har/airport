@@ -202,10 +202,9 @@ pub fn resolve_caller(store: &Store, id: &AuthIdentity) -> Result<CallerScope, S
             let (actor, flight_key, place_key) = match id.role {
                 TokenRole::Controller => (format!("controller:{tid}"), None, None),
                 TokenRole::Pilot => {
-                    let fid = id.flight_id.as_deref().unwrap_or("");
+                    let fid = id.callsign().unwrap_or("");
                     let fk = id
-                        .flight_id
-                        .as_deref()
+                        .callsign()
                         .filter(|f| !f.is_empty())
                         .map(|f| format!("{tid}\0{f}"));
                     (format!("{tid}/{fid}@{tk}"), fk, Some(tower_place))

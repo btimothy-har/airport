@@ -124,37 +124,38 @@ async function mintToken(
 	flight_id?: string,
 	terminal_key?: string,
 ): Promise<string> {
+	let resolvedFlightId: string | null = flight_id ?? null;
+	if (role === "pilot" && flight_id) {
+		resolvedFlightId = await putFlight(baseUrl, humanToken, tower_id, flight_id, terminal_key ?? "p1");
+	}
 	const res = await req<{ token_file: string }>(`${baseUrl}/api/v1/tokens`, humanToken, {
 		method: "POST",
 		body: JSON.stringify({
 			role,
 			tower_id,
-			flight_id: flight_id ?? null,
-			terminal_key: terminal_key ?? (role === "controller" ? `controller:${tower_id}` : "p1"),
+			flight_id: resolvedFlightId,
 		}),
 	});
 	expect(res.status).toBe(201);
 	return fs.readFileSync(res.body.token_file, "utf8").trim();
 }
 
-async function putFlight(baseUrl: string, token: string, towerId: string, id: string, terminal: string) {
-	expect(
-		(
-			await req(`${baseUrl}/api/v1/towers/${towerId}/flights/${id}`, token, {
-				method: "PUT",
-				body: JSON.stringify({
-					callsign: id,
-					title: `flight ${id}`,
-					charter: "c",
-					repo: { key: "/work/p1/.git", label: "p1", main: "/work/p1", folder: null },
-					effort: "med",
-					terminal,
-					launched: Date.now(),
-					copy: { kind: "full", path: `/work/wt/${id}`, branch: `feat/${id}`, base: "refs/remotes/origin/main" },
-				}),
-			})
-		).status,
-	).toBe(200);
+async function putFlight(baseUrl: string, token: string, towerId: string, id: string, terminal: string): Promise<string> {
+	const res = await req<{ id: string }>(`${baseUrl}/api/v1/towers/${towerId}/flights/${id}`, token, {
+		method: "PUT",
+		body: JSON.stringify({
+			callsign: id,
+			title: `flight ${id}`,
+			charter: "c",
+			repo: { key: "/work/p1/.git", label: "p1", main: "/work/p1", folder: null },
+			effort: "med",
+			terminal,
+			launched: Date.now(),
+			copy: { kind: "full", path: `/work/wt/${id}`, branch: `feat/${id}`, base: "refs/remotes/origin/main" },
+		}),
+	});
+	expect(res.status).toBe(200);
+	return res.body.id;
 }
 
 describe("read-only tower status endpoint", () => {

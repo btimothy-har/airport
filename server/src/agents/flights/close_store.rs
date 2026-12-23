@@ -70,8 +70,7 @@ pub(crate) fn settle_and_delete_flight(
             Some(_) => {}
         }
 
-        let revoked_tokens =
-            auth_store::revoke_flight_tokens_tx(&tx, tower_id, callsign.as_str(), now)?;
+        let revoked_tokens = auth_store::revoke_flight_tokens_tx(&tx, flight_id, now)?;
 
         let mut stmt = tx
             .prepare("SELECT id FROM agents WHERE flight_id = ?1")

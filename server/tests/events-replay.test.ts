@@ -53,8 +53,8 @@ describe("events lifecycle replay parity", () => {
 				const minted = (await res.json()) as MintTokenResponse;
 				return { authorization: `Bearer ${fs.readFileSync(minted.token_file, "utf8").trim()}` };
 			};
-			const ctrlAuth = await mint({ role: "controller", tower_id: tower.id, terminal_key: `controller:${tower.id}` });
-			const pilotAuth = await mint({ role: "pilot", tower_id: tower.id, flight_id: "merlin-4", terminal_key: "t4x1" });
+			const ctrlAuth = await mint({ role: "controller", tower_id: tower.id });
+			const pilotAuth = await mint({ role: "pilot", tower_id: tower.id, flight_id: flight.id });
 			const delivery = await fetch(`${first.url}/api/v1/deliveries`, {
 				method: "POST",
 				headers: { ...ctrlAuth, "content-type": "application/json" },

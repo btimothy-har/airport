@@ -78,10 +78,11 @@ async function startServer(home: string) {
 }
 
 async function mintRole(url: string, human: string, body: Record<string, unknown>): Promise<string> {
+	const { terminal_key: _tk, ...reqBody } = body;
 	const res = await fetch(`${url}/api/v1/tokens`, {
 		method: "POST",
 		headers: { ...bearer(human), "content-type": "application/json" },
-		body: JSON.stringify(body),
+		body: JSON.stringify(reqBody),
 	});
 	expect(res.status).toBe(201);
 	const data = (await res.json()) as MintTokenResponse;
@@ -95,7 +96,21 @@ async function setupWorld() {
 	try {
 		db.exec(
 			`INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('t1', '/work/t1', '/work/t1', 't1', 1), ('t2', '/work/t2', '/work/t2', 't2', 1), ('t3', '/work/t3', '/work/t3', 't3', 1);
-			 INSERT INTO tower_state (tower_id, ended_at) VALUES ('t1', NULL), ('t2', NULL), ('t3', NULL);`,
+			 INSERT INTO tower_state (tower_id, ended_at) VALUES ('t1', NULL), ('t2', NULL), ('t3', NULL);
+			 INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES
+			   ('ag_ctrl_t1', 't1', NULL, 'controller', 1),
+			   ('ag_ctrl_t2', 't2', NULL, 'controller', 1),
+			   ('ag_ctrl_t3', 't3', NULL, 'controller', 1);
+			 INSERT INTO agent_state (agent_id, present, since, terminal) VALUES
+			   ('ag_ctrl_t1', 0, 1, 'controller:t1'),
+			   ('ag_ctrl_t2', 0, 1, 'controller:t2'),
+			   ('ag_ctrl_t3', 0, 1, 'controller:t3');
+			 INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, effort, created_at) VALUES
+			   ('fl_0000000000000001', 't1', 'f1', 'f1', 'c', '{"key":"/work/t1","label":"t1","main":"/work/t1"}', 'med', 1);
+			 INSERT INTO flight_state (flight_id, status, copy_json, launched, closed_at) VALUES
+			   ('fl_0000000000000001', 'open', '{"kind":"full","path":"/work/t1/wt-f1","branch":"wt/f1","base":"main"}', 1, NULL);
+			 INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES ('ag_p1', 't1', 'fl_0000000000000001', 'pilot', 1);
+			 INSERT INTO agent_state (agent_id, present, since, terminal) VALUES ('ag_p1', 0, 1, 'p1');`,
 		);
 	} finally {
 		db.close();
@@ -105,7 +120,6 @@ async function setupWorld() {
 			role: "controller",
 			tower_id: tower,
 			flight_id: null,
-			terminal_key: `controller:${tower}`,
 		});
 	const [ctrl1, ctrl2, ctrl3, pilot1] = await Promise.all([
 		mintController("t1"),
@@ -114,8 +128,7 @@ async function setupWorld() {
 		mintRole(srv.url, srv.human, {
 			role: "pilot",
 			tower_id: "t1",
-			flight_id: "f1",
-			terminal_key: "p1",
+			flight_id: "fl_0000000000000001",
 		}),
 	]);
 	return { home, ...srv, ctrl1, ctrl2, ctrl3, pilot1 };
@@ -617,7 +630,7 @@ describe("scratchpad HTTP API", () => {
 	test("a replacement tower at the same folder shares reading, searching, getting, striking, standing rules, and the 50-entry cap with an ended tower", async () => {
 		const { home, url, human } = await setupWorld();
 		const t1 = await seedTower(url, human, "/work/place-a");
-		const ctrl1 = await mintRole(url, human, { role: "controller", tower_id: t1, flight_id: null, terminal_key: `controller:${t1}` });
+		const ctrl1 = await mintRole(url, human, { role: "controller", tower_id: t1, flight_id: null });
 
 		const rule = (await postEntry(url, t1, ctrl1, {
 			text: "Merge docs on green",
@@ -640,7 +653,7 @@ describe("scratchpad HTTP API", () => {
 			db.close();
 		}
 		const t2 = await seedTower(url, human, "/work/place-a");
-		const ctrl2 = await mintRole(url, human, { role: "controller", tower_id: t2, flight_id: null, terminal_key: `controller:${t2}` });
+		const ctrl2 = await mintRole(url, human, { role: "controller", tower_id: t2, flight_id: null });
 
 		const allFromT2 = (await listEntries(url, t2, ctrl2, "all=true&limit=50")).body as ScratchpadListResponse;
 		expect(allFromT2.entries).toHaveLength(30);
@@ -676,8 +689,8 @@ describe("scratchpad HTTP API", () => {
 		const { url, human } = await setupWorld();
 		const t1 = await seedTower(url, human, "/work/place-a");
 		const t2 = await seedTower(url, human, "/work/place-b");
-		const ctrl1 = await mintRole(url, human, { role: "controller", tower_id: t1, flight_id: null, terminal_key: `controller:${t1}` });
-		const ctrl2 = await mintRole(url, human, { role: "controller", tower_id: t2, flight_id: null, terminal_key: `controller:${t2}` });
+		const ctrl1 = await mintRole(url, human, { role: "controller", tower_id: t1, flight_id: null });
+		const ctrl2 = await mintRole(url, human, { role: "controller", tower_id: t2, flight_id: null });
 
 		for (let n = 1; n <= 50; n++) {
 			expect((await postEntry(url, t1, ctrl1, { text: `place-a entry ${n}`, standing_rule: n === 1 })).res.status).toBe(201);
@@ -704,7 +717,6 @@ describe("scratchpad HTTP API", () => {
 			role: "controller",
 			tower_id: tOld,
 			flight_id: null,
-			terminal_key: `controller:${tOld}`,
 		});
 		const created = (await postEntry(first.url, tOld, oldCtrl, {
 			text: "Keep changelog entries crisp",
@@ -728,7 +740,6 @@ describe("scratchpad HTTP API", () => {
 			role: "controller",
 			tower_id: tNew,
 			flight_id: null,
-			terminal_key: `controller:${tNew}`,
 		});
 
 		const all = (await listEntries(restarted.url, tNew, newCtrl, "all=true")).body as ScratchpadListResponse;

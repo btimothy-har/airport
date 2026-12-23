@@ -82,9 +82,20 @@ async function workspaceFixture() {
 		create: (slug: string, workspace_id?: string | null, place = `/work/${slug}`) =>
 			request("/towers", "POST", { place_key: place, folder: place, workspace_id }),
 		patch: (id: string, body: object, token?: string) => request(`/towers/${id}`, "PATCH", body, token),
-		mint: (role: "controller" | "pilot", tower_id: string) => mintTokenFile(server, {
-			role, tower_id, terminal_key: "terminal", flight_id: role === "pilot" ? "flight" : null,
-		}),
+		mint: async (role: "controller" | "pilot", tower_id: string, existingFlightId?: string) => {
+			let flightId = existingFlightId ?? "owl-1";
+			if (role === "pilot" && !existingFlightId) {
+				const r = await request(`/towers/${tower_id}/flights/${flightId}`, "PUT", {
+					callsign: flightId, title: flightId, charter: "c", terminal: "terminal", launched: 1000,
+					repo: { key: `/work/${tower_id}`, label: "repo", main: `/work/${tower_id}` },
+					copy: { kind: "full", path: `/work/${tower_id}/wt`, branch: `wt/${flightId}`, base: "main" },
+				});
+				expect(r.status).toBe(200);
+				const body = (await r.json()) as { id: string };
+				flightId = body.id;
+			}
+			return mintTokenFile(server, { role, tower_id, flight_id: role === "pilot" ? flightId : null });
+		},
 	};
 }
 
@@ -232,8 +243,16 @@ test("ending a tower enforces auth and flights, cleans state atomically, is idem
 	const t2Res = await create("t2", null, "/work/other");
 	expect(t2Res.status).toBe(201);
 	const t2 = ((await t2Res.json()) as { id: string }).id;
+	const flightBody = {
+		callsign: "owl-10", title: "Live", charter: "Work", terminal: "p2", launched: 1,
+		repo: { key: "/work/repo", label: "repo", main: "/work/repo" },
+		copy: { path: "/tmp/wt", branch: "wt/owl-10", base: "main" },
+	};
+	const putRes = await request(`/towers/${t1}/flights/owl-10`, "PUT", flightBody);
+	expect(putRes.status).toBe(200);
+	const owlFl = (await putRes.json()) as { id: string };
 	const ctrl = await mint("controller", t1);
-	const pilot = await mint("pilot", t1);
+	const pilot = await mint("pilot", t1, owlFl.id);
 	const otherPilot = await mint("pilot", t2);
 	const t2Ctrl = await mint("controller", t2);
 
@@ -244,13 +263,6 @@ test("ending a tower enforces auth and flights, cleans state atomically, is idem
 	expect((await request(`/towers/${t1}/claim`, "POST", undefined, ctrl.token)).status).toBe(200);
 	expect((await patch(t1, { controller: { terminal: "p1", tab: "tab1", since: 1, launched: 1 } })).status).toBe(200);
 	expect((await request(`/towers/${t1}/sessions`, "POST", { key: `controller:${t1}`, terminal: "p1" }, ctrl.token)).status).toBe(201);
-	const flightBody = {
-		callsign: "owl-10", title: "Live", charter: "Work", terminal: "p2", launched: 1,
-		repo: { key: "/work/repo", label: "repo", main: "/work/repo" },
-		copy: { path: "/tmp/wt", branch: "wt/owl-10", base: "main" },
-	};
-	expect((await request(`/towers/${t1}/flights/owl-10`, "PUT", flightBody)).status).toBe(200);
-
 	const withFlights = await request(`/towers/${t1}/end`, "POST");
 	expect(withFlights.status).toBe(409);
 	expect(await withFlights.json()).toHaveProperty("message", `tower '${t1}' still has 1 flight(s): close them before ending the tower`);
@@ -304,7 +316,7 @@ test("ending a tower enforces auth and flights, cleans state atomically, is idem
 	expect((await patch(t1, { workspace_id: "x" })).status).toBe(409);
 	expect((await request(`/towers/${t1}/flights/owl-10`, "PUT", flightBody)).status).toBe(409);
 	expect((await request(`/towers/${t1}/sessions`, "POST", { key: `controller:${t1}`, terminal: "p1" })).status).toBe(409);
-	expect((await request("/tokens", "POST", { role: "controller", tower_id: t1, terminal_key: `controller:${t1}` })).status).toBe(409);
+	expect((await request("/tokens", "POST", { role: "controller", tower_id: t1 })).status).toBe(409);
 	const delivery = await request("/deliveries", "POST", {
 		tower_id: t1, terminal_key: `controller:${t1}`, kind: "workspace_send_now", sender: "human",
 		payload: { channel_id: 1, message_ids: [10] },
