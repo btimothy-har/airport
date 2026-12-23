@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 fn snap(address: &str, state: TerminalState) -> StreamEvent {
     snap_for(address, "f1", state)
@@ -54,7 +55,9 @@ fn setup() -> (PathBuf, ReconcileDeps, broadcast::Receiver<ServerEvent>) {
         Store::open_for_test(&dir.join("airport.db"), &dir, StoreConfig::default()).unwrap(),
     );
     let sql = "INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('t1', '/tmp/p1', '/tmp/p1', '', 1000);
-               INSERT INTO tower_state (tower_id, ended_at) VALUES ('t1', NULL);";
+               INSERT INTO tower_state (tower_id, ended_at) VALUES ('t1', NULL);
+               INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES ('ag_00000000000000c1', 't1', NULL, 'controller', 1000);
+               INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab) VALUES ('ag_00000000000000c1', 0, 1000, NULL, NULL, NULL);";
     store
         .with_conn(|c| c.execute_batch(sql).map_err(internal))
         .unwrap();
@@ -69,7 +72,57 @@ fn setup() -> (PathBuf, ReconcileDeps, broadcast::Receiver<ServerEvent>) {
     (dir, deps, events_rx)
 }
 
+fn ensure_pilot(store: &Store, tower_id: &str, callsign: &str, terminal: &str) {
+    store
+        .with_conn(|c| {
+            let exists: bool = c
+                .query_row(
+                    "SELECT 1 FROM flights WHERE tower_id = ?1 AND callsign = ?2 LIMIT 1",
+                    params![tower_id, callsign],
+                    |_| Ok(()),
+                )
+                .is_ok();
+            if exists {
+                return Ok(());
+            }
+            let seq = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+            let fid = format!("fl_{seq:016x}");
+            let aid = format!("ag_{seq:016x}");
+            c.execute(
+                "INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, created_at)
+                 VALUES (?1, ?2, ?3, 'T', 'C', '{\"key\":\"/tmp/p1\",\"label\":\"p1\",\"main\":\"/tmp/p1\"}', 1000)",
+                params![fid, tower_id, callsign],
+            )
+            .map_err(internal)?;
+            c.execute(
+                "INSERT INTO flight_state (flight_id, status, copy_json, launched, closed_at)
+                 VALUES (?1, 'open', '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}', 1000, NULL)",
+                params![fid],
+            )
+            .map_err(internal)?;
+            c.execute(
+                "INSERT INTO agents (id, tower_id, flight_id, kind, created_at)
+                 VALUES (?1, ?2, ?3, 'pilot', 1000)",
+                params![aid, tower_id, fid],
+            )
+            .map_err(internal)?;
+            c.execute(
+                "INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab)
+                 VALUES (?1, 0, 1000, NULL, ?2, NULL)",
+                params![aid, terminal],
+            )
+            .map_err(internal)?;
+            Ok(())
+        })
+        .unwrap();
+}
+
 fn reg(deps: &ReconcileDeps, key: &str, terminal: &str, run_id: &str) {
+    if let Some(rest) = key.strip_prefix("t1/")
+        && let Some((callsign, _)) = rest.split_once('@')
+    {
+        ensure_pilot(&deps.store, "t1", callsign, terminal);
+    }
     let req = RegisterSessionRequest {
         agent_id: None,
         key: Some(key.into()),
@@ -267,16 +320,16 @@ fn settle_and_guard_cases() {
     );
 
     // Isolate both halves of session_owns_holder: (1) cross-tower with matching suffix, (2) same-tower with mismatched suffix.
-    reg(&deps, "t2/f1@p9", "p9", "r1");
-    reg(&deps, "t1/f4@p9", "p4", "r4");
+    assert!(!session_owns_holder("t1", "t2/f1@p9", "p9"));
+    assert!(!session_owns_holder("t1", "t1/f4@p9", "p4"));
+    reg(&deps, "t1/f4@p4", "p4", "r4");
     assert!(
         end_session_and_release(&deps, "t1", "t2/f1@p9", "p9", "r1")
             .unwrap()
-            .unwrap()
-            .is_empty()
+            .is_none()
     );
     assert!(
-        end_session_and_release(&deps, "t1", "t1/f4@p9", "p4", "r4")
+        end_session_and_release(&deps, "t1", "t1/f4@p4", "p4", "r4")
             .unwrap()
             .unwrap()
             .is_empty()
@@ -290,12 +343,11 @@ fn settle_and_guard_cases() {
             .unwrap()
             .is_empty()
     );
-    reg(&deps, "t1/f2@p2", "p_active", "r2");
+    reg(&deps, "t1/f2@p2", "p2", "r2");
     let tk_orphan = seed_ticket(&deps, "t1/f2@p2", Some("p2"));
     for (ev, snap_at) in [
         (StreamEvent::Disconnected, None),
         (snap_for("p2", "f2", TerminalState::Live), None),
-        (snap_for("p_active", "f2", TerminalState::Live), None),
         (snap("p1", TerminalState::Finished), Some(now_ms() - 60_000)),
     ] {
         deps.feed.apply_for_test(ev);
@@ -318,10 +370,10 @@ fn settle_and_guard_cases() {
         release_orphan_holder(&deps, "t1", "t1/f4@p4", None).unwrap(),
         vec![tk_foreign_orphan]
     );
-    reg(&deps, "t1/f5@p5", "p5_active", "r5");
+    reg(&deps, "t1/f5@p5", "p5", "r5");
     let tk_foreign_active = seed_ticket(&deps, "t1/f5@p5", Some("p5"));
     deps.feed
-        .apply_for_test(snap_for("p5_active", "other", TerminalState::Live));
+        .apply_for_test(snap_for("p5", "other", TerminalState::Live));
     assert_eq!(
         release_orphan_holder(&deps, "t1", "t1/f5@p5", None).unwrap(),
         vec![tk_foreign_active]
@@ -434,7 +486,7 @@ fn reconcile_snapshot_keeps_labelled_controller_and_ends_foreign_or_unlabelled_c
         ])));
     reconcile_snapshot(&deps).unwrap();
     assert_eq!(
-        list_sessions(&deps.store, "t1", Some("controller:t1")).unwrap()[0].presence,
+        list_sessions(&deps.store, "t1", Some("t1/controller")).unwrap()[0].presence,
         SessionPresence::Live
     );
     // Foreign controller labels end controller:t1 across snapshot.
@@ -445,7 +497,7 @@ fn reconcile_snapshot_keeps_labelled_controller_and_ends_foreign_or_unlabelled_c
         ])));
     reconcile_snapshot(&deps).unwrap();
     assert_eq!(
-        list_sessions(&deps.store, "t1", Some("controller:t1")).unwrap()[0].presence,
+        list_sessions(&deps.store, "t1", Some("t1/controller")).unwrap()[0].presence,
         SessionPresence::Ended
     );
     // Unlabelled terminal also ends controller:t1 across snapshot.
@@ -454,7 +506,7 @@ fn reconcile_snapshot_keeps_labelled_controller_and_ends_foreign_or_unlabelled_c
         .apply_for_test(snap_with(std::collections::BTreeMap::new()));
     reconcile_snapshot(&deps).unwrap();
     assert_eq!(
-        list_sessions(&deps.store, "t1", Some("controller:t1")).unwrap()[0].presence,
+        list_sessions(&deps.store, "t1", Some("t1/controller")).unwrap()[0].presence,
         SessionPresence::Ended
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -467,7 +519,9 @@ fn reconcile_snapshot_spares_newer_sessions_spans_towers_and_continues_past_faul
         .with_conn(|c| {
             c.execute_batch(
                 "INSERT INTO towers(id, place_key, folder, label, created_at) VALUES ('t2', '/p2', '/p2', '', 1);
-                 INSERT INTO tower_state(tower_id, ended_at) VALUES ('t2', NULL);",
+                 INSERT INTO tower_state(tower_id, ended_at) VALUES ('t2', NULL);
+                 INSERT INTO agents(id, tower_id, flight_id, kind, created_at) VALUES ('ag_00000000000000c2', 't2', NULL, 'controller', 1);
+                 INSERT INTO agent_state(agent_id, present, since, current_session_id, terminal, tab) VALUES ('ag_00000000000000c2', 0, 1, NULL, NULL, NULL);",
             )
             .map_err(internal)
         })
@@ -475,6 +529,7 @@ fn reconcile_snapshot_spares_newer_sessions_spans_towers_and_continues_past_faul
     reg(&deps, "t1/a@p1", "p1", "ra");
     reg(&deps, "t1/b@p1", "p1", "rb");
     reg(&deps, "t1/new@p9", "p9", "rnew");
+    ensure_pilot(&deps.store, "t2", "f", "p1");
     register_session(
         &deps.store,
         &deps.events_tx,
@@ -497,7 +552,7 @@ fn reconcile_snapshot_spares_newer_sessions_spans_towers_and_continues_past_faul
     deps.store
         .with_conn(|c| {
             c.execute(
-                "UPDATE sessions SET presence_changed_at = ?1 WHERE key = 't1/new@p9'",
+                "UPDATE sessions SET started_at = ?1 WHERE terminal = 'p9'",
                 params![future],
             )
             .map_err(internal)?;

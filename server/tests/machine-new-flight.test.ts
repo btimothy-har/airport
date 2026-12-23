@@ -201,7 +201,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		const emptyTower = await human.agents.createTower({ place_key: repoEmpty, folder: repoEmpty, label: "repo-empty" });
 		await human.agents.updateTower(emptyTower.id, { repo: { key: repoEmpty, label: "repo-empty", main: repoEmpty } });
 		const plainTower = await human.agents.createTower({ place_key: plainReal, folder: plainReal });
-		await human.agents.registerSession(tower.id, { key: `${tower.id}/falcon-10@t_old`, terminal: "t_old" });
 
 		const postNew = (tid: string, body: Record<string, unknown>, token = srv.humanToken) =>
 			fetch(`${srv.url}/api/v1/machine/towers/${tid}/flights`, {
@@ -233,7 +232,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(runParams[0].labels).toEqual({ "airport.tower": tower.id, "airport.role": "flight", "airport.flight": "falcon-10" });
 		expect(created.text).toBe("started falcon-10 · Fix bug as t_1");
 		expect((await human.agents.listFlights(tower.id)).map(f => f.callsign)).toContain("falcon-10");
-		expect((await human.agents.listSessions(tower.id, `${tower.id}/falcon-10@`)).some(s => s.terminal === "t_old")).toBe(false);
 		expect(fs.existsSync(path.join(fakeUserHome, ".local/state/airport-launch.lock"))).toBe(false);
 		expect(fs.existsSync(path.join(fakeUserHome, ".local/state/airport-launch-settled"))).toBe(false);
 

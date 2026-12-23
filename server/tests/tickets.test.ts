@@ -443,7 +443,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		const db = new Database(path.join(s.home, "airport.db"));
 		try {
 			db.exec("PRAGMA foreign_keys = OFF;");
-			db.query("UPDATE controller_state SET tower_id = ?1 WHERE tower_id = ?2").run(tAB, tABOrig);
+			db.query("UPDATE agents SET tower_id = ?1 WHERE tower_id = ?2").run(tAB, tABOrig);
 			db.query("UPDATE tower_state SET tower_id = ?1 WHERE tower_id = ?2").run(tAB, tABOrig);
 			db.query("UPDATE towers SET id = ?1 WHERE id = ?2").run(tAB, tABOrig);
 		} finally {

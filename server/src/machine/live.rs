@@ -56,9 +56,11 @@ pub(crate) fn is_controller_terminal(term: &Terminal, tower_id: &str) -> bool {
 }
 
 /// True iff `term`'s labels name `session_key` in `tower_id` (controller labels when
-/// `session_key` is `controller:<tower_id>`, else flight labels).
+/// `session_key` is `controller:<tower_id>` or `<tower_id>/controller`, else flight labels).
 pub(crate) fn is_session_terminal(term: &Terminal, tower_id: &str, session_key: &str) -> bool {
-    if session_key.strip_prefix("controller:") == Some(tower_id) {
+    if session_key.strip_prefix("controller:") == Some(tower_id)
+        || session_key.strip_suffix("/controller") == Some(tower_id)
+    {
         is_controller_terminal(term, tower_id)
     } else {
         is_flight_terminal(
@@ -174,6 +176,9 @@ pub(crate) fn others_in_worktree(
     let mut out = Vec::new();
     for t in &state.store.list_towers(None, None).map_err(map_err)? {
         for row in sessions_store::list_sessions(&state.store, &t.id, None).map_err(map_err)? {
+            if row.ended_at.is_some() {
+                continue;
+            }
             let Some(term) = row.terminal.as_deref().filter(|t| !t.is_empty()) else {
                 continue;
             };

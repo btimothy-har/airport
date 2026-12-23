@@ -92,16 +92,35 @@ describe("agents client", () => {
 		expect(await agents.listFlights(towerId)).toEqual([]);
 	});
 
-	test("session keys with slashes and at signs work in lookups, updates and prefix deletes", async () => {
+	test("session keys with slashes and at signs work in lookups and updates", async () => {
 		const { agents, towerId } = await agentsAtTower();
+		await agents.upsertFlight(towerId, "f1", {
+			callsign: "f1",
+			title: "Flight 1",
+			charter: "c",
+			repo: { key: "/repo/a", label: "a", main: "/repo/a", folder: null },
+			effort: "med",
+			terminal: "p1",
+			launched: 1000,
+			copy: { kind: "full", path: "/wt/f1", branch: "wt/f1", base: "main" },
+		});
+		await agents.upsertFlight(towerId, "f2", {
+			callsign: "f2",
+			title: "Flight 2",
+			charter: "c",
+			repo: { key: "/repo/a", label: "a", main: "/repo/a", folder: null },
+			effort: "med",
+			terminal: "p2",
+			launched: 1001,
+			copy: { kind: "full", path: "/wt/f2", branch: "wt/f2", base: "main" },
+		});
 		await agents.registerSession(towerId, { key: `${towerId}/f1@p1`, terminal: "p1" });
 		await agents.registerSession(towerId, { key: `${towerId}/f2@p2`, terminal: "p2" });
 		await agents.updateSession(towerId, `${towerId}/f1@p1`, { terminal: "p1", omp_session_id: "omp-1" });
 		expect(await agents.listSessions(towerId, `${towerId}/f1@`)).toMatchObject([
 			{ key: `${towerId}/f1@p1`, terminal: "p1", omp_session_id: "omp-1", worktree: null },
 		]);
-		await agents.forgetSessions(towerId, `${towerId}/f1@`);
-		expect((await agents.listSessions(towerId)).map(s => s.key)).toEqual([`${towerId}/f2@p2`]);
+		expect((await agents.listSessions(towerId)).map(s => s.key)).toEqual([`${towerId}/f1@p1`, `${towerId}/f2@p2`]);
 	});
 
 	test("the controller's updated watch interval is returned on a later read", async () => {

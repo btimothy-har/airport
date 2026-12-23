@@ -316,8 +316,27 @@ mod tests {
                         params![tid],
                     )
                     .map_err(crate::store::internal)?;
+                    let cid = format!("ag_c{i:015x}");
+                    tx.execute(
+                        "INSERT INTO agents (id, tower_id, flight_id, kind, created_at)
+                         VALUES (?1, ?2, NULL, 'controller', ?3)",
+                        params![cid, tid, now],
+                    )
+                    .map_err(crate::store::internal)?;
+                    tx.execute(
+                        "INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab)
+                         VALUES (?1, 0, ?2, NULL, NULL, NULL)",
+                        params![cid, now],
+                    )
+                    .map_err(crate::store::internal)?;
+                    tx.execute(
+                        "INSERT INTO controller_inbox (agent_id) VALUES (?1)",
+                        params![cid],
+                    )
+                    .map_err(crate::store::internal)?;
                     if i < 5 {
                         let fid = format!("fl_{i:016x}");
+                        let pid = format!("ag_p{i:015x}");
                         tx.execute(
                             "INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, effort, created_at)
                              VALUES (?1, ?2, 'f1', 'flight', 'c', '{\"key\":\"/k\",\"label\":\"p\",\"main\":\"/m\"}', 'med', ?3)",
@@ -325,9 +344,21 @@ mod tests {
                         )
                         .map_err(crate::store::internal)?;
                         tx.execute(
-                            "INSERT INTO flight_state (flight_id, status, copy_json, terminal, launched, closed_at)
-                             VALUES (?1, 'open', '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"main\"}', 'p1', ?2, NULL)",
+                            "INSERT INTO flight_state (flight_id, status, copy_json, launched, closed_at)
+                             VALUES (?1, 'open', '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"main\"}', ?2, NULL)",
                             params![fid, now - 300_000],
+                        )
+                        .map_err(crate::store::internal)?;
+                        tx.execute(
+                            "INSERT INTO agents (id, tower_id, flight_id, kind, created_at)
+                             VALUES (?1, ?2, ?3, 'pilot', ?4)",
+                            params![pid, tid, fid, now - 300_000],
+                        )
+                        .map_err(crate::store::internal)?;
+                        tx.execute(
+                            "INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab)
+                             VALUES (?1, 0, ?2, NULL, 'p1', NULL)",
+                            params![pid, now - 300_000],
                         )
                         .map_err(crate::store::internal)?;
                     }
@@ -376,17 +407,22 @@ mod tests {
 
         // Now delete the flight on t0 and verify tick_clock detects the condition change (1 -> 0)
         // and reuses cached updates=40 without recomputing tickets.
-        store
-            .with_conn(|conn| {
-                conn.execute(
-                    "INSERT INTO sessions (tower_id, key, terminal, run_id, presence, presence_changed_at)
-                     VALUES ('t0', 't0/f1@p1', 'p1', 'r1', 'live', ?1)",
-                    params![now],
-                )
-                .map_err(crate::store::internal)?;
-                Ok(())
-            })
-            .expect("insert live session");
+        let (sess_tx, _) = broadcast::channel(8);
+        crate::agents::sessions::store::register_session(
+            &store,
+            &sess_tx,
+            "t0",
+            crate::agents::sessions::RegisterSessionRequest {
+                agent_id: None,
+                key: Some("t0/f1@p1".into()),
+                terminal: Some("p1".into()),
+                worktree: None,
+                omp_session_id: None,
+                transcript_path: None,
+                run_id: Some("r1".into()),
+            },
+        )
+        .expect("register live session");
         notifier.tick_clock();
         let ev = rx.try_recv().expect("condition change broadcast");
         match ev.data {

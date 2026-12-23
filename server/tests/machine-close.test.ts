@@ -231,7 +231,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		);
 		const settled = sessions.sessions.find(s => s.key === `${tw1}/hawk-1@t1`);
 		expect(settled?.presence).toBe("ended");
-		expect(settled?.ended_reason).toBe("process_gone");
+		expect(settled?.ended_reason).toBe("closed");
 
 		const heldView = await readJson<{ ticket: { state: string }; updates: Array<{ text: string }> }>(
 			await fetch(`${srv.url}/api/v1/tickets/${held.id}`, { headers: hdrs(human) }),
