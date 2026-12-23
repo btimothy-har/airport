@@ -680,14 +680,14 @@ pub(crate) fn evaluate_flight_conditions(
              JOIN flight_state fs ON fs.flight_id = f.id AND fs.status = 'open'
             LEFT JOIN sessions s
               ON s.tower_id = f.tower_id AND s.key = (f.tower_id || '/' || f.callsign || '@' || fs.terminal)
-            LEFT JOIN flight_plans fp
-              ON fp.id = (
-                  SELECT fp2.id FROM flight_plans fp2
-                  WHERE fp2.state = 'held'
-                    AND fp2.tower_id = f.tower_id
-                    AND fp2.flight_id = f.callsign
-                  ORDER BY fp2.id DESC LIMIT 1
-              )
+           LEFT JOIN plans fp
+             ON fp.id = (
+                 SELECT fp2.id FROM plans fp2
+                 WHERE fp2.state = 'held'
+                   AND fp2.tower_id = f.tower_id
+                   AND fp2.flight_id = f.callsign
+                 ORDER BY fp2.id DESC LIMIT 1
+             )
              WHERE f.tower_id = ?1
              ORDER BY f.callsign ASC, fs.terminal ASC",
         )
@@ -877,19 +877,6 @@ fn parse_plan_state(s: &str) -> Option<crate::plans::PlanState> {
     }
 }
 
-fn active_step_from_plan_doc(doc_json: &str) -> Option<String> {
-    let plan: crate::plans::Plan = serde_json::from_str(doc_json).ok()?;
-    plan.steps
-        .into_iter()
-        .find(|s| {
-            !matches!(
-                s.state,
-                crate::plans::PlanStepState::Completed | crate::plans::PlanStepState::Dropped
-            )
-        })
-        .map(|s| s.id)
-}
-
 /// Compute the complete read-only tower status from a single SQLite connection snapshot (zero writes).
 pub(crate) fn read_tower_status_conn(
     conn: &Connection,
@@ -1050,10 +1037,16 @@ pub(crate) fn read_tower_status_conn(
         let plan = if can_see_plan {
             let row = conn
                 .query_row(
-                    "SELECT id, state, holds, doc FROM flight_plans
-                     WHERE tower_id = ?1
-                       AND flight_id = ?2
-                     ORDER BY state IN ('active', 'held') DESC, id DESC
+                    "SELECT p.id, p.state, p.holds,
+                            (SELECT s.id FROM steps s
+                             WHERE s.plan_id = p.id
+                               AND s.state NOT IN ('completed', 'dropped')
+                             ORDER BY s.position ASC
+                             LIMIT 1)
+                     FROM plans p
+                     WHERE p.tower_id = ?1
+                       AND p.flight_id = ?2
+                     ORDER BY p.state IN ('active', 'held') DESC, p.id DESC
                      LIMIT 1",
                     params![tower_id, fr.callsign.as_str()],
                     |r| {
@@ -1061,18 +1054,18 @@ pub(crate) fn read_tower_status_conn(
                             r.get::<_, i64>(0)?,
                             r.get::<_, String>(1)?,
                             r.get::<_, i64>(2)?,
-                            r.get::<_, String>(3)?,
+                            r.get::<_, Option<String>>(3)?,
                         ))
                     },
                 )
                 .optional()
                 .map_err(internal)?;
-            row.and_then(|(id, st, holds, doc)| {
+            row.and_then(|(id, st, holds, active_step)| {
                 Some(TowerStatusPlanSummary {
                     id,
                     state: parse_plan_state(&st)?,
                     holds,
-                    active_step: active_step_from_plan_doc(&doc),
+                    active_step,
                 })
             })
         } else {
