@@ -198,6 +198,7 @@ async function rig(withChecker = false) {
 
 	return {
 		towerId,
+		flightId: flight.id,
 		session,
 		worktree,
 		admin,
@@ -245,7 +246,7 @@ describe("a flight plan, end to end", () => {
 	}, 180_000);
 
 	test("end waits for a live checker, reports marked findings, and refuses a missing answer after restart", async () => {
-		const { worktree, admin, fly, gate, restartServer } = await rig(true);
+		const { flightId, worktree, admin, fly, gate, restartServer } = await rig(true);
 		fs.writeFileSync(path.join(worktree, "export.txt"), "nightly report\n");
 		const end = { op: "end", id: "build", result: "Wrote the nightly export." };
 		const flight = fly([
@@ -260,7 +261,7 @@ describe("a flight plan, end to end", () => {
 				throw new Error(`omp finished before the checker was polled: ${JSON.stringify(toolResultsOf(flight.provider.requests))}`);
 			}),
 		]);
-		const checking = await admin.plans.getByFlight("a");
+		const checking = await admin.plans.getByFlight(flightId);
 		expect(checking?.steps[0]?.state).toBe("checking");
 		expect(toolResultsOf(flight.provider.requests)).toHaveLength(2);
 
@@ -295,7 +296,7 @@ describe("a flight plan, end to end", () => {
 	}, 180_000);
 
 	test("a repeat end during a live check is refused 409 and a person's stop refuses the waiting end", async () => {
-		const { worktree, admin, fly, gate } = await rig(true);
+		const { flightId, worktree, admin, fly, gate } = await rig(true);
 		fs.writeFileSync(path.join(worktree, "export.txt"), "nightly report\n");
 		const end = { op: "end", id: "build", result: "Wrote the nightly export." };
 		const flight = fly([
@@ -310,7 +311,7 @@ describe("a flight plan, end to end", () => {
 				throw new Error(`omp finished before the checker was polled: ${JSON.stringify(toolResultsOf(flight.provider.requests))}`);
 			}),
 		]);
-		const checking = await admin.plans.getByFlight("a");
+		const checking = await admin.plans.getByFlight(flightId);
 		expect(checking?.steps[0]?.state).toBe("checking");
 
 		const repeat = fly([
@@ -337,14 +338,14 @@ describe("a flight plan, end to end", () => {
 	}, 180_000);
 
 	test("a suggestions-only report with a missing start tree surfaces the base note and closes on answer without re-checking", async () => {
-		const { worktree, admin, fly, gate, serverHome } = await rig(true);
+		const { flightId, worktree, admin, fly, gate, serverHome } = await rig(true);
 		fs.writeFileSync(path.join(worktree, "export.txt"), "nightly report\n");
 		const end = { op: "end", id: "build", result: "Wrote the nightly export." };
 		const flight = fly([
 			{ tool: "flightplan", input: { op: "file", base: "main", objectives: ["Ship the export"], steps: [{ step: "build", goal: "Write the export", criteria: ["Write the nightly report"] }] } },
 			{ tool: "flightplan", input: { op: "start", id: "build" } },
 			async () => {
-				const plan = await admin.plans.getByFlight("a");
+				const plan = await admin.plans.getByFlight(flightId);
 				setStepStartTree(serverHome, plan!.id, "0000000000000000000000000000000000000000");
 				return { tool: "flightplan", input: end };
 			},

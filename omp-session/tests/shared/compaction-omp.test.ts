@@ -225,7 +225,9 @@ describe("live pinned omp automatic compaction checkpoint capture", () => {
 		expect(listed.checkpoints).toHaveLength(1);
 		expect(listed.more).toBe(0);
 		const summary = listed.checkpoints[0]!;
-		expect(summary).toMatchObject({ seq: 1, reason: "threshold", session_key: `controller:${tower.id}`, flight_id: null });
+		expect(summary).toMatchObject({ seq: 1, reason: "threshold", session_key: `controller:${tower.id}` });
+		expect(summary.flight_id ?? null).toBeNull();
+		expect(summary.callsign ?? null).toBeNull();
 		expect(summary.compaction_entry_id.length).toBeGreaterThan(0);
 		expect((summary.omp_session_id ?? "").length).toBeGreaterThan(0);
 
