@@ -90,14 +90,10 @@ async function setupWithHeldPlan(holdKind: "request" | "failed") {
 	} else {
 		const db = new Database(path.join(home, "airport.db"));
 		try {
-			const row = db.query("SELECT doc FROM flight_plans WHERE id = ?").get(planId) as { doc: string };
-			const doc = JSON.parse(row.doc) as Record<string, unknown>;
-			doc.state = "held";
-			doc.holds = 1;
-			doc.hold = { reason: "checker_failed", step: "build", text: "try 1: checker crashed; try 2: checker crashed", since: Date.now() };
-			const steps = doc.steps as Array<Record<string, unknown>>;
-			steps[0]!.state = "held";
-			db.query("UPDATE flight_plans SET state = 'held', holds = 1, doc = ? WHERE id = ?").run(JSON.stringify(doc), planId);
+			db.query(
+				"UPDATE plans SET state = 'held', holds = 1, hold_reason = 'checker_failed', hold_step_id = 'build', hold_text = ?, hold_since = ? WHERE id = ?",
+			).run("try 1: checker crashed; try 2: checker crashed", Date.now(), planId);
+			db.query("UPDATE steps SET state = 'held' WHERE plan_id = ? AND id = 'build'").run(planId);
 		} finally {
 			db.close();
 		}

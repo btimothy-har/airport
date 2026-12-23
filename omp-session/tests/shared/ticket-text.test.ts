@@ -87,7 +87,7 @@ async function claimTicket(rig: Rig, holder = sessionOf(rig), over: Parameters<t
 
 describe("ticket: reading", () => {
 	test("a flight lists the tickets of its place alone in the store's order, each line with its holder, branch, pull request and last entry in that order", async () => {
-		const flight = await boot(SERVER_FLIGHT_ENV);
+		const flight = await boot(SERVER_FLIGHT_ENV, { server: { seedFlight: false } });
 		const ctrl = await asClient(flight, controllerOf(flight));
 		const self = await asClient(flight, sessionOf(flight));
 		const ids: number[] = [];
@@ -137,7 +137,7 @@ describe("ticket: reading", () => {
 	});
 
 	test("a holder that is a listed flight of the tower shows as its callsign and title, its own claim still marked (you); any other holder shows whole", async () => {
-		const flight = await boot(SERVER_FLIGHT_ENV);
+		const flight = await boot(SERVER_FLIGHT_ENV, { server: { seedFlight: false } });
 		const mkFlight = (id: string, terminal: string, title: string) => ({
 			callsign: id,
 			title,

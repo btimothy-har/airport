@@ -160,21 +160,14 @@ pub fn create_tower(
         .map_err(internal)?;
     let reports_enabled = req.reports_enabled.unwrap_or(false);
     let at = now_ms();
-    let (ctrl_term, ctrl_tab, ctrl_since) = match &req.controller {
+    let (ctrl_term, ctrl_tab, ctrl_since, ctrl_launched) = match &req.controller {
         Some(ctrl) => (
             Some(ctrl.terminal.clone()),
             Some(ctrl.tab.clone()),
-            ctrl.launched.max(ctrl.since),
+            ctrl.since,
+            Some(ctrl.launched),
         ),
-        None => (
-            Some(
-                req.controller_terminal_key
-                    .clone()
-                    .unwrap_or_else(|| format!("controller:{id}")),
-            ),
-            None,
-            at,
-        ),
+        None => (req.controller_terminal_key.clone(), None, at, None),
     };
     let cfg = store.cfg();
     let select_sql = format!("{TOWER_SELECT} WHERE t.id = ?1");
@@ -221,13 +214,20 @@ pub fn create_tower(
             }
             return Err(internal(err));
         }
-        ensure_controller_agent_tx(
+        let ctrl_agent_id = ensure_controller_agent_tx(
             &tx,
             &id,
             ctrl_term.as_deref(),
             ctrl_tab.as_deref(),
             ctrl_since,
         )?;
+        if let Some(launched) = ctrl_launched {
+            tx.execute(
+                "UPDATE agent_state SET launched = ?2 WHERE agent_id = ?1",
+                params![ctrl_agent_id.as_str(), launched],
+            )
+            .map_err(internal)?;
+        }
         let tower = tx
             .query_row(&select_sql, params![&id], row_to_tower)
             .map_err(internal)?;
@@ -345,13 +345,18 @@ pub fn update_tower(
         )
         .map_err(|err| workspace_conflict(&err, next_workspace).unwrap_or_else(|| internal(err)))?;
         if let Some(ctrl) = &req.controller {
-            ensure_controller_agent_tx(
+            let ctrl_agent_id = ensure_controller_agent_tx(
                 &tx,
                 tower_id,
                 Some(&ctrl.terminal),
                 Some(&ctrl.tab),
-                ctrl.launched.max(ctrl.since),
+                ctrl.since,
             )?;
+            tx.execute(
+                "UPDATE agent_state SET launched = ?2 WHERE agent_id = ?1",
+                params![ctrl_agent_id.as_str(), ctrl.launched],
+            )
+            .map_err(internal)?;
         }
         let updated = tx
             .query_row(&select_sql, params![tower_id], row_to_tower)
@@ -507,9 +512,9 @@ pub(crate) fn evaluate_flight_conditions(
              JOIN flight_state fs ON fs.flight_id = f.id AND fs.status = 'open'
              JOIN agents pa ON pa.flight_id = f.id AND pa.kind = 'pilot'
              JOIN agent_state past ON past.agent_id = pa.id
-             LEFT JOIN flight_plans fp
+             LEFT JOIN plans fp
                ON fp.id = (
-                   SELECT fp2.id FROM flight_plans fp2
+                   SELECT fp2.id FROM plans fp2
                    WHERE fp2.state = 'held'
                      AND fp2.tower_id = f.tower_id
                      AND fp2.flight_id = f.callsign
@@ -646,19 +651,6 @@ fn parse_plan_state(s: &str) -> Option<crate::plans::PlanState> {
     }
 }
 
-fn active_step_from_plan_doc(doc_json: &str) -> Option<String> {
-    let plan: crate::plans::Plan = serde_json::from_str(doc_json).ok()?;
-    plan.steps
-        .into_iter()
-        .find(|s| {
-            !matches!(
-                s.state,
-                crate::plans::PlanStepState::Completed | crate::plans::PlanStepState::Dropped
-            )
-        })
-        .map(|s| s.id)
-}
-
 /// Compute the complete read-only tower status from a single SQLite connection snapshot (zero writes).
 pub(crate) fn read_tower_status_conn(
     conn: &Connection,
@@ -774,7 +766,7 @@ pub(crate) fn read_tower_status_conn(
                  FROM sessions s
                  WHERE s.agent_id = ?1
                    AND (s.ended_at IS NULL OR s.terminal = ?2)
-                 ORDER BY (s.ended_at IS NULL) DESC, s.started_at DESC, s.id DESC
+                 ORDER BY (s.ended_at IS NULL) DESC, s.started_at DESC, s.rowid DESC
                  LIMIT 1",
                 params![fr.pilot_agent_id.as_str(), fr.terminal.as_str()],
                 |r| {
@@ -826,10 +818,16 @@ pub(crate) fn read_tower_status_conn(
         let plan = if can_see_plan {
             let row = conn
                 .query_row(
-                    "SELECT id, state, holds, doc FROM flight_plans
-                     WHERE tower_id = ?1
-                       AND flight_id = ?2
-                     ORDER BY state IN ('active', 'held') DESC, id DESC
+                    "SELECT p.id, p.state, p.holds,
+                            (SELECT s.id FROM steps s
+                             WHERE s.plan_id = p.id
+                               AND s.state NOT IN ('completed', 'dropped')
+                             ORDER BY s.position ASC
+                             LIMIT 1)
+                     FROM plans p
+                     WHERE p.tower_id = ?1
+                       AND p.flight_id = ?2
+                     ORDER BY p.state IN ('active', 'held') DESC, p.id DESC
                      LIMIT 1",
                     params![tower_id, fr.callsign.as_str()],
                     |r| {
@@ -837,18 +835,18 @@ pub(crate) fn read_tower_status_conn(
                             r.get::<_, i64>(0)?,
                             r.get::<_, String>(1)?,
                             r.get::<_, i64>(2)?,
-                            r.get::<_, String>(3)?,
+                            r.get::<_, Option<String>>(3)?,
                         ))
                     },
                 )
                 .optional()
                 .map_err(internal)?;
-            row.and_then(|(id, st, holds, doc)| {
+            row.and_then(|(id, st, holds, active_step)| {
                 Some(TowerStatusPlanSummary {
                     id,
                     state: parse_plan_state(&st)?,
                     holds,
-                    active_step: active_step_from_plan_doc(&doc),
+                    active_step,
                 })
             })
         } else {
@@ -1045,7 +1043,7 @@ pub fn get_scrub_context(
                 "SELECT s.worktree FROM sessions s
                  JOIN agents a ON a.id = s.agent_id
                  WHERE a.tower_id = ?1 AND s.worktree IS NOT NULL
-                 ORDER BY s.started_at DESC, s.id DESC",
+                 ORDER BY s.started_at DESC, s.rowid DESC",
             )
             .map_err(internal)?;
         let mut rows = stmt.query(params![tower_id]).map_err(internal)?;

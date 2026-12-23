@@ -201,6 +201,8 @@ export interface BootServerOptions {
 	reportsEnabled?: boolean;
 	/** Override the place (key, path, label, repo) of the created tower; defaults to `ALPHA`. Pass `repo: null` for a plain-folder tower. */
 	place?: { key: string; path: string; label: string; repo?: { key: string; label: string; main: string } | null };
+	/** Seed the pilot's flight record when booting a flight role. Defaults to `true`. */
+	seedFlight?: boolean;
 }
 
 export interface Rig {
@@ -359,6 +361,23 @@ export async function boot(
 					...(place?.repo === null ? {} : { repo: place?.repo ?? { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main } }),
 					reports_enabled: opts.reportsEnabled ?? true,
 				});
+			}
+			if (env.AIRPORT_ROLE === "flight" && tower && opts.seedFlight !== false) {
+				const flightCallsign = env.AIRPORT_FLIGHT ?? "a";
+				const terminal = env.HC_TERMINAL_ID ?? "t7";
+				const existing = await admin.agents.listFlights(effectiveSpace);
+				if (!existing.some(f => f.callsign === flightCallsign)) {
+					await admin.agents.upsertFlight(effectiveSpace, flightCallsign, {
+						callsign: flightCallsign,
+						title: env.AIRPORT_FLIGHT_TITLE ?? "Test task",
+						charter: "work",
+						repo: { key: ALPHA.main, label: ALPHA.label, main: ALPHA.main, folder: null },
+						effort: "med",
+						terminal,
+						launched: Date.now(),
+						copy: { kind: "full", path: dir, branch: `wt/${flightCallsign}`, base: "refs/remotes/origin/main" },
+					});
+				}
 			}
 			const { tokenFile } = await mintTokenFile(running, env.AIRPORT_ROLE === "flight"
 				? { role: "pilot", tower_id: effectiveSpace, flight_id: env.AIRPORT_FLIGHT ?? "a", terminal_key: env.HC_TERMINAL_ID ?? "t7" }

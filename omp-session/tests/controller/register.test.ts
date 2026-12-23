@@ -50,7 +50,7 @@ describe("the controller's session", () => {
 
 	test("a controller registers with a process run_id, binds its live SSE connection to run_id, stays live across session_switch, and restarts in place as a new live run", async () => {
 		const sessionRow = async (rig: Rig) =>
-			(await rig.server!.admin.agents.listSessions(rig.space, `controller:${rig.space}`)).find(r => r.key === `controller:${rig.space}`);
+			(await rig.server!.admin.agents.listSessions(rig.space, `controller:${rig.space}`)).filter(r => r.key === `controller:${rig.space}`).at(-1);
 		const sseCalls: Array<{ url: string; status: number }> = [];
 		const realFetch = globalThis.fetch;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -92,7 +92,7 @@ describe("the controller's session", () => {
 
 	test("a controller whose run was marked ended while still alive registers a new live run at its next turn, while a replaced run stays quiet", async () => {
 		const sessionRow = async (rig: Rig) =>
-			(await rig.server!.admin.agents.listSessions(rig.space, `controller:${rig.space}`)).find(r => r.key === `controller:${rig.space}`);
+			(await rig.server!.admin.agents.listSessions(rig.space, `controller:${rig.space}`)).filter(r => r.key === `controller:${rig.space}`).at(-1);
 		const waitFor = async (rig: Rig, pred: (row: { run_id: string; presence: string } | undefined) => boolean) => {
 			for (let i = 0; i < 80; i++) {
 				if (pred(await sessionRow(rig))) return;

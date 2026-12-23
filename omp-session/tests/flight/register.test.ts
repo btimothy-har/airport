@@ -276,7 +276,7 @@ describe("the flight's session", () => {
 	});
 
 	test("a 409 worktree conflict at session_start keeps omp_session_id, blocks deliveries, tells the model each turn without blocking tools, and recovers once cleared", async () => {
-		const flight = await boot(FLIGHT_ENV);
+		const flight = await boot(FLIGHT_ENV, { server: { seedFlight: false } });
 		const alpha = await upsertAlphaFlight(flight);
 		const controllerAgentId = await controllerAgentIdOf(flight);
 		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space, terminal_key: controllerKeyOf(flight) });
@@ -694,7 +694,7 @@ describe("the flight's session", () => {
 
 describe("the flight tool of a flight", () => {
 	test("a flight's status reads tower status from the server, marks itself, shows no queue, handles empty and missing towers, and runs no CLI", async () => {
-		const flight = await boot(FLIGHT_ENV);
+		const flight = await boot(FLIGHT_ENV, { server: { seedFlight: false } });
 		expect(await flight.run("flight", { op: "status" })).toEqual({ text: "No flights." });
 		await upsertAlphaFlight(flight);
 		await flight.server!.admin.agents.upsertFlight(flight.space, "b", {
@@ -748,7 +748,7 @@ describe("the flight tool of a flight", () => {
 	});
 
 	test("a flight's send to the controller surfaces 403 refusals, honours abort, and posts to the real server without running the CLI", async () => {
-		const flight = await boot(FLIGHT_ENV);
+		const flight = await boot(FLIGHT_ENV, { server: { seedFlight: false } });
 		expect(await flight.run("flight", { op: "send", flight: "controller", text: "before upsert" })).toEqual(
 			refused("send needs pilot token to name a flight of this tower"),
 		);

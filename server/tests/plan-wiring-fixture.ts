@@ -232,10 +232,27 @@ export function setFlightFolderFlag(home: string, flightId: string) {
 export function mutatePlanDoc(home: string, planId: number, fn: (doc: Record<string, unknown>) => void) {
 	const db = new Database(path.join(home, "airport.db"));
 	try {
-		const row = db.query("SELECT doc FROM flight_plans WHERE id = ?").get(planId) as { doc: string };
-		const doc = JSON.parse(row.doc) as Record<string, unknown>;
+		const planRow = db.query("SELECT state FROM plans WHERE id = ?").get(planId) as { state: string };
+		const stepRows = db.query("SELECT id, state, start_tree, check_state_json FROM steps WHERE plan_id = ? ORDER BY position ASC")
+			.all(planId) as Array<{ id: string; state: string; start_tree: string | null; check_state_json: string | null }>;
+		const steps: Array<Record<string, unknown>> = stepRows.map(s => ({
+			id: s.id,
+			state: s.state,
+			...(s.start_tree !== null ? { start_tree: s.start_tree } : {}),
+			...(s.check_state_json !== null ? { check_state: JSON.parse(s.check_state_json) } : {}),
+		}));
+		const doc: Record<string, unknown> = { state: planRow.state, steps };
 		fn(doc);
-		db.query("UPDATE flight_plans SET doc = ?, state = ? WHERE id = ?").run(JSON.stringify(doc), doc.state as string, planId);
+		db.query("UPDATE plans SET state = ? WHERE id = ?").run(doc.state as string, planId);
+		for (const s of steps) {
+			db.query("UPDATE steps SET state = ?, start_tree = ?, check_state_json = ? WHERE plan_id = ? AND id = ?").run(
+				s.state as string,
+				(s.start_tree as string | undefined) ?? null,
+				s.check_state ? JSON.stringify(s.check_state) : null,
+				planId,
+				s.id as string,
+			);
+		}
 	} finally {
 		db.close();
 	}

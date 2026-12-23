@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS agent_state (
     agent_id TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE RESTRICT,
     present INTEGER NOT NULL DEFAULT 0 CHECK (present IN (0, 1)),
     since INTEGER NOT NULL,
+    launched INTEGER,
     current_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
     terminal TEXT,
     tab TEXT

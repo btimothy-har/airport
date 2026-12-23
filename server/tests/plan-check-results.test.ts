@@ -275,8 +275,8 @@ describe("results of program-run checks", () => {
 		const ctx = await setupFlight(({ finish }) => finish(1));
 		const planId = await startBuild(ctx);
 		const db = new Database(path.join(ctx.home, "airport.db"));
-		db.exec(`CREATE TRIGGER refuse_second_tree BEFORE UPDATE ON flight_plans
-			WHEN json_extract(NEW.doc, '$.steps[0].check_state.attempt') = 2 AND json_extract(NEW.doc, '$.steps[0].check_state.tree') IS NOT NULL
+		db.exec(`CREATE TRIGGER refuse_second_tree BEFORE UPDATE ON steps
+			WHEN json_extract(NEW.check_state_json, '$.attempt') = 2 AND json_extract(NEW.check_state_json, '$.tree') IS NOT NULL
 			BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
 		db.close();
 
