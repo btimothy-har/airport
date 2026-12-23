@@ -29,6 +29,7 @@ pub(super) fn sample_request(worktree: PathBuf, run_dir: PathBuf) -> CheckReques
     CheckRequest {
         worktree,
         run_dir,
+        check_id: None,
         instructions: "check the repo".into(),
         schema: sample_schema(),
         tools: vec!["read".into(), "bash".into()],
@@ -110,20 +111,18 @@ async fn start_check_rejects_invalid_inputs_including_symlink_containment_before
             "run_dir inside worktree",
             sample_request(wt.clone(), wt.join("nested/runs")),
         ),
-        (
-            "blank tool",
-            mutate(|r| r.tools = vec!["read".into(), "".into()]),
-        ),
-        (
-            "tool with comma",
-            mutate(|r| r.tools = vec!["read,bash".into()]),
-        ),
-        (
-            "tool with whitespace",
-            mutate(|r| r.tools = vec!["read ".into()]),
-        ),
         ("blank model", mutate(|r| r.model = Some("  ".into()))),
     ];
+    for bad_tools in [vec!["read", ""], vec!["read,bash"], vec!["read "]] {
+        let mut r = sample_request(wt.clone(), runs.clone());
+        r.tools = bad_tools.into_iter().map(String::from).collect();
+        cases.push(("invalid tool", r));
+    }
+    for bad_id in ["", ".", "..", "a/b", "bad id"] {
+        let mut r = sample_request(wt.clone(), runs.clone());
+        r.check_id = Some(bad_id.into());
+        cases.push(("invalid check_id", r));
+    }
     #[cfg(unix)]
     {
         cases.push((
@@ -437,32 +436,14 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
     }
 
     // Behavioural proof: every airport identity/server var and Herdr socket var is stripped.
-    let stripped = [
-        "AIRPORT_ADMIN_TOKEN_FILE",
-        "AIRPORT_TOKEN_FILE",
-        "AIRPORT_SERVER_URL",
-        "AIRPORT_SERVER_URL_FILE",
-        "AIRPORT_ROLE",
-        "AIRPORT_RUN_ID",
-        "AIRPORT_HOME",
-        "AIRPORT_SPACE",
-        "AIRPORT_FLIGHT",
-        "AIRPORT_REPO",
-        "AIRPORT_REPO_LABEL",
-        "AIRPORT_MAIN",
-        "AIRPORT_FLIGHT_TITLE",
-        "AIRPORT_PID",
-        "AIRPORT_FUTURE_FLAG",
-        "HC_SOCKET",
-        "HC_SESSION",
-        "HC_TERMINAL_ID",
-        "HC_TERMINAL_SOCKET",
-        "HC_SCOPE",
-        "HC_FUTURE_FLAG",
-        "HERDR_APP_HOME",
-        "HERDR_SOCKET",
-        "HERDR_FUTURE_FLAG",
-    ];
+    let stripped: Vec<&str> = "\
+        AIRPORT_ADMIN_TOKEN_FILE AIRPORT_TOKEN_FILE AIRPORT_SERVER_URL \
+        AIRPORT_SERVER_URL_FILE AIRPORT_ROLE AIRPORT_RUN_ID AIRPORT_HOME AIRPORT_SPACE \
+        AIRPORT_FLIGHT AIRPORT_REPO AIRPORT_REPO_LABEL AIRPORT_MAIN AIRPORT_FLIGHT_TITLE \
+        AIRPORT_PID AIRPORT_FUTURE_FLAG HC_SOCKET HC_SESSION HC_TERMINAL_ID HC_TERMINAL_SOCKET \
+        HC_SCOPE HC_FUTURE_FLAG HERDR_APP_HOME HERDR_SOCKET HERDR_FUTURE_FLAG"
+        .split_whitespace()
+        .collect();
     let env_out = dir.join("env.txt");
     let mut cmd = Command::new("sh");
     cmd.args([
@@ -480,13 +461,13 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
     .env("PATH", &path_env)
     .env("PRINT_ENV", "1")
     .env("KEEP_ME", "yes");
-    for var in stripped {
+    for var in &stripped {
         cmd.env(var, "leaked");
     }
     assert!(cmd.status().unwrap().success());
     let seen = fs::read_to_string(&env_out).unwrap();
     assert!(seen.contains("KEEP_ME=yes"), "{seen}");
-    for var in stripped {
+    for var in &stripped {
         assert!(
             !seen.lines().any(|l| l.starts_with(&format!("{var}="))),
             "{var} leaked:\n{seen}"

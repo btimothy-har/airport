@@ -165,6 +165,7 @@ export function registerController(s: AirportSession): void {
 	pi.on("session_switch", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return;
 		lastCtx = ctx;
+		look.stop(ctx);
 		await tryRecord(ctx);
 		look.refresh(ctx, true);
 	});
