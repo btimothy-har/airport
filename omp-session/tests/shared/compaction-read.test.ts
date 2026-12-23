@@ -47,6 +47,8 @@ function fireAutoCompactionSync(
 const checkpoint: CompactionCheckpoint = {
 	tower_id: "tw_1",
 	seq: 2,
+	session_id: "run_0000000000000001",
+	agent_id: "ag_0000000000000001",
 	at: 1_735_000_000_000,
 	session_key: "tw_1/kestrel-1@t1",
 	flight_id: "kestrel-1",
@@ -71,6 +73,8 @@ describe("checkpoint formatting", () => {
 				{
 					tower_id: "tw_1",
 					seq: 4,
+					session_id: "run_0000000000000002",
+					agent_id: "ag_0000000000000002",
 					at: at1,
 					session_key: "controller:tw_1",
 					flight_id: null,
@@ -86,6 +90,8 @@ describe("checkpoint formatting", () => {
 				{
 					tower_id: "tw_1",
 					seq: 5,
+					session_id: "run_0000000000000003",
+					agent_id: "ag_0000000000000002",
 					at: at2,
 					session_key: "controller:tw_1",
 					flight_id: null,

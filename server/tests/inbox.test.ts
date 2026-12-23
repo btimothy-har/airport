@@ -134,22 +134,22 @@ async function finishPilotAndWait(standIn: HerdrStandIn, url: string, towerId: s
 }
 
 describe("controller inbox read and mark", () => {
-	test("inbox read performs zero SQLite writes even when controller_state has no row", async () => {
+	test("inbox read performs zero SQLite writes even when controller_inbox has no row", async () => {
 		const home = mkHome();
 		const { url, humanToken } = await startServer(home);
 		const t1 = await createTower(url, humanToken, "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", t1);
 
-		// Remove the seeded controller_state row to exercise the NULL log_cursor pure-read path.
+		// Remove the seeded controller_inbox row to exercise the NULL log_cursor pure-read path.
 		const dbPath = path.join(home, "airport.db");
 		const db = new Database(dbPath);
-		db.run("DELETE FROM controller_state WHERE tower_id = ?", [t1]);
+		db.run("DELETE FROM controller_inbox WHERE agent_id IN (SELECT id FROM agents WHERE tower_id = ? AND kind = 'controller')", [t1]);
 		const beforeVersion = db.query<{ data_version: number }, []>("PRAGMA data_version").get()!.data_version;
 		const beforeStateCount = db
-			.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM controller_state")
+			.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM controller_inbox")
 			.get()!.c;
 		const beforeCondCount = db
-			.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM flight_conditions")
+			.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM controller_condition_acks")
 			.get()!.c;
 
 		const res = await req<ControllerInboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl);
@@ -161,10 +161,10 @@ describe("controller inbox read and mark", () => {
 
 		const afterVersion = db.query<{ data_version: number }, []>("PRAGMA data_version").get()!.data_version;
 		const afterStateCount = db
-			.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM controller_state")
+			.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM controller_inbox")
 			.get()!.c;
 		const afterCondCount = db
-			.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM flight_conditions")
+			.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM controller_condition_acks")
 			.get()!.c;
 		db.close();
 		expect(afterVersion).toBe(beforeVersion);
