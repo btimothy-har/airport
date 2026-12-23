@@ -369,7 +369,7 @@ export async function boot(
 				if (!existing.some(f => f.callsign === flightCallsign)) {
 					await admin.agents.upsertFlight(effectiveSpace, flightCallsign, {
 						callsign: flightCallsign,
-						title: `Flight ${flightCallsign}`,
+						title: env.AIRPORT_FLIGHT_TITLE ?? "Test task",
 						charter: "work",
 						repo: { key: ALPHA.main, label: ALPHA.label, main: ALPHA.main, folder: null },
 						effort: "med",

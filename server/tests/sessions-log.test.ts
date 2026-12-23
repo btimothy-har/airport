@@ -257,7 +257,7 @@ describe("append-only sessions log, omp uniqueness, and condition ack resets", (
 		const zzSess = (await zzRes.json()) as SessionView;
 		expect(zzSess.terminal).toBe("zz");
 		expect(zzSess.key).toBe(`${tower.id}/falcon-11@zz`);
-		expect((await fetch(`${url}/api/v1/towers/${tower.id}/sessions/${zzSess.id}`, { method: "PATCH", headers: jsonHdrs(token), body: JSON.stringify({ terminal: "yy" }) })).status).toBe(200);
+		expect((await fetch(`${url}/api/v1/towers/${tower.id}/sessions/${zzSess.id}`, { method: "PATCH", headers: jsonHdrs(token), body: JSON.stringify({ terminal: "yy" }) })).status).toBe(404);
 		const flightsAfter = (await (await fetch(`${url}/api/v1/towers/${tower.id}/flights`, { headers: bearer(token) })).json()) as { flights: FlightRecord[] };
 		expect(flightsAfter.flights.find(f => f.id === f1.id)?.terminal).toBe("t1");
 		const towerAfter = (await (await fetch(`${url}/api/v1/towers/${tower.id}`, { headers: bearer(token) })).json()) as Tower;

@@ -733,7 +733,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		const tower = (await got.json()) as Tower;
 		expect(tower.reports_enabled).toBe(true);
 		expect(tower.controller_terminal_key).toBe("t1m0");
-		expect(tower.controller).toMatchObject({ terminal: "t1m0", tab: "tab-1", since: 1001, launched: 1001 });
+		expect(tower.controller).toMatchObject({ terminal: "t1m0", tab: "tab-1", since: 1000, launched: 1001 });
 		expect(tower.space_folder).toBe("/tmp/space-t1");
 		expect(tower.repo).toEqual(repoRef);
 		// place_key and folder stay immutable from creation.

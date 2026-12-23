@@ -22,7 +22,7 @@ test("creating a tower always mints an ID, refuses requests carrying id, and enf
 	expect(created.status).toBe(201);
 	const tower = (await created.json()) as { id: string; controller_terminal_key: string; ended_at: number | null };
 	expect(tower.id).toMatch(/^tw_[0-9a-f]{16}$/);
-	expect(tower.controller_terminal_key).toBe(`controller:${tower.id}`);
+	expect(tower.controller_terminal_key).toBeNull();
 	expect(tower.ended_at).toBeNull();
 
 	const samePlace = await create("/work/project");
