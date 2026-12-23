@@ -71,7 +71,7 @@ export async function startCheckerHerdr(
 	opts: HerdrHarnessOpts = {},
 ) {
 	let seq = 0;
-	const runs: Array<{ address: string; resultFile: string; tools: string; labels: Record<string, string>; cwd: string }> = [];
+	const runs: Array<{ address: string; resultFile: string; tools: string; config: string; labels: Record<string, string>; cwd: string }> = [];
 	const terms = new Map<string, StandInTerminal>();
 	const killed: string[] = [];
 	const removed: string[] = [];
@@ -91,6 +91,7 @@ export async function startCheckerHerdr(
 			const argv = Array.isArray(req.params?.argv) ? (req.params.argv as string[]) : [];
 			const resultFile = argv[6] ?? "";
 			const tools = argv[8] ?? "";
+			const config = argv[10] ?? "";
 			const labels = (req.params?.labels ?? {}) as Record<string, string>;
 			const address = `chk${++seq}`;
 			const cwd = typeof req.params?.cwd === "string" ? req.params.cwd : wt;
@@ -100,7 +101,7 @@ export async function startCheckerHerdr(
 			standIn.sendStarted(address, null, null, labels);
 			reply(term);
 			if (labels["airport.role"] !== "checker") return;
-			const runIndex = runs.push({ address, resultFile, tools, labels, cwd });
+			const runIndex = runs.push({ address, resultFile, tools, config, labels, cwd });
 			const finish = (exitCode: number) => {
 				const cur = terms.get(address);
 				if (cur) {
