@@ -180,7 +180,15 @@ fn check_pilot_register_auth(
         ));
     }
     if let Some(key) = req.key.as_deref()
-        && !pilot_session_key_matches(tower_id, auth.identity.flight_id.as_deref(), own_term, key)
+        && !pilot_session_key_matches(
+            tower_id,
+            auth.identity
+                .flight_callsign
+                .as_ref()
+                .map(airport_protocol::Callsign::as_str),
+            own_term,
+            key,
+        )
     {
         return Err(api_error(
             StatusCode::FORBIDDEN,
@@ -224,7 +232,10 @@ fn check_pilot_update_auth(
     if !is_session_id_shape(session_ref)
         && !pilot_session_key_matches(
             tower_id,
-            auth.identity.flight_id.as_deref(),
+            auth.identity
+                .flight_callsign
+                .as_ref()
+                .map(airport_protocol::Callsign::as_str),
             own_term,
             session_ref,
         )

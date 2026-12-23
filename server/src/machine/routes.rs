@@ -65,7 +65,18 @@ pub(super) fn require_human_or_own_flight(
     }
     require_tower_access(auth, tower_id, true)?;
     if auth.identity.role == TokenRole::Pilot
-        && auth.identity.flight_id.as_deref() != Some(flight_id)
+        && auth
+            .identity
+            .flight_id
+            .as_ref()
+            .map(airport_protocol::FlightId::as_str)
+            != Some(flight_id)
+        && auth
+            .identity
+            .flight_callsign
+            .as_ref()
+            .map(airport_protocol::Callsign::as_str)
+            != Some(flight_id)
     {
         return Err(api_error(
             StatusCode::FORBIDDEN,

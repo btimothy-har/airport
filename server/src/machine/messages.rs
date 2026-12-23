@@ -45,7 +45,11 @@ pub async fn send_message(
     };
     let from_flight = auth.identity.role == TokenRole::Pilot;
     let (sender, text) = if from_flight {
-        let sender = auth.identity.flight_id.as_deref().unwrap_or("");
+        let sender = auth
+            .identity
+            .flight_callsign
+            .as_ref()
+            .map_or("", airport_protocol::Callsign::as_str);
         let own_flight = flights.iter().find(|f| f.callsign.as_str() == sender);
         if sender == CONTROLLER_SENDER || own_flight.is_none() {
             let msg = if sender == CONTROLLER_SENDER {

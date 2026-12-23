@@ -1247,16 +1247,18 @@ mod tests {
             &store,
             MintTokenRequest {
                 role: TokenRole::Controller,
+                agent_id: None,
                 tower_id: Some(tower.id.clone()),
                 flight_id: None,
-                terminal_key: Some(format!("controller:{}", tower.id)),
             },
         )
         .unwrap();
         let human = crate::auth::AuthIdentity {
             role: TokenRole::Human,
+            agent_id: None,
             tower_id: None,
             flight_id: None,
+            flight_callsign: None,
             terminal_key: None,
         };
         revoke_token(&store, &minted.token_id, &human).unwrap();

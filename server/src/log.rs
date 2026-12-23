@@ -359,7 +359,12 @@ fn append_caller(line: &mut String, caller: Option<&AuthIdentity>) {
                 line.push_str(" tower=");
                 line.push_str(&sanitize_token(tower, 128));
             }
-            if let Some(flight) = id.flight_id.as_deref().filter(|s| !s.is_empty()) {
+            if let Some(flight) = id
+                .flight_callsign
+                .as_ref()
+                .map(airport_protocol::Callsign::as_str)
+                .filter(|s| !s.is_empty())
+            {
                 line.push_str(" flight=");
                 line.push_str(&sanitize_token(flight, 128));
             }

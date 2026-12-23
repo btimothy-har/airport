@@ -60,7 +60,13 @@ fn require_create_caller<'a>(
                     "cannot create checkpoints on another tower",
                 ));
             }
-            match auth.identity.flight_id.as_deref().filter(|s| !s.is_empty()) {
+            match auth
+                .identity
+                .flight_callsign
+                .as_ref()
+                .map(airport_protocol::Callsign::as_str)
+                .filter(|s| !s.is_empty())
+            {
                 Some(flight_id) => Ok(CheckpointCaller::Pilot(flight_id)),
                 None => Err(api_error(
                     StatusCode::FORBIDDEN,
@@ -94,7 +100,13 @@ fn require_read_caller<'a>(auth: &'a AuthUser, tower_id: &str) -> Result<ReadCal
                     "cannot access another tower's checkpoints",
                 ));
             }
-            match auth.identity.flight_id.as_deref().filter(|s| !s.is_empty()) {
+            match auth
+                .identity
+                .flight_callsign
+                .as_ref()
+                .map(airport_protocol::Callsign::as_str)
+                .filter(|s| !s.is_empty())
+            {
                 Some(flight_id) => Ok(ReadCaller::Pilot(flight_id)),
                 None => Err(api_error(
                     StatusCode::FORBIDDEN,

@@ -62,7 +62,10 @@ impl ConnectionRegistry {
             token_id: token_id.to_string(),
             role: identity.role,
             tower_id: identity.tower_id.clone(),
-            flight_id: identity.flight_id.clone(),
+            flight_id: identity
+                .flight_callsign
+                .as_ref()
+                .map(|c| c.as_str().to_string()),
             terminal_key: identity.terminal_key.clone(),
             session_key: session_key.clone(),
             connected_at: now_ms(),
@@ -200,8 +203,10 @@ mod tests {
         let reg = ConnectionRegistry::new();
         let id = AuthIdentity {
             role: TokenRole::Pilot,
+            agent_id: Some(airport_protocol::AgentId::new("ag_0000000000000001")),
             tower_id: Some("t1".into()),
-            flight_id: Some("f1".into()),
+            flight_id: Some(airport_protocol::FlightId::new("fl_0000000000000001")),
+            flight_callsign: Some(airport_protocol::Callsign::new("f1")),
             terminal_key: Some("p1".into()),
         };
         let (_g1, rx1) = reg.register("tok1", &id, Some("t1/f1@p1".into()), Some("r1".into()));
