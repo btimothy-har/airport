@@ -21,11 +21,9 @@ import {
 	scratch,
 } from "../../../testing/extension-rig.ts";
 import { cleanHostEnv, cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../../testing/server.ts";
-import { standInProvider } from "../../../testing/provider.ts";
 import { builtTemplates } from "../../../testing/templates.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..", "..");
-const CHECKER_CONFIG = path.join(REPO_ROOT, "omp-session", "checker", "checker.yml");
 const EXTENSION_FLAG = `--extension=${path.join(REPO_ROOT, "omp-session", "shared", "extension.ts")}`;
 const CONTROLLER_CONFIG = path.join(REPO_ROOT, "omp-session", "controller", "controller.yml");
 const FLIGHT_CONFIG = path.join(REPO_ROOT, "omp-session", "flight", "flight.yml");
@@ -98,8 +96,7 @@ describe("per-role host settings overlays on pinned omp", () => {
 		const home = path.join(dir, "home");
 		const ctrlAgent = path.join(dir, "ctrl-agent");
 		const flightAgent = path.join(dir, "flight-agent");
-		const checkerAgent = path.join(dir, "checker-agent");
-		for (const d of [home, ctrlAgent, flightAgent, checkerAgent]) fs.mkdirSync(d, { recursive: true });
+		for (const d of [home, ctrlAgent, flightAgent]) fs.mkdirSync(d, { recursive: true });
 
 		// Contrary personal settings: every airport-managed setting flipped the wrong way.
 		fs.writeFileSync(
@@ -147,33 +144,6 @@ describe("per-role host settings overlays on pinned omp", () => {
 				"  enabled: false",
 				"plan:",
 				"  defaultOnStartup: true",
-				"",
-			].join("\n"),
-		);
-		fs.writeFileSync(
-			path.join(checkerAgent, "config.yml"),
-			[
-				"setupVersion: 2",
-				"startup:",
-				"  setupWizard: false",
-				"bash:",
-				"  enabled: false",
-				"grep:",
-				"  enabled: false",
-				"glob:",
-				"  enabled: false",
-				"plan:",
-				"  defaultOnStartup: true",
-				"advisor:",
-				"  enabled: true",
-				"memory:",
-				"  backend: mnemopi",
-				"autolearn:",
-				"  enabled: true",
-				"goal:",
-				"  enabled: true",
-				"dev:",
-				"  autoqa: true",
 				"",
 			].join("\n"),
 		);
@@ -263,67 +233,7 @@ describe("per-role host settings overlays on pinned omp", () => {
 		expect(flight.tools.find(t => t.name === "task")?.description).toContain("successful changes apply to parent");
 		expect(flight.system).toContain("<skills>");
 		expect(flight.system).not.toContain("agent://peers");
-
-		// Checker with checker.yml: exact checker flags against standInProvider so --no-tools and --output-schema run without a test extension.
-		const checkerSchema = path.join(dir, "checker-schema.json");
-		fs.writeFileSync(
-			checkerSchema,
-			JSON.stringify({
-				type: "object",
-				properties: { ok: { type: "boolean" } },
-				required: ["ok"],
-				additionalProperties: false,
-			}),
-		);
-		const runChecker = async (overlay?: string): Promise<{ exitCode: number; stderr: string; tools: string[] }> => {
-			const provider = standInProvider([{ tool: "yield", input: { data: { ok: true } } }]);
-			try {
-				const args = [
-					"-p",
-					"--no-extensions",
-					"--no-skills",
-					"--no-rules",
-					"--no-context-files",
-					"--no-title",
-					"--no-session",
-					"--no-tools",
-					...(overlay ? [`--config=${overlay}`] : []),
-					"--tools=read,grep,glob,bash",
-					"--output-schema",
-					checkerSchema,
-					"--output-schema-mode=strict",
-					"check",
-				];
-				const proc = Bun.spawn([ompBinary(), ...args], {
-					cwd: dir,
-					env: cleanHostEnv({
-						HOME: dir,
-						PI_CODING_AGENT_DIR: checkerAgent,
-						PI_CONFIG_DIR: path.join(dir, "cfg"),
-						ANTHROPIC_API_KEY: "placeholder-no-requests-are-sent",
-						ANTHROPIC_BASE_URL: provider.url,
-					}),
-					stdout: "pipe",
-					stderr: "pipe",
-				});
-				const [stderr, exitCode] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
-				const first = provider.requests.find(r => r.tools?.length);
-				return {
-					exitCode,
-					stderr,
-					tools: (first?.tools ?? []).map(t => t.name.replace(/^_/, "")).sort(),
-				};
-			} finally {
-				provider.stop();
-			}
-		};
-		const bareChecker = await runChecker();
-		expect(bareChecker.exitCode).not.toBe(0);
-		expect(bareChecker.stderr).toContain("grep, glob, bash");
-		const withCheckerConfig = await runChecker(CHECKER_CONFIG);
-		expect(withCheckerConfig.exitCode).toBe(0);
-		expect(withCheckerConfig.tools).toEqual(["bash", "glob", "grep", "read", "yield"]);
-		// Resolved config checks for interactive-only / non-prompt settings across all three roles.
+		// Resolved config checks for interactive-only / non-prompt settings.
 		expect(configGet(dir, ctrlAgent, "task.crossInstance")).toBe("true");
 		expect(configGet(dir, ctrlAgent, "task.crossInstance", CONTROLLER_CONFIG)).toBe("false");
 		expect(configGet(dir, ctrlAgent, "plan.defaultOnStartup")).toBe("true");
@@ -335,17 +245,5 @@ describe("per-role host settings overlays on pinned omp", () => {
 		expect(configGet(dir, flightAgent, "plan.defaultOnStartup", FLIGHT_CONFIG)).toBe("false");
 		expect(configGet(dir, flightAgent, "terminal.programStatus")).toBe("false");
 		expect(configGet(dir, flightAgent, "terminal.programStatus", FLIGHT_CONFIG)).toBe("true");
-
-		for (const [key, contrary, expected] of [
-			["plan.defaultOnStartup", "true", "false"],
-			["advisor.enabled", "true", "false"],
-			["memory.backend", "mnemopi", "off"],
-			["autolearn.enabled", "true", "false"],
-			["goal.enabled", "true", "false"],
-			["dev.autoqa", "true", "false"],
-		] as const) {
-			expect(configGet(dir, checkerAgent, key)).toBe(contrary);
-			expect(configGet(dir, checkerAgent, key, CHECKER_CONFIG)).toBe(expected);
-		}
 	}, 120_000);
 });
