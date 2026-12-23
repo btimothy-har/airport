@@ -1276,7 +1276,7 @@ export interface components {
             connected_at: number;
             /** Format: int64 */
             connection_id: number;
-            flight_id?: string | null;
+            flight_id?: null | components["schemas"]["FlightId"];
             role: components["schemas"]["TokenRole"];
             session_key?: string | null;
             terminal_key?: string | null;
@@ -1322,7 +1322,7 @@ export interface components {
         CreateCompactionCheckpointRequest: {
             compaction_entry_id: string;
             first_kept_entry_id?: string | null;
-            flight_id?: string | null;
+            flight_id?: null | components["schemas"]["FlightId"];
             omp_session_id?: string | null;
             reason: components["schemas"]["CompactionReason"];
             session_id?: null | components["schemas"]["SessionId"];
@@ -1352,7 +1352,7 @@ export interface components {
         };
         CreateFlightPlanRequest: {
             base: string;
-            flight_id: string;
+            flight_id: components["schemas"]["FlightId"];
             objectives: components["schemas"]["PlanText"][];
             steps: components["schemas"]["NewFlightPlanStep"][];
             tickets?: number[];
@@ -1725,7 +1725,7 @@ export interface components {
             ended?: null | components["schemas"]["PlanEnded"];
             /** Format: int64 */
             filed: number;
-            flight_id?: string | null;
+            flight_id?: null | components["schemas"]["FlightId"];
             hold?: null | components["schemas"]["PlanHold"];
             /** Format: int64 */
             holds: number;
@@ -1796,7 +1796,7 @@ export interface components {
         };
         PlanEventData: {
             callsign?: null | components["schemas"]["Callsign"];
-            flight_id?: string | null;
+            flight_id?: null | components["schemas"]["FlightId"];
             /** Format: int64 */
             holds: number;
             /** Format: int64 */

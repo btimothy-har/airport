@@ -6601,9 +6601,13 @@
             "minimum": 0
           },
           "flight_id": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
             ]
           },
           "role": {
@@ -6811,9 +6815,13 @@
             "minLength": 1
           },
           "flight_id": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
             ]
           },
           "omp_session_id": {
@@ -6960,7 +6968,7 @@
             "maxLength": 4000
           },
           "flight_id": {
-            "type": "string"
+            "$ref": "#/components/schemas/FlightId"
           },
           "objectives": {
             "type": "array",
@@ -8632,9 +8640,13 @@
             "format": "int64"
           },
           "flight_id": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
             ]
           },
           "hold": {
@@ -8969,9 +8981,13 @@
             ]
           },
           "flight_id": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
             ]
           },
           "holds": {

@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 #[test]
 fn first_look_report_refuses_invalid_shapes_and_text_limits() {
     let req = CreateFlightPlanRequest {
-        flight_id: "bird-1".into(),
+        flight_id: airport_protocol::FlightId::new("fl_0000000000000001"),
         base: "main".into(),
         objectives: vec![PlanText("Obj".into())],
         tickets: vec![],
@@ -103,7 +103,7 @@ fn first_look_report_refuses_invalid_shapes_and_text_limits() {
 #[test]
 fn design_first_look_estimates_are_kept_when_design_passes_on_later_look() {
     let req = CreateFlightPlanRequest {
-        flight_id: "bird-1".into(),
+        flight_id: airport_protocol::FlightId::new("fl_0000000000000001"),
         base: "main".into(),
         objectives: vec![PlanText("Obj".into())],
         tickets: vec![],

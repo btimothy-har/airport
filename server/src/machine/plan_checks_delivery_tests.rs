@@ -111,7 +111,7 @@ impl Checking {
             &store,
             &events_tx,
             CreateFlightPlanRequest {
-                flight_id: "bird-1".into(),
+                flight_id: flight.id.clone(),
                 base: "main".into(),
                 objectives: vec![PlanText("Ship".into())],
                 tickets: vec![],

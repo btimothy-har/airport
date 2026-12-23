@@ -155,7 +155,7 @@ pub(crate) fn resolve_agent_by_key_conn(
                  JOIN flight_state fs ON fs.flight_id = f.id
                  JOIN agents a ON a.flight_id = f.id AND a.kind = 'pilot'
                  WHERE f.tower_id = ?1 AND f.callsign = ?2
-                 ORDER BY CASE WHEN fs.status = 'open' THEN 0 ELSE 1 END, f.created_at DESC, f.id DESC
+                 ORDER BY CASE WHEN fs.status = 'open' THEN 0 ELSE 1 END, f.created_at DESC, f.rowid DESC
                  LIMIT 1",
                 params![tower_id, callsign],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),

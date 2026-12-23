@@ -35,7 +35,7 @@ pub fn create_flight_plan(
     let owner_flight_id = owner.flight_id.clone().ok_or_else(|| {
         StoreError::BadRequest("flight_id is required to file a flight plan".into())
     })?;
-    plan.flight_id = Some(owner_flight_id.as_str().to_string());
+    plan.flight_id = Some(owner_flight_id.clone());
     plan.callsign = owner.callsign.clone().map(airport_protocol::Callsign::new);
     let tower_id = owner.tower_id.clone();
     let cfg = store.cfg();

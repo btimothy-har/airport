@@ -282,7 +282,7 @@ pub struct ConnectionRecord {
     pub token_id: String,
     pub role: crate::TokenRole,
     pub tower_id: Option<String>,
-    pub flight_id: Option<String>,
+    pub flight_id: Option<FlightId>,
     pub terminal_key: Option<String>,
     pub session_key: Option<String>,
     pub connected_at: i64,

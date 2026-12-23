@@ -345,7 +345,7 @@ mod tests {
                 EventType::PlanUpdated,
                 ServerEventData::PlanUpdated(PlanEventData {
                     plan_id: 5,
-                    flight_id: Some("f1".into()),
+                    flight_id: Some(FlightId::new("fl_0000000000000001")),
                     callsign: None,
                     state: PlanState::Active,
                     holds: 0,

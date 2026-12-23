@@ -12,7 +12,7 @@ use crate::store::StoreError;
 
 fn multi_step_plan() -> Plan {
     let req = CreateFlightPlanRequest {
-        flight_id: "bird-1".into(),
+        flight_id: airport_protocol::FlightId::new("fl_0000000000000001"),
         base: "main".into(),
         objectives: vec![PlanText("Ship feature".into())],
         tickets: vec![],

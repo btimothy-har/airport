@@ -62,7 +62,7 @@ impl ConnectionRegistry {
             token_id: token_id.to_string(),
             role: identity.role,
             tower_id: identity.tower_id.clone(),
-            flight_id: identity.callsign().map(str::to_string),
+            flight_id: identity.flight_id.clone(),
             terminal_key: identity.terminal_key.clone(),
             session_key: session_key.clone(),
             connected_at: now_ms(),

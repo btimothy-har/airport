@@ -5,7 +5,7 @@ use crate::checkpoints::store::{
 };
 use crate::contract::api_error;
 use crate::routes::{AppState, map_err};
-use airport_protocol::{AgentId, SessionId};
+use airport_protocol::{AgentId, FlightId, SessionId};
 use axum::{
     Json, Router,
     extract::{
@@ -32,7 +32,10 @@ pub fn routes() -> Router<AppState> {
 
 enum ReadCaller<'a> {
     TowerWide,
-    Pilot(&'a str),
+    Pilot {
+        agent_id: &'a AgentId,
+        flight_id: &'a FlightId,
+    },
 }
 
 fn require_create_caller<'a>(
@@ -46,14 +49,20 @@ fn require_create_caller<'a>(
             "only controller and pilot sessions can record checkpoints",
         )),
         TokenRole::Controller => {
-            if auth.identity.tower_id.as_deref() == Some(tower_id) {
-                Ok(CheckpointCaller::Controller)
-            } else {
-                Err(api_error(
+            if auth.identity.tower_id.as_deref() != Some(tower_id) {
+                return Err(api_error(
                     StatusCode::FORBIDDEN,
                     "forbidden",
                     "cannot create checkpoints on another tower",
-                ))
+                ));
+            }
+            match auth.identity.agent_id.as_ref() {
+                Some(agent_id) => Ok(CheckpointCaller::Controller(agent_id)),
+                None => Err(api_error(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "controller token missing agent_id",
+                )),
             }
         }
         TokenRole::Pilot => {
@@ -64,12 +73,18 @@ fn require_create_caller<'a>(
                     "cannot create checkpoints on another tower",
                 ));
             }
-            match auth.identity.callsign().filter(|s| !s.is_empty()) {
-                Some(flight_id) => Ok(CheckpointCaller::Pilot(flight_id)),
-                None => Err(api_error(
+            match (
+                auth.identity.agent_id.as_ref(),
+                auth.identity.flight_id.as_ref(),
+            ) {
+                (Some(agent_id), Some(flight_id)) => Ok(CheckpointCaller::Pilot {
+                    agent_id,
+                    flight_id,
+                }),
+                _ => Err(api_error(
                     StatusCode::FORBIDDEN,
                     "forbidden",
-                    "pilot token missing flight_id",
+                    "pilot token missing agent_id or flight_id",
                 )),
             }
         }
@@ -98,12 +113,18 @@ fn require_read_caller<'a>(auth: &'a AuthUser, tower_id: &str) -> Result<ReadCal
                     "cannot access another tower's checkpoints",
                 ));
             }
-            match auth.identity.callsign().filter(|s| !s.is_empty()) {
-                Some(flight_id) => Ok(ReadCaller::Pilot(flight_id)),
-                None => Err(api_error(
+            match (
+                auth.identity.agent_id.as_ref(),
+                auth.identity.flight_id.as_ref(),
+            ) {
+                (Some(agent_id), Some(flight_id)) => Ok(ReadCaller::Pilot {
+                    agent_id,
+                    flight_id,
+                }),
+                _ => Err(api_error(
                     StatusCode::FORBIDDEN,
                     "forbidden",
-                    "pilot token missing flight_id",
+                    "pilot token missing agent_id or flight_id",
                 )),
             }
         }
@@ -213,16 +234,20 @@ async fn list_checkpoints(
         );
     }
     let requested_flight = req_flight_id.or(req_flight);
-    let pilot_callsign = match caller {
-        ReadCaller::TowerWide => None,
-        ReadCaller::Pilot(own_flight) => Some(own_flight),
+    let (pilot_agent_id, pilot_flight_id) = match caller {
+        ReadCaller::TowerWide => (None, None),
+        ReadCaller::Pilot {
+            agent_id,
+            flight_id,
+        } => (Some(agent_id), Some(flight_id)),
     };
 
     let filter = ListCheckpointsFilter {
         session_id: session_id.as_ref(),
         agent_id: agent_id.as_ref(),
         flight_id: requested_flight,
-        pilot_callsign,
+        pilot_agent_id,
+        pilot_flight_id,
     };
     match store::list_checkpoints(&state.store, &tower_id, filter, limit) {
         Ok(resp) => (StatusCode::OK, Json(resp)).into_response(),
@@ -253,8 +278,11 @@ async fn get_checkpoint(
         Ok(v) => v,
         Err(e) => return map_err(e),
     };
-    if let ReadCaller::Pilot(own_flight) = caller
-        && cp.callsign.as_ref().map(|c| c.as_str()) != Some(own_flight)
+    if let ReadCaller::Pilot {
+        agent_id: own_agent,
+        ..
+    } = caller
+        && &cp.agent_id != own_agent
     {
         return api_error(
             StatusCode::FORBIDDEN,

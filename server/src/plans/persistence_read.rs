@@ -255,7 +255,7 @@ pub(super) fn load_plan_conn(
     };
     let plan = Plan {
         id,
-        flight_id: Some(flight_id),
+        flight_id: Some(airport_protocol::FlightId::new(flight_id)),
         callsign: Some(airport_protocol::Callsign::new(callsign)),
         state: parse_plan_state(&state_s)?,
         base,

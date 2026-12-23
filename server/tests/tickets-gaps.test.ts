@@ -915,7 +915,7 @@ describe("controller news, state, and session rows", () => {
 
 	test("re-registering a session ends the prior session id and worktree-only PATCH preserves omp_session_id", async () => {
 		const w = await setupWorld();
-		const first = await regSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@term1`, "term1");
+		const first = await regSession(w.url, w.humanToken, w.t1, `${w.t1}/f1@term1`, "term1");
 		expect(first.status).toBe(201);
 		expect((await patchSession(w.url, w.ctrl1, w.t1, first.body.id, { omp_session_id: "omp-1" })).status).toBe(200);
 
@@ -924,7 +924,7 @@ describe("controller news, state, and session rows", () => {
 		expect(wtOnly.body).toMatchObject({ key: `${w.t1}/f1@term1`, terminal: "term1", worktree: "/work/wt-1", omp_session_id: "omp-1" });
 
 		await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term2");
-		const second = await regSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@term2`, "term2", "run-2");
+		const second = await regSession(w.url, w.humanToken, w.t1, `${w.t1}/f1@term2`, "term2", "run-2");
 		expect(second.status).toBe(201);
 		expect((await patchSession(w.url, w.ctrl1, w.t1, first.body.id, { worktree: "/work/wt-old" })).status).toBe(409);
 		const patchedNew = await patchSession(w.url, w.ctrl1, w.t1, second.body.id, { worktree: "/work/wt-2" });
@@ -945,10 +945,10 @@ describe("controller news, state, and session rows", () => {
 				bearer(tok),
 			);
 
-		expect((await regSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@term1`, "term1")).status).toBe(201);
-		expect((await regSession(w.url, w.ctrl1, w.t1, `${w.t1}/fix-build@term1`, "term1")).status).toBe(201);
-		expect((await regSession(w.url, w.ctrl1, w.t1, `${w.t1}/fixxbuild@term2`, "term2")).status).toBe(201);
-		expect((await regSession(w.url, w.ctrl2, w.t2, `${w.t2}/fix-build@term9`, "term9")).status).toBe(201);
+		expect((await regSession(w.url, w.humanToken, w.t1, `${w.t1}/f1@term1`, "term1")).status).toBe(201);
+		expect((await regSession(w.url, w.humanToken, w.t1, `${w.t1}/fix-build@term1`, "term1")).status).toBe(201);
+		expect((await regSession(w.url, w.humanToken, w.t1, `${w.t1}/fixxbuild@term2`, "term2")).status).toBe(201);
+		expect((await regSession(w.url, w.humanToken, w.t2, `${w.t2}/fix-build@term9`, "term9")).status).toBe(201);
 
 		for (const [key, body] of [
 			[`${w.t1}/missing@term1`, { worktree: "/work/bad" }],

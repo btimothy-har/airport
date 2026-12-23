@@ -114,7 +114,7 @@ async fn recover_disk_result_applies_valid_report_and_enqueues_plan_check_withou
         callsign: Some("bird-1".into()),
     };
     let req = CreateFlightPlanRequest {
-        flight_id: "bird-1".into(),
+        flight_id: flight.id.clone(),
         base: "main".into(),
         objectives: vec![PlanText("Ship".into())],
         tickets: vec![],
@@ -229,7 +229,7 @@ async fn stale_try_one_report_is_rejected_once_try_two_is_active() {
         &store,
         &events_tx,
         CreateFlightPlanRequest {
-            flight_id: "bird-1".into(),
+            flight_id: airport_protocol::FlightId::new("fl_00000000000000b1"),
             base: "main".into(),
             objectives: vec![PlanText("Ship".into())],
             tickets: vec![],
@@ -561,7 +561,7 @@ async fn checker_agent_creation_error_is_propagated_not_swallowed() {
         &store,
         &events_tx,
         CreateFlightPlanRequest {
-            flight_id: flight.id.as_str().to_string(),
+            flight_id: flight.id.clone(),
             objectives: vec![PlanText("o".into())],
             tickets: vec![],
             steps: vec![build_step("build", None)],

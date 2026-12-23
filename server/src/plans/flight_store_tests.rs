@@ -16,7 +16,7 @@ use tokio::sync::broadcast;
 #[test]
 fn last_build_marks_whole_change() {
     let req = CreateFlightPlanRequest {
-        flight_id: "bird-3".into(),
+        flight_id: airport_protocol::FlightId::new("fl_0000000000000003"),
         base: "main".into(),
         objectives: vec![PlanText("Two builds".into())],
         tickets: vec![],
@@ -117,7 +117,7 @@ fn flight_keyed_store_enforces_ownership_writes_updates_and_skips_noop_events() 
         callsign: Some("bird-5".into()),
     };
     let req = |fid: &str| CreateFlightPlanRequest {
-        flight_id: fid.into(),
+        flight_id: airport_protocol::FlightId::new(fid),
         base: "main".into(),
         objectives: vec![PlanText("Obj".into())],
         tickets: vec![],

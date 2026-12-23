@@ -30,7 +30,7 @@ pub(super) fn sample_step(id: &str, kind: PlanStepKind) -> PlanStep {
 pub(super) fn sample_plan(steps: Vec<PlanStep>) -> Plan {
     Plan {
         id: 7,
-        flight_id: Some("flight-1".to_string()),
+        flight_id: Some(airport_protocol::FlightId::new("fl_0000000000000001")),
         callsign: None,
         state: PlanState::Active,
         base: "feat/plan-checks".to_string(),

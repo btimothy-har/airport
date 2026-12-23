@@ -20,13 +20,13 @@ import {
 
 afterEach(cleanupWiringTests);
 
-type FlightCtx = { srv: RunningServer; pilot: string; ctrl: string; towerId: string };
+type FlightCtx = { srv: RunningServer; pilot: string; ctrl: string; towerId: string; flightId: string };
 
 const PASS = { summary: "All clear", items: [] };
 
 async function startBuild(ctx: FlightCtx): Promise<number> {
 	const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-		flight_id: "owl-1",
+		flight_id: ctx.flightId,
 		base: "main",
 		objectives: ["Ship"],
 		tickets: [],
@@ -480,7 +480,7 @@ describe("nested checker checkouts", () => {
 		expect(excludeBefore).not.toContain(".airport-check");
 
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1",
+			flight_id: ctx.flightId,
 			base: "main",
 			objectives: ["Ship"],
 			tickets: [],

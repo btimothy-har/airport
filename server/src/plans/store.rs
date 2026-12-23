@@ -200,7 +200,7 @@ mod tests {
 
     fn sample_flight_req(flight_id: &str, tickets: Vec<i64>) -> CreateFlightPlanRequest {
         CreateFlightPlanRequest {
-            flight_id: flight_id.into(),
+            flight_id: airport_protocol::FlightId::new(flight_id),
             base: "main".into(),
             objectives: vec![PlanText("Ship it".into())],
             tickets,

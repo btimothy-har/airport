@@ -587,15 +587,13 @@ describe("agents flights and sessions role matrix", () => {
 		const encKey = encodeURIComponent(`${towerId}/falcon-10@p1`);
 
 		// Seed one flight and one session via controller 1 so GET/PATCH/DELETE hit real rows.
-		expect(
-			(
-				await fetch(`${url}/api/v1/towers/${towerId}/flights/falcon-10`, {
-					method: "PUT",
-					headers: { ...ctrl1, "content-type": "application/json" },
-					body: JSON.stringify(f),
-				})
-			).status,
-		).toBe(200);
+		const putRes = await fetch(`${url}/api/v1/towers/${towerId}/flights/falcon-10`, {
+			method: "PUT",
+			headers: { ...ctrl1, "content-type": "application/json" },
+			body: JSON.stringify(f),
+		});
+		expect(putRes.status).toBe(200);
+		const falcon = (await putRes.json()) as { pilot_agent_id: string };
 		expect(
 			(
 				await fetch(`${url}/api/v1/towers/${towerId}/sessions`, {
@@ -614,7 +612,7 @@ describe("agents flights and sessions role matrix", () => {
 				"POST session own terminal",
 				"POST",
 				`/api/v1/towers/${towerId}/sessions`,
-				{ key: `${towerId}/falcon-10@p1`, terminal: "p1" },
+				{ agent_id: falcon.pilot_agent_id, key: `${towerId}/falcon-10@p1`, terminal: "p1" },
 				401,
 				201,
 				201,

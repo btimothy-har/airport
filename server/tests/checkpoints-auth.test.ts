@@ -53,7 +53,7 @@ describe("compaction checkpoints auth and scoping", () => {
 
 		for (const [suffix, tok, expectedSeqs] of [
 			["", kestrel.token, [2]],
-			["?flight=kestrel-1", kestrel.token, [2]],
+			[`?flight_id=${kestrel.flightId}`, kestrel.token, [2]],
 			["?flight=kestrel-1", ctrl, [2]],
 			["?flight=kestrel-1", srv.humanToken, [2]],
 			["", ctrl, [1, 2]],
@@ -150,7 +150,7 @@ describe("compaction checkpoints auth and scoping", () => {
 	test.each([
 		["controller with another tower session_key", "ctrl", (_tw: string) => checkpointPayload("controller:tw_other")],
 		["controller with arbitrary session_key", "ctrl", (_tw: string) => checkpointPayload("controller:other")],
-		["pilot with mismatched flight_id", "pilot", (tw: string) => checkpointPayload(`${tw}/kestrel-1@t1`, { flight_id: "osprey-2" })],
+		["pilot with mismatched flight_id", "pilot", (tw: string) => checkpointPayload(`${tw}/kestrel-1@t1`, { flight_id: "fl_0000000000000002" })],
 		["pilot with another flight session_key", "pilot", (tw: string) => checkpointPayload(`${tw}/osprey-2@t2`)],
 		["pilot with empty terminal in session_key", "pilot", (tw: string) => checkpointPayload(`${tw}/kestrel-1@`)],
 		["pilot with controller session_key", "pilot", (tw: string) => checkpointPayload(`controller:${tw}`)],

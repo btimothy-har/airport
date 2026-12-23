@@ -165,7 +165,7 @@ describe("append-only sessions log, omp uniqueness, and condition ack resets", (
 		// Put falcon-11 into a real `held` condition, ack it, then same-run re-register (run_id: "r1") keeps the ack (B5).
 		const f1TokFile = ((await (await fetch(`${url}/api/v1/tokens`, { method: "POST", headers: jh, body: JSON.stringify({ role: "pilot", tower_id: tower.id, flight_id: f1.id }) })).json()) as { token_file: string }).token_file;
 		const f1Jh = { ...bearer(fs.readFileSync(f1TokFile, "utf8").trim()), "content-type": "application/json" };
-		const planRes = await fetch(`${url}/api/v1/plans/flight`, { method: "POST", headers: f1Jh, body: JSON.stringify({ flight_id: "falcon-11", base: "main", objectives: ["o"], tickets: [], steps: [{ id: "r", kind: "research", goal: "g", criteria: ["ok"] }, { id: "b", kind: "build", goal: "g", criteria: ["ok"] }] }) });
+		const planRes = await fetch(`${url}/api/v1/plans/flight`, { method: "POST", headers: f1Jh, body: JSON.stringify({ flight_id: f1.id, base: "main", objectives: ["o"], tickets: [], steps: [{ id: "r", kind: "research", goal: "g", criteria: ["ok"] }, { id: "b", kind: "build", goal: "g", criteria: ["ok"] }] }) });
 		expect(planRes.status).toBe(201);
 		const pid = ((await planRes.json()) as { id: number }).id;
 		expect((await fetch(`${url}/api/v1/plans/${pid}/steps/r/start`, { method: "POST", headers: f1Jh, body: JSON.stringify({}) })).status).toBe(200);

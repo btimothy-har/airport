@@ -165,7 +165,7 @@ describe("plan access, session ownership, and SSE isolation", () => {
 				method: "POST",
 				headers: { ...bearer(pilot1), "content-type": "application/json" },
 				body: JSON.stringify({
-					flight_id: "f1", base: "main", objectives: ["Ship"], tickets: [],
+					flight_id: f1Id, base: "main", objectives: ["Ship"], tickets: [],
 					steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 				}),
 			});

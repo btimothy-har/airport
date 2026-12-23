@@ -73,6 +73,16 @@ pub async fn create_flight_plan(
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
+    if !crate::identifiers::is_flight_id_shape(req.flight_id.as_str()) {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            format!(
+                "flight_id '{}' must be a flight id (fl_<16 hex>)",
+                req.flight_id.as_str()
+            ),
+        );
+    }
     let mut owner = owner_from_identity(&auth.identity);
     let Some(tower_id) = owner.tower_id.as_deref() else {
         return api_error(
@@ -81,18 +91,27 @@ pub async fn create_flight_plan(
             "pilot token is missing tower scope",
         );
     };
+    if let Some(own_fid) = owner.flight_id.as_ref()
+        && own_fid != &req.flight_id
+    {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "pilots may only file plans for their own flight",
+        );
+    }
     let flights = match flights_store::list_flights(&state.store, tower_id) {
         Ok(f) => f,
         Err(e) => return map_err(e),
     };
-    let Some(flight) = flights
-        .into_iter()
-        .find(|f| f.id.as_str() == req.flight_id || f.callsign.as_str() == req.flight_id)
-    else {
+    let Some(flight) = flights.into_iter().find(|f| f.id == req.flight_id) else {
         return api_error(
             StatusCode::NOT_FOUND,
             "not_found",
-            format!("flight {} not found in tower {tower_id}", req.flight_id),
+            format!(
+                "flight {} not found in tower {tower_id}",
+                req.flight_id.as_str()
+            ),
         );
     };
     if flight.repo.folder == Some(true) {

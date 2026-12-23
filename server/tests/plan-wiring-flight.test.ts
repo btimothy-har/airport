@@ -20,10 +20,10 @@ type StartFlightResponse = components["schemas"]["StartFlightResponse"];
 
 afterEach(cleanupWiringTests);
 
-const onePlan = {
-	flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+const onePlan = (flight_id: string) => ({
+	flight_id, base: "main", objectives: ["Ship"], tickets: [],
 	steps: [{ id: "a", kind: "build", goal: "Build", criteria: ["ok"] }],
-};
+});
 
 async function nextDeliveryCreated(events: Response, recipientAgentId: string) {
 	const dec = new TextDecoder();
@@ -46,7 +46,7 @@ async function nextDeliveryCreated(events: Response, recipientAgentId: string) {
 describe("a flight plan when its flight is closed or started again", () => {
 	test("closing a flight during a check ends its plan, removes the checker and its files, and frees the flight id", async () => {
 		const ctx = await setupFlight(() => {});
-		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan)).body.id;
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan(ctx.flightId))).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
 		const end = api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a" });
 		while (ctx.herdr.runs.length === 0) await Bun.sleep(15); // polling the live server until its checker runs
@@ -73,7 +73,7 @@ describe("a flight plan when its flight is closed or started again", () => {
 		});
 		expect(nextFl.status).toBe(200);
 		const nextPilot = (await mintTokenFile(ctx.srv, { role: "pilot", tower_id: ctx.towerId, flight_id: nextFl.body.id })).token;
-		expect((await api(ctx.srv, nextPilot, "POST", "/api/v1/plans/flight", onePlan)).status).toBe(201);
+		expect((await api(ctx.srv, nextPilot, "POST", "/api/v1/plans/flight", onePlan(nextFl.body.id))).status).toBe(201);
 	});
 
 	test.each([
@@ -85,7 +85,7 @@ describe("a flight plan when its flight is closed or started again", () => {
 			fs.writeFileSync(resultFile, JSON.stringify({ summary: "One fault", items: [{ kind: "blocking", title: "Fault", evidence: "seen" }] }));
 			finish(0);
 		});
-		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan)).body.id;
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan(ctx.flightId))).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a" });
 		if (state === "held") {
@@ -115,7 +115,7 @@ describe("a flight plan when its flight is closed or started again", () => {
 		}, ["-a-l1-whole.patch", "-a-l1.patch"]],
 	])("a plan that %s before the server stopped has its checker removed at the next start", async (_case, change, kept) => {
 		const ctx = await setupFlight(() => {});
-		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan)).body.id;
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan(ctx.flightId))).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
 		const cut = api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a" })
 			.catch(() => null); // the wait breaks when the server stops
@@ -136,7 +136,7 @@ describe("a flight plan when its flight is closed or started again", () => {
 		let refusing = true;
 		let refusals = 0;
 		const ctx = await setupFlight(() => {}, { herdrOpts: { refuseEnd: () => refusing, onRefusedEnd: () => { refusals += 1; } } });
-		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan)).body.id;
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan(ctx.flightId))).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
 		const end = api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a" })
 			.catch(() => null); // the wait may break when the server stops
@@ -165,7 +165,7 @@ describe("a flight plan when its flight is closed or started again", () => {
 			slowRead();
 			finish(1);
 		});
-		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan)).body.id;
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan(ctx.flightId))).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
 		// git runs this filter as it reads slow.txt: it says it began and waits to be let go.
 		const [began, go] = [path.join(ctx.home, "began"), path.join(ctx.home, "go")];
@@ -192,7 +192,7 @@ describe("a flight plan when its flight is closed or started again", () => {
 			fs.writeFileSync(resultFile, JSON.stringify({ summary: "All clear", items: [] }));
 			finish(0);
 		});
-		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan)).body.id;
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan(ctx.flightId))).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
 		const abort = new AbortController();
 		const abortedEnd = api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, {

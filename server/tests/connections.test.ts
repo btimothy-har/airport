@@ -169,7 +169,7 @@ describe("server open event connection registry", () => {
 				token_id: pilot.tokenId,
 				role: "pilot",
 				tower_id: t1,
-				flight_id: "f1",
+				flight_id: f1,
 				terminal_key: "p1",
 				session_key: `${t1}/f1@p1`,
 				connected_at: expect.any(Number),
