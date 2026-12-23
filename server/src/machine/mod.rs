@@ -22,6 +22,7 @@ mod plan_checks_apply;
 mod plan_checks_delivery_tests;
 mod plan_checks_driver;
 mod plan_checks_recovery;
+mod plan_checks_start;
 #[cfg(test)]
 mod plan_checks_tests;
 pub mod plan_notices;

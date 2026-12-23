@@ -2,7 +2,7 @@
 //! deadline, and poll loop.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::machine::checker::{
@@ -11,9 +11,7 @@ use crate::machine::checker::{
 use crate::machine::checker_checkout;
 use crate::machine::plan_checks::{CheckKey, PlanCheckCoordinator};
 use crate::machine::plan_checks_apply::{check_current_key, clean_detail};
-use crate::machine::plan_checks_recovery::{
-    StartError, end_if_present, entries, find_disk_result, start_uncertain_grace_ms,
-};
+use crate::machine::plan_checks_recovery::{StartError, end_if_present, find_disk_result};
 use crate::plans::checks::{record_check_started, restart_check_clock};
 use crate::plans::contract::{Plan, PlanState};
 use crate::plans::flight_store::update_flight_plan;
@@ -416,113 +414,4 @@ impl PlanCheckCoordinator {
         }
     }
 
-    /// Settles a try whose limit passed with Herdr unreachable, and ends its checker once Herdr
-    /// answers again: until then its folder stays, so that a later start finds it.
-    pub(super) async fn settle_without_herdr(
-        self: &Arc<Self>,
-        key: &CheckKey,
-        run_dir: &Path,
-        fresh: bool,
-        base_fallback: bool,
-    ) {
-        self.settle_from_disk(key, run_dir, fresh, base_fallback)
-            .await;
-        // Out of the try's own name: after a continue the same look and try can run again, and must
-        // not take this checker or its report for its own.
-        let mut left = run_dir.as_os_str().to_owned();
-        left.push(format!("-left-{}", now_ms()));
-        let left = PathBuf::from(left);
-        if fs::rename(run_dir, &left).is_err() || fs::remove_dir(&left).is_ok() {
-            return; // no checker was started
-        }
-        let worktree = get_plan(&self.store, key.plan_id)
-            .ok()
-            .flatten()
-            .and_then(|r| self.flight_worktree(&r.owner).ok());
-        let checks = entries(&left);
-        let coord = Arc::clone(self);
-        tokio::spawn(async move {
-            if let Some(client) = coord.herdr_until_stop().await {
-                coord
-                    .end_checkers(&client, checks, worktree.as_deref())
-                    .await;
-            }
-        });
-    }
-
-    /// Applies a report the checker already wrote; only without one is the plan held. A `fresh` try
-    /// started nothing: what lies in its folder is an earlier one's.
-    async fn settle_from_disk(
-        self: &Arc<Self>,
-        key: &CheckKey,
-        run_dir: &Path,
-        fresh: bool,
-        base_fallback: bool,
-    ) {
-        let Some(rec) = get_plan(&self.store, key.plan_id).ok().flatten() else {
-            return;
-        };
-        if self.answer_waiter_if_not_current(key, &rec.plan) {
-            return;
-        }
-        let cs = rec
-            .plan
-            .steps
-            .iter()
-            .find(|s| s.id == key.step_id)
-            .and_then(|s| s.check_state.clone())
-            .expect("checked above");
-        let report = cs
-            .result_file
-            .map(PathBuf::from)
-            .or_else(|| (!fresh).then(|| find_disk_result(run_dir)).flatten())
-            .and_then(|file| parse_result_file(&file));
-        match (report, self.flight_worktree(&rec.owner)) {
-            (Some(report), Ok(worktree)) => {
-                self.apply_collected_report(key, &worktree, report, None, base_fallback)
-                    .await;
-            }
-            _ => {
-                let kind = if cs.terminal.is_some() {
-                    CheckFailureKind::TimedOut
-                } else {
-                    CheckFailureKind::StartFailed
-                };
-                self.record_failure(key, kind, "Herdr unreachable".into(), None, true)
-                    .await;
-            }
-        }
-    }
-
-    async fn wait_herdr_client(
-        &self,
-        key: &CheckKey,
-        deadline_ms: i64,
-    ) -> Option<airport_machine::HerdrClient> {
-        // A server that starts after the limit still gives its connection to Herdr time to come up.
-        let give_up_ms = deadline_ms.max(now_ms().saturating_add(start_uncertain_grace_ms()));
-        let mut shutdown_rx = self.shutdown_tx.subscribe();
-        loop {
-            if *shutdown_rx.borrow() {
-                return None;
-            }
-            if let Some(r) = get_plan(&self.store, key.plan_id).ok().flatten()
-                && self.answer_waiter_if_not_current(key, &r.plan)
-            {
-                return None;
-            }
-            if self.herdr.read_table(|t| t.is_connected())
-                && let Ok(client) = self.machine.herdr_client()
-            {
-                return Some(client);
-            }
-            if now_ms() >= give_up_ms {
-                return None;
-            }
-            tokio::select! {
-                _ = tokio::time::sleep(self.poll_interval) => {}
-                _ = shutdown_rx.changed() => return None,
-            }
-        }
-    }
 }

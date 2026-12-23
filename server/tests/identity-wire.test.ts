@@ -14,9 +14,8 @@ afterEach(cleanupTestServers);
 function bearer(token: string): Record<string, string> {
 	return { authorization: `Bearer ${token}` };
 }
-
-describe("identity wire contract (C1 checkpoints, C5 inbox conditions, C8 ticket assignment)", () => {
-	test("checkpoints carry opaque flight_id and separate callsign; ticket assign requires flight_id and exposes callsign + flight ids; inbox acks match by flight_id across terminal change", async () => {
+describe("identity fields on the wire", () => {
+	test("checkpoints carry opaque flight_id and callsign; ticket assign requires flight_id and exposes callsign + flight ids; inbox acks match by flight_id", async () => {
 		const home = mkHome();
 		const srv = await startServer(home, { AIRPORT_UNREGISTERED_MS: "10" });
 		const url = srv.url;
@@ -36,7 +35,7 @@ describe("identity wire contract (C1 checkpoints, C5 inbox conditions, C8 ticket
 			headers: { ...bearer(human), "content-type": "application/json" },
 			body: JSON.stringify({
 				callsign: "hawk-3",
-				title: "Audit wire",
+				title: "Identity wire",
 				charter: "c",
 				repo: { key: "/work/repo", label: "repo", main: "/work/repo" },
 				terminal: "t-old",
@@ -48,14 +47,14 @@ describe("identity wire contract (C1 checkpoints, C5 inbox conditions, C8 ticket
 		const flightId = ((await fRes.json()) as { id: string }).id;
 		const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: flightId })).token;
 
-		// C5: inbox condition carries flight_id; acking by flight_id stays acked after terminal changes.
+		// Inbox condition carries flight_id.
 		const inboxBefore = await fetch(`${url}/api/v1/towers/${towerId}/inbox`, { headers: bearer(ctrl) });
 		expect(inboxBefore.status).toBe(200);
 		const beforeBody = (await inboxBefore.json()) as ControllerInboxResponse;
 		const unreg = beforeBody.conditions.find(c => c.condition === "unregistered");
 		expect(unreg).toBeDefined();
 		expect(unreg!.flight_id).toBe(flightId);
-		// C5: acking by flight_id matches even when flight_terminal display text does not match.
+		// Acking by flight_id matches even when flight_terminal display text does not match.
 		const markRes = await fetch(`${url}/api/v1/towers/${towerId}/inbox/read`, {
 			method: "POST",
 			headers: { ...bearer(ctrl), "content-type": "application/json" },
@@ -70,7 +69,7 @@ describe("identity wire contract (C1 checkpoints, C5 inbox conditions, C8 ticket
 		const ctrlState = (await (await fetch(`${url}/api/v1/towers/${towerId}/controller`, { headers: bearer(ctrl) })).json()) as ControllerState;
 		expect(ctrlState.conditions).toEqual([{ flight_id: flightId, flight_terminal: "hawk-3@t-old", condition: "unregistered" }]);
 
-		// C1: register pilot session and create a compaction checkpoint; flight_id is fl_... and callsign is hawk-3.
+		// Register pilot session and create a compaction checkpoint; flight_id is fl_... and callsign is hawk-3.
 		const regRes = await fetch(`${url}/api/v1/towers/${towerId}/sessions`, {
 			method: "POST",
 			headers: { ...bearer(pilot), "content-type": "application/json" },
@@ -112,7 +111,7 @@ describe("identity wire contract (C1 checkpoints, C5 inbox conditions, C8 ticket
 		expect(cpList.checkpoints[0]!.flight_id).toBe(flightId);
 		expect(cpList.checkpoints[0]!.callsign).toBe("hawk-3");
 
-		// C8: ticket assignment rejects terminal_key with 400, accepts flight_id, and returns callsign + flight ids.
+		// Ticket assignment rejects terminal_key with 400, accepts flight_id, and returns callsign + flight ids.
 		const tkRes = await fetch(`${url}/api/v1/tickets`, {
 			method: "POST",
 			headers: { ...bearer(ctrl), "content-type": "application/json" },

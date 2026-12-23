@@ -32,7 +32,6 @@ pub struct RecordAssignmentOutcome {
     pub recorded: bool,
     pub ticket: Ticket,
     pub delivery_tower_id: Option<String>,
-    pub terminal_key: String,
     pub sent_back: bool,
     pub text: Option<String>,
     pub rollback: Option<AssignmentRollback>,
@@ -270,7 +269,6 @@ pub fn record_assignment(
                 recorded: false,
                 ticket: stored.ticket,
                 delivery_tower_id: None,
-                terminal_key: target_callsign.as_str().to_string(),
                 sent_back: false,
                 text,
                 rollback: None,
@@ -331,7 +329,6 @@ pub fn record_assignment(
                 prev_assigned_to,
                 cleared_withdrawal_at,
             }),
-            terminal_key: target_callsign.as_str().to_string(),
             sent_back,
             text,
         })
