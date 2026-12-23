@@ -30,8 +30,12 @@ const controllerAgentIdOf = async (rig: Rig): Promise<string> => {
 	const { agents } = (await res.json()) as { agents: Array<{ id: string }> };
 	return agents[0]!.id;
 };
-const upsertAlphaFlight = (rig: Rig, callsign = "a", terminal = "t7") =>
-	rig.server!.admin.agents.upsertFlight(rig.space, callsign, {
+const upsertAlphaFlight = async (rig: Rig, callsign = "a", terminal = "t7") => {
+	const existing = (await rig.server!.admin.agents.listFlights(rig.space)).find(
+		f => f.callsign === callsign && f.status === "open",
+	);
+	if (existing) return existing;
+	return rig.server!.admin.agents.upsertFlight(rig.space, callsign, {
 		callsign,
 		title: callsign === "a" ? "Alpha flight" : `Flight ${callsign}`,
 		charter: "work",
@@ -40,6 +44,7 @@ const upsertAlphaFlight = (rig: Rig, callsign = "a", terminal = "t7") =>
 		launched: 1_000,
 		copy: { path: rig.dir, branch: `wt/${callsign}`, base: "main" },
 	});
+};
 
 describe("the flight's session", () => {
 	test("a flight registers itself by its name and terminal when its session starts, and records where it is and its omp session id then", async () => {

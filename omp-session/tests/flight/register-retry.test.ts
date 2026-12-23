@@ -2,7 +2,7 @@ import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { createClient } from "../../../client/index.ts";
 import { mintTokenFile } from "../../../testing/server.ts";
 import { gitSandbox } from "../../../testing/world.ts";
-import { ALPHA, FLIGHT_ENV, boot, closeRigs } from "../../../testing/extension-rig.ts";
+import { FLIGHT_ENV, boot, closeRigs } from "../../../testing/extension-rig.ts";
 
 gitSandbox();
 afterEach(closeRigs);
@@ -18,15 +18,9 @@ describe("flight registration retry on tick", () => {
 	test("if registration fails once at session_start, the next footer tick registers and drains pending deliveries with no turn in between", async () => {
 		const flight = await boot(FLIGHT_ENV);
 		const srv = flight.server!.running;
-		const alpha = await flight.server!.admin.agents.upsertFlight(flight.space, "a", {
-			callsign: "a",
-			title: "Alpha flight",
-			charter: "work",
-			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
-			terminal: "t7",
-			launched: 1_000,
-			copy: { path: flight.dir, branch: "wt/a", base: "main" },
-		});
+		const alpha = (await flight.server!.admin.agents.listFlights(flight.space)).find(
+			f => f.callsign === "a" && f.status === "open",
+		)!;
 		const agentsRes = await fetch(`${srv.url}/api/v1/towers/${encodeURIComponent(flight.space)}/agents?kind=controller`, {
 			headers: { authorization: `Bearer ${srv.humanToken}` },
 		});
