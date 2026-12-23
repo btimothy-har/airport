@@ -342,7 +342,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		await standIn.waitConnected();
 		tw1 = await createTower(srv, srv.humanToken, { place_key: repo, folder: repo });
 		await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
-		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null, terminal_key: `controller:${tw1}` })).token;
+		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null })).token;
 
 		const res = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/hawk-1/start`, ctrl);
 		expect(regStatus).toBe(201);
