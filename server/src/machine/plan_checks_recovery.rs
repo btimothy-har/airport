@@ -34,22 +34,20 @@ use crate::plans::step_types::BuiltinStepTypes;
 use crate::plans::store::{PlanRecord, get_plan};
 use crate::store::now_ms;
 
-const DEFAULT_START_UNCERTAIN_GRACE_MS: i64 = 30_000;
-
 /// How long Herdr is given to show itself, or a terminal whose start it did not confirm.
 pub(super) fn start_uncertain_grace_ms() -> i64 {
-    // Injectable grace window exists for fast deterministic tests; production uses 30s.
     std::env::var("AIRPORT_START_UNCERTAIN_GRACE_MS")
         .ok()
         .and_then(|s| s.parse::<i64>().ok())
         .filter(|&v| v > 0)
-        .unwrap_or(DEFAULT_START_UNCERTAIN_GRACE_MS)
+        .unwrap_or(30_000)
 }
 
-/// Why a try got no checker.
+/// Why a try got no checker: `HerdrUnreachable` when Herdr was asked and the limit passed before
+/// it answered, `TimedOut` when the limit passed before Herdr was asked, or `Failed`.
 pub(super) enum StartError {
-    /// The limit passed before Herdr answered.
     HerdrUnreachable,
+    TimedOut,
     Failed(String),
 }
 
@@ -327,7 +325,7 @@ impl PlanCheckCoordinator {
         );
 
         let mut shutdown_rx = self.shutdown_tx.subscribe();
-        let grace_ms = start_uncertain_grace_ms();
+        let (grace_ms, mut asked_herdr) = (start_uncertain_grace_ms(), false);
         let handle = 'start: loop {
             if *shutdown_rx.borrow() {
                 return Ok(None);
@@ -340,8 +338,13 @@ impl PlanCheckCoordinator {
             }
             if now_ms() >= deadline_ms {
                 checker_checkout::remove_checkout(worktree.to_path_buf(), check_id).await;
-                return Err(StartError::HerdrUnreachable);
+                return Err(if asked_herdr {
+                    StartError::HerdrUnreachable
+                } else {
+                    StartError::TimedOut
+                });
             }
+            asked_herdr = true;
             match checker::start_check(client, &req, &ProcessEnv).await {
                 Ok(h) => break h,
                 Err(CheckerError::Herdr(_)) => {
@@ -463,23 +466,20 @@ pub(crate) async fn end_if_present(
         if *shutdown_rx.borrow() {
             return false;
         }
-        let end_ok = match client.end_terminal(terminal, Duration::from_secs(5)).await {
-            Ok(())
-            | Err(HerdrError::Rpc {
-                kind: RpcErrorKind::NotFound,
-                ..
-            }) => true,
-            Err(_) => false,
+        let gone = |r: Result<(), HerdrError>| {
+            matches!(
+                r,
+                Ok(())
+                    | Err(HerdrError::Rpc {
+                        kind: RpcErrorKind::NotFound,
+                        ..
+                    })
+            )
         };
-        if end_ok {
-            match client.remove_terminal(terminal).await {
-                Ok(_)
-                | Err(HerdrError::Rpc {
-                    kind: RpcErrorKind::NotFound,
-                    ..
-                }) => return true,
-                Err(_) => {}
-            }
+        if gone(client.end_terminal(terminal, Duration::from_secs(5)).await)
+            && gone(client.remove_terminal(terminal).await.map(|_| ()))
+        {
+            return true;
         }
         tokio::select! {
             _ = tokio::time::sleep(retry_interval) => {}

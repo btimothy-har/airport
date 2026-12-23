@@ -58,7 +58,7 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 		},
 		{
 			name: "hung timeout on both tries",
-			timeoutMs: 600,
+			timeoutMs: 2_000,
 			action: () => {},
 			expectTry1: "try 1: checker did not report within the time limit",
 			expectTry2: "try 2: checker did not report within the time limit",
@@ -102,8 +102,27 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 			expect(inbox.conditions.some(c => c.condition === "held" && c.hold_number === 1)).toBe(true);
 			const messages = (await api<Deliveries>(ctx.srv, ctx.pilot, "GET", "/api/v1/deliveries?terminal_key=t1")).body.deliveries;
 			expect(messages.filter(d => d.kind === "plan_check")).toEqual([]);
-		});
+		}, tc.timeoutMs ? 15_000 : undefined);
 	}
+
+	test("time limit passing before Herdr is asked records timeout, not Herdr unreachable", async () => {
+		const ctx = await setupFlight(() => {}, { timeoutMs: 1 });
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
+			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
+		})).body.id;
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
+		const held = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, {
+			result: "try",
+		});
+		expect(held.body.outcome).toBe("held_for_controller");
+		expect(held.body.plan.hold?.reason).toBe("checker_failed");
+		const text = held.body.plan.hold?.text ?? "";
+		expect(text).toContain("try 1: checker did not report within the time limit");
+		expect(text).toContain("try 2: checker did not report within the time limit");
+		expect(text).not.toContain("Herdr unreachable");
+		expect(ctx.herdr.runs.length).toBe(0);
+	});
 
 	test("checker_failed continue restarts at look 1 try 1 with stale folder removed before checker starts", async () => {
 		const staleSeenAtStart: boolean[] = [];
@@ -225,7 +244,7 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 
 	test("Herdr unreachable past limit holds immediately on try 1 without a second wait", async () => {
 		const ctx = await setupFlight(() => {}, {
-			timeoutMs: 400,
+			timeoutMs: 2_000,
 			herdrOpts: { failRunRemaining: () => 999 },
 		});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
@@ -239,7 +258,7 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 		const text = held.body.plan.hold?.text ?? "";
 		expect(text).toContain("try 1: checker could not be started: Herdr unreachable");
 		expect(text).not.toContain("try 2:");
-	});
+	}, 15_000);
 
 	test("plan stopped while driver waits on Herdr answers waiting end caller with 409", async () => {
 		let failRuns = 0;

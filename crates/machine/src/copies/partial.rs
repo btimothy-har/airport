@@ -1,4 +1,5 @@
 use super::CopyError;
+use super::worktree_lock::with_repo_worktree_lock;
 use super::{
     CopyContext, Git, Repo, TREE_TIMEOUT, WorkingCopy, WorkingCopyKind, claim_folder, first_line,
     folder_name, io_error_code, make_full_copy, mkdir_0700, real, stamp_of, start_point,
@@ -72,9 +73,10 @@ pub(super) fn rollback(ctx: &CopyContext<'_>, place: &Repo, folder: &Path, added
             ctx,
             dir: &place.main,
         };
-        if main
-            .timed(&["worktree", "remove", "--force", &folder_s], TREE_TIMEOUT)
-            .code
+        if with_repo_worktree_lock(&place.main, || {
+            main.timed(&["worktree", "remove", "--force", &folder_s], TREE_TIMEOUT)
+        })
+        .code
             != 0
         {
             left.push("worktree registration".to_string());
@@ -206,17 +208,19 @@ pub(super) fn make_copy_with_setup_timeout(
         dir: &place.main,
     };
     let inside = Git { ctx, dir: &folder };
-    let added = main_git.timed(
-        &[
-            "worktree",
-            "add",
-            "--detach",
-            "--no-checkout",
-            &folder_s,
-            &base,
-        ],
-        TREE_TIMEOUT,
-    );
+    let added = with_repo_worktree_lock(&place.main, || {
+        main_git.timed(
+            &[
+                "worktree",
+                "add",
+                "--detach",
+                "--no-checkout",
+                &folder_s,
+                &base,
+            ],
+            TREE_TIMEOUT,
+        )
+    });
     if added.code != 0 {
         let hint = if wt_opt.is_some() {
             String::new()
