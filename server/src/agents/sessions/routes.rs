@@ -169,7 +169,14 @@ fn resolve_pilot_caller<'a>(
             "pilot token missing terminal_key",
         ));
     };
-    if let Some(term) = req.terminal.as_deref()
+    let Some(own_flight) = auth.identity.flight_id.as_deref().filter(|s| !s.is_empty()) else {
+        return Err(api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "pilot token missing flight_id",
+        ));
+    };
+    if let Some(term) = req_terminal
         && term != own_term
     {
         return Err(api_error(
