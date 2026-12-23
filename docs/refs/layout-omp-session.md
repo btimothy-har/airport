@@ -12,11 +12,33 @@
 
 - `omp-session/reporter/publish.ts`: the one place a report is published: `post` scrubs a summary, refuses it when it holds something shaped like a secret, composes the body (each text in `fenced`) and posts it (`gh` label list and create, `issue create` or `issue comment`); `scrub` and `secretIn` are exported for its tests. `install` copies it with the rest of `omp-session/`.
 
-- `omp-session/controller/controller.yml`: `worktree.onStart: "off"`, read by each controller's omp through `--config` (`controllerArgv`), so the controller works in the tower's folder whatever the person's `worktree.*` settings.
+- `omp-session/controller/controller.yml`: read by each controller's omp through `--config` (`controllerArgv`), overriding the person's `config.yml` for the settings the controller's rules depend on (leaving model roles, appearance and tool approval to the person):
+  - `worktree.onStart: "off"`: the controller stays in the tower's folder, never in a session worktree.
+  - `task.isolation.enabled: true`: isolated subagents stay available for read-only or review spawns.
+  - `task.isolation.apply: false`: a controller never writes to the tower's checkout, so isolated subagent changes are never auto-applied.
+  - `task.enableEffort: true`: allows per-task effort overrides on subagent spawns.
+  - `task.crossInstance: false`: two inboxes confuse a model, and the host's cross-instance channel has no stored record, no roles and no unread count; airport's delivery stays the only channel between sessions (messaging with a session's own subagents stays as the host has it).
+  - `skills.enabled: true`: controller workflow rules live in airport skills.
+  - `bash.enabled: true`: controller needs shell access for read-only `git` and `gh` commands.
+  - `plan.defaultOnStartup: false`: never start a controller in omp's built-in plan mode.
 
 - `omp-session/controller/controller.sh`: runs `omp`, adding `--model=@tower` when omp's settings name that role.
 
-- `omp-session/flight/flight.yml`: `worktree.onStart: "off"` (the airport makes the working copy, see **Working copies**) and `terminal.programStatus: true` (on by default in omp; set so a user's setting cannot make every flight read as ended).
+- `omp-session/flight/flight.yml`: read by each flight's omp through `--config` (`flight_shell_argv`), overriding the person's `config.yml` for the settings a flight's rules depend on (leaving model roles, appearance and tool approval to the person):
+  - `worktree.onStart: "off"`: the airport makes the working copy (see **Working copies**), so omp makes no worktree of its own.
+  - `terminal.programStatus: true`: on by default in omp; set so a user's setting cannot make every flight read as ended.
+  - `task.isolation.enabled: true`: flights may isolate subagent work in temporary worktrees.
+  - `task.isolation.apply: true`: successful isolated subagent changes apply back to the flight's working copy.
+  - `task.enableEffort: true`: allows per-task effort overrides on subagent spawns.
+  - `task.crossInstance: false`: two inboxes confuse a model, and the host's cross-instance channel has no stored record, no roles and no unread count; airport's delivery stays the only channel between sessions (messaging with a session's own subagents stays as the host has it).
+  - `skills.enabled: true`: pilot workflow and flight-plan rules live in airport skills.
+  - `bash.enabled: true`: flights need shell access to build, test and run git.
+  - `plan.defaultOnStartup: false`: never start a flight in omp's built-in plan mode; flights use airport flight plans.
+
+- `omp-session/checker/checker.yml`: read by each screenless flight-plan checker's omp through `--config` (`server/src/machine/checker_config.rs`), overriding the person's `config.yml`:
+  - `bash.enabled: true`, `grep.enabled: true`, `glob.enabled: true`: the tools a checker is given (`CHECKER_TOOLS`: `read`, `grep`, `glob`, `bash`; `read` has no enabled toggle) stay enabled even if the person disabled them.
+  - `plan.defaultOnStartup: false`: a screenless checker never enters omp's built-in plan mode.
+  - `advisor.enabled: false`, `memory.backend: "off"`, `autolearn.enabled: false`, `goal.enabled: false`, `dev.autoqa: false`: confinement following `omp-session/reporter/reporter.yml` so personal advisor, memory, autolearn, `goal`, and `report_issue` never reach a checker (`CHECKER_SHELL_SCRIPT` also unsets `PI_AUTO_QA`).
 
 - `omp-session/flight/`: the flight plan engine, which a flight loads: its command passes `--extension "${6%/*/*}/flight/index.ts"` after the airport's own, and `install` copies the folder without its tests. The plan is stored per flight on the airport server (`core/store/plans.ts` has the shared types, `core/store/plan-map.ts` the server mappers, `server/src/plans/` the rules, step types, and persistence); every op reads or updates the plan through the server, so a rewind or a replayed tool batch changes nothing and the plan survives pilot session restarts. `index.ts` is the entry: its default export runs only in a flight (`AIRPORT_ROLE=flight` with the airport's variables set, and `AIRPORT_PID` empty or its own pid: see **The mark**) and takes what it needs, so tests pass their own. It registers the `flightplan` tool (`tool.ts`: `file`, `start`, `answer`, `end`, `step`, `status`, `step-add`, `step-move`, `step-drop`, `step-criteria`, `plan-objective`), injects server-provided step prompts on `start`, waits on `end` until the server-run check finishes and returns its report (blocking items with id, title, and evidence; suggestions with id and title only), keeps the `flightplan` widget above the editor and registers `/flightplan` (`/flightplan | /flightplan resume [words] | /flightplan stop <reason> | /flightplan status`). With no word it opens the full-screen plan (`plan-view.ts`'s `showPlan`, over `plan-view-model.ts`: a pure function of the plan, the time and the width, re-reading the plan through the reader it is given once a second and closing itself when the reader answers none; it refuses outside the interactive main session); `status` prints the plan as a notification, `resume` is a person's answer to a hold and `stop` ends the plan. The widget and the status line are scrubbed of control characters with `scrub` from `core/format/text.ts`. The plan's shape is the pilot's: the engine has no parameter from the controller.
 

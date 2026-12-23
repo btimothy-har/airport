@@ -9924,12 +9924,27 @@
         "type": "object",
         "required": [
           "tower_id",
+          "agent_id",
+          "session_id",
           "session_key",
           "terminal",
           "run_id",
           "presence"
         ],
         "properties": {
+          "agent_id": {
+            "$ref": "#/components/schemas/AgentId"
+          },
+          "callsign": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Callsign"
+              }
+            ]
+          },
           "ended_reason": {
             "oneOf": [
               {
@@ -9940,11 +9955,24 @@
               }
             ]
           },
+          "flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
+            ]
+          },
           "presence": {
             "$ref": "#/components/schemas/SessionPresence"
           },
           "run_id": {
             "type": "string"
+          },
+          "session_id": {
+            "$ref": "#/components/schemas/SessionId"
           },
           "session_key": {
             "type": "string"

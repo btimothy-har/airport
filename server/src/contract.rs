@@ -98,6 +98,29 @@ impl EventType {
             Self::Resync => "resync",
         }
     }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "tower_created" => Some(Self::TowerCreated),
+            "delivery_created" => Some(Self::DeliveryCreated),
+            "delivery_updated" => Some(Self::DeliveryUpdated),
+            "workspace_message" => Some(Self::WorkspaceMessage),
+            "workspace_channel_updated" => Some(Self::WorkspaceChannelUpdated),
+            "workspace_unread" => Some(Self::WorkspaceUnread),
+            "ticket_created" => Some(Self::TicketCreated),
+            "ticket_updated" => Some(Self::TicketUpdated),
+            "ticket_metadata_updated" => Some(Self::TicketMetadataUpdated),
+            "ticket_assigned" => Some(Self::TicketAssigned),
+            "message_created" => Some(Self::MessageCreated),
+            "scratchpad_updated" => Some(Self::ScratchpadUpdated),
+            "flight_updated" => Some(Self::FlightUpdated),
+            "plan_updated" => Some(Self::PlanUpdated),
+            "session_presence_updated" => Some(Self::SessionPresenceUpdated),
+            "inbox_unread_updated" => Some(Self::InboxUnreadUpdated),
+            "resync" => Some(Self::Resync),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -147,76 +170,42 @@ pub struct ServerEvent {
     pub data: ServerEventData,
 }
 
-/// Deserialize a stored `ServerEvent` by dispatching `data` on `event_type`
-/// rather than relying on untagged variant order.
-pub fn parse_server_event(raw: &str) -> Result<ServerEvent, serde_json::Error> {
-    #[derive(Deserialize)]
-    struct RawServerEvent {
-        id: i64,
-        #[serde(rename = "type")]
-        event_type: EventType,
-        tower_id: Option<String>,
-        at: i64,
-        data: serde_json::Value,
-    }
-    let raw_ev: RawServerEvent = serde_json::from_str(raw)?;
-    let data = match raw_ev.event_type {
-        EventType::TowerCreated => {
-            ServerEventData::TowerCreated(serde_json::from_value(raw_ev.data)?)
-        }
-        EventType::DeliveryCreated => {
-            ServerEventData::DeliveryCreated(serde_json::from_value(raw_ev.data)?)
-        }
-        EventType::DeliveryUpdated => {
-            ServerEventData::DeliveryUpdated(serde_json::from_value(raw_ev.data)?)
-        }
+/// Deserialize a stored event's `data_json` by dispatching on its `event_type`
+/// column rather than relying on untagged variant order.
+pub fn parse_server_event_data(
+    event_type: EventType,
+    raw: &str,
+) -> Result<ServerEventData, serde_json::Error> {
+    Ok(match event_type {
+        EventType::TowerCreated => ServerEventData::TowerCreated(serde_json::from_str(raw)?),
+        EventType::DeliveryCreated => ServerEventData::DeliveryCreated(serde_json::from_str(raw)?),
+        EventType::DeliveryUpdated => ServerEventData::DeliveryUpdated(serde_json::from_str(raw)?),
         EventType::WorkspaceMessage => {
-            ServerEventData::WorkspaceMessage(serde_json::from_value(raw_ev.data)?)
+            ServerEventData::WorkspaceMessage(serde_json::from_str(raw)?)
         }
         EventType::WorkspaceChannelUpdated => {
-            ServerEventData::WorkspaceChannelUpdated(serde_json::from_value(raw_ev.data)?)
+            ServerEventData::WorkspaceChannelUpdated(serde_json::from_str(raw)?)
         }
-        EventType::WorkspaceUnread => {
-            ServerEventData::WorkspaceUnread(serde_json::from_value(raw_ev.data)?)
-        }
-        EventType::TicketCreated => {
-            ServerEventData::TicketCreated(serde_json::from_value(raw_ev.data)?)
-        }
-        EventType::TicketUpdated => {
-            ServerEventData::TicketUpdated(serde_json::from_value(raw_ev.data)?)
-        }
+        EventType::WorkspaceUnread => ServerEventData::WorkspaceUnread(serde_json::from_str(raw)?),
+        EventType::TicketCreated => ServerEventData::TicketCreated(serde_json::from_str(raw)?),
+        EventType::TicketUpdated => ServerEventData::TicketUpdated(serde_json::from_str(raw)?),
         EventType::TicketMetadataUpdated => {
-            ServerEventData::TicketMetadataUpdated(serde_json::from_value(raw_ev.data)?)
+            ServerEventData::TicketMetadataUpdated(serde_json::from_str(raw)?)
         }
-        EventType::TicketAssigned => {
-            ServerEventData::TicketAssigned(serde_json::from_value(raw_ev.data)?)
-        }
-        EventType::MessageCreated => {
-            ServerEventData::MessageCreated(serde_json::from_value(raw_ev.data)?)
-        }
+        EventType::TicketAssigned => ServerEventData::TicketAssigned(serde_json::from_str(raw)?),
+        EventType::MessageCreated => ServerEventData::MessageCreated(serde_json::from_str(raw)?),
         EventType::ScratchpadUpdated => {
-            ServerEventData::ScratchpadUpdated(serde_json::from_value(raw_ev.data)?)
+            ServerEventData::ScratchpadUpdated(serde_json::from_str(raw)?)
         }
-        EventType::FlightUpdated => {
-            ServerEventData::FlightUpdated(serde_json::from_value(raw_ev.data)?)
-        }
-        EventType::PlanUpdated => {
-            ServerEventData::PlanUpdated(serde_json::from_value(raw_ev.data)?)
-        }
+        EventType::FlightUpdated => ServerEventData::FlightUpdated(serde_json::from_str(raw)?),
+        EventType::PlanUpdated => ServerEventData::PlanUpdated(serde_json::from_str(raw)?),
         EventType::SessionPresenceUpdated => {
-            ServerEventData::SessionPresenceUpdated(serde_json::from_value(raw_ev.data)?)
+            ServerEventData::SessionPresenceUpdated(serde_json::from_str(raw)?)
         }
         EventType::InboxUnreadUpdated => {
-            ServerEventData::InboxUnreadUpdated(serde_json::from_value(raw_ev.data)?)
+            ServerEventData::InboxUnreadUpdated(serde_json::from_str(raw)?)
         }
-        EventType::Resync => ServerEventData::Resync(serde_json::from_value(raw_ev.data)?),
-    };
-    Ok(ServerEvent {
-        id: raw_ev.id,
-        event_type: raw_ev.event_type,
-        tower_id: raw_ev.tower_id,
-        at: raw_ev.at,
-        data,
+        EventType::Resync => ServerEventData::Resync(serde_json::from_str(raw)?),
     })
 }
 
@@ -228,7 +217,7 @@ mod tests {
     use crate::plans::PlanState;
     use crate::tickets::TicketState;
     use crate::workspace::{WorkspaceAuthor, WorkspaceMessage};
-    use airport_protocol::{Callsign, FlightId};
+    use airport_protocol::{AgentId, Callsign, FlightId, SessionId};
 
     #[test]
     fn every_server_event_variant_round_trips_losslessly() {
@@ -362,10 +351,14 @@ mod tests {
             (
                 EventType::SessionPresenceUpdated,
                 ServerEventData::SessionPresenceUpdated(SessionPresenceEventData {
-                    tower_id: "t1".into(),
-                    session_key: "t1/f1@p1".into(),
+                    tower_id: "tw_0000000000000001".into(),
+                    agent_id: AgentId::new("ag_0000000000000001"),
+                    session_id: SessionId::new("run_0000000000000001"),
+                    flight_id: Some(FlightId::new("fl_0000000000000001")),
+                    callsign: Some(Callsign::new("hawk-1")),
+                    session_key: "tw_0000000000000001/hawk-1@p1".into(),
                     terminal: "p1".into(),
-                    run_id: "r1".into(),
+                    run_id: "run_0000000000000001".into(),
                     presence: airport_protocol::SessionPresence::Live,
                     ended_reason: None,
                 }),
@@ -388,17 +381,17 @@ mod tests {
                 }),
             ),
         ];
-        for (idx, (event_type, data)) in samples.into_iter().enumerate() {
-            let ev = ServerEvent {
-                id: (idx + 1) as i64,
-                event_type,
-                tower_id: Some("t1".into()),
-                at: 1000,
-                data,
-            };
-            let before = serde_json::to_value(&ev).expect("serialize before");
-            let raw = serde_json::to_string(&ev).expect("serialize raw");
-            let parsed = parse_server_event(&raw).expect("parse_server_event");
+        for (event_type, data) in samples {
+            assert_eq!(
+                EventType::parse(event_type.as_str()),
+                Some(event_type),
+                "EventType::parse round-trip for {:?}",
+                event_type
+            );
+            let before = serde_json::to_value(&data).expect("serialize before");
+            let raw = serde_json::to_string(&data).expect("serialize raw");
+            let parsed =
+                parse_server_event_data(event_type, &raw).expect("parse_server_event_data");
             let after = serde_json::to_value(&parsed).expect("serialize after");
             assert_eq!(after, before, "lossy round-trip for {:?}", event_type);
         }
