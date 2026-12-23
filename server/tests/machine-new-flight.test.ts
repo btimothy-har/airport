@@ -359,8 +359,9 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(sawRunOverlap).toBe(false);
 		expect(seq - seqBeforeConc).toBe(1);
 
-		// Mid-launch race on upsert_flight(expected_terminal="none") returns 409 and removes fresh worktree.
+		// Mid-launch concurrent PUT while new_flight is waiting on terminal.wait gets 409 because new_flight already recorded race-1.
 		const wtsBeforeRace = listWts();
+		let racePutStatus = 0;
 		mode = "race";
 		raceHook = async () => {
 			const putRes = await fetch(`${srv.url}/api/v1/towers/${tower.id}/flights/race-1`, {
@@ -373,12 +374,12 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 					copy: { kind: "full", path: repoA, branch: "b", base: "main" },
 				}),
 			});
-			expect(putRes.ok).toBe(true);
+			racePutStatus = putRes.status;
 		};
 		const rRace = await postNew(tower.id, { id: "race-1", title: "Race", charter: "Go" });
-		expect(rRace.status).toBe(409);
-		expect(((await rRace.json()) as ErrorBody).message).toContain("flight race-1 exists already");
-		expect(listWts()).toEqual(wtsBeforeRace);
+		expect(racePutStatus).toBe(409);
+		expect(rRace.status).toBe(201);
+		expect(listWts().length).toBeGreaterThan(wtsBeforeRace.length);
 
 		// Launch exit returns 502 launch_failed, removes fresh worktree, leaves no flight row.
 		mode = "exit";
@@ -395,12 +396,12 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect((await human.agents.listFlights(tower.id)).map(f => f.callsign)).not.toContain("falcon-99");
 		expect(listWts()).toEqual(beforeWts);
 
-		// Kill failure (still_running): 502, worktree kept, no flight row, held tickets stay claimed.
+		// Kill failure (still_running): 502, worktree and flight row kept, held tickets stay claimed.
 		mode = "still";
 		const rStill = await postNew(tower.id, { id: "falcon-98", title: "Still", charter: "Go" });
 		expect(rStill.status).toBe(502);
 		expect(((await rStill.json()) as ErrorBody).message).toContain("may still run");
-		expect((await human.agents.listFlights(tower.id)).map(f => f.callsign)).not.toContain("falcon-98");
+		expect((await human.agents.listFlights(tower.id)).map(f => f.callsign)).toContain("falcon-98");
 		expect(listWts().length).toBeGreaterThan(beforeWts.length);
 		expect((await human.tickets.get(tk.id)).ticket.state).toBe("claimed");
 
@@ -422,9 +423,10 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(listWts()).toEqual(wtsBeforeInternal);
 
 		// Authorization matrix (including malformed body rejected with 403 before JSON parse).
+		const livePilot = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "falcon-10" });
 		for (const [hdrs, rawBody, want] of [
 			[{ "content-type": "application/json" }, JSON.stringify({ title: "T", charter: "C" }), 401],
-			[{ authorization: `Bearer ${pilotHeron.token}`, "content-type": "application/json" }, "not-json", 403],
+			[{ authorization: `Bearer ${livePilot.token}`, "content-type": "application/json" }, "not-json", 403],
 			[{ authorization: `Bearer ${patchedCtrl.token}`, "content-type": "application/json" }, JSON.stringify({ title: "T", charter: "C" }), 403],
 		] as const) {
 			const r = await fetch(`${srv.url}/api/v1/machine/towers/${tower.id}/flights`, { method: "POST", headers: hdrs, body: rawBody });

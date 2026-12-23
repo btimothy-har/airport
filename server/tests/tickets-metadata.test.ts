@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { testServerEnv } from "../../testing/server.ts";
+import { setFlightTerminal } from "./tickets-fixture.ts";
 import type { components } from "../../client/schema.d.ts";
 
 type ErrBody = components["schemas"]["ErrorResponse"];
@@ -85,12 +86,7 @@ async function api<T>(url: string, p: string, method = "GET", headers: Record<st
 async function mintToken(url: string, adminTok: string, body: Record<string, unknown>): Promise<string> {
 	const { terminal_key, ...reqBody } = body;
 	if (reqBody.role === "pilot" && typeof reqBody.tower_id === "string" && typeof reqBody.flight_id === "string") {
-		const fl = await api(url, `/api/v1/towers/${reqBody.tower_id}/flights/${reqBody.flight_id}`, "PUT", bearer(adminTok), {
-			callsign: reqBody.flight_id, title: reqBody.flight_id, charter: "c", terminal: typeof terminal_key === "string" ? terminal_key : "p1", launched: Date.now(),
-			repo: { key: `/work/repo-${reqBody.tower_id}`, label: "repo", main: `/work/repo-${reqBody.tower_id}` },
-			copy: { kind: "full", path: `/tmp/wt-${reqBody.flight_id}`, branch: `wt/${reqBody.flight_id}`, base: "main" },
-		});
-		expect(fl.status).toBe(200);
+		await setFlightTerminal(url, adminTok, reqBody.tower_id, reqBody.flight_id, typeof terminal_key === "string" ? terminal_key : "p1");
 	}
 	const r = await api<MintResp>(url, "/api/v1/tokens", "POST", bearer(adminTok), reqBody);
 	expect(r.status).toBe(201);
@@ -176,17 +172,17 @@ async function setupWorld() {
 	const t1 = await mkTower(s.url, s.humanToken, "/work/repo-t1");
 	const t2 = await mkTower(s.url, s.humanToken, "/work/repo-t2");
 	const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t1, terminal_key: "ctrl1" });
-	const pilot1a = await mintToken(s.url, s.humanToken, {
-		role: "pilot",
-		tower_id: t1,
-		flight_id: "f1",
-		terminal_key: "term1",
-	});
 	const pilot1a2 = await mintToken(s.url, s.humanToken, {
 		role: "pilot",
 		tower_id: t1,
 		flight_id: "f1",
 		terminal_key: "term1b",
+	});
+	const pilot1a = await mintToken(s.url, s.humanToken, {
+		role: "pilot",
+		tower_id: t1,
+		flight_id: "f1",
+		terminal_key: "term1",
 	});
 	const pilot1b = await mintToken(s.url, s.humanToken, {
 		role: "pilot",
@@ -228,7 +224,8 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			expect(first.body.waits_for.map(x => x.id)).toEqual([p1.id]);
 			expect(first.body.labels.map(l => l.name)).toEqual(["ops"]);
 			expect(first.body.updates).toHaveLength(3);
-			const ev = await sse.nextEvent();
+			let ev = await sse.nextEvent();
+			while (ev.type === "inbox_unread_updated") ev = await sse.nextEvent();
 			expect(ev.type).toBe("ticket_metadata_updated");
 			expect(ev.tower_id).toBe(w.t1);
 			expect(ev.data as TicketMetadataUpdatedEventData).toEqual({ ticket_id: t2.id });
@@ -355,7 +352,8 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			expect(assigned.body.delivery_id).toBe(did);
 			expect(assigned.body.delivery_outcome).toBe("idle_started");
 
-			const assignedEv = await ctrlSse.nextEvent();
+			let assignedEv = await ctrlSse.nextEvent();
+			while (assignedEv.type === "inbox_unread_updated") assignedEv = await ctrlSse.nextEvent();
 			expect(assignedEv.type).toBe("ticket_assigned");
 			expect(assignedEv.data as TicketAssignedEventData).toEqual({ ticket_id: t1.id, assigned_to: "term1" });
 
@@ -445,11 +443,15 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			expect((await postUpdate(w.url, w.pilot1a, t1.id, { state: "claimed", text: "try" })).status).toBe(403);
 
 			// Same-flight sibling term1b claims, then withdrawn term1 tries to bypass via blocked -> 403!
+			await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1b");
 			expect((await postUpdate(w.url, w.pilot1a2, t1.id, { state: "claimed", text: "sibling" })).status).toBe(201);
+			await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1");
 			expect((await postUpdate(w.url, w.pilot1a, t1.id, { state: "blocked", text: "bypass" })).status).toBe(403);
+			await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1b");
 			expect((await postUpdate(w.url, w.pilot1a2, t1.id, { state: "ready", text: "let go" })).status).toBe(201);
 
 			// Re-assign unblocks term1
+			await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1");
 			const a2 = await api<AssignTicketResponse>(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), {
 				terminal_key: "term1",
 			});
@@ -713,7 +715,9 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		await postUpdate(w.url, w.pilot1a, tNew.id, { state: "done", text: "done" });
 		await postUpdate(w.url, w.ctrl1, tNew.id, { state: "done", text: "review note after done" });
 		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { terminal_key: "term1" })).toBe(true);
+		await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1b");
 		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { terminal_key: "term1b" })).toBe(true);
+		await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1");
 		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { terminal_key: "term2", sent_back: true })).toBe(false);
 		expect(await assignAndReadSentBack(ctrl1b, tNew.id, { terminal_key: "term-t1b", sent_back: true })).toBe(false);
 
@@ -730,6 +734,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		expect(await assignAndReadSentBack(w.humanToken, tNew.id, { terminal_key: "term1" })).toBe(true);
 
 		// 5. Reused terminal key now owned by t1/f2: sent_back becomes false.
+		await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1b");
 		await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: w.t1, flight_id: "f2", terminal_key: "term1" });
 		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { terminal_key: "term1", sent_back: true })).toBe(false);
 
@@ -750,7 +755,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		};
 		await putFlight("f3", "term-f3");
 		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { terminal_key: "term-f3", sent_back: true })).toBe(false);
-		await putFlight("f1", "term-f1-live");
+		await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term-f1-live");
 		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { terminal_key: "term-f1-live" })).toBe(true);
 	});
 });

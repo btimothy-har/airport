@@ -325,7 +325,7 @@ describe("a real omp against the real Rust server", () => {
 		openProviders.push(provider);
 		const controller = await spawnInteractive(world.repo, world.controllerEnv(provider.url));
 		await until("controller SSE stream became live", async () => {
-			const row = (await world.human.agents.listSessions(world.towerId, `controller:${world.towerId}`)).find(r => r.key === `controller:${world.towerId}`);
+			const row = (await world.human.agents.listSessions(world.towerId, `${world.towerId}/controller`)).find(r => r.key === `${world.towerId}/controller`);
 			return row?.presence === "live";
 		});
 
@@ -363,7 +363,7 @@ describe("a real omp against the real Rust server", () => {
 		openProviders.push(provider);
 		const controller = await spawnInteractive(world.repo, world.controllerEnv(provider.url));
 		await until("controller SSE stream became live", async () => {
-			const row = (await world.human.agents.listSessions(world.towerId, `controller:${world.towerId}`)).find(r => r.key === `controller:${world.towerId}`);
+			const row = (await world.human.agents.listSessions(world.towerId, `${world.towerId}/controller`)).find(r => r.key === `${world.towerId}/controller`);
 			return row?.presence === "live";
 		});
 
@@ -396,7 +396,7 @@ describe("a real omp against the real Rust server", () => {
 		openProviders.push(provider);
 		const controller = await spawnInteractive(world.repo, world.controllerEnv(provider.url));
 		await until("controller SSE stream became live", async () => {
-			const row = (await world.human.agents.listSessions(world.towerId, `controller:${world.towerId}`)).find(r => r.key === `controller:${world.towerId}`);
+			const row = (await world.human.agents.listSessions(world.towerId, `${world.towerId}/controller`)).find(r => r.key === `${world.towerId}/controller`);
 			return row?.presence === "live";
 		});
 

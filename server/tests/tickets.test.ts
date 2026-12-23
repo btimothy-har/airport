@@ -10,6 +10,7 @@ import {
 	mkTicket,
 	mkTower,
 	postUpdate,
+	setFlightTerminal,
 } from "./tickets-fixture.ts";
 
 type ErrBody = components["schemas"]["ErrorResponse"];
@@ -92,7 +93,8 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			expect(created.body.assigned_to).toBeNull();
 			expect(created.body.rank).toBeNull();
 
-			const ev = await sse.nextEvent();
+			let ev = await sse.nextEvent();
+			while (ev.type === "inbox_unread_updated") ev = await sse.nextEvent();
 			expect(ev.type).toBe("ticket_created");
 			expect(ev.tower_id).toBe(w.t1);
 			expect(ev.data as TicketCreatedEventData).toEqual({
@@ -330,6 +332,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		await postUpdate(w.url, w.pilot1a, child.id, { state: "claimed", text: "start" });
 
 		// Same-flight second session takes over
+		await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1b");
 		const takeover = await postUpdate(w.url, w.pilot1a2, child.id, { state: "claimed", text: "continuing" });
 		expect(takeover.status).toBe(201);
 		expect(takeover.body.ticket.holder).toBe(`${w.t1}/f1@term1b`);
@@ -728,11 +731,13 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		await post(w.ctrl1, { state: "ready", text: "context" }, "note");
 		await post(w.pilot1a, { state: "claimed", text: "" }, "claim");
 		await post(w.pilot1a, { state: "claimed", text: "progress" }, "note");
+		await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1b");
 		await post(w.pilot1a2, { state: "claimed", text: "taking over" }, "takeover");
 		await post(w.pilot1a2, { state: "claimed", text: "note right after takeover" }, "note");
 		await post(w.pilot1a2, { state: "blocked", text: "waiting" }, "block");
 		await post(w.pilot1a2, { state: "claimed", text: "resumed" }, "claim");
 		await post(w.pilot1a2, { state: "blocked", text: "waiting again" }, "block");
+		await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1");
 		await post(w.pilot1a, { state: "claimed", text: "takeover blocked" }, "takeover");
 		await post(w.pilot1a, { state: "done", text: "finished" }, "done");
 		await post(w.ctrl1, { state: "ready", text: "reopen" }, "return");
@@ -835,6 +840,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		const t1 = await mkTicket(w.url, w.ctrl1, { title: "Done lifecycle" });
 		await postUpdate(w.url, w.ctrl1, t1.id, { state: "ready", text: "ready" });
 		await postUpdate(w.url, w.pilot1a, t1.id, { state: "claimed", text: "start" });
+		await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1b");
 		const preDoneAssign = await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), {
 			terminal_key: "term1b",
 			seen_holder: `${w.t1}/f1@term1`,
@@ -842,6 +848,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		});
 		expect(preDoneAssign.status).toBe(200);
 		expect(preDoneAssign.body).toMatchObject({ recorded: true, ticket: { assigned_to: "term1b" } });
+		await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1");
 
 		const done = await postUpdate(w.url, w.pilot1a, t1.id, { state: "done", text: "shipped" });
 		expect(done.status).toBe(201);
@@ -857,7 +864,9 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect((await postUpdate(w.url, w.pilot1b, t1.id, { state: "done", text: "other note" })).status).toBe(403);
 		expect((await postUpdate(w.url, w.pilot1a, t1.id, { state: "ready", text: "release done" })).status).toBe(403);
 		expect((await postUpdate(w.url, w.pilot1a, t1.id, { state: "claimed", text: "self reclaim" })).status).toBe(409);
+		await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1b");
 		expect((await postUpdate(w.url, w.pilot1a2, t1.id, { state: "claimed", text: "stale assign" })).status).toBe(409);
+		await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1");
 		expect((await postUpdate(w.url, w.pilot1b, t1.id, { state: "claimed", text: "other claim" })).status).toBe(409);
 
 		// Controller and human may note on a done ticket.
@@ -979,6 +988,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(withBranch.status).toBe(400);
 
 		// Another terminal of the same flight claiming with empty text is a real takeover, not a no-op.
+		await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1b");
 		const takeover = await postUpdate(w.url, w.pilot1a2, t.id, { state: "claimed", text: "  " });
 		expect(takeover.status).toBe(201);
 		expect(takeover.body.ticket.holder).toBe(`${w.t1}/f1@term1b`);
@@ -991,12 +1001,14 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "" });
 		await postUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "" });
 		await postUpdate(w.url, w.pilot1a, t.id, { state: "blocked", text: "waiting" });
+		await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1b");
 		const preAssign = await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), {
 			terminal_key: "term1b",
 			seen_holder: `${w.t1}/f1@term1`,
 		});
 		expect(preAssign.status).toBe(200);
 		expect(preAssign.body).toMatchObject({ recorded: true, ticket: { assigned_to: "term1b" } });
+		await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1");
 
 		const done = await postUpdate(w.url, w.pilot1a, t.id, { state: "done", text: "resolved" });
 		expect(done.status).toBe(201);

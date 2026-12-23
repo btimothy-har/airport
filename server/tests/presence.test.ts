@@ -214,20 +214,6 @@ async function waitForSseClose(home: string) {
 	throw new Error("server did not observe the SSE disconnect");
 }
 
-async function putFlight(url: string, token: string, towerId: string, callsign: string, terminal: string) {
-	const res = await fetch(`${url}/api/v1/towers/${towerId}/flights/${callsign}`, {
-		method: "PUT",
-		headers: jsonBearer(token),
-		body: JSON.stringify({
-			callsign, title: callsign, charter: "test",
-			repo: { key: "/work/r-t1", label: "r", main: "/work/p-t1" },
-			effort: "med", terminal, launched: 1000,
-			copy: { kind: "full", path: `/work/wt-${callsign}`, branch: `b-${callsign}`, base: "main" },
-		}),
-	});
-	expect(res.status).toBe(200);
-}
-
 describe("server session presence", () => {
 	test("sessions start live, survive SSE disconnect, and refuse stale or Herdr-ended runs", async () => {
 		const home = mkHome();
@@ -237,7 +223,6 @@ describe("server session presence", () => {
 		const { id: towerId } = await mkTower(url, humanToken);
 		const ctrl = await mint(url, humanToken, { role: "controller", tower_id: towerId, terminal_key: `controller:${towerId}` });
 		const pilot = await mint(url, humanToken, { role: "pilot", tower_id: towerId, flight_id: "f1", terminal_key: "p1" });
-		await putFlight(url, humanToken, towerId, "f1", "p1");
 		const key = `${towerId}/f1@p1`;
 		const query = `?tower_id=${towerId}&session_key=${encodeURIComponent(key)}`;
 		const register = (run_id?: string) => registerSession(url, pilot.raw, towerId, { key, terminal: "p1", run_id });
@@ -288,7 +273,6 @@ describe("server session presence", () => {
 		await standIn.waitConnected();
 		const { id: towerId } = await mkTower(url, humanToken);
 		const pilot = await mint(url, humanToken, { role: "pilot", tower_id: towerId, flight_id: "f1", terminal_key: "p1" });
-		await putFlight(url, humanToken, towerId, "f1", "p1");
 		const key = `${towerId}/f1@p1`;
 		expect((await registerSession(url, pilot.raw, towerId, { key, terminal: "p1", run_id: "r1" })).status).toBe(201);
 		const sameRun = await registerSession(url, pilot.raw, towerId, { key, terminal: "p1" });
@@ -371,8 +355,6 @@ describe("server session presence", () => {
 		const { id: otherTowerId } = await mkTower(url, humanToken, "t2");
 		const p1 = await mint(url, humanToken, { role: "pilot", tower_id: towerId, flight_id: "falcon-10", terminal_key: "p1" });
 		const p2 = await mint(url, humanToken, { role: "pilot", tower_id: otherTowerId, flight_id: "heron-20", terminal_key: "p2" });
-		await putFlight(url, humanToken, towerId, "falcon-10", "p1");
-		await putFlight(url, humanToken, otherTowerId, "heron-20", "p2");
 
 		expect(
 			(await registerSession(url, p1.raw, towerId, { key: `${towerId}/falcon-10@p1`, terminal: "p1", run_id: "r1", worktree: "/work/wt-shared" })).status,

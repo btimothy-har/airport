@@ -211,7 +211,7 @@ describe("live pinned omp automatic compaction checkpoint capture", () => {
 
 		await rpc.waitForFrame("rpc ready frame", () => rpc.frames.some(f => f.type === "ready"));
 		await until("controller session registered on server", async () =>
-			(await human.agents.listSessions(tower.id, `controller:${tower.id}`)).some(row => row.key === `controller:${tower.id}`),
+			(await human.agents.listSessions(tower.id, `${tower.id}/controller`)).some(row => row.key === `${tower.id}/controller`),
 		);
 
 		send({ id: "turn-1", type: "prompt", message: `First turn prompt with enough words to compact: ${"planning ".repeat(120)}` });
@@ -225,7 +225,7 @@ describe("live pinned omp automatic compaction checkpoint capture", () => {
 		expect(listed.checkpoints).toHaveLength(1);
 		expect(listed.more).toBe(0);
 		const summary = listed.checkpoints[0]!;
-		expect(summary).toMatchObject({ seq: 1, reason: "threshold", session_key: `controller:${tower.id}`, flight_id: null });
+		expect(summary).toMatchObject({ seq: 1, reason: "threshold", session_key: `${tower.id}/controller`, flight_id: null });
 		expect(summary.compaction_entry_id.length).toBeGreaterThan(0);
 		expect((summary.omp_session_id ?? "").length).toBeGreaterThan(0);
 

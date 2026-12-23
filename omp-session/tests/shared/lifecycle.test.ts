@@ -45,14 +45,14 @@ describe("session names", () => {
 		await home.fire("session_start");
 		expect(home.session.name).toBe("\u{f084b} TOWER: HOME");
 
-		const named = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_FLIGHT: "linnet-41" });
-		await named.server!.admin.agents.upsertFlight(named.space, "linnet-41", flightRecord("linnet-41", "Reading a transcript"));
+		const named = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_FLIGHT: "linnet-41" }, { server: { flightTitle: "Reading a transcript" } });
 		await named.fire("session_start");
 		expect(named.session.name).toBe("\u{f001d} LINNET-41: Reading a transcript");
 	});
 
 	test("a flight's session the tower does not list yet is named from the title its launch gave", async () => {
 		const rig = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_FLIGHT: "linnet-41", AIRPORT_FLIGHT_TITLE: "Reading a transcript" });
+		await rig.server!.admin.agents.deleteFlight(rig.space, "linnet-41");
 		rig.session = { name: "MERGE: Merge main into a stack", source: "auto", entries: [] };
 		await rig.fire("session_start");
 		expect(rig.session.name).toBe("\u{f001d} LINNET-41: Reading a transcript");
@@ -83,6 +83,7 @@ describe("session names", () => {
 		expect(await named(CONTROLLER_ENV, { entries: [] }, () => {}, undefined, { tower: false })).toBeUndefined();
 		expect(await named(CONTROLLER_ENV, { entries: [] }, rig => rig.server!.running.stop())).toBeUndefined();
 		expect(await named(SERVER_FLIGHT_ENV, { entries: [] }, async rig => {
+			await rig.server!.admin.agents.deleteFlight(rig.space, "a");
 			await rig.server!.admin.agents.upsertFlight(rig.space, "b", flightRecord("b"));
 		})).toBeUndefined();
 	}, 15_000);

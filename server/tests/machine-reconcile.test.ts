@@ -239,9 +239,6 @@ describe("Herdr feed automatic reconciliation", () => {
 		};
 		const [p1, p2, p3, po] = await Promise.all([mint("f1", "p1"), mint("f2", "p2"), mint("f3", "p3"), mint("fo", "p_orphan")]);
 
-		await putFlight(srv.url, tok, t1, "f1", "p1");
-		await putFlight(srv.url, tok, t1, "f2", "p2");
-		await putFlight(srv.url, tok, t1, "f3", "p3");
 		await putFlight(srv.url, tok, tOld, "f1", "p_old");
 		await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" });
 		await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f2@p2`, terminal: "p2", run_id: "r2" });
@@ -328,7 +325,6 @@ describe("Herdr feed automatic reconciliation", () => {
 		const tk = await holdTicket(srv.url, tok, pilotFin, "/tmp/p1", "claimed");
 
 		// Registering a session whose terminal Herdr already reports finished settles immediately and releases its ticket.
-		await putFlight(srv.url, tok, t1, "f1", "p_fin");
 		await putFlight(srv.url, tok, t1, "f2", "p_absent");
 		await putFlight(srv.url, tok, t1, "f3", "p_live");
 		const regFin = await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f1@p_fin`, terminal: "p_fin", run_id: "r1" });

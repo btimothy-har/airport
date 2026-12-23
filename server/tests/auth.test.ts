@@ -338,23 +338,6 @@ describe("server sign-in tokens and role auth", () => {
 		).toBe(403);
 		expect((await fetch(`${url}/api/v1/events?tower_id=t2`, { headers: bearer(ctrlTok) })).status).toBe(403);
 		expect((await fetch(`${url}/api/v1/events?tower_id=t2`, { headers: bearer(pilotTok) })).status).toBe(403);
-		expect(
-			(
-				await fetch(`${url}/api/v1/towers/${t1}/flights/f1`, {
-					method: "PUT",
-					headers: { ...bearer(token), "content-type": "application/json" },
-					body: JSON.stringify({
-						callsign: "f1",
-						title: "F1",
-						charter: "Work",
-						terminal: "p1",
-						launched: 1,
-						repo: { key: "/work/r", label: "r", main: "/work/r" },
-						copy: { path: "/tmp/wt-f1", branch: "wt/f1", base: "main" },
-					}),
-				})
-			).status,
-		).toBe(200);
 
 		// Controller SSE receives only its own tower's events; Pilot SSE receives no TowerCreated.
 		const ctrlAc = new AbortController();

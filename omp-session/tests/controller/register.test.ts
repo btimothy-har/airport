@@ -50,7 +50,7 @@ describe("the controller's session", () => {
 
 	test("a controller registers with a process run_id, binds its live SSE connection to run_id, stays live across session_switch, and restarts in place as a new live run", async () => {
 		const sessionRow = async (rig: Rig) =>
-			(await rig.server!.admin.agents.listSessions(rig.space, `controller:${rig.space}`)).find(r => r.key === `controller:${rig.space}`);
+			(await rig.server!.admin.agents.listSessions(rig.space, `${rig.space}/controller`)).findLast(r => r.key === `${rig.space}/controller`);
 		const sseCalls: Array<{ url: string; status: number }> = [];
 		const realFetch = globalThis.fetch;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -63,7 +63,7 @@ describe("the controller's session", () => {
 			const first = await boot({ ...CONTROLLER_ENV, HC_TERMINAL_ID: "t1" });
 			await first.fire("session_start");
 			const r1 = await sessionRow(first);
-			expect(r1).toMatchObject({ key: `controller:${first.space}`, terminal: "t1", omp_session_id: "omp-1", presence: "live", ended_reason: null });
+			expect(r1).toMatchObject({ key: `${first.space}/controller`, terminal: "t1", omp_session_id: "omp-1", presence: "live", ended_reason: null });
 			expect(r1?.run_id).toMatch(/^run_[0-9a-f]{16}$/);
 			for (let i = 0; i < 60 && sseCalls.length === 0; i++) await Bun.sleep(25);
 			expect(sseCalls.some(c => c.url.includes(`run_id=${r1!.run_id}`) && c.status === 200)).toBe(true);
@@ -79,7 +79,7 @@ describe("the controller's session", () => {
 			const second = await boot({ ...CONTROLLER_ENV, AIRPORT_SPACE: first.space }, { server: { running: first.server!.running } });
 			await second.fire("session_start");
 			const r2 = await sessionRow(second);
-			expect(r2).toMatchObject({ key: `controller:${first.space}`, terminal: `controller:${first.space}`, omp_session_id: "omp-1", presence: "live", ended_reason: null });
+			expect(r2).toMatchObject({ key: `${first.space}/controller`, terminal: `controller:${first.space}`, omp_session_id: "omp-1", presence: "live", ended_reason: null });
 			expect(r2?.run_id).toMatch(/^run_[0-9a-f]{16}$/);
 			expect(r2?.run_id).not.toBe(r1!.run_id);
 			for (let i = 0; i < 60 && sseCalls.length === beforeRestart; i++) await Bun.sleep(25);
@@ -92,7 +92,7 @@ describe("the controller's session", () => {
 
 	test("a controller whose run was marked ended while still alive registers a new live run at its next turn, while a replaced run stays quiet", async () => {
 		const sessionRow = async (rig: Rig) =>
-			(await rig.server!.admin.agents.listSessions(rig.space, `controller:${rig.space}`)).find(r => r.key === `controller:${rig.space}`);
+			(await rig.server!.admin.agents.listSessions(rig.space, `${rig.space}/controller`)).findLast(r => r.key === `${rig.space}/controller`);
 		const waitFor = async (rig: Rig, pred: (row: { run_id: string; presence: string } | undefined) => boolean) => {
 			for (let i = 0; i < 80; i++) {
 				if (pred(await sessionRow(rig))) return;
@@ -121,11 +121,11 @@ describe("the controller's session", () => {
 			await ctrl.fire("before_agent_start", { systemPrompt: ["omp's prompt"] });
 			await waitFor(ctrl, r => r?.presence === "live" && r.run_id !== run1);
 			const afterRecover = await sessionRow(ctrl);
-			expect(afterRecover).toMatchObject({ key: `controller:${ctrl.space}`, omp_session_id: "omp-1", presence: "live", ended_reason: null });
+			expect(afterRecover).toMatchObject({ key: `${ctrl.space}/controller`, omp_session_id: "omp-1", presence: "live", ended_reason: null });
 			expect(afterRecover!.run_id).not.toBe(run1);
 
 			// Case A: another process replaces the run -> old controller stays quiet on its next turn.
-			await ctrl.server!.admin.agents.registerSession(ctrl.space, { key: `controller:${ctrl.space}`, terminal: "t1", run_id: "run_0000000000000088" });
+			await ctrl.server!.admin.agents.registerSession(ctrl.space, { key: `${ctrl.space}/controller`, terminal: "t1", run_id: "run_0000000000000088" });
 			await Bun.sleep(150); // Let old SSE reconnect observe 409 "stale session run".
 			await ctrl.fire("before_agent_start", { systemPrompt: ["omp's prompt"] });
 			expect((await sessionRow(ctrl))?.run_id).toBe("run_0000000000000088");
@@ -136,7 +136,7 @@ describe("the controller's session", () => {
 
 	test("a non-tui controller registers without opening an event stream, retries when its tower appears, and subagents do not register", async () => {
 		const sessionRow = async (rig: Rig) =>
-			(await rig.server!.admin.agents.listSessions(rig.space, `controller:${rig.space}`)).find(r => r.key === `controller:${rig.space}`);
+			(await rig.server!.admin.agents.listSessions(rig.space, `${rig.space}/controller`)).findLast(r => r.key === `${rig.space}/controller`);
 		const subOnly = await boot(CONTROLLER_ENV);
 		await subOnly.fire("session_start", {}, subOnly.ctx({ agent: { kind: "sub" } }));
 		expect(await sessionRow(subOnly)).toBeUndefined();
@@ -161,7 +161,7 @@ describe("the controller's session", () => {
 		expect(await sessionRow(controller)).toBeUndefined();
 		await controller.fire("before_agent_start", { systemPrompt: [] }, controller.ctx({ mode: "print" }));
 		const row = await sessionRow(controller);
-		expect(row).toMatchObject({ key: `controller:${controller.space}`, omp_session_id: "omp-1", presence: "live" });
+		expect(row).toMatchObject({ key: `${controller.space}/controller`, omp_session_id: "omp-1", presence: "live" });
 		await controller.fire("session_shutdown", {}, controller.ctx({ mode: "print" }));
 	});
 });

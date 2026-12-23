@@ -589,9 +589,10 @@ export default function (pi) {
 		fs.mkdirSync(home);
 		const srv = await startOmpServer(true);
 		const plain = firstRequest(dir, {}, []);
+		const flightEnv = await srv.flightEnv(home);
 		await srv.admin.agents.registerSession(srv.towerId, { key: srv.sessionKey, terminal: "t7" });
 
-		const child = firstRequest(dir, { ...(await srv.flightEnv(home)), AIRPORT_PID: "1" }, [EXTENSION_FLAG, FLIGHTPLAN_FLAG]);
+		const child = firstRequest(dir, { ...flightEnv, AIRPORT_PID: "1" }, [EXTENSION_FLAG, FLIGHTPLAN_FLAG]);
 
 		expect(sorted(child.names)).toEqual(sorted(plain.names));
 		const sessions = await srv.admin.agents.listSessions(srv.towerId, srv.sessionKey);
@@ -855,7 +856,7 @@ export default function (pi) {
 	}, 180_000);
 
 	test("a report reaches GitHub only through the reporter's two tools and the extension's own post, on the one repository and once, whatever its text asks; the summary the model wrote is scrubbed; the caller gets the URL gh printed", async () => {
-		const flight = await boot(SERVER_FLIGHT_ENV);
+		const flight = await boot(SERVER_FLIGHT_ENV, { server: { flightTitle: "Other task" } });
 		const marker = path.join(flight.dir, "marker");
 		const secret = path.join(flight.dir, "secret");
 		fs.writeFileSync(secret, "SECRET-CONTENT-7");

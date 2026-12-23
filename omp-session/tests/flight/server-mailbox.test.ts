@@ -797,7 +797,8 @@ describe("flight mailbox direct-row boundary validation", () => {
 		"refuses malformed direct row (%s): acks failed, notifies once at error, sends nothing, and delivers the clean row behind it",
 		async (_label, badInput, expectedReason) => {
 			const terminal = `tm-${terminalSeq++}`;
-			const rig = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: sharedTowerId, HC_TERMINAL_ID: terminal }, { server: { running: sharedServer }, tower: false });
+			const rig = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: sharedTowerId, AIRPORT_FLIGHT: terminal, HC_TERMINAL_ID: terminal }, { server: { running: sharedServer }, tower: false });
+			rig.sessionId = `omp-${terminal}`;
 			const bad = insertDirectRow(sharedServer.home, { towerId: sharedTowerId, terminal, ...badInput });
 			const clean = insertDirectRow(sharedServer.home, { towerId: sharedTowerId, terminal, payload: "clean follower" });
 
@@ -822,7 +823,8 @@ describe("flight mailbox direct-row boundary validation", () => {
 		["angle brackets with Unicode and emoji", "price is < 5 and > 3 \u{1F680} \u00FCn\u00EFcode"],
 	] as const)("fit direct text with %s arrives byte-for-byte and acks idle_started", async (_label, text) => {
 		const terminal = `tf-${terminalSeq++}`;
-		const rig = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: sharedTowerId, HC_TERMINAL_ID: terminal }, { server: { running: sharedServer }, tower: false });
+		const rig = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: sharedTowerId, AIRPORT_FLIGHT: terminal, HC_TERMINAL_ID: terminal }, { server: { running: sharedServer }, tower: false });
+		rig.sessionId = `omp-${terminal}`;
 		const row = insertDirectRow(sharedServer.home, { towerId: sharedTowerId, terminal, payload: text });
 
 		await rig.fire("session_start");
