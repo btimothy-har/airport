@@ -1,62 +1,47 @@
-//! Resolves an executable name against an injected `PATH` environment.
+//! Checks that the server's `PATH` contains an executable `omp` before starting a checker.
 
 use std::fs;
-use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use airport_machine::host::Env;
 
-/// Finds the first executable regular file named `program` on `env`'s `PATH`.
-/// Relative `PATH` entries are resolved against the current working directory.
-pub(crate) fn find_in_path(env: &dyn Env, program: &str) -> io::Result<Option<PathBuf>> {
-    let Some(path_var) = env.get("PATH") else {
-        return Ok(None);
-    };
-    let Some(candidate) = std::env::split_paths(&path_var)
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .map(|dir| dir.join(program))
-        .find(|p| {
-            fs::metadata(p).is_ok_and(|m| {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    m.is_file() && m.permissions().mode() & 0o111 != 0
-                }
-                #[cfg(not(unix))]
-                {
-                    m.is_file()
-                }
-            })
-        })
-    else {
-        return Ok(None);
-    };
-    if candidate.is_absolute() {
-        Ok(Some(candidate))
-    } else {
-        std::env::current_dir().map(|cwd| Some(cwd.join(candidate)))
-    }
+fn is_executable_file(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|m| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            m.is_file() && m.permissions().mode() & 0o111 != 0
+        }
+        #[cfg(not(unix))]
+        {
+            m.is_file()
+        }
+    })
 }
 
-/// Resolves `omp` (required) and `bun`'s parent directory (optional, for `#!/usr/bin/env bun`).
-pub(crate) fn resolve_omp_and_bun(env: &dyn Env) -> io::Result<Option<(PathBuf, String)>> {
-    let Some(omp) = find_in_path(env, "omp")? else {
-        return Ok(None);
-    };
-    let bun_dir = find_in_path(env, "bun")?
-        .and_then(|p| p.parent().map(|d| d.to_string_lossy().into_owned()))
-        .unwrap_or_default();
-    Ok(Some((omp, bun_dir)))
+/// Returns `env`'s `PATH` with empty and relative entries dropped, when one of the remaining
+/// absolute entries holds an executable regular file named `omp`.
+pub(crate) fn server_path_with_omp(env: &dyn Env) -> Option<String> {
+    let path_var = env.get("PATH")?;
+    let dirs: Vec<PathBuf> = std::env::split_paths(&path_var)
+        .filter(|dir| dir.is_absolute())
+        .collect();
+    if !dirs.iter().any(|dir| is_executable_file(&dir.join("omp"))) {
+        return None;
+    }
+    std::env::join_paths(dirs)
+        .ok()
+        .and_then(|s| s.into_string().ok())
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     use airport_machine::host::env_of;
 
-    use super::find_in_path;
+    use super::server_path_with_omp;
     use crate::machine::test_support::unique_temp_dir;
 
     fn write_exec(path: &Path) {
@@ -70,7 +55,7 @@ mod tests {
     }
 
     #[test]
-    fn find_in_path_returns_none_when_unset_empty_non_executable_or_directory() {
+    fn server_path_with_omp_rejects_unset_empty_relative_non_executable_and_directory() {
         let dir = unique_temp_dir("path-miss");
         let empty = dir.join("empty");
         let nonexec = dir.join("nonexec");
@@ -88,6 +73,7 @@ mod tests {
         for (label, env) in [
             ("PATH unset", env_of(&[])),
             ("PATH empty", env_of(&[("PATH", "")])),
+            ("relative only", env_of(&[("PATH", ".:rel/bin")])),
             ("empty dir", env_of(&[("PATH", empty.to_str().unwrap())])),
             (
                 "non-executable file",
@@ -98,46 +84,35 @@ mod tests {
                 env_of(&[("PATH", dir_bin.to_str().unwrap())]),
             ),
         ] {
-            assert_eq!(find_in_path(&env, "omp").unwrap(), None, "{label}");
+            assert_eq!(server_path_with_omp(&env), None, "{label}");
         }
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn find_in_path_skips_unusable_entries_honors_order_and_absolutizes_relative_entries() {
+    fn server_path_with_omp_drops_empty_and_relative_entries_and_preserves_absolute_order() {
         let dir = unique_temp_dir("path-hit");
         let nonexec = dir.join("nonexec");
-        let dir_bin = dir.join("dirbin");
-        let first = dir.join("first with 'spaces' and $var");
-        let second = dir.join("second");
+        let good = dir.join("bin with 'spaces' and $var");
+        let tools = dir.join("tools with 'spaces'");
         fs::create_dir_all(&nonexec).unwrap();
-        fs::create_dir_all(dir_bin.join("omp")).unwrap();
+        fs::create_dir_all(&tools).unwrap();
         fs::write(nonexec.join("omp"), "#!/bin/sh\n").unwrap();
-        write_exec(&first.join("omp"));
-        write_exec(&second.join("omp"));
+        write_exec(&good.join("omp"));
 
-        let cwd = std::env::current_dir().unwrap();
-        let mut rel_first = PathBuf::new();
-        for _ in 0..cwd.components().count() {
-            rel_first.push("..");
-        }
-        rel_first.push(first.strip_prefix("/").unwrap());
-        let path_var = std::env::join_paths([
+        let raw = std::env::join_paths([
             Path::new(""),
+            Path::new("."),
+            Path::new("rel/bin"),
             nonexec.as_path(),
-            dir_bin.as_path(),
-            rel_first.as_path(),
-            second.as_path(),
+            good.as_path(),
+            tools.as_path(),
         ])
         .unwrap();
-
-        let env = env_of(&[("PATH", path_var.to_str().unwrap())]);
-        let found = find_in_path(&env, "omp").unwrap().unwrap();
-        assert!(found.is_absolute(), "{found:?}");
-        assert_eq!(
-            fs::canonicalize(&found).unwrap(),
-            fs::canonicalize(first.join("omp")).unwrap()
-        );
+        let expected =
+            std::env::join_paths([nonexec.as_path(), good.as_path(), tools.as_path()]).unwrap();
+        let env = env_of(&[("PATH", raw.to_str().unwrap())]);
+        assert_eq!(server_path_with_omp(&env).as_deref(), expected.to_str());
         let _ = fs::remove_dir_all(&dir);
     }
 }

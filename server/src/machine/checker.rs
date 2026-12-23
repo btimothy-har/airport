@@ -16,7 +16,7 @@ use airport_machine::{HerdrClient, HerdrError, RpcErrorKind, RunTerminal, Termin
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::machine::checker_path::resolve_omp_and_bun;
+use crate::machine::checker_path::server_path_with_omp;
 
 pub(crate) const CHECKER_ROLE_KEY: &str = "airport.role";
 pub(crate) const CHECKER_ROLE_VAL: &str = "checker";
@@ -26,21 +26,21 @@ const MAX_RESULT_BYTES: u64 = 256 * 1024;
 
 // A checker has no airport identity and never talks to Herdr or airport-server, so unset every
 // variable whose name starts with AIRPORT_, HC_, or HERDR_ before starting omp.
-const CHECKER_SHELL_SCRIPT: &str = r#"eval "$(env | awk -F= '/^(AIRPORT_|HC_|HERDR_)[A-Za-z0-9_]*=/{print "unset " $1}')"
-schema="$1"; prompt="$2"; out="$3"; explicit_model="$4"; tools="$5"; omp="$6"; bun_dir="$7"
-if [ -n "$bun_dir" ]; then export PATH="$bun_dir:$PATH"; fi
+const CHECKER_SHELL_SCRIPT: &str = r#"schema="$1"; prompt="$2"; out="$3"; explicit_model="$4"; tools="$5"; server_path="$6"
+if [ -n "$server_path" ]; then export PATH="$server_path${PATH:+:$PATH}"; fi
+eval "$(env | awk -F= '/^(AIRPORT_|HC_|HERDR_)[A-Za-z0-9_]*=/{print "unset " $1}')"
 set -- -p --no-extensions --no-skills --no-rules --no-context-files --no-title --no-session --no-tools
 if [ -n "$tools" ]; then set -- "$@" "--tools=$tools"; fi
 if [ -n "$explicit_model" ]; then
   set -- "$@" "--model=$explicit_model"
 else
-  case "$("$omp" config get modelRoles --json 2>/dev/null)" in
+  case "$(omp config get modelRoles --json 2>/dev/null)" in
     *'"checker":'*) set -- "$@" --model=@checker ;;
     *'"validator":'*) set -- "$@" --model=@validator ;;
     *'"default":'*) set -- "$@" --model=@default ;;
   esac
 fi
-exec "$omp" "$@" --output-schema "$schema" --output-schema-mode=strict -- "@$prompt" > "$out""#;
+exec omp "$@" --output-schema "$schema" --output-schema-mode=strict -- "@$prompt" > "$out""#;
 
 #[derive(Debug, Clone)]
 pub struct CheckRequest {
@@ -248,9 +248,7 @@ pub async fn start_check(
             "run_dir must be outside the working copy".into(),
         ));
     }
-    let (omp_path, bun_dir) = resolve_omp_and_bun(env)
-        .map_err(|e| CheckerError::Io(format!("cannot read current directory: {e}")))?
-        .ok_or(CheckerError::OmpNotFound)?;
+    let server_path = server_path_with_omp(env).ok_or(CheckerError::OmpNotFound)?;
 
     let check_id = new_run_id().map_err(CheckerError::Io)?;
     let per_run_dir = canon_run_dir.join(format!("check-{check_id}"));
@@ -289,8 +287,7 @@ pub async fn start_check(
                 .unwrap_or_default()
                 .into(),
             req.tools.join(","),
-            omp_path.to_string_lossy().into_owned(),
-            bun_dir,
+            server_path,
         ],
         cwd: Some(worktree.to_string_lossy().into_owned()),
         labels,

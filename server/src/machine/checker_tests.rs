@@ -232,7 +232,10 @@ async fn start_check_launches_login_shell_with_ownership_labels_mode_0700_and_fi
     assert_eq!(PathBuf::from(argv[6].as_str().unwrap()), handle.result_file);
     assert_eq!(argv[7], "stub/m");
     assert_eq!(argv[8], "read,bash");
-    assert_eq!(argv[9], fake_omp.to_string_lossy().as_ref());
+    assert_eq!(
+        argv[9],
+        fake_omp.parent().unwrap().to_string_lossy().as_ref()
+    );
     assert_eq!(
         serde_json::from_str::<Value>(&fs::read_to_string(argv[4].as_str().unwrap()).unwrap())
             .unwrap(),
@@ -308,7 +311,8 @@ async fn start_check_cleans_up_on_rpc_error_and_returns_context_on_uncertain_err
 #[test]
 fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_env() {
     let dir = unique_temp_dir("checker-roles");
-    let fake_omp = write_fake_omp(&dir.join("bin"));
+    let bin = dir.join("bin");
+    write_fake_omp(&bin);
     let path_env = std::env::var("PATH").unwrap_or_default();
     let special = dir.join("dir with 'quote' and $var");
     fs::create_dir_all(&special).unwrap();
@@ -389,8 +393,7 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
                 out.to_str().unwrap(),
                 explicit,
                 tools,
-                fake_omp.to_str().unwrap(),
-                "",
+                bin.to_str().unwrap(),
             ])
             .env_clear()
             .env("PATH", &path_env)
@@ -481,8 +484,7 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
         env_out.to_str().unwrap(),
         "",
         "",
-        fake_omp.to_str().unwrap(),
-        "",
+        bin.to_str().unwrap(),
     ])
     .env_clear()
     .env("PATH", &path_env)
@@ -504,19 +506,22 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
 }
 
 #[tokio::test]
-async fn start_check_runs_server_resolved_omp_when_absent_from_shell_path_including_spaces() {
+async fn start_check_passes_server_path_for_omp_and_checker_tools_including_spaces() {
     let dir = unique_temp_dir("checker-omp-path");
     let wt = dir.join("wt");
     let runs = dir.join("runs");
     let omp_dir = dir.join("bin with 'spaces' and $var");
-    let bun_dir = dir.join("bun with 'spaces'");
+    let tools_dir = dir.join("tools with 'spaces'");
     fs::create_dir_all(&wt).unwrap();
-    write_script(&bun_dir.join("bun"), "#!/bin/sh\nexec /bin/sh \"$@\"\n");
+    write_script(
+        &tools_dir.join("repo-helper"),
+        "#!/bin/sh\nprintf 'HELPER_OK\\n'\n",
+    );
     write_script(
         &omp_dir.join("omp"),
-        "#!/usr/bin/env bun\nif [ \"$1\" = config ] && [ \"$2\" = get ] && [ \"$3\" = modelRoles ]; then printf '%s\\n' \"$FAKE_ROLES_JSON\"; exit 0; fi\nprintf '%s\\n' \"$@\"\n",
+        "#!/bin/sh\nif [ \"$1\" = config ] && [ \"$2\" = get ] && [ \"$3\" = modelRoles ]; then printf '%s\\n' \"$FAKE_ROLES_JSON\"; exit 0; fi\nrepo-helper\nprintf '%s\\n' \"$@\"\n",
     );
-    let path_var = std::env::join_paths([omp_dir.as_path(), bun_dir.as_path()]).unwrap();
+    let path_var = std::env::join_paths([omp_dir.as_path(), tools_dir.as_path()]).unwrap();
 
     let (client, log) = spawn_herdr(&dir, |method, _| {
         assert_eq!(method, "terminal.run");
@@ -534,7 +539,7 @@ async fn start_check_runs_server_resolved_omp_when_absent_from_shell_path_includ
         .iter()
         .map(|v| v.as_str().unwrap().to_string())
         .collect();
-    // Execute the exact command Herdr would run, with both omp and bun absent from the shell's PATH.
+    // Execute the exact command Herdr would run, with both omp and repo-helper absent from the shell's PATH.
     let out = Command::new(&argv[0])
         .args(&argv[1..])
         .env_clear()
@@ -552,6 +557,7 @@ async fn start_check_runs_server_resolved_omp_when_absent_from_shell_path_includ
         .lines()
         .map(String::from)
         .collect();
+    assert!(args.iter().any(|a| a == "HELPER_OK"), "{args:?}");
     assert!(args.iter().any(|a| a == "--model=@checker"), "{args:?}");
     let _ = fs::remove_dir_all(&dir);
 }
@@ -578,6 +584,7 @@ async fn start_check_fails_plainly_when_omp_is_not_on_server_path() {
     let (client, log) = spawn_herdr(&dir, |_, _| json!({"result": wire_terminal("t1")})).await;
     let cases = [
         ("PATH unset", env_of(&[])),
+        ("PATH empty", env_of(&[("PATH", "")])),
         (
             "empty dir",
             env_of(&[("PATH", empty_bin.to_str().unwrap())]),
