@@ -433,8 +433,18 @@ async fn external_post_deliveries_refuses_plan_check_for_all_roles() {
     let app = build_router(state);
     for (role, token, sender_kind, sender_agent_id) in [
         ("human", human_token, "human", None),
-        ("controller", ctrl_token, "controller", Some(ctrl_agent.as_str())),
-        ("pilot", pilot_token, "pilot", Some(pilot_flight.pilot_agent_id.as_str())),
+        (
+            "controller",
+            ctrl_token,
+            "controller",
+            Some(ctrl_agent.as_str()),
+        ),
+        (
+            "pilot",
+            pilot_token,
+            "pilot",
+            Some(pilot_flight.pilot_agent_id.as_str()),
+        ),
     ] {
         let mut body = json!({
             "tower_id": tower.id,

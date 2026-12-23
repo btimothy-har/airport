@@ -59,7 +59,6 @@ fn internal(e: impl std::fmt::Display) -> StoreError {
     StoreError::Internal(e.to_string())
 }
 
-
 const SELECT_FROM: &str = "
     SELECT d.id, d.tower_id, d.recipient_agent_id, d.kind, d.sender_kind, d.sender_agent_id,
            f.callsign, d.nonce, d.payload_json, d.state, d.ack_mode, d.expect_report,
@@ -252,7 +251,13 @@ pub fn list_deliveries(
     tower_filter: Option<&str>,
     state_filter: Option<DeliveryState>,
 ) -> Result<Vec<Delivery>, StoreError> {
-    list_deliveries_at(store, recipient_agent_id, tower_filter, state_filter, now_ms())
+    list_deliveries_at(
+        store,
+        recipient_agent_id,
+        tower_filter,
+        state_filter,
+        now_ms(),
+    )
 }
 
 fn list_deliveries_at(

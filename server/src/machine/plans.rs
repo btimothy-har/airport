@@ -16,8 +16,8 @@ use airport_machine::flight_state::{DELIVERY_MS, is_delivered};
 use airport_machine::plan_format::{continued_text, next_text};
 use airport_machine::text::{check_text, scrub};
 use airport_protocol::{
-    AnswerPlanRequest, AnswerPlanResponse, CreateDeliveryRequest, DeliveryKind,
-    DeliverySenderKind, Plan, PlanActor, PlanAnswerAction, PlanState,
+    AnswerPlanRequest, AnswerPlanResponse, CreateDeliveryRequest, DeliveryKind, DeliverySenderKind,
+    Plan, PlanActor, PlanAnswerAction, PlanState,
 };
 use axum::Json;
 use axum::extract::{Path, State, rejection::JsonRejection};
