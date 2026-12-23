@@ -66,10 +66,7 @@ pub(crate) fn controller_news(
          ORDER BY u.id ASC",
     )
     .map_err(internal)?
-    .query_map(
-        params![after, tower_place, tower_prefix],
-        row_to_update,
-    )
+    .query_map(params![after, tower_place, tower_prefix], row_to_update)
     .map_err(internal)?
     .collect::<Result<Vec<_>, _>>()
     .map_err(internal)
