@@ -11,7 +11,7 @@ use crate::tickets::store::{
     CallerScope, ListTicketsFilter, create_ticket, get_ticket, list_tickets,
 };
 use crate::tickets::updates::{post_ticket_update, release_all_tickets};
-use rusqlite::{params, types::Value};
+use rusqlite::types::Value;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;

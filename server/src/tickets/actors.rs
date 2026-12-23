@@ -38,6 +38,51 @@ impl HolderKind {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ActorRef {
+    Human,
+    Program,
+    Agent(AgentId, String),
+}
+
+impl ActorRef {
+    pub fn kind_str(&self) -> &'static str {
+        match self {
+            Self::Human => "human",
+            Self::Program => "program",
+            Self::Agent(_, _) => "agent",
+        }
+    }
+
+    pub fn agent_id(&self) -> Option<&str> {
+        match self {
+            Self::Agent(id, _) => Some(id.as_str()),
+            Self::Human | Self::Program => None,
+        }
+    }
+
+    pub fn display(&self) -> &str {
+        match self {
+            Self::Human => "human",
+            Self::Program => "program",
+            Self::Agent(_, d) => d.as_str(),
+        }
+    }
+
+    pub fn from_caller(caller: &CallerScope) -> Self {
+        match caller.role {
+            TokenRole::Human => Self::Human,
+            TokenRole::Controller | TokenRole::Pilot => Self::Agent(
+                caller
+                    .agent_id
+                    .clone()
+                    .expect("controller/pilot CallerScope carries agent_id"),
+                caller.actor.clone(),
+            ),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct StoredTicket {
     pub ticket: Ticket,
@@ -60,7 +105,15 @@ pub struct CallerScope {
 }
 
 pub(crate) const TICKET_SELECT: &str = "
-    t.id, t.place_key, t.place_label, t.title, t.body, t.state, t.rank, t.filed_by,
+    t.id, t.place_key, t.place_label, t.title, t.body, t.state, t.rank,
+    CASE t.filed_by_kind
+        WHEN 'human' THEN 'human'
+        WHEN 'program' THEN 'program'
+        ELSE CASE fa.kind
+            WHEN 'controller' THEN 'controller:' || fa.tower_id
+            ELSE fa.tower_id || '/' || COALESCE(ff.callsign, '') || '@' || COALESCE(fast.terminal, '')
+        END
+    END,
     CASE t.holder_kind
         WHEN 'human' THEN 'human'
         WHEN 'controller' THEN 'controller:' || ha.tower_id
@@ -80,6 +133,9 @@ pub(crate) const TICKET_SELECT: &str = "
 
 pub(crate) const TICKET_FROM: &str = "
     FROM tickets t
+    LEFT JOIN agents fa ON fa.id = t.filed_by_agent_id
+    LEFT JOIN agent_state fast ON fast.agent_id = fa.id
+    LEFT JOIN flights ff ON ff.id = fa.flight_id
     LEFT JOIN agents ha ON ha.id = t.holding_agent_id
     LEFT JOIN agent_state hast ON hast.agent_id = ha.id
     LEFT JOIN flights hf ON hf.id = t.holding_flight_id
@@ -87,6 +143,23 @@ pub(crate) const TICKET_FROM: &str = "
     LEFT JOIN agents aa ON aa.flight_id = af.id AND aa.kind = 'pilot'
     LEFT JOIN agent_state aast ON aast.agent_id = aa.id";
 
+pub(crate) const UPDATE_SELECT: &str = "
+    u.id, u.ticket_id, u.state, u.kind,
+    CASE u.author_kind
+        WHEN 'human' THEN 'human'
+        WHEN 'program' THEN 'program'
+        ELSE CASE ua.kind
+            WHEN 'controller' THEN 'controller:' || ua.tower_id
+            ELSE ua.tower_id || '/' || COALESCE(uf.callsign, '') || '@' || COALESCE(uast.terminal, '')
+        END
+    END,
+    u.text, u.closed_as, u.at";
+
+pub(crate) const UPDATE_FROM: &str = "
+    FROM ticket_updates u
+    LEFT JOIN agents ua ON ua.id = u.author_agent_id
+    LEFT JOIN agent_state uast ON uast.agent_id = ua.id
+    LEFT JOIN flights uf ON uf.id = ua.flight_id";
 pub(crate) fn row_to_stored_ticket(r: &rusqlite::Row<'_>) -> rusqlite::Result<StoredTicket> {
     let holder_kind = r
         .get::<_, Option<String>>(9)?
@@ -346,7 +419,7 @@ pub(crate) fn release_tickets_for_tower_tx(
     tx: &Transaction<'_>,
     cfg: StoreConfig,
     tower_id: &str,
-    author: &str,
+    author: &ActorRef,
     reason: &str,
     now: i64,
 ) -> Result<(Vec<i64>, Vec<ServerEvent>), StoreError> {

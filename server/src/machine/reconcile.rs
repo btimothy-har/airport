@@ -18,7 +18,6 @@ use crate::machine::runtime::MachineRuntime;
 use crate::store::{Store, StoreConfig, StoreError, internal, now_ms};
 use crate::tickets::updates::release_tickets_for_holder_tx;
 
-const SERVER_AUTHOR: &str = "server";
 const SESSION_ENDED_REASON: &str = "the flight's session ended";
 
 #[derive(Clone)]
@@ -55,7 +54,7 @@ fn release_tx(
         tx,
         cfg,
         holder,
-        SERVER_AUTHOR,
+        &crate::tickets::actors::ActorRef::Program,
         SESSION_ENDED_REASON,
         Some(tower_id),
         now,

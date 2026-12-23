@@ -433,7 +433,7 @@ pub fn end_tower(
             &tx,
             cfg,
             tower_id,
-            "human",
+            &crate::tickets::actors::ActorRef::Human,
             "tower ended",
             now,
         )?;

@@ -1,7 +1,10 @@
 use crate::auth::TokenRole;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, internal, now_ms};
-use crate::tickets::actors::{TICKET_FROM, TICKET_SELECT, caller_holder_cols, is_same_holder};
+use crate::tickets::actors::{
+    ActorRef, TICKET_FROM, TICKET_SELECT, UPDATE_FROM, UPDATE_SELECT, caller_holder_cols,
+    is_same_holder,
+};
 use crate::tickets::contract::{
     CloseReason, PostTicketUpdateRequest, PostTicketUpdateResponse, ReleaseAllTicketsRequest,
     Ticket, TicketLinkKind, TicketState, TicketUpdateKind, TicketUpdatedEventData,
@@ -358,8 +361,7 @@ pub fn post_ticket_update(
         if matches!(action, TransitionAction::ClaimNoOp) {
             let update = tx
                 .query_row(
-                    "SELECT id, ticket_id, state, kind, author, text, closed_as, at
-                     FROM ticket_updates WHERE ticket_id = ?1 ORDER BY id DESC LIMIT 1",
+                    &format!("SELECT {UPDATE_SELECT} {UPDATE_FROM} WHERE u.ticket_id = ?1 ORDER BY u.id DESC LIMIT 1"),
                     params![ticket_id],
                     row_to_update,
                 )
@@ -488,6 +490,7 @@ pub fn post_ticket_update(
             }
         }
 
+        let actor_ref = ActorRef::from_caller(caller);
         let update_state = (update_kind != TicketUpdateKind::Note).then_some(req.state);
         let update = insert_update_tx(
             &tx,
@@ -495,33 +498,17 @@ pub fn post_ticket_update(
                 ticket_id,
                 state: update_state,
                 kind: update_kind,
-                author: &caller.actor,
+                author: &actor_ref,
                 text: &text,
                 closed_as: req.closed_as,
                 at: now,
             },
         )?;
         if let Some(b) = &branch {
-            insert_link_tx(
-                &tx,
-                ticket_id,
-                TicketLinkKind::Branch,
-                b,
-                &caller.actor,
-                Some(update.id),
-                now,
-            )?;
+            insert_link_tx(&tx, ticket_id, TicketLinkKind::Branch, b, &actor_ref, Some(update.id), now)?;
         }
         if let Some(p) = &pull {
-            insert_link_tx(
-                &tx,
-                ticket_id,
-                TicketLinkKind::Pull,
-                p,
-                &caller.actor,
-                Some(update.id),
-                now,
-            )?;
+            insert_link_tx(&tx, ticket_id, TicketLinkKind::Pull, p, &actor_ref, Some(update.id), now)?;
         }
         let ticket = require_ticket(&tx, ticket_id)?.ticket;
         let ev_tower = event_tower_for_place(&tx, caller, &ticket.place_key)?;
@@ -574,11 +561,12 @@ pub fn release_all_tickets(
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
+        let actor_ref = ActorRef::from_caller(caller);
         let (released, events) = release_tickets_for_holder_tx(
             &tx,
             cfg,
             &holder,
-            &caller.actor,
+            &actor_ref,
             &reason,
             caller.tower_id.as_deref(),
             now,
@@ -601,7 +589,7 @@ pub(crate) fn release_tickets_for_holder_tx(
     tx: &Transaction<'_>,
     cfg: StoreConfig,
     holder: &str,
-    author: &str,
+    author: &ActorRef,
     reason: &str,
     event_tower_id: Option<&str>,
     now: i64,
@@ -630,7 +618,7 @@ pub(crate) fn release_stored_tickets_tx(
     tx: &Transaction<'_>,
     cfg: StoreConfig,
     held: Vec<StoredTicket>,
-    author: &str,
+    author: &ActorRef,
     reason: &str,
     event_tower_id: Option<&str>,
     now: i64,

@@ -47,13 +47,9 @@ fn derive_sent_back(
     if ticket.state != TicketState::Done {
         return Ok(false);
     }
-    let Some(author) = crate::tickets::reserved::latest_done_author(tx, ticket.id)? else {
-        return Ok(false);
-    };
-    let Some((flight_part, _done_term)) = author.rsplit_once('@') else {
-        return Ok(false);
-    };
-    let Some((done_tower, done_flight)) = flight_part.split_once('/') else {
+    let Some((done_tower, done_flight_id)) =
+        crate::tickets::reserved::latest_done_flight_id(tx, ticket.id)?
+    else {
         return Ok(false);
     };
     if caller
@@ -63,15 +59,7 @@ fn derive_sent_back(
     {
         return Ok(false);
     }
-    let target: Option<(String, String)> = tx
-        .query_row(
-            "SELECT tower_id, callsign FROM flights WHERE id = ?1",
-            params![target_flight_id.as_str()],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()
-        .map_err(internal)?;
-    Ok(target.is_some_and(|(t, c)| t == done_tower && c == done_flight))
+    Ok(&done_flight_id == target_flight_id)
 }
 
 pub fn update_ticket_metadata(

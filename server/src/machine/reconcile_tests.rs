@@ -151,8 +151,8 @@ fn seed_ticket(deps: &ReconcileDeps, holder: &str, assigned_to: Option<&str>) ->
                 }
             });
             c.execute(
-                "INSERT INTO tickets (place_key, place_label, title, body, state, holder_kind, holding_flight_id, holding_agent_id, assigned_flight_id, filed_by, created_at, updated_at)
-                 VALUES ('/tmp/p1', 'p1', 't', 'b', 'claimed', 'flight', ?1, ?2, ?3, 'human', 1000, 1000)",
+                "INSERT INTO tickets (place_key, place_label, title, body, state, holder_kind, holding_flight_id, holding_agent_id, assigned_flight_id, filed_by_kind, filed_by_agent_id, created_at, updated_at)
+                 VALUES ('/tmp/p1', 'p1', 't', 'b', 'claimed', 'flight', ?1, ?2, ?3, 'human', NULL, 1000, 1000)",
                 params![hfid, haid, afid],
             )
             .map_err(internal)?;
