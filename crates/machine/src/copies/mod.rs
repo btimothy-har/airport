@@ -462,3 +462,9 @@ mod setup_rollback_tests;
 
 #[cfg(test)]
 mod gap_tests;
+
+pub mod nested;
+pub use nested::{
+    CHECKER_DIR_NAME, CHECKER_EXCLUDE_LINE, cleanup_nested_checkouts, create_nested_checkout,
+    ensure_local_exclude, is_valid_checkout_name, remove_nested_checkout,
+};
