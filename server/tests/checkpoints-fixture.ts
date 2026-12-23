@@ -133,7 +133,7 @@ export async function setupTower(placeKey = "/work/project-a") {
 	const home = mkHome();
 	const srv = await startServer(home);
 	const towerId = await createTower(srv, placeKey);
-	const ctrlKey = `${towerId}/controller`;
+	const ctrlKey = `controller:${towerId}`;
 	const ctrlTerminal = `controller:${towerId}`;
 	const ctrl = await mintTokenFile(srv, {
 		role: "controller",

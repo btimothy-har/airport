@@ -76,7 +76,8 @@ export function serverTowers(client: AirportClient): TowersDomain {
 		async sessionRow(space, key) {
 			try {
 				const rows = await client.agents.listSessions(space, key);
-				const exact = rows.find(rec => rec.key === key);
+				const matching = rows.filter(rec => rec.key === key);
+				const exact = matching.find(rec => rec.presence === "live") ?? matching.at(-1);
 				return exact ? toSessionRow({ ...exact, terminal: exact.terminal ?? "" }) : undefined;
 			} catch (error) {
 				if (error instanceof ClientError && error.status === 404) return undefined;

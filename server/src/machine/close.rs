@@ -102,10 +102,19 @@ pub async fn close_flight(
     let omp_id = sessions_store::list_sessions(&state.store, &tower.id, Some(&prefix))
         .ok()
         .and_then(|rows| {
-            rows.iter()
-                .find(|r| r.key == key)
+            let own: Vec<_> = rows
+                .into_iter()
+                .filter(|r| r.agent_id == flight.pilot_agent_id)
+                .collect();
+            own.iter()
+                .find(|r| {
+                    r.key == key && r.omp_session_id.as_deref().is_some_and(|s| !s.is_empty())
+                })
                 .and_then(|r| r.omp_session_id.clone())
-                .or_else(|| rows.into_iter().find_map(|r| r.omp_session_id))
+                .or_else(|| {
+                    own.into_iter()
+                        .find_map(|r| r.omp_session_id.filter(|s| !s.is_empty()))
+                })
         });
 
     let settled = match close_store::settle_and_delete_flight(

@@ -263,7 +263,7 @@ describe("Herdr feed automatic reconciliation", () => {
 				&& (await ticketOf(srv.url, tok, tkOrphan.id)).ticket.state === "ready";
 		});
 
-		expect((await sessionsOf(srv.url, tok, t1)).find(s => s.key === `${t1}/controller`)?.presence).not.toBe("ended");
+		expect((await sessionsOf(srv.url, tok, t1)).find(s => s.key === `controller:${t1}`)?.presence).not.toBe("ended");
 		expect((await ticketOf(srv.url, tok, tk1.id)).ticket.state).toBe("claimed");
 		expect((await ticketOf(srv.url, tok, tk2.id)).ticket.state).toBe("ready");
 		expect((await ticketOf(srv.url, tok, tk3.id)).ticket.state).toBe("ready");

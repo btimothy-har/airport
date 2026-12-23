@@ -103,7 +103,7 @@ fn reconcile_matching(
                      FROM sessions s
                      JOIN agents a ON a.id = s.agent_id
                      LEFT JOIN flights f ON f.id = a.flight_id
-                     WHERE a.tower_id = ?1 AND s.ended_at IS NULL AND s.terminal IS NOT NULL
+                     WHERE a.tower_id = ?1 AND a.kind != 'checker' AND s.ended_at IS NULL AND s.terminal IS NOT NULL
                      ORDER BY s.started_at ASC, s.id ASC",
                 )
                 .map_err(internal)?;
@@ -308,6 +308,9 @@ pub(crate) fn release_orphan_holder(
     Ok(released_ids)
 }
 
+#[cfg(test)]
+#[path = "reconcile_checker_tests.rs"]
+mod checker_tests;
 #[cfg(test)]
 #[path = "reconcile_tests.rs"]
 mod tests;

@@ -40,7 +40,11 @@ fn require_create_caller<'a>(
     tower_id: &str,
 ) -> Result<CheckpointCaller<'a>, Response> {
     match auth.identity.role {
-        TokenRole::Human => Ok(CheckpointCaller::Human),
+        TokenRole::Human => Err(api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "only controller and pilot sessions can record checkpoints",
+        )),
         TokenRole::Controller => {
             if auth.identity.tower_id.as_deref() == Some(tower_id) {
                 Ok(CheckpointCaller::Controller)

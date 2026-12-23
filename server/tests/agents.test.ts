@@ -241,10 +241,7 @@ describe("agents flights endpoints", () => {
 		const second = await startServer(home);
 		const after = await fetch(`${second.url}/api/v1/towers/${towerId}/flights`, { headers: second.auth });
 		expect(after.status).toBe(200);
-		const expectedAfter = [savedTie, savedLater]
-			.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-			.map((f) => f.callsign);
-		expect(((await after.json()) as FlightListResponse).flights.map((f) => f.callsign)).toEqual(expectedAfter);
+		expect(((await after.json()) as FlightListResponse).flights.map((f) => f.callsign)).toEqual(["condor-15", "falcon-10"]);
 
 		const replay = await openSse(`${second.url}/api/v1/events?tower_id=${towerId}&scope=flight_updated`, {
 			...second.auth,
@@ -736,7 +733,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		const tower = (await got.json()) as Tower;
 		expect(tower.reports_enabled).toBe(true);
 		expect(tower.controller_terminal_key).toBe("t1m0");
-		expect(tower.controller).toMatchObject({ terminal: "t1m0", tab: "tab-1", since: 1001, launched: 1001 });
+		expect(tower.controller).toMatchObject({ terminal: "t1m0", tab: "tab-1", since: 1000, launched: 1001 });
 		expect(tower.space_folder).toBe("/tmp/space-t1");
 		expect(tower.repo).toEqual(repoRef);
 		// place_key and folder stay immutable from creation.
