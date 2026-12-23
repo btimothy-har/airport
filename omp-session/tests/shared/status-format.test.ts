@@ -5,17 +5,18 @@ import { PLAN_MARK } from "../../../core/format/text.ts";
 import type { Plan } from "../../../core/store/plans.ts";
 import { formatControllerStatus, formatPilotStatus } from "../../shared/status-format.ts";
 
-const baseFlight = (id: string, over: Partial<TowerStatusFlight> = {}): TowerStatusFlight => ({
-	id,
-	title: `Task ${id}`,
-	terminal: `t-${id}`,
+const baseFlight = (callsign: string, over: Partial<TowerStatusFlight> = {}): TowerStatusFlight => ({
+	id: `fl_${callsign.charCodeAt(0).toString(16).padStart(16, "0")}`,
+	callsign,
+	title: `Task ${callsign}`,
+	terminal: `t-${callsign}`,
 	effort: null,
 	launched: 1_000,
 	repo: { key: "/r", label: "r", main: "/r" },
-	copy: { kind: "full", path: `/wt/${id}`, branch: `wt/${id}`, base: "main" },
+	copy: { kind: "full", path: `/wt/${callsign}`, branch: `wt/${callsign}`, base: "main" },
 	presence: "live",
 	run_id: null,
-	worktree: `/wt/${id}`,
+	worktree: `/wt/${callsign}`,
 	omp_session_id: null,
 	presence_changed_at: null,
 	activity: "working",
@@ -83,20 +84,21 @@ describe("status-format", () => {
 			steps: [{ id: "build", kind: "build", state: "open", goal: "g", criteria: ["c"] }],
 			log: [],
 		};
+		const flightA = baseFlight("a", {
+			copy: { kind: "full", path: "/wt/a b", branch: "wt/a", base: "main" },
+			worktree: "/wt/a\tb",
+			omp_session_id: rawOmp,
+			session_file: "/tmp/omp-a.jsonl",
+			plan: { id: 7, state: "active", active_step: "build", holds: 0 },
+			holds: [
+				{ id: 4, title: "T4", state: "claimed", assigned_to: null, done_by: null },
+				{ id: 5, title: "T5", state: "ready", assigned_to: null, done_by: null },
+			],
+			assigned: [{ id: 6, title: "T6", state: "ready", assigned_to: "a", done_by: null }],
+		});
 		const status = baseStatus(
 			[
-				baseFlight("a", {
-					copy: { kind: "full", path: "/wt/a b", branch: "wt/a", base: "main" },
-					worktree: "/wt/a\tb",
-					omp_session_id: rawOmp,
-					session_file: "/tmp/omp-a.jsonl",
-					plan: { id: 7, state: "active", active_step: "build", holds: 0 },
-					holds: [
-						{ id: 4, title: "T4", state: "claimed", assigned_to: null, done_by: null },
-						{ id: 5, title: "T5", state: "ready", assigned_to: null, done_by: null },
-					],
-					assigned: [{ id: 6, title: "T6", state: "ready", assigned_to: "a", done_by: null }],
-				}),
+				flightA,
 				baseFlight("b", {
 					copy: { kind: "full", path: "/wt/<same>", branch: "wt/b", base: "main" },
 					worktree: "/wt/<same>",
@@ -113,7 +115,7 @@ describe("status-format", () => {
 			},
 		);
 
-		const ctrl = formatControllerStatus(status, { version: "0.2.0 (0123456)", plans: new Map([["a", fullPlan]]), now: 10_000 });
+		const ctrl = formatControllerStatus(status, { version: "0.2.0 (0123456)", plans: new Map([[flightA.callsign, fullPlan]]), now: 10_000 });
 		expect(ctrl).toContain(PLAN_MARK);
 		expect(ctrl).toContain("  repo r, terminal t-a (working), worktree /wt/a b, omp session omp-a\u2039hc>\n");
 		expect(ctrl).toContain('  plan 7 "Ship status" (4) · build open · holds 0');

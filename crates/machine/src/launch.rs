@@ -1,7 +1,7 @@
 //! Flight naming, title normalization, role template and charter rendering helpers, and the in-memory launch turn.
 
 use crate::text::{escape_braces, is_js_ws};
-use airport_protocol::{FlightEffort, FlightRecord, Tower};
+use airport_protocol::{Callsign, FlightEffort, Tower, UpsertFlightRequest};
 use std::collections::HashSet;
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -78,7 +78,7 @@ pub fn normalize_title(raw: &str) -> String {
 }
 
 /// Fills `{{flight}}`, `{{tower}}`, and `{{where}}` in one pass, pulling apart `{{`, `{%`, `{#`.
-pub fn flight_role(template: &str, flight: &FlightRecord, tower_label: &str) -> String {
+pub fn flight_role(template: &str, flight: &UpsertFlightRequest, tower_label: &str) -> String {
     let where_text = format!("in the {} repository", flight.repo.label);
     let (mut out, mut rest) = (String::with_capacity(template.len()), template);
     while let Some(start) = rest.find("{{") {
@@ -86,7 +86,7 @@ pub fn flight_role(template: &str, flight: &FlightRecord, tower_label: &str) -> 
         let after = &rest[start + 2..];
         if let Some((key, tail)) = after.split_once("}}")
             && let Some(v) = match key {
-                "flight" => Some(flight.id.as_str()),
+                "flight" => Some(flight.callsign.as_str()),
                 "tower" => Some(tower_label),
                 "where" => Some(where_text.as_str()),
                 _ => None,
@@ -104,7 +104,7 @@ pub fn flight_role(template: &str, flight: &FlightRecord, tower_label: &str) -> 
     out
 }
 
-fn flight_charter(flight: &FlightRecord, restart: Option<&LaunchRestart>) -> String {
+fn flight_charter(flight: &UpsertFlightRequest, restart: Option<&LaunchRestart>) -> String {
     let prefix = match restart {
         Some(LaunchRestart::Continued) => format!("{REPO_RESTART}\n\n"),
         Some(LaunchRestart::Remade { was }) => format!(
@@ -118,7 +118,7 @@ fn flight_charter(flight: &FlightRecord, restart: Option<&LaunchRestart>) -> Str
     )
 }
 
-pub fn terminal_name(id: &str, title: &str) -> String {
+pub fn terminal_name(id: &Callsign, title: &str) -> String {
     let (mut slug, mut sep) = (String::with_capacity(title.len()), false);
     for ch in title.chars().flat_map(char::to_lowercase) {
         if ch.is_ascii_lowercase() || ch.is_ascii_digit() {
@@ -260,22 +260,22 @@ impl LaunchTurn {
     }
 }
 
-pub fn flight_token_path(home: &Path, space: &str, id: &str) -> PathBuf {
+pub fn flight_token_path(home: &Path, space: &str, callsign: &Callsign) -> PathBuf {
     home.join("spaces")
         .join(space)
-        .join(format!("flight-{id}.token"))
+        .join(format!("flight-{callsign}.token"))
 }
 
-pub fn flight_token_id_path(home: &Path, space: &str, id: &str) -> PathBuf {
+pub fn flight_token_id_path(home: &Path, space: &str, callsign: &Callsign) -> PathBuf {
     home.join("spaces")
         .join(space)
-        .join(format!("flight-{id}.token-id"))
+        .join(format!("flight-{callsign}.token-id"))
 }
 
-pub fn flight_role_path(home: &Path, space: &str, id: &str) -> PathBuf {
+pub fn flight_role_path(home: &Path, space: &str, callsign: &Callsign) -> PathBuf {
     home.join("spaces")
         .join(space)
-        .join(format!("flight-{id}.md"))
+        .join(format!("flight-{callsign}.md"))
 }
 
 pub fn new_run_id() -> Result<String, String> {
@@ -325,7 +325,7 @@ impl<'a> ServerUrlArg<'a> {
 }
 
 pub fn flight_shell_line(
-    flight: &FlightRecord,
+    flight: &UpsertFlightRequest,
     restart: Option<&LaunchRestart>,
     run_id: &str,
     url: ServerUrlArg<'_>,
@@ -357,7 +357,7 @@ pub fn flight_shell_argv(
     home: &Path,
     install: &Path,
     tower: &Tower,
-    flight: &FlightRecord,
+    flight: &UpsertFlightRequest,
     tower_label: &str,
     role_path: &Path,
     restart: Option<&LaunchRestart>,
@@ -370,7 +370,7 @@ pub fn flight_shell_argv(
         line.to_string(),
         "flight".to_string(),
         flight_charter(flight, restart),
-        flight.id.clone(),
+        flight.callsign.as_str().to_string(),
         ps(install.join("omp-session/flight/flight.yml")),
         ps(home.to_path_buf()),
         tower.id.clone(),
@@ -381,7 +381,7 @@ pub fn flight_shell_argv(
         ps(role_path.to_path_buf()),
         flight.title.clone(),
         url.arg_value(),
-        ps(flight_token_path(home, &tower.id, &flight.id)),
+        ps(flight_token_path(home, &tower.id, &flight.callsign)),
     ]
 }
 
@@ -436,8 +436,8 @@ mod tests {
     #[test]
     fn formats_role_escaping_and_restart_charters() {
         use airport_protocol::{PlaceRef, WorkingCopyKind, WorkingCopyRecord};
-        let flight = FlightRecord {
-            id: "owl-1".into(),
+        let flight = UpsertFlightRequest {
+            callsign: Callsign::new("owl-1"),
             title: "Task".into(),
             charter: "Ship it".into(),
             repo: PlaceRef {

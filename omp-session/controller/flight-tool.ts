@@ -60,8 +60,8 @@ export function registerFlightTool(s: AirportSession, look: Look): void {
 			await Promise.all(
 				view.flights.map(async found => {
 					if (!found.plan) return;
-					const plan = await store.planByFlight(space, found.id);
-					if (plan) plans.set(found.id, plan);
+					const plan = await store.planByFlight(space, found.callsign);
+					if (plan) plans.set(found.callsign, plan);
 				}),
 			);
 			return formatControllerStatus(view, { version: buildText(readBuild(install)), plans, now: Date.now() });

@@ -350,13 +350,11 @@ export async function boot(
 				const place = opts.place;
 				const created = await admin.agents.createTower({
 					place_key: place?.key ?? ALPHA.main,
-					place_path: place?.path ?? ALPHA.main,
-					repo_label: place?.label ?? ALPHA.label,
+					folder: place?.path ?? ALPHA.main,
+					label: TOWER.label,
 				});
 				effectiveSpace = created.id;
 				await admin.agents.updateTower(effectiveSpace, {
-					label: TOWER.label,
-					folder: place?.path ?? ALPHA.main,
 					space_folder: place?.path ?? ALPHA.main,
 					...(place?.repo === null ? {} : { repo: place?.repo ?? { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main } }),
 					reports_enabled: opts.reportsEnabled ?? true,

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use airport_machine::flight_state::{flight_session_key, is_main};
+use airport_machine::flight_state::flight_session_key;
 use airport_machine::host::{ProcessEnv, user_shell};
 use airport_machine::launch::{
     LAUNCH_TURN_WAIT_MS, LaunchRestart, ServerUrlArg, flight_shell_argv, flight_shell_line,
@@ -12,7 +12,7 @@ use airport_machine::launch::{
 };
 use airport_machine::text::prompt_line;
 use airport_machine::{HerdrClient, HerdrError, RunTerminal, WaitReason};
-use airport_protocol::{FlightRecord, Tower};
+use airport_protocol::Tower;
 use rusqlite::TransactionBehavior;
 
 use crate::agents::sessions::store::list_sessions as list_session_rows;
@@ -132,12 +132,12 @@ pub async fn launch_flight<F>(
     state: &AppState,
     client: &HerdrClient,
     tower: &Tower,
-    flight: &FlightRecord,
+    flight: &airport_protocol::UpsertFlightRequest,
     spec: LaunchSpec<'_>,
     record: F,
 ) -> Result<String, LaunchError>
 where
-    F: FnOnce(&FlightRecord) -> Result<(), String> + Send + 'static,
+    F: FnOnce(&airport_protocol::UpsertFlightRequest) -> Result<(), String> + Send + 'static,
 {
     let run_id = new_run_id().map_err(LaunchError::internal)?;
 
@@ -150,7 +150,7 @@ where
         &state.connections,
         home,
         &tower.id,
-        &flight.id,
+        &flight.callsign,
     )
     .map_err(LaunchError::internal)?;
 
@@ -174,11 +174,11 @@ where
     let req = RunTerminal {
         argv,
         cwd: Some(cwd.to_string_lossy().into_owned()),
-        name: Some(terminal_name(&flight.id, &flight.title)),
+        name: Some(terminal_name(&flight.callsign, &flight.title)),
         labels: BTreeMap::from([
             ("airport.tower".into(), tower.id.clone()),
             ("airport.role".into(), "flight".into()),
-            ("airport.flight".into(), flight.id.clone()),
+            ("airport.flight".into(), flight.callsign.as_str().into()),
         ]),
         parent: spec.parent.map(str::to_string),
         outlive_parent: true,
@@ -200,7 +200,7 @@ where
             let _turn = state_owned
                 .machine
                 .launch_turn()
-                .acquire(&flight_owned.id, turn_wait)
+                .acquire(flight_owned.callsign.as_str(), turn_wait)
                 .await
                 .map_err(LaunchError::plain)?;
             client_owned
@@ -208,12 +208,15 @@ where
                 .await
                 .map_err(|e| match e {
                     HerdrError::Rpc { .. } => {
-                        LaunchError::plain(format!("flight {} did not start: {e}", flight_owned.id))
+                        LaunchError::plain(format!(
+                            "flight {} did not start: {e}",
+                            flight_owned.callsign.as_str()
+                        ))
                     }
                     other => LaunchError {
                         message: format!(
                             "flight {} did not start: {other}; terminal may still run: check Herdr",
-                            flight_owned.id
+                            flight_owned.callsign.as_str()
                         ),
                         still_running: true,
                         kind: LaunchErrorKind::Launch,
@@ -222,7 +225,7 @@ where
                 .address
         };
 
-        let session = flight_session_key(&tower_owned.id, &flight_owned.id, &address);
+        let session = flight_session_key(&tower_owned.id, &flight_owned.callsign, &address);
         let mut exited = false;
         let outcome: Result<(), (LaunchErrorKind, String)> = async {
             mint_flight_token(
@@ -230,7 +233,7 @@ where
                 &state_owned.connections,
                 home,
                 &tower_owned.id,
-                &flight_owned.id,
+                &flight_owned.callsign,
                 &address,
             )
             .map_err(|m| (LaunchErrorKind::Internal, m))?;
@@ -240,7 +243,7 @@ where
                 .map_err(|e| {
                     (
                         LaunchErrorKind::Launch,
-                        format!("flight {} did not start: {e}", flight_owned.id),
+                        format!("flight {} did not start: {e}", flight_owned.callsign.as_str()),
                     )
                 })?;
             exited =
@@ -252,7 +255,7 @@ where
                     .unwrap_or_else(|| "null".into());
                 return Err((
                     LaunchErrorKind::Launch,
-                    format!("flight {} did not start (exit {code})", flight_owned.id),
+                    format!("flight {} did not start (exit {code})", flight_owned.callsign.as_str()),
                 ));
             }
             if is_continued {
@@ -268,7 +271,7 @@ where
                     .find(|r| r.key == session)
                     .and_then(|r| r.worktree)
                     .filter(|w| !w.is_empty())
-                    && !is_main(&flight_owned, Path::new(&wt))
+                    && !airport_machine::flight_state::is_main_for_repo(&flight_owned.repo, Path::new(&wt))
                 {
                     let live = read_live_terminals(&state_owned).map_err(|_| {
                         (
@@ -279,7 +282,8 @@ where
                     let others = others_in_worktree(
                         &state_owned,
                         &tower_owned,
-                        &flight_owned,
+                        &flight_owned.callsign,
+                        &flight_owned.repo,
                         Path::new(&wt),
                         &live,
                         reveal_other_towers,
@@ -295,7 +299,7 @@ where
                             LaunchErrorKind::SharedWorktree,
                             format!(
                                 "flight {} did not start: it went back into {}, the worktree of {}; bring it to the user",
-                                flight_owned.id,
+                                flight_owned.callsign.as_str(),
                                 prompt_line(&wt),
                                 others.join(", ")
                             ),
@@ -317,7 +321,7 @@ where
                 &state_owned.connections,
                 home,
                 &tower_owned.id,
-                &flight_owned.id,
+                &flight_owned.callsign,
             )
             .err();
             let revoke_note = revoke_err

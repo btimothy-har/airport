@@ -64,7 +64,7 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
 		await standIn.waitConnected();
 		const human = srv.humanToken;
-		const tw1 = await createTower(srv, human, { place_key: repo, place_path: repo });
+		const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
 
 		await putFlight(srv, tw1, repo, "keep-1", "t-keep", wtKeep);
 		await putFlight(srv, tw1, repo, "stale-1", "t-stale", wtKeep);
@@ -124,7 +124,7 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
 		await standIn.waitConnected();
 		const human = srv.humanToken;
-		const tw1 = await createTower(srv, human, { place_key: repo, place_path: repo });
+		const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
 		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null, terminal_key: `controller:${tw1}` })).token;
 		await putFlight(srv, tw1, repo, "target-1", "t-target", wt);
 		await putFlight(srv, tw1, repo, "holder-1", "t-holder", wt);
@@ -157,7 +157,7 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		await waitFor(
 			async () =>
 				(await readJson<TowerStatusResponse>(await fetch(`${srv.url}/api/v1/towers/${tw1}/status`, { headers: hdrs(human) })))
-					.flights.find(f => f.id === "target-1")?.activity ?? null,
+					.flights.find(f => f.callsign === "target-1")?.activity ?? null,
 			act => act === "idle",
 		);
 		const tkHeldBefore = await readJson<{ ticket: { state: string } }>(
@@ -199,7 +199,7 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
 		await standIn.waitConnected();
 		const human = srv.humanToken;
-		const tw1 = await createTower(srv, human, { place_key: repo, place_path: repo });
+		const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
 
 		await putFlight(srv, tw1, repo, "owl-1", "t-owl", wt);
 		await putFlight(srv, tw1, repo, "sentinel-1", "t-sentinel", wt);
@@ -211,13 +211,13 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		await waitFor(
 			async () =>
 				(await readJson<TowerStatusResponse>(await fetch(`${srv.url}/api/v1/towers/${tw1}/status`, { headers: hdrs(human) })))
-					.flights.find(f => f.id === "sentinel-1")?.activity ?? null,
+					.flights.find(f => f.callsign === "sentinel-1")?.activity ?? null,
 			act => act === "working",
 		);
 		const status = await readJson<TowerStatusResponse>(
 			await fetch(`${srv.url}/api/v1/towers/${tw1}/status`, { headers: hdrs(human) }),
 		);
-		const owl = status.flights.find(f => f.id === "owl-1");
+		const owl = status.flights.find(f => f.callsign === "owl-1");
 		expect(owl?.activity ?? null).toBeNull();
 
 		const inbox = await readJson<ControllerInboxResponse>(
@@ -234,7 +234,7 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		await standIn.waitConnected();
 		const human = srv.humanToken;
 		const realRepo = fs.realpathSync(repo);
-		const tw1 = await createTower(srv, human, { place_key: realRepo, place_path: realRepo });
+		const tw1 = await createTower(srv, human, { place_key: realRepo, folder: realRepo });
 		expect((await fetch(`${srv.url}/api/v1/towers/${tw1}`, {
 			method: "PATCH",
 			headers: hdrs(human),
@@ -279,7 +279,7 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		});
 		await standIn.waitConnected();
 		const backdated = Date.now() - 120_000;
-		const rival = await createTower(srv, srv.humanToken, { place_key: "/other", place_path: "/other", workspace_id: "sp-gone" });
+		const rival = await createTower(srv, srv.humanToken, { place_key: "/other", folder: "/other", workspace_id: "sp-gone" });
 		const rivalTok = await mintTokenFile(srv, { role: "controller", tower_id: rival, flight_id: null, terminal_key: `controller:${rival}` });
 		expect((await fetch(`${srv.url}/api/v1/towers/${rival}`, {
 			method: "PATCH",

@@ -228,6 +228,7 @@ mod tests {
     use crate::plans::PlanState;
     use crate::tickets::TicketState;
     use crate::workspace::{WorkspaceAuthor, WorkspaceMessage};
+    use airport_protocol::{Callsign, FlightId};
 
     #[test]
     fn every_server_event_variant_round_trips_losslessly() {
@@ -237,15 +238,13 @@ mod tests {
                 ServerEventData::TowerCreated(Tower {
                     id: "t1".into(),
                     place_key: "/tmp/repo".into(),
-                    place_path: "/tmp/repo".into(),
-                    repo_label: None,
                     controller_terminal_key: None,
                     ended_at: None,
                     workspace_id: None,
                     reports_enabled: false,
                     created_at: 1,
-                    label: None,
-                    folder: None,
+                    label: "repo".into(),
+                    folder: "/tmp/repo".into(),
                     space_folder: None,
                     repo: None,
                     controller: None,
@@ -346,7 +345,8 @@ mod tests {
                 EventType::FlightUpdated,
                 ServerEventData::FlightUpdated(FlightEventData {
                     tower_id: "t1".into(),
-                    flight_id: "falcon-1".into(),
+                    flight_id: FlightId::new("fl_0000000000000001"),
+                    callsign: Callsign::new("hawk-1"),
                     removed: false,
                 }),
             ),

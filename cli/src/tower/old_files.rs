@@ -12,12 +12,12 @@ use airport_protocol::Tower;
 use serde_json::Value;
 use std::path::Path;
 
-fn tower_label(tower: &Tower) -> Option<&str> {
-    tower
-        .label
-        .as_deref()
-        .or(tower.repo_label.as_deref())
-        .or_else(|| Path::new(&tower.place_path).file_name()?.to_str())
+fn tower_label(tower: &Tower) -> &str {
+    if !tower.label.is_empty() {
+        &tower.label
+    } else {
+        &tower.folder
+    }
 }
 
 fn array_contains_str(val: Option<&Value>, needle: &str) -> bool {
@@ -40,7 +40,7 @@ pub fn sessions_on_old_files<T: Transport + Clone, C: Clock + Clone>(
 
     for tower in store.list_towers()? {
         let p = SpacePaths::new(home, &tower.id).map_err(AirportError::new)?;
-        let label = tower_label(&tower).unwrap_or(&tower.place_path);
+        let label = tower_label(&tower);
         write_role(install, &p, label, tower.repo.is_some()).map_err(AirportError::new)?;
         let role = format!("--system-prompt-template={}", p.role.display());
 
@@ -63,11 +63,11 @@ pub fn sessions_on_old_files<T: Transport + Clone, C: Clock + Clone>(
                 && let Some(labels) = info.get("labels")
                 && labels["airport.tower"].as_str() == Some(tower.id.as_str())
                 && labels["airport.role"].as_str() == Some("flight")
-                && labels["airport.flight"].as_str() == Some(flight.id.as_str())
+                && labels["airport.flight"].as_str() == Some(flight.callsign.as_str())
             {
                 named.push(format!(
                     "{label}'s flight {} (terminal {})",
-                    flight.id, flight.terminal
+                    flight.callsign, flight.terminal
                 ));
             }
         }

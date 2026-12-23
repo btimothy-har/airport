@@ -6,7 +6,7 @@ use airport_machine::{
     HerdrClient, HerdrEndpoint, StatusState, StreamEvent, Terminal, TerminalState, TerminalStatus,
     TerminalTable,
 };
-use airport_protocol::SessionActivity;
+use airport_protocol::{Callsign, SessionActivity};
 use tokio::sync::watch;
 
 use crate::agents::towers::InboxNotifier;
@@ -119,11 +119,11 @@ impl HerdrFeed {
     pub fn flight_terminal_activity(
         &self,
         tower_id: &str,
-        flight_id: &str,
+        callsign: &Callsign,
         terminal: &str,
     ) -> (Option<SessionActivity>, Option<i64>) {
         self.activity_with(terminal, |term| {
-            is_flight_terminal(term, tower_id, flight_id)
+            is_flight_terminal(term, tower_id, callsign)
         })
     }
 

@@ -122,7 +122,7 @@ describe("flight", () => {
 	test("watch takes 0 or a whole number of 5 to 86400, stores it for the controller's workspace, starts no polling timer, and runs no program", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const admin = controller.server!.admin.agents;
-		const otherTower = (await admin.createTower({ place_key: BRAVO.main, place_path: BRAVO.main, repo_label: BRAVO.label })).id;
+		const otherTower = (await admin.createTower({ place_key: BRAVO.main, folder: BRAVO.main, label: BRAVO.label })).id;
 		await admin.updateControllerState(otherTower, { watch_seconds: 33 });
 		await controller.fire("session_start");
 		const live = (): number[] => controller.timers.filter(timer => !timer.cleared).map(timer => timer.ms);
@@ -249,7 +249,7 @@ describe("flight", () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const admin = controller.server!.admin;
 		await admin.agents.upsertFlight(controller.space, "a", {
-			id: "a",
+			callsign: "a",
 			title: "Parser",
 			charter: "Ship parser",
 			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
@@ -301,7 +301,8 @@ describe("flight", () => {
 						controller_presence: "live",
 						flights: [
 							{
-								id: "a",
+								id: "fl_0000000000000001",
+								callsign: "a",
 								title: "Parser",
 								terminal: "t7",
 								effort: null,

@@ -13,7 +13,9 @@ use crate::plans::*;
 use crate::scratchpad::*;
 use crate::tickets::*;
 use crate::workspace::*;
-use airport_protocol::{ConnectionListResponse, ConnectionRecord};
+use airport_protocol::{
+    Callsign, ConnectionListResponse, ConnectionRecord, FlightId, FlightStatus,
+};
 use utoipa::{
     Modify, OpenApi,
     openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme},
@@ -167,10 +169,10 @@ mod paths {
     #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/end", params(("tower_id" = String, Path)), responses((status = 200, body = EndTowerResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
     pub async fn end_tower() {}
 
-    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/flights", params(("tower_id" = String, Path)), responses((status = 200, body = FlightViewListResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/flights", params(("tower_id" = String, Path), ("include_closed" = Option<bool>, Query)), responses((status = 200, body = FlightViewListResponse), (status = 501, body = ErrorResponse)))]
     pub async fn list_flights() {}
 
-    #[utoipa::path(put, path = "/api/v1/towers/{tower_id}/flights/{flight_id}", params(("tower_id" = String, Path), ("flight_id" = String, Path), ("expected_terminal" = Option<String>, Query, description = "Compare-and-swap guard: expected current terminal key, or 'none' when expecting no flight record")), request_body = FlightRecord, responses((status = 200, body = FlightView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(put, path = "/api/v1/towers/{tower_id}/flights/{flight_id}", params(("tower_id" = String, Path), ("flight_id" = String, Path), ("expected_terminal" = Option<String>, Query, description = "Compare-and-swap guard: expected current terminal key, or 'none' when expecting no flight record")), request_body = UpsertFlightRequest, responses((status = 200, body = FlightView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn upsert_flight() {}
     #[utoipa::path(delete, path = "/api/v1/towers/{tower_id}/flights/{flight_id}", params(("tower_id" = String, Path), ("flight_id" = String, Path), ("expected_terminal" = Option<String>, Query, description = "Compare-and-swap guard: expected current terminal key, or 'none' when expecting no flight record")), responses((status = 204), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn delete_flight() {}
@@ -365,7 +367,7 @@ impl Modify for SecurityAddon {
         StrikeScratchpadEntryRequest,
         CompactionReason, CompactionCheckpoint, CompactionCheckpointSummary,
         CompactionCheckpointListResponse, CreateCompactionCheckpointRequest,
-        FlightEffort, FlightCondition, InboxCondition, InboxConditionEntry, PlaceRef, WorkingCopyKind, WorkingCopyRecord, FlightRecord,
+        FlightId, Callsign, FlightStatus, FlightEffort, FlightCondition, InboxCondition, InboxConditionEntry, PlaceRef, WorkingCopyKind, WorkingCopyRecord, FlightRecord, UpsertFlightRequest,
         FlightListResponse, FlightView, FlightViewListResponse, ControllerRecord, UpdateTowerRequest, SessionRecord,
         SessionListResponse, SessionPresence, SessionEndedReason, SessionActivity, SessionView,
         SessionViewListResponse, RegisterSessionRequest, UpdateSessionRequest,

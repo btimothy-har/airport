@@ -63,7 +63,7 @@ describe("omp-session against the server", () => {
 		expect(fs.existsSync(path.join(controller.home, "spaces", controller.space, "store.json"))).toBe(false);
 
 		await controller.server!.admin.agents.upsertFlight(controller.space, "a", {
-			id: "a",
+			callsign: "a",
 			title: "Build seam",
 			charter: "Add SessionStore",
 			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
@@ -123,7 +123,7 @@ describe("omp-session against the server", () => {
 	test("flight report scrubs blocked ticket titles of its own place even when another flight works in another repo", async () => {
 		const flight = await boot(SERVER_FLIGHT_ENV, { server: { reportsEnabled: true } });
 		await flight.server!.admin.agents.upsertFlight(flight.space, "b", {
-			id: "b",
+			callsign: "b",
 			title: "Other repo flight",
 			charter: "Work elsewhere",
 			repo: { key: BRAVO.key, label: BRAVO.label, main: BRAVO.main },
@@ -195,8 +195,8 @@ describe("omp-session against the server", () => {
 		const admin = createClient({ baseUrl: running.url, token: running.humanToken });
 		const towerId = (await admin.agents.createTower({
 			place_key: ALPHA.main,
-			place_path: ALPHA.main,
-			repo_label: ALPHA.label,
+			folder: ALPHA.main,
+			label: ALPHA.label,
 		})).id;
 		const flight = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId, [SERVER_URL_FILE_ENV]: urlFile }, { server: { running } });
 
@@ -446,7 +446,7 @@ describe("omp-session against the server", () => {
 	test("controller ticket operations work end to end against the server: file, ready ordering, under, after, label merge, colour, note, and close with optional text", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
 		await controller.server!.admin.agents.upsertFlight(controller.space, "b", {
-			id: "b",
+			callsign: "b",
 			title: "Second place flight",
 			charter: "Work in bravo",
 			repo: { key: BRAVO.key, label: BRAVO.label, main: BRAVO.main },
@@ -679,7 +679,7 @@ describe("omp-session against the server", () => {
 
 	async function registerFlightA(controller: Rig, flight: Rig) {
 		await controller.server!.admin.agents.upsertFlight(controller.space, "a", {
-			id: "a",
+			callsign: "a",
 			title: "Flight a",
 			charter: "work",
 			repo: { key: ALPHA.main, label: ALPHA.label, main: ALPHA.main, folder: null },
@@ -781,8 +781,8 @@ describe("omp-session against the server", () => {
 		// Boot the foreign tower's pilot before putting the ended tower at the same place.
 		const foreignTowerId = (await controller.server!.admin.agents.createTower({
 			place_key: `${ALPHA.main}/foreign-sp2`,
-			place_path: ALPHA.main,
-			repo_label: ALPHA.label,
+			folder: ALPHA.main,
+			label: ALPHA.label,
 		})).id;
 		const foreignFlight = await boot(
 			{ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: foreignTowerId, AIRPORT_FLIGHT: "fb", HC_TERMINAL_ID: "t9" },
@@ -791,7 +791,8 @@ describe("omp-session against the server", () => {
 		const db = new Database(path.join(controller.server!.running.home, "airport.db"));
 		try {
 			db.run("PRAGMA busy_timeout = 5000");
-			db.run("UPDATE towers SET ended_at = 1, place_key = ? WHERE id = ?", [ALPHA.main, foreignTowerId]);
+			db.run("UPDATE towers SET place_key = ? WHERE id = ?", [ALPHA.main, foreignTowerId]);
+			db.run("UPDATE tower_state SET ended_at = 1 WHERE tower_id = ?", [foreignTowerId]);
 		} finally {
 			db.close();
 		}
@@ -863,12 +864,10 @@ describe("omp-session against the server", () => {
 		const appKey = fs.realpathSync.native(appDir);
 		const nestedTowerId = (await base.server!.admin.agents.createTower({
 			place_key: appKey,
-			place_path: appKey,
-			repo_label: "app",
+			folder: fs.realpathSync.native(mono),
+			label: "app",
 		})).id;
 		await base.server!.admin.agents.updateTower(nestedTowerId, {
-			label: "app",
-			folder: fs.realpathSync.native(mono),
 			space_folder: appKey,
 		});
 		const controller = await boot(
@@ -1058,7 +1057,7 @@ describe("omp-session against the server", () => {
 	test("machine sendMessage reaches the real server for pilot-to-controller messages and surfaces machine refusals", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
 		await controller.server!.admin.agents.upsertFlight(controller.space, "a", {
-			id: "a",
+			callsign: "a",
 			title: "Build seam",
 			charter: "Add machine client",
 			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
@@ -1101,7 +1100,7 @@ describe("omp-session against the server", () => {
 			});
 			await standIn.waitConnected();
 			const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
-			const towerId = (await admin.agents.createTower({ place_key: ALPHA.main, place_path: ALPHA.main, repo_label: ALPHA.label })).id;
+			const towerId = (await admin.agents.createTower({ place_key: ALPHA.main, folder: ALPHA.main, label: ALPHA.label })).id;
 			standIn.setNextSnapshot([
 				{ address: "t7", state: "live", labels: { "herdr.tab": "tab-7", "airport.tower": towerId, "airport.flight": "a" } },
 				{ address: "t8", state: "live", labels: { "airport.tower": towerId, "airport.flight": "b" } },
@@ -1112,7 +1111,7 @@ describe("omp-session against the server", () => {
 			const wtPath = path.join(home, "wt-a");
 			fs.mkdirSync(wtPath, { recursive: true });
 			await admin.agents.upsertFlight(towerId, "a", {
-				id: "a",
+				callsign: "a",
 				title: "Park and close",
 				charter: "Test park and close",
 				repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
@@ -1121,7 +1120,7 @@ describe("omp-session against the server", () => {
 				copy: { path: wtPath, branch: "wt/a", base: "main" },
 			});
 			await admin.agents.upsertFlight(towerId, "b", {
-				id: "b",
+				callsign: "b",
 				title: "No tab",
 				charter: "Refuse park",
 				repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
@@ -1148,7 +1147,7 @@ describe("omp-session against the server", () => {
 			const closed = await controller.run("flight", { op: "close", flight: "a" });
 			expect(closed.isError).toBeUndefined();
 			expect(closed.text).toStartWith("closed a\n");
-			expect((await admin.agents.listFlights(towerId)).map(f => f.id)).toEqual(["b"]);
+			expect((await admin.agents.listFlights(towerId)).map(f => f.callsign)).toEqual(["b"]);
 		} finally {
 			await standIn.close();
 		}
@@ -1193,7 +1192,7 @@ describe("omp-session against the server", () => {
 			});
 			await standIn.waitConnected();
 			const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
-			const towerId = (await admin.agents.createTower({ place_key: repo, place_path: repo, repo_label: "repo" })).id;
+			const towerId = (await admin.agents.createTower({ place_key: repo, folder: repo, label: "repo" })).id;
 			const controller = await boot({ ...CONTROLLER_ENV, AIRPORT_SPACE: towerId }, { server: { running: srv } });
 			await admin.agents.updateTower(towerId, {
 				repo: { key: repo, label: "repo", main: repo },
@@ -1202,14 +1201,14 @@ describe("omp-session against the server", () => {
 
 			const created = await controller.run("flight", { op: "new", flight: "hawk-1", title: "Fresh flight", charter: "Build it", effort: "med" });
 			expect(created).toEqual({ text: "started hawk-1 · Fresh flight as t9" });
-			expect((await admin.agents.listFlights(towerId)).map(f => [f.id, f.terminal])).toEqual([["hawk-1", "t9"]]);
+			expect((await admin.agents.listFlights(towerId)).map(f => [f.callsign, f.terminal])).toEqual([["hawk-1", "t9"]]);
 			expect(await controller.run("flight", { op: "new", flight: "hawk-1", title: "Dup", charter: "c" })).toEqual(refused("flight hawk-1 exists already"));
 
 			const restarted = await controller.run("flight", { op: "start", flight: "hawk-1" });
 			expect(restarted.isError).toBeUndefined();
 			expect(restarted.text).toContain("started hawk-1 again");
 			expect(restarted.text).toContain("as t10");
-			expect((await admin.agents.listFlights(towerId)).map(f => [f.id, f.terminal])).toEqual([["hawk-1", "t10"]]);
+			expect((await admin.agents.listFlights(towerId)).map(f => [f.callsign, f.terminal])).toEqual([["hawk-1", "t10"]]);
 			expect(await controller.run("flight", { op: "start", flight: "missing" })).toEqual(refused("no flight missing"));
 			failNextStart = true;
 			const earlyExit = await controller.run("flight", { op: "start", flight: "hawk-1" });

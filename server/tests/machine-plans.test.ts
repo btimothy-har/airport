@@ -48,7 +48,7 @@ async function setupWithHeldPlan(holdKind: "request" | "failed") {
 	const home = mkHome();
 	const srv = await startServer(home); // Herdr intentionally disconnected
 	const place = fs.mkdtempSync(path.join(home, "repo-"));
-	const towerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: place, place_path: place });
+	const towerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: place, folder: place });
 	expect(towerRes.status).toBe(201);
 	const towerId = towerRes.body.id;
 	const mint = (role: "controller" | "pilot", tower_id: string, flight_id: string | null, terminal_key: string) =>
@@ -60,7 +60,7 @@ async function setupWithHeldPlan(holdKind: "request" | "failed") {
 	const wt = path.join(place, "wt-owl-1");
 	fs.mkdirSync(wt, { recursive: true });
 	expect((await api(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/owl-1`, {
-		id: "owl-1", title: "owl-1", charter: "work", repo: { key: place, label: "repo", main: place, folder: null },
+		callsign: "owl-1", title: "owl-1", charter: "work", repo: { key: place, label: "repo", main: place, folder: null },
 		effort: "med", terminal: "t1", launched: Date.now(),
 		copy: { kind: "full", path: wt, branch: "wt/owl-1", base: "origin/main" },
 	})).status).toBe(200);
@@ -159,7 +159,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/plans/{plan_id}/answer", () => 
 		const otherPlace = fs.mkdtempSync(path.join(path.dirname(place), "other-repo-"));
 		const otherTowerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", {
 			place_key: otherPlace,
-			place_path: otherPlace,
+			folder: otherPlace,
 		});
 		expect(otherTowerRes.status).toBe(201);
 		const otherTowerId = otherTowerRes.body.id;
@@ -170,7 +170,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/plans/{plan_id}/answer", () => 
 		const otherWt = path.join(otherPlace, "wt-jay-2");
 		fs.mkdirSync(otherWt, { recursive: true });
 		expect((await api(srv, otherCtrl, "PUT", `/api/v1/towers/${otherTowerId}/flights/jay-2`, {
-			id: "jay-2", title: "jay-2", charter: "work", repo: { key: otherPlace, label: "repo", main: otherPlace, folder: null },
+			callsign: "jay-2", title: "jay-2", charter: "work", repo: { key: otherPlace, label: "repo", main: otherPlace, folder: null },
 			effort: "med", terminal: "t2", launched: Date.now(),
 			copy: { kind: "full", path: otherWt, branch: "wt/jay-2", base: "origin/main" },
 		})).status).toBe(200);

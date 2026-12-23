@@ -121,7 +121,7 @@ describe("Herdr feed automatic reconciliation", () => {
 		const srv = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath });
 		await standIn.waitConnected(1);
 		const tok = srv.humanToken;
-		const t1Res = await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1", place_path: "/tmp/p1" });
+		const t1Res = await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1", folder: "/tmp/p1" });
 		expect(t1Res.status).toBe(201);
 		const { id: t1 } = (await t1Res.json()) as { id: string };
 
@@ -204,8 +204,8 @@ describe("Herdr feed automatic reconciliation", () => {
 		const srv = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath });
 		await standIn.waitConnected(1);
 		const tok = srv.humanToken;
-		const { id: t1 } = (await (await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1", place_path: "/tmp/p1" })).json()) as { id: string };
-		const { id: tOld } = (await (await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p_old", place_path: "/tmp/p_old" })).json()) as { id: string };
+		const { id: t1 } = (await (await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1", folder: "/tmp/p1" })).json()) as { id: string };
+		const { id: tOld } = (await (await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p_old", folder: "/tmp/p_old" })).json()) as { id: string };
 
 		const mint = (f: string, term: string) =>
 			mintTokenFile(srv, { role: "pilot", tower_id: t1, flight_id: f, terminal_key: term }).then(r => r.token);
@@ -218,7 +218,7 @@ describe("Herdr feed automatic reconciliation", () => {
 		await post(`${srv.url}/api/v1/towers/${tOld}/sessions`, tok, { key: `${tOld}/f1@p_old`, terminal: "p_old", run_id: "rold" });
 
 		const db = new Database(path.join(home, "airport.db"));
-		db.run("UPDATE towers SET ended_at = 1 WHERE id = ?", [tOld]);
+		db.run("UPDATE tower_state SET ended_at = 1 WHERE tower_id = ?", [tOld]);
 		db.close();
 
 		const [tk1, tk2, tk3, tkOrphan] = await Promise.all([
@@ -257,7 +257,7 @@ describe("Herdr feed automatic reconciliation", () => {
 		const home = mkHome();
 		const srv1 = await startServer(home);
 		const tok = srv1.humanToken;
-		const { id: t1 } = (await (await post(`${srv1.url}/api/v1/towers`, tok, { place_key: "/tmp/p1", place_path: "/tmp/p1" })).json()) as { id: string };
+		const { id: t1 } = (await (await post(`${srv1.url}/api/v1/towers`, tok, { place_key: "/tmp/p1", folder: "/tmp/p1" })).json()) as { id: string };
 		const pilot1 = (await mintTokenFile(srv1, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "p1" })).token;
 		await post(`${srv1.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" });
 		const tk1 = await holdTicket(srv1.url, tok, pilot1, "/tmp/p1", "claimed");
@@ -279,7 +279,7 @@ describe("Herdr feed automatic reconciliation", () => {
 		const srv = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath });
 		await standIn.waitConnected(1);
 		const tok = srv.humanToken;
-		const t1Res = await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1", place_path: "/tmp/p1" });
+		const t1Res = await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1", folder: "/tmp/p1" });
 		expect(t1Res.status).toBe(201);
 		const t1 = ((await t1Res.json()) as { id: string }).id;
 		const pilotFin = (await mintTokenFile(srv, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "p_fin" })).token;

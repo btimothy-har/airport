@@ -70,7 +70,7 @@ pub async fn close_flight(
         Ok(f) => f,
         Err(err) => return map_err(err),
     };
-    let flight = match flight_of(&flights, &flight_id) {
+    let flight = match flight_of(&state, &tower.id, &flights, &flight_id) {
         Ok(f) => f.clone(),
         Err(resp) => return resp,
     };
@@ -80,7 +80,7 @@ pub async fn close_flight(
     };
 
     let settling_guard = state.machine.hold_settling_terminal(&flight.terminal);
-    if flight_terminal(&live, &tower.id, &flight.id, &flight.terminal).is_some() {
+    if flight_terminal(&live, &tower.id, &flight.callsign, &flight.terminal).is_some() {
         let client = match state.machine.herdr_client() {
             Ok(c) => c,
             Err(err) => return map_err(err),
@@ -90,15 +90,15 @@ pub async fn close_flight(
                 StatusCode::BAD_GATEWAY,
                 "herdr_error",
                 format!(
-                    "flight {flight_id}: terminal {} could not be ended ({err}): end it, then close again",
-                    flight.terminal
+                    "flight {}: terminal {} could not be ended ({err}): end it, then close again",
+                    flight.callsign, flight.terminal
                 ),
             );
         }
     }
 
-    let key = flight_session_key(&tower.id, &flight.id, &flight.terminal);
-    let prefix = flight_session_prefix(&tower.id, &flight.id);
+    let key = flight_session_key(&tower.id, &flight.callsign, &flight.terminal);
+    let prefix = flight_session_prefix(&tower.id, &flight.callsign);
     let omp_id = sessions_store::list_sessions(&state.store, &tower.id, Some(&prefix))
         .ok()
         .and_then(|rows| {
@@ -112,6 +112,7 @@ pub async fn close_flight(
         &state.store,
         &tower.id,
         &flight.id,
+        &flight.callsign,
         &flight.terminal,
     ) {
         Ok(s) => s,
@@ -125,8 +126,11 @@ pub async fn close_flight(
         }
     }
     let space_dir = state.machine.airport_home.join("spaces").join(&tower.id);
-    let _ = std::fs::remove_file(space_dir.join(format!("flight-{}.token", flight.id)));
-    let _ = std::fs::remove_file(space_dir.join(format!("flight-{}.token-id", flight.id)));
+    let _ =
+        std::fs::remove_file(space_dir.join(format!("flight-{}.token", flight.callsign.as_str())));
+    let _ = std::fs::remove_file(
+        space_dir.join(format!("flight-{}.token-id", flight.callsign.as_str())),
+    );
     for (sess_key, run_id) in settled.ended_sessions {
         if !run_id.is_empty() {
             state
@@ -146,7 +150,8 @@ pub async fn close_flight(
     let others = match others_in_worktree(
         &state,
         &tower,
-        &flight,
+        &flight.callsign,
+        &flight.repo,
         Path::new(&flight.copy.path),
         &live,
         auth.identity.role == TokenRole::Human,
@@ -225,7 +230,7 @@ pub async fn close_flight(
         Err(err) => return map_err(err),
     };
 
-    let mut lines = vec![format!("closed {flight_id}")];
+    let mut lines = vec![format!("closed {}", flight.callsign)];
     if !released_tickets.is_empty() {
         let ids = released_tickets
             .iter()
@@ -247,7 +252,8 @@ pub async fn close_flight(
     (
         StatusCode::OK,
         Json(CloseFlightResponse {
-            flight_id,
+            flight_id: flight.id.clone(),
+            callsign: flight.callsign.clone(),
             transcript_path,
             patch_path,
             released_tickets,

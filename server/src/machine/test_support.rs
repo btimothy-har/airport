@@ -8,7 +8,8 @@ use std::time::Duration;
 use airport_machine::launch::FLIGHT_TEMPLATE;
 use airport_machine::{HerdrClient, HerdrEndpoint, env_of};
 use airport_protocol::{
-    FlightEffort, FlightRecord, PlaceRef, Tower, WorkingCopyKind, WorkingCopyRecord,
+    Callsign, FlightEffort, FlightId, FlightRecord, FlightStatus, PlaceRef, Tower, WorkingCopyKind,
+    WorkingCopyRecord,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -217,8 +218,13 @@ impl LaunchHarness {
             .store
             .with_conn(|c| {
                 c.execute(
-                    "INSERT INTO towers (id, place_key, place_path, created_at) VALUES ('tw_1', ?1, ?1, 1000)",
+                    "INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('tw_1', ?1, ?1, '', 1000)",
                     [&main_s],
+                )
+                .map_err(internal)?;
+                c.execute(
+                    "INSERT INTO tower_state (tower_id, ended_at) VALUES ('tw_1', NULL)",
+                    [],
                 )
                 .map_err(internal)
             })
@@ -235,7 +241,15 @@ impl LaunchHarness {
 
     pub(crate) fn flight(&self, id: &str, effort: Option<FlightEffort>) -> FlightRecord {
         FlightRecord {
-            id: id.into(),
+            id: FlightId::new(format!(
+                "fl_{:016x}",
+                id.bytes().fold(1u64, |acc, byte| acc
+                    .wrapping_mul(31)
+                    .wrapping_add(u64::from(byte)))
+            )),
+            callsign: Callsign::new(id),
+            status: FlightStatus::Open,
+            closed_at: None,
             title: "Build launch".into(),
             charter: "Ship it".into(),
             effort,

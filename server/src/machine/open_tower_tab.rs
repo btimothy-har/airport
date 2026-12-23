@@ -209,14 +209,6 @@ fn save_controller(
         &state.store,
         &tower.id,
         UpdateTowerRequest {
-            label: Some(tower_label(tower).unwrap_or(&tower.place_path).to_string()),
-            folder: Some(
-                tower
-                    .folder
-                    .as_deref()
-                    .unwrap_or(&tower.place_path)
-                    .to_string(),
-            ),
             space_folder: Some(space_folder.to_string()),
             repo: tower.repo.clone(),
             controller: Some(controller.clone()),
@@ -237,13 +229,13 @@ async fn open_controller(
     space_folder: &str,
     claimed: &ClaimTicket,
 ) -> Result<Tower, OpenError> {
-    let label = tower_label(base).unwrap_or(&base.place_path);
+    let label = tower_label(base);
     if let Err(err) = write_role(&state.machine.install_dir, p, label, base.repo.is_some()) {
         rollback_claim(state, p, &base.id, claimed, true);
         return Err(OpenError::Internal(err));
     }
     let server_env = controller_server_env(state, &claimed.token_file);
-    let folder = base.folder.as_deref().unwrap_or(&base.place_path);
+    let folder = base.folder.as_str();
     let at_home = Path::new(folder) == real(user_home);
     let argv = controller_argv(
         &state.machine.install_dir,
@@ -332,41 +324,32 @@ pub(super) async fn ensure_controller(
         let now = now_ms();
         let held_token =
             ensure_folder_available(state, &place_key, Some(&space.id), spaces, known, live, now)?;
-        let mut base = match existing {
+        let base = match existing {
             Some(t) => t,
             None => {
                 let cf = resolve_space_folder(client, user_home, space, None).await?;
-                let place_path = cf
-                    .repo
-                    .as_ref()
-                    .map(|r| r.main.clone())
-                    .unwrap_or_else(|| cf.folder.clone());
-                let mut created = state.store.create_tower(
+                let folder = cf.folder.clone();
+                state.store.create_tower(
                     CreateTowerRequest {
                         place_key,
-                        place_path,
-                        repo_label: Some(cf.label.clone()),
-                        controller_terminal_key: None,
+                        folder: Some(folder),
+                        label: Some(cf.label),
+                        reports_enabled: None,
                         workspace_id: None,
+                        space_folder: None,
+                        repo: cf.repo,
+                        controller_terminal_key: None,
+                        controller: None,
                     },
                     &state.events_tx,
-                )?;
-                created.label = Some(cf.label);
-                created.folder = Some(cf.folder);
-                created.repo = cf.repo;
-                created
+                )?
             }
         };
-        if base.folder.is_none() {
-            let cf = resolve_space_folder(client, user_home, space, None).await?;
-            base.folder = Some(cf.folder);
-            base.repo = cf.repo;
-        }
         let p =
             SpacePaths::new(&state.machine.airport_home, &base.id).map_err(OpenError::Internal)?;
         let claimed = claim_before_open(state, &p, &base, held_token.as_deref())?;
         if let Some((tab, terminal)) = found {
-            let label = tower_label(&base).unwrap_or(&base.place_path);
+            let label = tower_label(&base);
             if let Err(err) = write_role(&state.machine.install_dir, &p, label, base.repo.is_some())
             {
                 rollback_claim(state, &p, &base.id, &claimed, true);
@@ -453,13 +436,13 @@ pub(super) async fn ensure_controller(
         let p =
             SpacePaths::new(&state.machine.airport_home, &tower.id).map_err(OpenError::Internal)?;
         let claimed = claim_before_open(state, &p, &tower, held_token.as_deref())?;
-        let label = tower_label(&tower).unwrap_or(&tower.place_path);
+        let label = tower_label(&tower);
         if let Err(err) = write_role(&state.machine.install_dir, &p, label, tower.repo.is_some()) {
             rollback_claim(state, &p, &tower.id, &claimed, true);
             return Err(OpenError::Internal(err));
         }
         let server_env = controller_server_env(state, &claimed.token_file);
-        let folder = tower.folder.as_deref().unwrap_or(&tower.place_path);
+        let folder = tower.folder.as_str();
         let at_home = Path::new(folder) == real(user_home);
         let line = shell_line(&controller_argv(
             &state.machine.install_dir,

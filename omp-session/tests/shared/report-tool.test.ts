@@ -2,6 +2,7 @@
  * The `report` tool: the reporter it starts, what it posts, the scrub, the report switch and the rules written for it.
  */
 import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -184,9 +185,15 @@ describe("report", () => {
 		// Folders with a space in them, outside the install folder: only a path the session knows is replaced whole.
 		const [folder, cwd] = ["my work", "work tree"].map(name => path.join(scratch(), name));
 		const admin = rig.server!.admin;
-		await admin.agents.updateTower(rig.space, { folder });
+		const db = new Database(path.join(rig.server!.running.home, "airport.db"));
+		try {
+			db.run("PRAGMA busy_timeout = 5000");
+			db.run("UPDATE towers SET folder = ? WHERE id = ?", [folder, rig.space]);
+		} finally {
+			db.close();
+		}
 		const mkFlight = (id: string, title: string, repo: typeof ledger, terminal: string) => ({
-			id,
+			callsign: id,
 			title,
 			charter: "c",
 			repo: { key: repo.key, label: repo.label, main: repo.main, folder: false },

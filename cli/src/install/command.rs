@@ -440,7 +440,7 @@ mod tests {
         std::fs::write(&url_file, format!("http://{addr}\n")).unwrap();
         let srv = std::thread::spawn(move || {
             use std::io::{Read, Write};
-            let towers = r#"{"towers":[{"id":"sp1","place_key":"/r","place_path":"/r","repo_label":"alpha","controller_terminal_key":"controller:sp1","ended_at":null,"reports_enabled":false,"created_at":1000,"label":"alpha","folder":"/r","space_folder":"/r","repo":null,"controller":{"terminal":"t1","tab":"tb1","since":1000,"launched":1000}}]}"#;
+            let towers = r#"{"towers":[{"id":"sp1","place_key":"/r","controller_terminal_key":"controller:sp1","ended_at":null,"reports_enabled":false,"created_at":1000,"label":"alpha","folder":"/r","space_folder":"/r","repo":null,"controller":{"terminal":"t1","tab":"tb1","since":1000,"launched":1000}}]}"#;
             let flights = r#"{"flights":[]}"#;
             for body in [towers, flights] {
                 let (mut s, _) = listener.accept().unwrap();

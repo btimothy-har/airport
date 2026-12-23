@@ -134,7 +134,7 @@ pub async fn answer_plan(
         Ok(f) => f,
         Err(e) => return map_err(e),
     };
-    let flight = match flight_of(&flights, flight_id) {
+    let flight = match flight_of(&state, &tower_id, &flights, flight_id) {
         Ok(f) => f,
         Err(resp) => return resp,
     };

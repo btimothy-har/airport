@@ -37,7 +37,7 @@ pub async fn park_flight(
         Ok(f) => f,
         Err(err) => return map_err(err),
     };
-    let flight = match flight_of(&flights, &flight_id) {
+    let flight = match flight_of(&state, &tower.id, &flights, &flight_id) {
         Ok(f) => f,
         Err(resp) => return resp,
     };
@@ -45,11 +45,11 @@ pub async fn park_flight(
         Ok(t) => t,
         Err(resp) => return resp,
     };
-    let Some(term) = flight_terminal(&live, &tower.id, &flight.id, &flight.terminal) else {
-        return conflict(format!("flight {flight_id}'s session has ended"));
+    let Some(term) = flight_terminal(&live, &tower.id, &flight.callsign, &flight.terminal) else {
+        return conflict(format!("flight {}'s session has ended", flight.callsign));
     };
     if term.state != TerminalState::Live {
-        return conflict(format!("flight {flight_id}'s session has ended"));
+        return conflict(format!("flight {}'s session has ended", flight.callsign));
     }
     if term.labels.get("herdr.tab").is_none_or(String::is_empty) {
         return conflict(format!("{} is in no tab: nothing to park", flight.terminal));

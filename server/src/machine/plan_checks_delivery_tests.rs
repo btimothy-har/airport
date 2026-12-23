@@ -66,10 +66,14 @@ impl Checking {
             .create_tower(
                 CreateTowerRequest {
                     place_key: place.clone(),
-                    place_path: place,
-                    repo_label: None,
+                    folder: Some(place),
+                    label: None,
+                    reports_enabled: None,
                     controller_terminal_key: Some("controller:tw".into()),
                     workspace_id: None,
+                    space_folder: None,
+                    repo: None,
+                    controller: None,
                 },
                 &events_tx,
             )

@@ -90,7 +90,7 @@ function bearer(tok: string): Record<string, string> {
 async function mkTower(url: string, humanToken: string, place_key: string): Promise<string> {
 	const r = await api<{ id: string }>(url, "/api/v1/towers", "POST", bearer(humanToken), {
 		place_key,
-		place_path: place_key,
+		folder: place_key,
 	});
 	expect(r.status).toBe(201);
 	return r.body.id;
@@ -437,7 +437,7 @@ describe("single-place towers, cross-place controller access, and between-tower 
 		const s = await startServer();
 		const towerRes = await api<{ error: string }>(s.url, "/api/v1/towers", "POST", bearer(s.humanToken), {
 			place_key: badPlaceKey,
-			place_path: "/tmp/bad",
+			folder: "/tmp/bad",
 		});
 		expect(towerRes.status).toBe(400);
 		expect(towerRes.body.error).toBe("bad_request");
@@ -464,7 +464,7 @@ describe("single-place towers, cross-place controller access, and between-tower 
 		const s = await startServer();
 		const towerRes = await api<{ place_key: string }>(s.url, "/api/v1/towers", "POST", bearer(s.humanToken), {
 			place_key: "/work/site.git",
-			place_path: "/work/site.git",
+			folder: "/work/site.git",
 		});
 		expect(towerRes.status).toBe(201);
 		expect(towerRes.body.place_key).toBe("/work/site.git");
@@ -502,7 +502,7 @@ describe("single-place towers, cross-place controller access, and between-tower 
 
 		const db = new Database(path.join(s.home, "airport.db"));
 		try {
-			db.query("UPDATE towers SET ended_at = created_at WHERE id = ?").run(t1);
+			db.query("UPDATE tower_state SET ended_at = (SELECT created_at FROM towers WHERE id = tower_id) WHERE tower_id = ?").run(t1);
 		} finally {
 			db.close();
 		}

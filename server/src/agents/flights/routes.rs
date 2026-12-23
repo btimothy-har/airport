@@ -1,4 +1,4 @@
-use crate::agents::flights::contract::{FlightRecord, FlightViewListResponse};
+use crate::agents::flights::contract::{FlightViewListResponse, UpsertFlightRequest};
 use crate::agents::flights::store;
 use crate::agents::require_tower_access;
 use crate::agents::sessions::store as sessions_store;
@@ -19,6 +19,12 @@ use serde::Deserialize;
 pub struct FlightGuardQuery {
     pub expected_terminal: Option<String>,
 }
+
+#[derive(Deserialize)]
+pub struct ListFlightsQuery {
+    #[serde(default)]
+    pub include_closed: bool,
+}
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/towers/{tower_id}/flights", get(list_flights))
@@ -32,13 +38,14 @@ pub async fn list_flights(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(tower_id): Path<String>,
+    ApiQuery(query): ApiQuery<ListFlightsQuery>,
 ) -> Response {
     if let Err(resp) = require_tower_access(&auth, &tower_id, true) {
         return resp;
     }
-    match store::list_flights(&state.store, &tower_id).and_then(|flights| {
-        sessions_store::attach_flight_presence(&state.store, &tower_id, flights)
-    }) {
+    match store::list_flights_with_closed(&state.store, &tower_id, query.include_closed).and_then(
+        |flights| sessions_store::attach_flight_presence(&state.store, &tower_id, flights),
+    ) {
         Ok(flights) => (StatusCode::OK, Json(FlightViewListResponse { flights })).into_response(),
         Err(e) => map_err(e),
     }
@@ -49,7 +56,7 @@ pub async fn upsert_flight(
     auth: AuthUser,
     Path((tower_id, flight_id)): Path<(String, String)>,
     ApiQuery(query): ApiQuery<FlightGuardQuery>,
-    payload: Result<Json<FlightRecord>, JsonRejection>,
+    payload: Result<Json<UpsertFlightRequest>, JsonRejection>,
 ) -> Response {
     if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
         return resp;

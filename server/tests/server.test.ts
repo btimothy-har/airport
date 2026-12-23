@@ -85,7 +85,7 @@ async function createTower(url: string, auth: Record<string, string>, slug: stri
 	const res = await fetch(`${url}/api/v1/towers`, {
 		method: "POST",
 		headers: { ...auth, "content-type": "application/json" },
-		body: JSON.stringify({ place_key: `/work/repo-${slug}`, place_path: `/tmp/${slug}` }),
+		body: JSON.stringify({ place_key: `/work/repo-${slug}`, folder: `/tmp/${slug}` }),
 	});
 	expect(res.status).toBe(201);
 	return (await res.json()) as Tower;
@@ -212,7 +212,7 @@ describe("airport HTTP server", () => {
 		const stderr = await new Response(proc.stderr as ReadableStream).text();
 		expect(stdout).toBe("");
 		expect(stderr).toContain(
-			"this database was made by another build of the airport (schema version 99, this build uses 26): move it and its person token aside to start fresh",
+			"this database was made by another build of the airport (schema version 99, this build uses 27): move it and its person token aside to start fresh",
 		);
 		expect(fs.statSync(home).mode & 0o777).toBe(0o755);
 		expect(fs.statSync(dbPath).mode & 0o777).toBe(0o644);
@@ -341,8 +341,8 @@ describe("airport HTTP server", () => {
 		expect(await got.json()).toEqual(created);
 
 		for (const [body, contentType] of [
-			[JSON.stringify({ place_key: "   ", place_path: "/tmp/a" }), "application/json"],
-			[JSON.stringify({ place_key: "/work/repo-a" }), "application/json"],
+			[JSON.stringify({ place_key: "   ", folder: "/tmp/a" }), "application/json"],
+			[JSON.stringify({ folder: "/tmp/a" }), "application/json"],
 			["not json", "text/plain"],
 		]) {
 			const bad = await fetch(`${first.url}/api/v1/towers`, {

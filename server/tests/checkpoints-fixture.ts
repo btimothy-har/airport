@@ -56,7 +56,7 @@ export function getCheckpoints<T = CompactionCheckpointListResponse>(
 export async function createTower(srv: RunningServer, placeKey: string): Promise<string> {
 	const { res, body } = await postJson<{ id: string }>(srv.url, "/api/v1/towers", srv.humanToken, {
 		place_key: placeKey,
-		place_path: placeKey,
+		folder: placeKey,
 	});
 	expect(res.status).toBe(201);
 	return body.id;

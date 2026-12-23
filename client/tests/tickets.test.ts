@@ -9,8 +9,8 @@ describe("tickets client", () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		const t1 = await human.agents.createTower({ place_key: "/work/repo-a", place_path: "/tmp/t1" });
-		await human.agents.createTower({ place_key: "/work/repo-b", place_path: "/tmp/t2" });
+		const t1 = await human.agents.createTower({ place_key: "/work/repo-a", folder: "/tmp/t1" });
+		await human.agents.createTower({ place_key: "/work/repo-b", folder: "/tmp/t2" });
 
 		const ctrlTok = await mintTokenFile(srv, { role: "controller", tower_id: t1.id, flight_id: null, terminal_key: "ctrl1" });
 		const pilotTok = await mintTokenFile(srv, { role: "pilot", tower_id: t1.id, flight_id: "f1", terminal_key: "p1" });
@@ -90,7 +90,7 @@ describe("tickets client", () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		const t1 = await human.agents.createTower({ place_key: "/work/repo-a", place_path: "/tmp/t1" });
+		const t1 = await human.agents.createTower({ place_key: "/work/repo-a", folder: "/tmp/t1" });
 		const pilotTok = await mintTokenFile(srv, { role: "pilot", tower_id: t1.id, flight_id: "f1", terminal_key: "p1" });
 		const pilot = createClient({ baseUrl: srv.url, tokenFile: pilotTok.tokenFile });
 

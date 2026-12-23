@@ -96,7 +96,7 @@ async function mkTower(url: string, tok: string, place = "t1") {
 	const res = await fetch(`${url}/api/v1/towers`, {
 		method: "POST",
 		headers: jsonBearer(tok),
-		body: JSON.stringify({ place_key: `/work/r-${place}`, place_path: `/work/p-${place}` }),
+		body: JSON.stringify({ place_key: `/work/r-${place}`, folder: `/work/p-${place}` }),
 	});
 	expect(res.status).toBe(201);
 	return (await res.json()) as { id: string };
@@ -306,7 +306,7 @@ describe("server session presence", () => {
 			method: "PUT",
 			headers: jsonBearer(ctrl.raw),
 			body: JSON.stringify({
-				id: "falcon-10",
+				callsign: "falcon-10",
 				title: "Presence views",
 				charter: "Test views",
 				repo: { key: "/work/r-t1", label: "r", main: "/work/p-t1" },

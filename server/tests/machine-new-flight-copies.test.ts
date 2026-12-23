@@ -116,7 +116,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights copies, remotes, setup 
 			AIRPORT_LAUNCH_GAP_MS: "0",
 		});
 		const human = createClient({ baseUrl: srv.url, token: srv.humanToken });
-		const tower = await human.agents.createTower({ place_key: repoReal, place_path: repoReal, repo_label: "myrepo" });
+		const tower = await human.agents.createTower({ place_key: repoReal, folder: repoReal, label: "myrepo" });
 		await human.agents.updateTower(tower.id, { repo: { key: repoReal, label: "myrepo", main: repoReal } });
 
 		const listWts = () => {
@@ -149,7 +149,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights copies, remotes, setup 
 		const rSetupFail = await postNew({ id: "setup-bad", title: "Bad setup", charter: "Go" });
 		expect(rSetupFail.status).toBe(502);
 		expect(((await rSetupFail.json()) as ErrorBody).error).toBe("worktree_failed");
-		expect((await human.agents.listFlights(tower.id)).map(f => f.id)).not.toContain("setup-bad");
+		expect((await human.agents.listFlights(tower.id)).map(f => f.callsign)).not.toContain("setup-bad");
 		expect(listWts()).toEqual(wtsBeforeFail);
 
 		// Clear setup_command, break origin URL -> fetch failure returns 502 worktree_failed, no row, no folder.
@@ -158,7 +158,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights copies, remotes, setup 
 		const rOriginFail = await postNew({ id: "origin-bad", title: "Bad origin", charter: "Go" });
 		expect(rOriginFail.status).toBe(502);
 		expect(((await rOriginFail.json()) as ErrorBody).error).toBe("worktree_failed");
-		expect((await human.agents.listFlights(tower.id)).map(f => f.id)).not.toContain("origin-bad");
+		expect((await human.agents.listFlights(tower.id)).map(f => f.callsign)).not.toContain("origin-bad");
 		expect(listWts()).toEqual(wtsBeforeFail);
 
 		// Server without AIRPORT_HERDR_SOCKET returns 503 herdr_unavailable.
@@ -169,7 +169,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights copies, remotes, setup 
 			AIRPORT_INSTALL_DIR: installDir,
 		});
 		const human2 = createClient({ baseUrl: srvNoHerdr.url, token: srvNoHerdr.humanToken });
-		const tower2 = await human2.agents.createTower({ place_key: repoReal, place_path: repoReal, repo_label: "myrepo" });
+		const tower2 = await human2.agents.createTower({ place_key: repoReal, folder: repoReal, label: "myrepo" });
 		await human2.agents.updateTower(tower2.id, { repo: { key: repoReal, label: "myrepo", main: repoReal } });
 		const r503 = await fetch(`${srvNoHerdr.url}/api/v1/machine/towers/${tower2.id}/flights`, {
 			method: "POST",

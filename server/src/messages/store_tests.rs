@@ -24,10 +24,14 @@ fn test_store(
         .create_tower(
             CreateTowerRequest {
                 place_key: "/tmp/repo".into(),
-                place_path: "/tmp/repo".into(),
-                repo_label: None,
+                folder: Some("/tmp/repo".into()),
+                label: None,
                 controller_terminal_key: Some("controller:tw".into()),
                 workspace_id: None,
+                reports_enabled: None,
+                space_folder: None,
+                repo: None,
+                controller: None,
             },
             &events_tx,
         )

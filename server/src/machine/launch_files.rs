@@ -8,7 +8,7 @@ use airport_machine::host::{atomic_symlink, write_file_0600};
 use airport_machine::launch::{
     FLIGHT_TEMPLATE, flight_role, flight_role_path, flight_token_id_path, flight_token_path,
 };
-use airport_protocol::{FlightRecord, MintTokenRequest, TokenRole};
+use airport_protocol::{Callsign, MintTokenRequest, TokenRole};
 
 use crate::auth::AuthIdentity;
 use crate::auth::routes::revoke_and_close;
@@ -31,13 +31,13 @@ pub fn write_flight_role(
     install_dir: &Path,
     airport_home: &Path,
     space: &str,
-    flight: &FlightRecord,
+    flight: &airport_protocol::UpsertFlightRequest,
     tower_label: &str,
 ) -> Result<PathBuf, String> {
     let tpl_path = install_dir.join(FLIGHT_TEMPLATE);
     let tpl = fs::read_to_string(&tpl_path)
         .map_err(|e| format!("cannot read {}: {e}", tpl_path.display()))?;
-    let role_path = flight_role_path(airport_home, space, &flight.id);
+    let role_path = flight_role_path(airport_home, space, &flight.callsign);
     if let Some(p) = role_path.parent() {
         mkdir_0700(p).map_err(|e| format!("cannot create {}: {e}", p.display()))?;
     }
@@ -51,11 +51,11 @@ pub fn revoke_flight_token(
     connections: &ConnectionRegistry,
     airport_home: &Path,
     space: &str,
-    id: &str,
+    callsign: &Callsign,
 ) -> Result<(), String> {
     let (link, id_file) = (
-        flight_token_path(airport_home, space, id),
-        flight_token_id_path(airport_home, space, id),
+        flight_token_path(airport_home, space, callsign),
+        flight_token_id_path(airport_home, space, callsign),
     );
     let token_id = fs::read_to_string(&id_file)
         .map(|s| s.trim().to_string())
@@ -85,7 +85,7 @@ pub fn mint_flight_token(
     connections: &ConnectionRegistry,
     airport_home: &Path,
     space: &str,
-    id: &str,
+    callsign: &Callsign,
     terminal: &str,
 ) -> Result<(), String> {
     let minted = mint_token(
@@ -93,7 +93,7 @@ pub fn mint_flight_token(
         MintTokenRequest {
             role: TokenRole::Pilot,
             tower_id: Some(space.into()),
-            flight_id: Some(id.into()),
+            flight_id: Some(callsign.as_str().into()),
             terminal_key: Some(terminal.into()),
         },
     )
@@ -109,8 +109,8 @@ pub fn mint_flight_token(
         return Err("server returned a non-absolute token_file path".into());
     }
     let (link, id_file) = (
-        flight_token_path(airport_home, space, id),
-        flight_token_id_path(airport_home, space, id),
+        flight_token_path(airport_home, space, callsign),
+        flight_token_id_path(airport_home, space, callsign),
     );
     let write_res = write_file_0600(&id_file, format!("{}\n", minted.token_id))
         .map_err(|e| format!("cannot write {}: {e}", id_file.display()))
@@ -135,13 +135,15 @@ pub fn mint_flight_token(
 mod tests {
     use super::*;
     use crate::store::{StoreConfig, internal};
-    use airport_protocol::{FlightEffort, PlaceRef, WorkingCopyKind, WorkingCopyRecord};
+    use airport_protocol::{
+        FlightEffort, PlaceRef, UpsertFlightRequest, WorkingCopyKind, WorkingCopyRecord,
+    };
     use std::os::unix::fs::PermissionsExt;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    fn sample_flight() -> FlightRecord {
-        FlightRecord {
-            id: "falcon-10".into(),
+    fn sample_flight() -> UpsertFlightRequest {
+        UpsertFlightRequest {
+            callsign: Callsign::new("falcon-10"),
             title: "Build launch".into(),
             charter: "Ship it".into(),
             effort: Some(FlightEffort::Lo),
@@ -183,7 +185,10 @@ mod tests {
         )
         .unwrap();
         let path = write_flight_role(&install, &ap_home, "tw_1", &flight, "repo-a").unwrap();
-        assert_eq!(path, flight_role_path(&ap_home, "tw_1", "falcon-10"));
+        assert_eq!(
+            path,
+            flight_role_path(&ap_home, "tw_1", &Callsign::new("falcon-10"))
+        );
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             "Role falcon-10 in repo-a (in the repo-a repository)"
@@ -210,17 +215,18 @@ mod tests {
         .unwrap();
         store
             .with_conn(|c| {
-                c.execute(
-                    "INSERT INTO towers (id, place_key, place_path, created_at) VALUES ('tw_1', '/repo', '/repo', 1000)",
-                    [],
+                c.execute_batch(
+                    "INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('tw_1', '/repo', '/repo', '', 1000);
+                     INSERT INTO tower_state (tower_id, ended_at) VALUES ('tw_1', NULL);",
                 )
                 .map_err(internal)
             })
             .unwrap();
         let connections = ConnectionRegistry::new();
-        mint_flight_token(&store, &connections, &ap_home, "tw_1", "falcon-10", "t_new").unwrap();
-        let id_file = flight_token_id_path(&ap_home, "tw_1", "falcon-10");
-        let link = flight_token_path(&ap_home, "tw_1", "falcon-10");
+        let cs = Callsign::new("falcon-10");
+        mint_flight_token(&store, &connections, &ap_home, "tw_1", &cs, "t_new").unwrap();
+        let id_file = flight_token_id_path(&ap_home, "tw_1", &cs);
+        let link = flight_token_path(&ap_home, "tw_1", &cs);
         assert_eq!(
             fs::metadata(&id_file).unwrap().permissions().mode() & 0o777,
             0o600
@@ -255,7 +261,7 @@ mod tests {
         let (_conn_guard, close_rx) = connections.register(&token_id, &pilot_id, None, None);
         assert!(!*close_rx.borrow());
 
-        revoke_flight_token(&store, &connections, &ap_home, "tw_1", "falcon-10").unwrap();
+        revoke_flight_token(&store, &connections, &ap_home, "tw_1", &cs).unwrap();
         assert!(
             *close_rx.borrow(),
             "revoking pilot token must close its open connections"
@@ -274,21 +280,11 @@ mod tests {
         assert!(revoked_at.is_some());
 
         // Idempotent when files are already gone.
-        revoke_flight_token(&store, &connections, &ap_home, "tw_1", "falcon-10").unwrap();
+        revoke_flight_token(&store, &connections, &ap_home, "tw_1", &cs).unwrap();
 
         // Rollback when symlink rename fails (existing directory at link path): revokes token and removes id file.
         fs::create_dir_all(&link).unwrap();
-        assert!(
-            mint_flight_token(
-                &store,
-                &connections,
-                &ap_home,
-                "tw_1",
-                "falcon-10",
-                "t_fail"
-            )
-            .is_err()
-        );
+        assert!(mint_flight_token(&store, &connections, &ap_home, "tw_1", &cs, "t_fail").is_err());
         assert!(!id_file.exists());
         let live_count: i64 = store
             .with_conn(|c| {

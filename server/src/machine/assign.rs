@@ -42,31 +42,41 @@ fn check_ticket_holder(
     else {
         return Ok(());
     };
-    let name = flight_session_key(tower_id, &flight.id, &flight.terminal);
+    let name = flight_session_key(tower_id, &flight.callsign, &flight.terminal);
     let own_space = tower_session_prefix(tower_id);
-    let own_flight = flight_session_prefix(tower_id, &flight.id);
+    let own_flight = flight_session_prefix(tower_id, &flight.callsign);
     let owner_of = |session: &str| -> Option<&FlightRecord> {
         session
             .starts_with(&own_space)
-            .then(|| flights.iter().find(|o| o.id == flight_of_session(session)))
+            .then(|| {
+                flights
+                    .iter()
+                    .find(|o| o.callsign.as_str() == flight_of_session(session))
+            })
             .flatten()
     };
     let runs = by
         .split_once('/')
         .and_then(|(tw, _)| {
-            terminal_of_session(by)
-                .and_then(|t| flight_terminal(live, tw, flight_of_session(by), t))
+            terminal_of_session(by).and_then(|t| {
+                flight_terminal(
+                    live,
+                    tw,
+                    &airport_machine::flight_state::callsign_of_session(by),
+                    t,
+                )
+            })
         })
         .is_some_and(|i| i.state == TerminalState::Live);
     let ended_holder = owner_of(by).is_some_and(|owner| {
-        flight_session_key(tower_id, &owner.id, &owner.terminal) == by
+        flight_session_key(tower_id, &owner.callsign, &owner.terminal) == by
             && session_state_of_terminal(
-                flight_terminal(live, tower_id, &owner.id, &owner.terminal),
+                flight_terminal(live, tower_id, &owner.callsign, &owner.terminal),
                 owner.launched,
                 now,
             ) == SessionState::Ended
     });
-    let flight_ids: Vec<&str> = flights.iter().map(|f| f.id.as_str()).collect();
+    let flight_ids: Vec<&str> = flights.iter().map(|f| f.callsign.as_str()).collect();
     let is_free = by.starts_with(&own_flight)
         || (matches!(ticket.state, TicketState::Claimed | TicketState::Blocked) && ended_holder)
         || (!runs && (may_take(&name, by, &flight_ids) || !by.starts_with(&own_space)));
@@ -82,14 +92,14 @@ fn check_ticket_holder(
         None => format!("{did}, a flight of another tower: bring it to the user"),
         Some(owner) => {
             if session_state_of_terminal(
-                flight_terminal(live, tower_id, &owner.id, &owner.terminal),
+                flight_terminal(live, tower_id, &owner.callsign, &owner.terminal),
                 owner.launched,
                 now,
             ) == SessionState::Ended
             {
                 format!(
                     "{did}: the session of flight {} has ended: close that flight, or start it again on the user's yes",
-                    owner.id
+                    owner.callsign.as_str()
                 )
             } else {
                 format!("{did}: ask its pilot to let it go")
@@ -113,30 +123,30 @@ fn rival_warning_suffix(
     let handed_to = flights
         .iter()
         .find(|f| f.terminal == assigned)
-        .map(|f| flight_session_key(tower_id, &f.id, &f.terminal))
+        .map(|f| flight_session_key(tower_id, &f.callsign, &f.terminal))
         .unwrap_or_else(|| assigned.to_string());
     let (own_space, own_flight) = (
         tower_session_prefix(tower_id),
-        flight_session_prefix(tower_id, &flight.id),
+        flight_session_prefix(tower_id, &flight.callsign),
     );
     if handed_to.starts_with(&own_flight) || !handed_to.starts_with(&own_space) {
         return String::new();
     }
     match flights
         .iter()
-        .find(|o| o.id == flight_of_session(&handed_to))
+        .find(|o| o.callsign.as_str() == flight_of_session(&handed_to))
     {
         Some(r)
-            if flight_session_key(tower_id, &r.id, &r.terminal) == handed_to
+            if flight_session_key(tower_id, &r.callsign, &r.terminal) == handed_to
                 && session_state_of_terminal(
-                    flight_terminal(live, tower_id, &r.id, &r.terminal),
+                    flight_terminal(live, tower_id, &r.callsign, &r.terminal),
                     r.launched,
                     now,
                 ) != SessionState::Ended =>
         {
             format!(
                 "; it was assigned to {} too, which has not claimed it: tell its pilot with `flight send`",
-                r.id
+                r.callsign.as_str()
             )
         }
         _ => String::new(),
@@ -213,29 +223,35 @@ pub async fn assign_flight(
         Err(resp) => return resp,
     };
     let now = now_ms();
-    let key = flight_session_key(&tower_id, &flight.id, &flight.terminal);
+    let key = flight_session_key(&tower_id, &flight.callsign, &flight.terminal);
     let sessions = match sessions_store::list_sessions(&state.store, &tower_id, Some(&key)) {
         Ok(s) => s,
         Err(e) => return map_err(e),
     };
     let Some(row) = sessions.into_iter().find(|s| s.key == key) else {
         let msg = if now - flight.launched < STARTING_MS {
-            format!("flight {flight_id} is still starting: try again shortly")
+            format!(
+                "flight {} is still starting: try again shortly",
+                flight.callsign
+            )
         } else {
             format!(
-                "flight {flight_id}'s session did not report in: close the flight and make it again"
+                "flight {}'s session did not report in: close the flight and make it again",
+                flight.callsign
             )
         };
         return conflict(msg);
     };
     let Some(wt) = row.worktree.as_deref().filter(|w| !w.is_empty()) else {
         return conflict(format!(
-            "flight {flight_id} is still starting: try again shortly"
+            "flight {} is still starting: try again shortly",
+            flight.callsign
         ));
     };
     if is_main(flight, FsPath::new(wt)) {
         return conflict(format!(
-            "flight {flight_id} got no worktree: start it again"
+            "flight {} got no worktree: start it again",
+            flight.callsign
         ));
     }
     let view = match tickets_store::get_ticket(&state.store, req.ticket) {

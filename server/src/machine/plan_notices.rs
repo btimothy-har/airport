@@ -198,10 +198,14 @@ mod tests {
             .create_tower(
                 CreateTowerRequest {
                     place_key: "/tmp/repo".into(),
-                    place_path: "/tmp/repo".into(),
-                    repo_label: None,
+                    folder: Some("/tmp/repo".into()),
+                    label: None,
+                    reports_enabled: None,
                     controller_terminal_key: Some("controller:tw".into()),
                     workspace_id: None,
+                    space_folder: None,
+                    repo: None,
+                    controller: None,
                 },
                 &events_tx,
             )

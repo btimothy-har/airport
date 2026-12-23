@@ -153,8 +153,8 @@ describe("live pinned omp automatic compaction checkpoint capture", () => {
 
 		const server = await startServer(mkHome());
 		const human = createClient({ baseUrl: readUrlFile(server.urlFile), tokenFile: server.humanTokenFile });
-		const tower = await human.agents.createTower({ place_key: placeKey, place_path: repo, repo_label: "team" });
-		await human.agents.updateTower(tower.id, { label: "team", repo: { key: placeKey, label: "team", main: repo } });
+		const tower = await human.agents.createTower({ place_key: placeKey, folder: repo, label: "team" });
+		await human.agents.updateTower(tower.id, { repo: { key: placeKey, label: "team", main: repo } });
 		const controllerMint = await mintTokenFile(server, { role: "controller", tower_id: tower.id, terminal_key: `controller:${tower.id}` });
 
 		fs.writeFileSync(

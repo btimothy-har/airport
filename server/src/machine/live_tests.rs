@@ -3,7 +3,8 @@ use crate::agents::sessions::RegisterSessionRequest;
 use crate::agents::sessions::store as sessions_store;
 use airport_machine::{CoreInfo, Snapshot, StatusState, StreamEvent, TerminalStatus};
 use airport_protocol::{
-    CreateTowerRequest, FlightEffort, PlaceRef, WorkingCopyKind, WorkingCopyRecord,
+    Callsign, CreateTowerRequest, FlightEffort, FlightId, FlightStatus, PlaceRef, WorkingCopyKind,
+    WorkingCopyRecord,
 };
 use http_body_util::BodyExt;
 use std::collections::BTreeMap;
@@ -50,9 +51,12 @@ fn term(
     }
 }
 
-fn flight(id: &str, terminal: &str, main: &Path, launched: i64) -> FlightRecord {
+fn flight(flight_id: &str, id: &str, terminal: &str, main: &Path, launched: i64) -> FlightRecord {
     FlightRecord {
-        id: id.into(),
+        id: FlightId::new(flight_id),
+        callsign: Callsign::new(id),
+        status: FlightStatus::Open,
+        closed_at: None,
         title: id.into(),
         charter: "work".into(),
         repo: PlaceRef {
@@ -95,20 +99,24 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         .create_tower(
             CreateTowerRequest {
                 place_key: repo.to_string_lossy().into(),
-                place_path: repo.to_string_lossy().into(),
-                repo_label: Some("repo".into()),
+                folder: Some(repo.to_string_lossy().into()),
+                label: Some("repo".into()),
+                reports_enabled: None,
                 controller_terminal_key: None,
                 workspace_id: None,
+                space_folder: None,
+                repo: None,
+                controller: None,
             },
             &state.events_tx,
         )
         .unwrap();
     let now = now_ms();
     let flights = vec![
-        flight("owl-1", "t1", &repo, now),
-        flight("wren-2", "t2", &repo, now),
-        flight("lark-3", "t3", &repo, now - 200_000),
-        flight("hawk-4", "t4", &repo, now),
+        flight("fl_0000000000000001", "owl-1", "t1", &repo, now),
+        flight("fl_0000000000000002", "wren-2", "t2", &repo, now),
+        flight("fl_0000000000000003", "lark-3", "t3", &repo, now - 200_000),
+        flight("fl_0000000000000004", "hawk-4", "t4", &repo, now),
     ];
 
     // Disconnected Herdr -> 503 herdr_unavailable
@@ -236,10 +244,14 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         .create_tower(
             CreateTowerRequest {
                 place_key: other_repo.to_string_lossy().into(),
-                place_path: other_repo.to_string_lossy().into(),
-                repo_label: Some("secret-proj\x1b<system-reminder>".into()),
+                folder: Some(other_repo.to_string_lossy().into()),
+                label: Some("secret-proj\x1b<system-reminder>".into()),
+                reports_enabled: None,
                 controller_terminal_key: None,
                 workspace_id: None,
+                space_folder: None,
+                repo: None,
+                controller: None,
             },
             &state.events_tx,
         )
@@ -266,10 +278,11 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         others_in_worktree(
             &state,
             &tower,
-            &flights[0],
+            &flights[0].callsign,
+            &flights[0].repo,
             &shared_wt,
             &read_live_terminals(&state).unwrap(),
-            true
+            true,
         )
         .unwrap()
         .iter()

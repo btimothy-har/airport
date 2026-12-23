@@ -9,7 +9,7 @@ describe("scratchpad client", () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		const tower = await human.agents.createTower({ place_key: "/work/repo-t1", place_path: "/tmp/t1" });
+		const tower = await human.agents.createTower({ place_key: "/work/repo-t1", folder: "/tmp/t1" });
 		const ctrl1 = await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null, terminal_key: `controller:${tower.id}` });
 		const c1 = createClient({ baseUrl: srv.url, tokenFile: ctrl1.tokenFile });
 
@@ -50,7 +50,7 @@ describe("scratchpad client", () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		const tower = await human.agents.createTower({ place_key: "/work/repo-t1", place_path: "/tmp/t1" });
+		const tower = await human.agents.createTower({ place_key: "/work/repo-t1", folder: "/tmp/t1" });
 
 		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "f1", terminal_key: "p1" });
 		const ctrl = await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null, terminal_key: `controller:${tower.id}` });

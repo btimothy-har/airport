@@ -91,22 +91,22 @@ async function mintRawToken(url: string, auth: Record<string, string>, body: Rec
 async function createTower(url: string, auth: Record<string, string>, slug: string): Promise<string> {
 	const res = await jsonReq("POST", `${url}/api/v1/towers`, auth, {
 		place_key: `/work/repo-${slug}`,
-		place_path: `/tmp/${slug}`,
+		folder: `/tmp/${slug}`,
 	});
 	expect(res.status).toBe(201);
 	return ((await res.json()) as { id: string }).id;
 }
 
-function sampleFlight(id: string): FlightRecord {
+function sampleFlight(callsign: string) {
 	return {
-		id,
-		title: `Work on ${id}`,
-		charter: `Charter for ${id}`,
+		callsign,
+		title: `Work on ${callsign}`,
+		charter: `Charter for ${callsign}`,
 		repo: { key: "/tmp/repo-a/.git", label: "repo-a", main: "/tmp/repo-a", folder: null },
 		effort: "med",
-		terminal: `term-${id}`,
+		terminal: `term-${callsign}`,
 		launched: 1700000000000,
-		copy: { path: `/tmp/wt/${id}`, branch: `wt/${id}`, base: "refs/remotes/origin/main" },
+		copy: { path: `/tmp/wt/${callsign}`, branch: `wt/${callsign}`, base: "refs/remotes/origin/main" },
 	};
 }
 
@@ -145,7 +145,7 @@ describe("tower registration identifiers", () => {
 		const res = await jsonReq("POST", `${url}/api/v1/towers`, bearer(pilotTok), {
 			id: "x@y",
 			place_key: "/work/repo-a",
-			place_path: "/tmp/a",
+			folder: "/tmp/a",
 		});
 		await expectError(res, 403, "forbidden");
 	});

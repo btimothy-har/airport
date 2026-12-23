@@ -131,17 +131,16 @@ async function startWorld(opts: { withFlight?: boolean } = {}): Promise<TestWorl
 	const human = createClient({ baseUrl: readUrlFile(server.urlFile), tokenFile: server.humanTokenFile });
 	const createdTower = await human.agents.createTower({
 		place_key: placeKey,
-		place_path: repo,
-		repo_label: TOWER_LABEL,
+		folder: repo,
+		label: TOWER_LABEL,
 	});
 	const towerId = createdTower.id;
 	await human.agents.updateTower(towerId, {
-		label: TOWER_LABEL,
 		repo: { key: placeKey, label: TOWER_LABEL, main: repo },
 	});
 	if (opts.withFlight ?? true) {
 		await human.agents.upsertFlight(towerId, FLIGHT_ID, {
-			id: FLIGHT_ID,
+			callsign: FLIGHT_ID,
 			title: "Test flight",
 			charter: "Live omp test",
 			repo: { key: placeKey, label: TOWER_LABEL, main: repo },

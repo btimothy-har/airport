@@ -398,8 +398,8 @@ pub fn revoke_token(
         )
         .map_err(internal)?;
         tx.execute(
-            "UPDATE towers SET workspace_id = NULL
-             WHERE id IN (SELECT tower_id FROM folder_claims WHERE token_id = ?1)",
+            "UPDATE tower_state SET workspace_id = NULL
+             WHERE tower_id IN (SELECT tower_id FROM folder_claims WHERE token_id = ?1)",
             params![token_id],
         )
         .map_err(internal)?;

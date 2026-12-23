@@ -93,7 +93,7 @@ async function putFlight(srv: RunningServer, towerId: string, repo: string, id: 
 		method: "PUT",
 		headers: hdrs(srv.humanToken),
 		body: JSON.stringify({
-			id,
+			callsign: id,
 			title: id,
 			charter: "work",
 			repo: { key: repo, label: "repo", main: repo, folder: null },
@@ -117,7 +117,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		const { repo, wt } = makeGitWorktree(home, "wt-fail");
 		const srv = await startServer(home, isolatedEnv(home));
 		const human = srv.humanToken;
-		const tw1Res = await post(`${srv.url}/api/v1/towers`, human, { place_key: repo, place_path: repo });
+		const tw1Res = await post(`${srv.url}/api/v1/towers`, human, { place_key: repo, folder: repo });
 		expect(tw1Res.status).toBe(201);
 		const tw1 = (await readJson<{ id: string }>(tw1Res)).id;
 		await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
@@ -134,7 +134,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		expect((await post(`${srv.url}/api/v1/machine/towers/missing/flights/hawk-1/close`, human)).status).toBe(404);
 		expect((await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/missing/close`, human)).status).toBe(404);
 		const endedPlace = fs.mkdtempSync(path.join(home, "ended-"));
-		const tw2Res = await post(`${srv.url}/api/v1/towers`, human, { place_key: endedPlace, place_path: endedPlace });
+		const tw2Res = await post(`${srv.url}/api/v1/towers`, human, { place_key: endedPlace, folder: endedPlace });
 		expect(tw2Res.status).toBe(201);
 		const tw2 = (await readJson<{ id: string }>(tw2Res)).id;
 		expect((await post(`${srv.url}/api/v1/towers/${tw2}/end`, human, {})).status).toBe(200);
@@ -147,7 +147,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		const standIn = await startStandIn(home2, [{ address: "t1", state: "live" }], { failKill: { terminal: "t1", kind: "unavailable" } });
 		const srv2 = await startServer(home2, isolatedEnv(home2, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
 		await standIn.waitConnected();
-		const tw2aRes = await post(`${srv2.url}/api/v1/towers`, srv2.humanToken, { place_key: repo2, place_path: repo2 });
+		const tw2aRes = await post(`${srv2.url}/api/v1/towers`, srv2.humanToken, { place_key: repo2, folder: repo2 });
 		expect(tw2aRes.status).toBe(201);
 		const tw2a = (await readJson<{ id: string }>(tw2aRes)).id;
 		await standIn.setTerms([{ address: "t1", state: "live", labels: { "airport.tower": tw2a, "airport.flight": "hawk-1" } }]);
@@ -164,7 +164,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		expect(failBody.message).toContain("flight hawk-1: terminal t1 could not be ended");
 		const flightsRes = await fetch(`${srv2.url}/api/v1/towers/${tw2a}/flights`, { headers: hdrs(p2) });
 		expect(flightsRes.status).toBe(200);
-		expect((await readJson<{ flights: Array<{ id: string }> }>(flightsRes)).flights.map(f => f.id)).toEqual(["hawk-1"]);
+		expect((await readJson<{ flights: Array<{ id: string; callsign: string }> }>(flightsRes)).flights.map(f => f.callsign)).toEqual(["hawk-1"]);
 		expect((await readJson<{ ticket: { state: string } }>(await fetch(`${srv2.url}/api/v1/tickets/${tk.id}`, { headers: hdrs(srv2.humanToken) }))).ticket.state).toBe("claimed");
 		expect(fs.existsSync(wt2)).toBe(true);
 	}, 15_000);
@@ -182,7 +182,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
 		await standIn.waitConnected();
 		const human = srv.humanToken;
-		const tw1Res = await post(`${srv.url}/api/v1/towers`, human, { place_key: repo, place_path: repo });
+		const tw1Res = await post(`${srv.url}/api/v1/towers`, human, { place_key: repo, folder: repo });
 		expect(tw1Res.status).toBe(201);
 		const tw1Id = (await readJson<{ id: string }>(tw1Res.clone())).id;
 		await standIn.setTerms([{ address: "t1", state: "live", labels: { "airport.tower": tw1Id, "airport.flight": "hawk-1" } }]);
@@ -208,7 +208,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		const res = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/hawk-1/close`, ctrl);
 		expect(res.status).toBe(200);
 		const body = await readJson<CloseFlightResponse>(res);
-		expect(body.flight_id).toBe("hawk-1");
+		expect(body.callsign).toBe("hawk-1");
+		expect(body.flight_id).toMatch(/^fl_[0-9a-f]{16}$/);
 		expect(body.released_tickets).toEqual([held.id]);
 		expect(body.unclaimed_assigned_tickets).toEqual([assigned.id]);
 		expect(body.transcript_path).toBe(transcriptFile);
@@ -265,7 +266,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
 		await standIn.waitConnected();
 		const human = srv.humanToken;
-		const tw1Res = await post(`${srv.url}/api/v1/towers`, human, { place_key: repo, place_path: repo });
+		const tw1Res = await post(`${srv.url}/api/v1/towers`, human, { place_key: repo, folder: repo });
 		expect(tw1Res.status).toBe(201);
 		tw1 = (await readJson<{ id: string }>(tw1Res)).id;
 		await standIn.setTerms([
@@ -290,6 +291,27 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		expect(shared.transcript_path).toBeUndefined();
 		expect(shared.text).toContain("owl-2 (t2) works there");
 		expect(fs.existsSync(wt)).toBe(true);
+		// E11: reusing hawk-1 and closing by callsign through the machine route targets only the new open flight.
+		const firstClosedAt = (
+			await readJson<{ flights: Array<{ id: string; closed_at: number | null }> }>(
+				await fetch(`${srv.url}/api/v1/towers/${tw1}/flights?include_closed=true`, { headers: hdrs(human) }),
+			)
+		).flights.find(f => f.id === shared.flight_id)?.closed_at;
+		expect(typeof firstClosedAt).toBe("number");
+		await putFlight(srv, tw1, repo, "hawk-1", "t5", wt);
+		const reusedCloseRes = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/hawk-1/close`, human);
+		expect(reusedCloseRes.status).toBe(200);
+		const reusedClose = await readJson<CloseFlightResponse>(reusedCloseRes);
+		expect(reusedClose.callsign).toBe("hawk-1");
+		expect(reusedClose.flight_id).not.toBe(shared.flight_id);
+		const allHawk = (
+			await readJson<{ flights: Array<{ id: string; callsign: string; status: string; closed_at: number | null }> }>(
+				await fetch(`${srv.url}/api/v1/towers/${tw1}/flights?include_closed=true`, { headers: hdrs(human) }),
+			)
+		).flights.filter(f => f.callsign === "hawk-1");
+		expect(allHawk).toHaveLength(2);
+		expect(allHawk.find(f => f.id === shared.flight_id)?.closed_at).toBe(firstClosedAt);
+		expect(allHawk.find(f => f.id === reusedClose.flight_id)?.status).toBe("closed");
 		expect((await fetch(`${srv.url}/api/v1/towers/${tw1}/flights`, { headers: hdrs(owlTok) })).status).toBe(200);
 		expect((await readJson<{ ticket: { state: string } }>(await fetch(`${srv.url}/api/v1/tickets/${owlTk.id}`, { headers: hdrs(human) }))).ticket.state).toBe("claimed");
 		const owlSess = (await readJson<{ sessions: Array<{ key: string; presence: string }> }>(await fetch(`${srv.url}/api/v1/towers/${tw1}/sessions`, { headers: hdrs(human) }))).sessions.find(s => s.key === `${tw1}/owl-2@t2`);

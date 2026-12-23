@@ -76,7 +76,7 @@ async function mintToken(url: string, adminTok: string, body: Record<string, unk
 }
 
 async function mkTower(url: string, tok: string, slug: string): Promise<string> {
-	const r = await api<{ id: string }>(url, "/api/v1/towers", "POST", bearer(tok), { place_key: `/work/r-${slug}`, place_path: `/tmp/${slug}` });
+	const r = await api<{ id: string }>(url, "/api/v1/towers", "POST", bearer(tok), { place_key: `/work/r-${slug}`, folder: `/tmp/${slug}` });
 	expect(r.status).toBe(201);
 	return r.body.id;
 }

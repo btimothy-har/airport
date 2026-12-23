@@ -33,10 +33,14 @@ fn stale_claim_release_uses_cas_on_token_and_preserves_newer_claim() {
         .create_tower(
             CreateTowerRequest {
                 place_key: place.into(),
-                place_path: place.into(),
-                repo_label: Some("alpha".into()),
+                folder: Some(place.into()),
+                label: Some("alpha".into()),
+                reports_enabled: None,
                 controller_terminal_key: None,
                 workspace_id: None,
+                space_folder: None,
+                repo: None,
+                controller: None,
             },
             &state.events_tx,
         )
@@ -116,10 +120,14 @@ fn claim_before_open_handles_lost_race_to_other_tower_and_own_earlier_token_recl
         .create_tower(
             CreateTowerRequest {
                 place_key: place.into(),
-                place_path: place.into(),
-                repo_label: Some("alpha".into()),
+                folder: Some(place.into()),
+                label: Some("alpha".into()),
+                reports_enabled: None,
                 controller_terminal_key: None,
                 workspace_id: Some("sp-a".into()),
+                space_folder: None,
+                repo: None,
+                controller: None,
             },
             &state.events_tx,
         )
@@ -146,10 +154,14 @@ fn claim_before_open_handles_lost_race_to_other_tower_and_own_earlier_token_recl
         .create_tower(
             CreateTowerRequest {
                 place_key: "/repos/race-other".into(),
-                place_path: "/repos/race-other".into(),
-                repo_label: Some("other".into()),
+                folder: Some("/repos/race-other".into()),
+                label: Some("other".into()),
+                reports_enabled: None,
                 controller_terminal_key: None,
                 workspace_id: Some("sp-b".into()),
+                space_folder: None,
+                repo: None,
+                controller: None,
             },
             &state.events_tx,
         )

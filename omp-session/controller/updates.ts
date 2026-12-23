@@ -72,7 +72,7 @@ const formatServerStatus = (status: TowerStatusResponse): string => {
 		const title = scrub(flight.title);
 		const state = [flight.presence, flight.activity].filter(Boolean).join("/") || "unknown";
 		const cond = flight.condition ? ` · condition: ${flight.condition}${flight.hold_number ? ` ${flight.hold_number}` : ""}` : "";
-		lines.push(`- ${flight.id} (${flight.terminal}) · ${title} · ${state}${cond}`);
+		lines.push(`- ${flight.callsign} (${flight.terminal}) · ${title} · ${state}${cond}`);
 		if (flight.holds.length > 0) lines.push(`  holds: ${formatTicketRefs(flight.holds)}`);
 		if (flight.assigned.length > 0) lines.push(`  assigned: ${formatTicketRefs(flight.assigned)}`);
 	}
@@ -94,8 +94,8 @@ export async function updatesAnswer(
 	if (signal?.aborted) throw new AirportError("the call was stopped: nothing was marked read");
 
 	const flights = inbox.status?.flights ?? [];
-	const titles = new Map(flights.map(flight => [flight.id, flight.title]));
-	const terminals = new Map(flights.map(flight => [flight.id, flight.terminal]));
+	const titles = new Map(flights.map(flight => [flight.callsign, flight.title]));
+	const terminals = new Map(flights.map(flight => [flight.callsign, flight.terminal]));
 	const labelOf = (id: string): string => (titles.get(id) ? `${id} · ${titles.get(id)}` : id);
 	const authorLabel = (author: string): string => {
 		const id = flightOfSession(author);

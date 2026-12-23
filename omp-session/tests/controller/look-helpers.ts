@@ -17,7 +17,7 @@ export const activeTimers = (rig: Rig, ms?: number) =>
 export const pilotClient = async (rig: Rig, flightId = "a", terminal = "t7") => {
 	const srv = rig.server!;
 	await srv.admin.agents.upsertFlight(rig.space, flightId, {
-		id: flightId,
+		callsign: flightId,
 		title: `Flight ${flightId}`,
 		charter: "c",
 		repo: { key: ALPHA.main, label: ALPHA.label, main: ALPHA.main, folder: null },

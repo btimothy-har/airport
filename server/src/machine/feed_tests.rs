@@ -261,12 +261,16 @@ async fn clear_activity_marks_active_towers_only_and_logs_errors_without_stallin
     store
         .with_conn(|c| {
             c.execute_batch(
-                "INSERT INTO towers(id, place_key, place_path, created_at) VALUES ('t1', '/p1', '/p1', 1);
-                 INSERT INTO towers(id, place_key, place_path, created_at, ended_at) VALUES ('t_old', '/p2', '/p2', 1, 2);
-                 INSERT INTO flights(tower_id, id, title, charter, repo_json, effort, terminal, launched, copy_json)
-                   VALUES ('t1', 'f1', 'a', 'c', '{}', 'med', 'p1', 1, '{}'),
-                          ('t1', 'f2', 'a', 'c', '{}', 'med', 'p2', 1, '{}'),
-                          ('t_old', 'fo', 'a', 'c', '{}', 'med', 'p1', 1, '{}');
+                "INSERT INTO towers(id, place_key, folder, label, created_at) VALUES ('t1', '/p1', '/p1', '', 1), ('t_old', '/p2', '/p2', '', 1);
+                 INSERT INTO tower_state(tower_id, ended_at) VALUES ('t1', NULL), ('t_old', 2);
+                 INSERT INTO flights(id, tower_id, callsign, title, charter, repo_json, effort, created_at)
+                   VALUES ('fl_0000000000000001', 't1', 'f1', 'a', 'c', '{}', 'med', 1),
+                          ('fl_0000000000000002', 't1', 'f2', 'a', 'c', '{}', 'med', 1),
+                          ('fl_0000000000000003', 't_old', 'fo', 'a', 'c', '{}', 'med', 1);
+                 INSERT INTO flight_state(flight_id, status, copy_json, terminal, launched, closed_at)
+                   VALUES ('fl_0000000000000001', 'open', '{}', 'p1', 1, NULL),
+                          ('fl_0000000000000002', 'open', '{}', 'p2', 1, NULL),
+                          ('fl_0000000000000003', 'open', '{}', 'p1', 1, NULL);
                  INSERT INTO flight_conditions(tower_id, flight_terminal, condition)
                    VALUES ('t1', 'f1@p1', 'idle'), ('t1', 'f1@p1', 'blocked'),
                           ('t1', 'f1@p1', 'error'), ('t1', 'f1@p1', 'held'),

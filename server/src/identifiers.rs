@@ -86,6 +86,26 @@ pub fn validate_place_key(label: &str, raw: &str) -> Result<String, String> {
     Ok(raw.to_owned())
 }
 
+/// Mints a globally unique flight identity (`fl_` + 16 lowercase hex digits).
+pub fn mint_flight_id() -> Result<airport_protocol::FlightId, crate::store::StoreError> {
+    let mut bytes = [0u8; 8];
+    getrandom::getrandom(&mut bytes)
+        .map_err(|e| crate::store::StoreError::Internal(format!("random flight id: {e}")))?;
+    Ok(airport_protocol::FlightId::new(format!(
+        "fl_{:016x}",
+        u64::from_be_bytes(bytes)
+    )))
+}
+
+/// True iff `raw` has the shape of a server-minted `FlightId` (`fl_` + 16 lowercase hex chars).
+pub fn is_flight_id_shape(raw: &str) -> bool {
+    raw.len() == 19
+        && raw.starts_with("fl_")
+        && raw[3..]
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{validate_place_key, validate_tower_identifier};

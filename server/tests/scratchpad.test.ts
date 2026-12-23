@@ -91,6 +91,15 @@ async function mintRole(url: string, human: string, body: Record<string, unknown
 async function setupWorld() {
 	const home = mkHome();
 	const srv = await startServer(home);
+	const db = new Database(path.join(home, "airport.db"));
+	try {
+		db.exec(
+			`INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('t1', '/work/t1', '/work/t1', 't1', 1), ('t2', '/work/t2', '/work/t2', 't2', 1), ('t3', '/work/t3', '/work/t3', 't3', 1);
+			 INSERT INTO tower_state (tower_id, ended_at) VALUES ('t1', NULL), ('t2', NULL), ('t3', NULL);`,
+		);
+	} finally {
+		db.close();
+	}
 	const mintController = (tower: string) =>
 		mintRole(srv.url, srv.human, {
 			role: "controller",
@@ -119,7 +128,7 @@ async function seedTower(
 ): Promise<string> {
 	const { res, body } = await postJson(url, "/api/v1/towers", human, {
 		place_key: placeKey,
-		place_path: placeKey,
+		folder: placeKey,
 	});
 	expect(res.status).toBe(201);
 	const { id } = body as { id: string };
@@ -626,7 +635,7 @@ describe("scratchpad HTTP API", () => {
 
 		const db = new Database(path.join(home, "airport.db"));
 		try {
-			db.query("UPDATE towers SET ended_at = created_at WHERE id = ?").run(t1);
+			db.query("UPDATE tower_state SET ended_at = (SELECT created_at FROM towers WHERE id = tower_id) WHERE tower_id = ?").run(t1);
 		} finally {
 			db.close();
 		}
@@ -708,7 +717,7 @@ describe("scratchpad HTTP API", () => {
 		await first.proc.exited;
 		const db = new Database(path.join(home, "airport.db"));
 		try {
-			db.query("UPDATE towers SET ended_at = created_at WHERE id = ?").run(tOld);
+			db.query("UPDATE tower_state SET ended_at = (SELECT created_at FROM towers WHERE id = tower_id) WHERE tower_id = ?").run(tOld);
 		} finally {
 			db.close();
 		}

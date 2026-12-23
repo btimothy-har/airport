@@ -53,9 +53,10 @@ fn setup() -> (PathBuf, ReconcileDeps, broadcast::Receiver<ServerEvent>) {
     let store = Arc::new(
         Store::open_for_test(&dir.join("airport.db"), &dir, StoreConfig::default()).unwrap(),
     );
-    let sql = "INSERT INTO towers (id, place_key, place_path, created_at) VALUES ('t1', '/tmp/p1', '/tmp/p1', 1000)";
+    let sql = "INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('t1', '/tmp/p1', '/tmp/p1', '', 1000);
+               INSERT INTO tower_state (tower_id, ended_at) VALUES ('t1', NULL);";
     store
-        .with_conn(|c| c.execute(sql, []).map_err(internal))
+        .with_conn(|c| c.execute_batch(sql).map_err(internal))
         .unwrap();
     let (events_tx, events_rx) = broadcast::channel(64);
     let deps = ReconcileDeps {
@@ -251,8 +252,11 @@ fn settle_and_guard_cases() {
     let tk_ended = seed_ticket(&deps, "t1/f3@p3", Some("p3"));
     deps.store
         .with_conn(|c| {
-            c.execute("UPDATE towers SET ended_at = 1 WHERE id = 't1'", [])
-                .map_err(internal)
+            c.execute(
+                "UPDATE tower_state SET ended_at = 1 WHERE tower_id = 't1'",
+                [],
+            )
+            .map_err(internal)
         })
         .unwrap();
     assert!(
@@ -381,9 +385,9 @@ fn reconcile_snapshot_spares_newer_sessions_spans_towers_and_continues_past_faul
     let (dir, deps, _rx) = setup();
     deps.store
         .with_conn(|c| {
-            c.execute(
-                "INSERT INTO towers(id, place_key, place_path, created_at) VALUES ('t2', '/p2', '/p2', 1)",
-                [],
+            c.execute_batch(
+                "INSERT INTO towers(id, place_key, folder, label, created_at) VALUES ('t2', '/p2', '/p2', '', 1);
+                 INSERT INTO tower_state(tower_id, ended_at) VALUES ('t2', NULL);",
             )
             .map_err(internal)
         })

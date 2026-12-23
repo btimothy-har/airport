@@ -33,9 +33,9 @@ async function setupTower(f: CliFixture) {
 	const sp = f.world.space("sp1", f.repo);
 	const ctrlTerm = sp.tabs[0].terminals[0];
 	const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-	const towerId = (await admin.agents.createTower({ workspace_id: "sp1", place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" })).id;
+	const towerId = (await admin.agents.createTower({ workspace_id: "sp1", place_key: f.placeKey, folder: f.repo, label: "alpha" })).id;
 	await admin.agents.updateTower(towerId, {
-		label: "alpha", folder: f.repo, space_folder: f.repo,
+		space_folder: f.repo,
 		repo: { key: f.placeKey, label: "alpha", main: f.repo },
 		controller: { terminal: ctrlTerm, tab: sp.tabs[0].id, since: 1000, launched: 1000 },
 	});
@@ -77,7 +77,7 @@ describeCli("caller-token selection", target => {
 		const owlTerm = f.world.shell(f.repo);
 		f.world.setState(owlTerm, "finished", "idle");
 		await admin.agents.upsertFlight(towerId, "owl-1", {
-			id: "owl-1", title: "Existing flight", charter: "Work",
+			callsign: "owl-1", title: "Existing flight", charter: "Work",
 			repo: { key: f.placeKey, label: "alpha", main: f.repo }, terminal: owlTerm, launched: 1000,
 			copy: { kind: "full", path: f.repo, branch: "wt/owl-1", base: "refs/heads/main" },
 		});

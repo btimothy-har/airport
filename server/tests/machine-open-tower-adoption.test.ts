@@ -73,7 +73,7 @@ describe("POST /api/v1/machine/towers/open — split retry, adoption negatives/r
 		const auth = { authorization: `Bearer ${srv.humanToken}` };
 
 		const negTower = await readJson<{ id: string }>(
-			await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: repo, place_path: repo }),
+			await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: repo, folder: repo }),
 		);
 		const rolePath = path.join(airportHome, "spaces", negTower.id, "controller.md");
 		standIn.setTerminal({ address: "t-other-tab", state: "live", argv: ["omp", `--system-prompt-template=${rolePath}`], cwd: repo });
@@ -113,7 +113,7 @@ describe("POST /api/v1/machine/towers/open — split retry, adoption negatives/r
 		// Failed write_role on adopt path rolls back newly minted token, symlink, and claim (row c).
 		const repoAdopt = initGitRepo(path.join(home, "repo-adopt"));
 		const adoptTower = await readJson<{ id: string }>(
-			await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: repoAdopt, place_path: repoAdopt }),
+			await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: repoAdopt, folder: repoAdopt }),
 		);
 		const adoptRole = path.join(airportHome, "spaces", adoptTower.id, "controller.md");
 		standIn.setTerminal({ address: "t-adopt", state: "live", argv: ["omp", `--system-prompt-template=${adoptRole}`], cwd: repoAdopt });
@@ -148,7 +148,7 @@ describe("POST /api/v1/machine/towers/open — split retry, adoption negatives/r
 
 		// Pre-create tower with dangling controller.token symlink; failed label write refuses open, closes tab, and rolls back claim/token.
 		const dangTower = await readJson<{ id: string }>(
-			await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: repo, place_path: repo }),
+			await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: repo, folder: repo }),
 		);
 		const link = path.join(airportHome, "spaces", dangTower.id, "controller.token");
 		fs.mkdirSync(path.dirname(link), { recursive: true });

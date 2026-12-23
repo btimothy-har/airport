@@ -1,5 +1,5 @@
+pub use crate::ids::{Callsign, FlightId, FlightStatus};
 use serde::{Deserialize, Serialize};
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
@@ -9,7 +9,7 @@ pub enum FlightEffort {
     Hi,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct PlaceRef {
     pub key: String,
@@ -28,7 +28,7 @@ pub enum WorkingCopyKind {
     Partial,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct WorkingCopyRecord {
     #[serde(default)]
@@ -43,8 +43,12 @@ pub struct WorkingCopyRecord {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct FlightRecord {
-    #[cfg_attr(feature = "openapi", schema(pattern = "^[a-z][a-z0-9-]{0,23}$"))]
-    pub id: String,
+    pub id: FlightId,
+    pub callsign: Callsign,
+    #[serde(default)]
+    pub status: FlightStatus,
+    #[serde(default)]
+    pub closed_at: Option<i64>,
     pub title: String,
     pub charter: String,
     pub repo: PlaceRef,
@@ -53,6 +57,36 @@ pub struct FlightRecord {
     pub terminal: String,
     pub launched: i64,
     pub copy: WorkingCopyRecord,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct UpsertFlightRequest {
+    pub callsign: Callsign,
+    pub title: String,
+    pub charter: String,
+    pub repo: PlaceRef,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<FlightEffort>,
+    pub terminal: String,
+    pub launched: i64,
+    pub copy: WorkingCopyRecord,
+}
+
+impl FlightRecord {
+    pub fn to_upsert(&self) -> UpsertFlightRequest {
+        UpsertFlightRequest {
+            callsign: self.callsign.clone(),
+            title: self.title.clone(),
+            charter: self.charter.clone(),
+            repo: self.repo.clone(),
+            effort: self.effort,
+            terminal: self.terminal.clone(),
+            launched: self.launched,
+            copy: self.copy.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,25 +109,22 @@ pub struct ControllerRecord {
 pub struct Tower {
     pub id: String,
     pub place_key: String,
-    pub place_path: String,
-    pub repo_label: Option<String>,
-    pub controller_terminal_key: Option<String>,
-    #[serde(default)]
-    pub ended_at: Option<i64>,
-    pub reports_enabled: bool,
+    pub folder: String,
+    pub label: String,
     pub created_at: i64,
     #[serde(default)]
-    pub label: Option<String>,
+    pub ended_at: Option<i64>,
     #[serde(default)]
-    pub folder: Option<String>,
+    pub workspace_id: Option<String>,
     #[serde(default)]
     pub space_folder: Option<String>,
     #[serde(default)]
     pub repo: Option<PlaceRef>,
+    pub reports_enabled: bool,
+    #[serde(default)]
+    pub controller_terminal_key: Option<String>,
     #[serde(default)]
     pub controller: Option<ControllerRecord>,
-    #[serde(default)]
-    pub workspace_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -162,22 +193,28 @@ pub struct FolderClaimConflictResponse {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct CreateTowerRequest {
     pub place_key: String,
-    pub place_path: String,
     #[serde(default)]
-    pub repo_label: Option<String>,
-    #[serde(default)]
-    pub controller_terminal_key: Option<String>,
-    #[serde(default)]
-    pub workspace_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct UpdateTowerRequest {
+    pub folder: Option<String>,
     #[serde(default)]
     pub label: Option<String>,
     #[serde(default)]
-    pub folder: Option<String>,
+    pub reports_enabled: Option<bool>,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    #[serde(default)]
+    pub space_folder: Option<String>,
+    #[serde(default)]
+    pub repo: Option<PlaceRef>,
+    #[serde(default)]
+    pub controller_terminal_key: Option<String>,
+    #[serde(default)]
+    pub controller: Option<ControllerRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct UpdateTowerRequest {
     #[serde(default)]
     pub space_folder: Option<String>,
     #[serde(default)]
@@ -281,7 +318,8 @@ pub struct TowerStatusPlanSummary {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct TowerStatusFlight {
-    pub id: String,
+    pub id: FlightId,
+    pub callsign: Callsign,
     pub title: String,
     pub terminal: String,
     pub effort: Option<FlightEffort>,
@@ -335,8 +373,6 @@ mod tests {
     #[test]
     fn update_tower_workspace_id_omitted_vs_null_round_trips() {
         let omitted = UpdateTowerRequest {
-            label: None,
-            folder: None,
             space_folder: None,
             repo: None,
             controller: None,
