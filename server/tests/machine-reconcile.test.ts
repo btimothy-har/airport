@@ -145,7 +145,7 @@ describe("Herdr feed automatic reconciliation", () => {
 			putFlight(srv.url, tok, t1, "f1", "p1"),
 			putFlight(srv.url, tok, t1, "f2", "p2"),
 			putFlight(srv.url, tok, t1, "f3", "p3"),
-			putFlight(srv.url, tok, t1, "fo", "p1"),
+			putFlight(srv.url, tok, t1, "fo", "p_orphan"),
 		]);
 		const mint = (f: string) =>
 			mintTokenFile(srv, { role: "pilot", tower_id: t1, flight_id: f }).then(r => r.token);
@@ -156,6 +156,7 @@ describe("Herdr feed automatic reconciliation", () => {
 
 		const tk1 = await holdTicket(srv.url, tok, pilot1, "/tmp/p1", "claimed", { terminal_key: "p1", seen_holder: `${t1}/f1@p1` });
 		const tk2 = await holdTicket(srv.url, tok, pilot1, "/tmp/p1", "blocked", { terminal_key: "p2", seen_holder: `${t1}/f1@p1` });
+		await putFlight(srv.url, tok, t1, "fo", "p1");
 		const tkOrphan = await holdTicket(srv.url, tok, pilotOrphan, "/tmp/p1", "blocked");
 		const tk3 = await holdTicket(srv.url, tok, pilot2, "/tmp/p1", "claimed", { terminal_key: "p2", seen_holder: `${t1}/f2@p2` });
 		const tk4 = await holdTicket(srv.url, tok, pilot3, "/tmp/p1", "claimed");
@@ -203,7 +204,7 @@ describe("Herdr feed automatic reconciliation", () => {
 
 		const v1 = await ticketOf(srv.url, tok, tk1.id);
 		expect(v1.ticket).toMatchObject({ state: "ready", holder: null, assigned_to: null });
-		expect(v1.updates.at(-1)).toMatchObject({ kind: "release_session_end", author: "server", text: "the flight's session ended" });
+		expect(v1.updates.at(-1)).toMatchObject({ kind: "release_session_end", author: "program", text: "the flight's session ended" });
 		expect((await ticketOf(srv.url, tok, tk2.id)).ticket).toMatchObject({ state: "ready", holder: null, assigned_to: "p2" });
 		expect((await ticketOf(srv.url, tok, tkOrphan.id)).ticket.state).toBe("ready");
 		expect((await ticketOf(srv.url, tok, tk3.id)).ticket).toMatchObject({ state: "claimed", holder: `${t1}/f2@p2`, assigned_to: "p2" });
@@ -339,7 +340,7 @@ describe("Herdr feed automatic reconciliation", () => {
 		expect(await regFin.json()).toMatchObject({ key: `${t1}/f1@p_fin`, run_id: "r1", presence: "ended", ended_reason: "process_gone" });
 		const released = await ticketOf(srv.url, tok, tk.id);
 		expect(released.ticket).toMatchObject({ state: "ready", holder: null });
-		expect(released.updates.at(-1)).toMatchObject({ kind: "release_session_end", author: "server", text: "the flight's session ended" });
+		expect(released.updates.at(-1)).toMatchObject({ kind: "release_session_end", author: "program", text: "the flight's session ended" });
 
 		// Registering a new run on the same already-finished terminal also settles immediately.
 		const regFin2 = await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f1@p_fin`, terminal: "p_fin", run_id: "r2" });
@@ -360,5 +361,57 @@ describe("Herdr feed automatic reconciliation", () => {
 		expect(rows.find(s => s.key === `${t1}/f1@p_fin` && s.run_id === "r2")).toMatchObject({ run_id: "r2", presence: "ended", ended_reason: "process_gone" });
 		expect(rows.find(s => s.key === `${t1}/f2@p_absent`)).toMatchObject({ run_id: "r3", presence: "live", ended_reason: null });
 		expect(rows.find(s => s.key === `${t1}/f3@p_live`)).toMatchObject({ run_id: "r4", presence: "live", ended_reason: null });
+	});
+
+	test("ending a session registered on a terminal other than the flight's launch record still releases its claimed ticket", async () => {
+		const home = mkHome();
+		const standIn = await startStandIn(home, [
+			{ address: "p_launch", state: "live" },
+			{ address: "p_other", state: "live" },
+		]);
+		const srv = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath });
+		await standIn.waitConnected(1);
+		const tok = srv.humanToken;
+		const t1 = ((await (await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1", folder: "/tmp/p1" })).json()) as { id: string }).id;
+		const f1Id = await putFlight(srv.url, tok, t1, "f1", "p_launch");
+		const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: t1, flight_id: f1Id })).token;
+		expect((await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f1@p_other`, terminal: "p_other", run_id: "r1" })).status).toBe(201);
+		const tk = await holdTicket(srv.url, tok, pilot, "/tmp/p1", "claimed");
+
+		standIn.sendEvent("p_other", "finished", { reason: "exited", exit_code: 0, signal: null, finished_ms: Date.now() });
+		await waitUntil("p_other ended", async () => (await sessionsOf(srv.url, tok, t1)).find(s => s.run_id === "r1")?.presence === "ended");
+		const after = await ticketOf(srv.url, tok, tk.id);
+		expect(after.ticket).toMatchObject({ state: "ready", holder: null });
+	});
+
+	test("ending an old terminal after a flight has a live session on a new terminal leaves its claimed ticket claimed", async () => {
+		const home = mkHome();
+		const standIn = await startStandIn(home, [
+			{ address: "p_old", state: "live" },
+			{ address: "p_new", state: "live" },
+		]);
+		const srv = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath });
+		await standIn.waitConnected(1);
+		const tok = srv.humanToken;
+		const t1 = ((await (await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1", folder: "/tmp/p1" })).json()) as { id: string }).id;
+		standIn.sendMissed([
+			{ address: "p_old", state: "live", labels: { "airport.tower": t1, "airport.flight": "f1" } },
+			{ address: "p_new", state: "live", labels: { "airport.tower": t1, "airport.flight": "f1" } },
+		]);
+		const f1Id = await putFlight(srv.url, tok, t1, "f1", "p_old");
+		expect((await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f1@p_old`, terminal: "p_old", run_id: "r_old" })).status).toBe(201);
+		// Flight restarts onto a new terminal; old run is ended as replaced while new run stays live.
+		expect((await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f1@p_new`, terminal: "p_new", run_id: "r_new" })).status).toBe(201);
+		const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: t1, flight_id: f1Id })).token;
+		const tk = await holdTicket(srv.url, tok, pilot, "/tmp/p1", "claimed");
+		// Also add another session on p_old so we can observe when reconcile_terminal_ended("p_old") finishes.
+		await putFlight(srv.url, tok, t1, "f2", "p_old");
+		expect((await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f2@p_old`, terminal: "p_old", run_id: "r_f2" })).status).toBe(201);
+
+		standIn.sendEvent("p_old", "finished", { reason: "exited", exit_code: 0, signal: null, finished_ms: Date.now() });
+		await waitUntil("p_old reconcile settled f2", async () => (await sessionsOf(srv.url, tok, t1)).find(s => s.run_id === "r_f2")?.presence === "ended");
+		const after = await ticketOf(srv.url, tok, tk.id);
+		expect(after.ticket.state).toBe("claimed");
+		expect((await sessionsOf(srv.url, tok, t1)).find(s => s.run_id === "r_new")?.presence).toBe("live");
 	});
 });

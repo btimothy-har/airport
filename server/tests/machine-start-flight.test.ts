@@ -137,7 +137,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 
 		const assigned = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "assigned", body: "b" }));
 		await post(`${srv.url}/api/v1/tickets/${assigned.id}/updates`, human, { state: "ready", text: "go" });
-		expect((await fetch(`${srv.url}/api/v1/tickets/${assigned.id}/assignment`, { method: "PUT", headers: hdrs(human), body: JSON.stringify({ terminal_key: "t1" }) })).status).toBe(200);
+		expect((await fetch(`${srv.url}/api/v1/tickets/${assigned.id}/assignment`, { method: "PUT", headers: hdrs(ctrl), body: JSON.stringify({ terminal_key: "t1" }) })).status).toBe(200);
 
 		const res = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/hawk-1/start`, ctrl);
 		expect(res.status).toBe(200);
@@ -161,7 +161,11 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 			expect(view.ticket.state).toBe("ready");
 			expect(view.updates.at(-1)?.text).toBe("the flight was started again");
 		}
-		for (const id of [earlierHeld.id, otherHeld.id]) {
+		const earlierView = await readJson<{ ticket: { state: string } }>(
+			await fetch(`${srv.url}/api/v1/tickets/${earlierHeld.id}`, { headers: hdrs(human) }),
+		);
+		expect(earlierView.ticket.state).toBe("ready");
+		for (const id of [otherHeld.id]) {
 			const view = await readJson<{ ticket: { state: string } }>(
 				await fetch(`${srv.url}/api/v1/tickets/${id}`, { headers: hdrs(human) }),
 			);

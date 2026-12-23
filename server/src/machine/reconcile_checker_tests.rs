@@ -51,7 +51,7 @@ fn reconcile_snapshot_spares_newer_sessions_spans_towers_and_continues_past_faul
             )
             .map_err(internal)?;
             c.execute_batch(
-                "CREATE TRIGGER abort_a BEFORE UPDATE ON tickets WHEN OLD.holder = 't1/a@p1' BEGIN SELECT RAISE(ABORT, 'fault'); END;",
+                "CREATE TRIGGER abort_a BEFORE UPDATE ON tickets WHEN OLD.holding_flight_id = (SELECT id FROM flights WHERE tower_id = 't1' AND callsign = 'a') BEGIN SELECT RAISE(ABORT, 'fault'); END;",
             )
             .map_err(internal)
         })

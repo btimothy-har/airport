@@ -88,7 +88,7 @@ async fn list_tickets(
     auth: AuthUser,
     ApiQuery(pairs): ApiQuery<Vec<(String, String)>>,
 ) -> Response {
-    let caller = match store::resolve_caller(&state.store, &auth.identity) {
+    let caller = match store::resolve_caller(&state.store, &auth.token_id, &auth.identity) {
         Ok(c) => c,
         Err(e) => return map_err(e),
     };
@@ -107,7 +107,7 @@ async fn create_ticket(
     auth: AuthUser,
     ApiJson(req): ApiJson<CreateTicketRequest>,
 ) -> Response {
-    let caller = match store::resolve_caller(&state.store, &auth.identity) {
+    let caller = match store::resolve_caller(&state.store, &auth.token_id, &auth.identity) {
         Ok(c) => c,
         Err(e) => return map_err(e),
     };
@@ -127,7 +127,7 @@ async fn list_ticket_places(
     auth: AuthUser,
     ApiQuery(q): ApiQuery<PlacesQuery>,
 ) -> Response {
-    let caller = match store::resolve_caller(&state.store, &auth.identity) {
+    let caller = match store::resolve_caller(&state.store, &auth.token_id, &auth.identity) {
         Ok(c) => c,
         Err(e) => return map_err(e),
     };
@@ -142,7 +142,7 @@ async fn get_ticket(
     auth: AuthUser,
     ApiPath(ticket_id): ApiPath<i64>,
 ) -> Response {
-    if let Err(e) = store::resolve_caller(&state.store, &auth.identity) {
+    if let Err(e) = store::resolve_caller(&state.store, &auth.token_id, &auth.identity) {
         return map_err(e);
     }
     match store::get_ticket(&state.store, ticket_id) {
@@ -157,7 +157,7 @@ async fn post_ticket_update(
     ApiPath(ticket_id): ApiPath<i64>,
     ApiJson(req): ApiJson<PostTicketUpdateRequest>,
 ) -> Response {
-    let caller = match store::resolve_caller(&state.store, &auth.identity) {
+    let caller = match store::resolve_caller(&state.store, &auth.token_id, &auth.identity) {
         Ok(c) => c,
         Err(e) => return map_err(e),
     };
@@ -172,7 +172,7 @@ async fn release_all_tickets(
     auth: AuthUser,
     ApiJson(req): ApiJson<ReleaseAllTicketsRequest>,
 ) -> Response {
-    let caller = match store::resolve_caller(&state.store, &auth.identity) {
+    let caller = match store::resolve_caller(&state.store, &auth.token_id, &auth.identity) {
         Ok(c) => c,
         Err(e) => return map_err(e),
     };
@@ -190,7 +190,7 @@ async fn update_ticket_metadata(
     ApiPath(ticket_id): ApiPath<i64>,
     ApiJson(req): ApiJson<TicketMetadataUpdateRequest>,
 ) -> Response {
-    let caller = match store::resolve_caller(&state.store, &auth.identity) {
+    let caller = match store::resolve_caller(&state.store, &auth.token_id, &auth.identity) {
         Ok(c) => c,
         Err(e) => return map_err(e),
     };
@@ -212,7 +212,8 @@ pub(crate) async fn assign_ticket_op(
     req: AssignTicketRequest,
     wait: bool,
 ) -> Result<AssignTicketResponse, Response> {
-    let caller = store::resolve_caller(&state.store, &auth.identity).map_err(map_err)?;
+    let caller =
+        store::resolve_caller(&state.store, &auth.token_id, &auth.identity).map_err(map_err)?;
     let rec = store::record_assignment(
         &state.store,
         &state.events_tx,
@@ -342,7 +343,7 @@ async fn withdraw_ticket_assignment(
     auth: AuthUser,
     ApiPath(ticket_id): ApiPath<i64>,
 ) -> Response {
-    let caller = match store::resolve_caller(&state.store, &auth.identity) {
+    let caller = match store::resolve_caller(&state.store, &auth.token_id, &auth.identity) {
         Ok(c) => c,
         Err(e) => return map_err(e),
     };
@@ -362,7 +363,7 @@ async fn list_labels(
     auth: AuthUser,
     ApiQuery(q): ApiQuery<ListLabelsQuery>,
 ) -> Response {
-    let caller = match store::resolve_caller(&state.store, &auth.identity) {
+    let caller = match store::resolve_caller(&state.store, &auth.token_id, &auth.identity) {
         Ok(c) => c,
         Err(e) => return map_err(e),
     };
@@ -378,7 +379,7 @@ async fn update_label_colour(
     ApiPath(name): ApiPath<String>,
     ApiJson(req): ApiJson<UpdateLabelColourRequest>,
 ) -> Response {
-    let caller = match store::resolve_caller(&state.store, &auth.identity) {
+    let caller = match store::resolve_caller(&state.store, &auth.token_id, &auth.identity) {
         Ok(c) => c,
         Err(e) => return map_err(e),
     };

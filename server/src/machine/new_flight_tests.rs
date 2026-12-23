@@ -145,20 +145,44 @@ async fn done_ticket_with_later_controller_note_still_reserves_finishing_flight_
         .store
         .with_conn(|c| {
             c.execute(
-                "INSERT INTO tickets (id, place_key, place_label, title, body, state, holder, filed_by, created_at, updated_at)
-                 VALUES (1, ?1, 'repo-a', 'Done', 'B', 'done', NULL, 'controller:tw_1', 1000, 2000)",
-                [&main_s],
-            )
-            .map_err(internal)?;
-            c.execute(
-                "INSERT INTO ticket_updates (ticket_id, state, kind, author, text, at)
-                 VALUES (1, 'done', 'done', 'tw_1/heron-13@t0', 'finished', 1500)",
+                "INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, effort, created_at)
+                 VALUES ('fl_0000000000000013', 'tw_1', 'heron-13', 'Done', 'c', '{\"key\":\"/k\",\"label\":\"p\",\"main\":\"/m\"}', 'med', 1000)",
                 [],
             )
             .map_err(internal)?;
             c.execute(
-                "INSERT INTO ticket_updates (ticket_id, state, kind, author, text, at)
-                 VALUES (1, NULL, 'note', 'controller:tw_1', 'looks good', 2000)",
+                "INSERT INTO flight_state (flight_id, status, copy_json, launched, closed_at)
+                 VALUES ('fl_0000000000000013', 'closed', '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"main\"}', 1000, 1500)",
+                [],
+            )
+            .map_err(internal)?;
+            c.execute(
+                "INSERT INTO agents (id, tower_id, flight_id, kind, created_at)
+                 VALUES ('ag_0000000000000013', 'tw_1', 'fl_0000000000000013', 'pilot', 1000)",
+                [],
+            )
+            .map_err(internal)?;
+            c.execute(
+                "INSERT INTO agent_state (agent_id, present, since, terminal)
+                 VALUES ('ag_0000000000000013', 0, 1000, 't0')",
+                [],
+            )
+            .map_err(internal)?;
+            c.execute(
+                "INSERT INTO tickets (id, place_key, place_label, title, body, state, filed_by_kind, filed_by_agent_id, created_at, updated_at)
+                 VALUES (1, ?1, 'repo-a', 'Done', 'B', 'done', 'human', NULL, 1000, 2000)",
+                [&main_s],
+            )
+            .map_err(internal)?;
+            c.execute(
+                "INSERT INTO ticket_updates (ticket_id, state, kind, author_kind, author_agent_id, text, at)
+                 VALUES (1, 'done', 'done', 'agent', 'ag_0000000000000013', 'finished', 1500)",
+                [],
+            )
+            .map_err(internal)?;
+            c.execute(
+                "INSERT INTO ticket_updates (ticket_id, state, kind, author_kind, author_agent_id, text, at)
+                 VALUES (1, NULL, 'note', 'human', NULL, 'looks good', 2000)",
                 [],
             )
             .map_err(internal)
