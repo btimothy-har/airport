@@ -7,7 +7,7 @@ use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 use airport_machine::copies::mkdir_0700;
-use airport_machine::host::{ProcessEnv, user_shell, write_file_0600};
+use airport_machine::host::{Env, user_shell, write_file_0600};
 use airport_machine::launch::new_run_id;
 use airport_machine::patch::{PatchError, capture_tree, changed_paths};
 use airport_machine::run::CommandRunner;
@@ -25,19 +25,20 @@ const MAX_RESULT_BYTES: u64 = 256 * 1024;
 // A checker has no airport identity and never talks to Herdr or airport-server, so unset every
 // variable whose name starts with AIRPORT_, HC_, or HERDR_ before starting omp.
 const CHECKER_SHELL_SCRIPT: &str = r#"eval "$(env | awk -F= '/^(AIRPORT_|HC_|HERDR_)[A-Za-z0-9_]*=/{print "unset " $1}')"
-schema="$1"; prompt="$2"; out="$3"; explicit_model="$4"; tools="$5"
+schema="$1"; prompt="$2"; out="$3"; explicit_model="$4"; tools="$5"; omp="$6"; bun_dir="$7"
+if [ -n "$bun_dir" ]; then export PATH="$bun_dir:$PATH"; fi
 set -- -p --no-extensions --no-skills --no-rules --no-context-files --no-title --no-session --no-tools
 if [ -n "$tools" ]; then set -- "$@" "--tools=$tools"; fi
 if [ -n "$explicit_model" ]; then
   set -- "$@" "--model=$explicit_model"
 else
-  case "$(omp config get modelRoles --json 2>/dev/null)" in
+  case "$("$omp" config get modelRoles --json 2>/dev/null)" in
     *'"checker":'*) set -- "$@" --model=@checker ;;
     *'"validator":'*) set -- "$@" --model=@validator ;;
     *'"default":'*) set -- "$@" --model=@default ;;
   esac
 fi
-exec omp "$@" --output-schema "$schema" --output-schema-mode=strict -- "@$prompt" > "$out""#;
+exec "$omp" "$@" --output-schema "$schema" --output-schema-mode=strict -- "@$prompt" > "$out""#;
 
 #[derive(Debug, Clone)]
 pub struct CheckRequest {
@@ -73,6 +74,7 @@ pub enum CheckOutcome {
 pub enum CheckerError {
     InvalidInput(String),
     Io(String),
+    OmpNotFound,
     Herdr(HerdrError),
     /// Herdr may have started the terminal before the error occurred (timeout or protocol error);
     /// `per_run_dir` is kept on disk and `check_id` matches the `airport.check` terminal label.
@@ -88,6 +90,12 @@ impl fmt::Display for CheckerError {
         match self {
             Self::InvalidInput(msg) => write!(f, "invalid checker request: {msg}"),
             Self::Io(msg) => write!(f, "checker I/O error: {msg}"),
+            Self::OmpNotFound => {
+                write!(
+                    f,
+                    "cannot start check: omp was not found on the server's PATH"
+                )
+            }
             Self::Herdr(err) => write!(f, "Herdr error: {err}"),
             Self::StartUncertain {
                 check_id,
@@ -217,6 +225,38 @@ fn validate_request(req: &CheckRequest) -> Result<PathBuf, CheckerError> {
     Ok(worktree)
 }
 
+fn find_in_path(env: &dyn Env, program: &str) -> Result<Option<PathBuf>, CheckerError> {
+    let Some(path_var) = env.get("PATH") else {
+        return Ok(None);
+    };
+    let Some(candidate) = std::env::split_paths(&path_var)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| dir.join(program))
+        .find(|p| {
+            fs::metadata(p).is_ok_and(|m| {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    m.is_file() && m.permissions().mode() & 0o111 != 0
+                }
+                #[cfg(not(unix))]
+                {
+                    m.is_file()
+                }
+            })
+        })
+    else {
+        return Ok(None);
+    };
+    if candidate.is_absolute() {
+        Ok(Some(candidate))
+    } else {
+        std::env::current_dir()
+            .map(|cwd| Some(cwd.join(candidate)))
+            .map_err(|e| CheckerError::Io(format!("cannot read current directory: {e}")))
+    }
+}
+
 /// Starts a screenless `omp -p --output-schema` check run in a tab-less Herdr terminal (with no
 /// parent when called from outside a Herdr terminal, as `airport-server` is).
 ///
@@ -226,6 +266,7 @@ fn validate_request(req: &CheckRequest) -> Result<PathBuf, CheckerError> {
 pub async fn start_check(
     client: &HerdrClient,
     req: &CheckRequest,
+    env: &(dyn Env + Sync),
 ) -> Result<CheckHandle, CheckerError> {
     let worktree = validate_request(req)?;
     mkdir_0700(&req.run_dir)
@@ -237,6 +278,11 @@ pub async fn start_check(
             "run_dir must be outside the working copy".into(),
         ));
     }
+    let omp_path = find_in_path(env, "omp")?.ok_or(CheckerError::OmpNotFound)?;
+    // omp installed with bun may start with `#!/usr/bin/env bun`; expose bun's dir if present.
+    let bun_dir = find_in_path(env, "bun")?
+        .and_then(|p| p.parent().map(|d| d.to_string_lossy().into_owned()))
+        .unwrap_or_default();
 
     let check_id = new_run_id().map_err(CheckerError::Io)?;
     let per_run_dir = canon_run_dir.join(format!("check-{check_id}"));
@@ -262,7 +308,7 @@ pub async fn start_check(
 
     let run_req = RunTerminal {
         argv: vec![
-            user_shell(&ProcessEnv),
+            user_shell(env),
             "-lc".into(),
             CHECKER_SHELL_SCRIPT.into(),
             "checker".into(),
@@ -275,6 +321,8 @@ pub async fn start_check(
                 .unwrap_or_default()
                 .into(),
             req.tools.join(","),
+            omp_path.to_string_lossy().into_owned(),
+            bun_dir,
         ],
         cwd: Some(worktree.to_string_lossy().into_owned()),
         labels,
