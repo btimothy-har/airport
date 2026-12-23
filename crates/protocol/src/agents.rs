@@ -75,25 +75,22 @@ pub struct ControllerRecord {
 pub struct Tower {
     pub id: String,
     pub place_key: String,
-    pub place_path: String,
-    pub repo_label: Option<String>,
-    pub controller_terminal_key: Option<String>,
-    #[serde(default)]
-    pub ended_at: Option<i64>,
-    pub reports_enabled: bool,
+    pub folder: String,
+    pub label: String,
     pub created_at: i64,
     #[serde(default)]
-    pub label: Option<String>,
+    pub ended_at: Option<i64>,
     #[serde(default)]
-    pub folder: Option<String>,
+    pub workspace_id: Option<String>,
     #[serde(default)]
     pub space_folder: Option<String>,
     #[serde(default)]
     pub repo: Option<PlaceRef>,
+    pub reports_enabled: bool,
+    #[serde(default)]
+    pub controller_terminal_key: Option<String>,
     #[serde(default)]
     pub controller: Option<ControllerRecord>,
-    #[serde(default)]
-    pub workspace_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -162,22 +159,27 @@ pub struct FolderClaimConflictResponse {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct CreateTowerRequest {
     pub place_key: String,
-    pub place_path: String,
     #[serde(default)]
-    pub repo_label: Option<String>,
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub reports_enabled: Option<bool>,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    #[serde(default)]
+    pub space_folder: Option<String>,
+    #[serde(default)]
+    pub repo: Option<PlaceRef>,
     #[serde(default)]
     pub controller_terminal_key: Option<String>,
     #[serde(default)]
-    pub workspace_id: Option<String>,
+    pub controller: Option<ControllerRecord>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct UpdateTowerRequest {
-    #[serde(default)]
-    pub label: Option<String>,
-    #[serde(default)]
-    pub folder: Option<String>,
     #[serde(default)]
     pub space_folder: Option<String>,
     #[serde(default)]
@@ -335,8 +337,6 @@ mod tests {
     #[test]
     fn update_tower_workspace_id_omitted_vs_null_round_trips() {
         let omitted = UpdateTowerRequest {
-            label: None,
-            folder: None,
             space_folder: None,
             repo: None,
             controller: None,

@@ -276,7 +276,7 @@ pub async fn start_flight(
             let wt_path = worktree
                 .as_deref()
                 .or_else(|| made_copy.as_ref().map(|c| c.path.as_path()));
-            let label = tower_label(&tower).unwrap_or("");
+            let label = tower_label(&tower);
             let mut spec = LaunchSpec::new(label, Path::new(&flight.repo.main), wt_path);
             spec.restart = Some(&restart);
             spec.parent = tower

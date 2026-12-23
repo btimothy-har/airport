@@ -11,9 +11,9 @@ async fn callsign_pick_avoids_other_tower_flights_and_open_ticket_reserved_names
     h.state
         .store
         .with_conn(|c| {
-            c.execute(
-                "INSERT INTO towers (id, place_key, place_path, created_at) VALUES ('tw_2', '/other', '/other', 1000)",
-                [],
+            c.execute_batch(
+                "INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('tw_2', '/other', '/other', '', 1000);
+                 INSERT INTO tower_state (tower_id, ended_at) VALUES ('tw_2', NULL);",
             )
             .map_err(internal)?;
             let tx = c.unchecked_transaction().map_err(internal)?;
@@ -150,9 +150,9 @@ async fn callsign_pick_prefers_bird_not_already_used_by_this_tower() {
     h.state
         .store
         .with_conn(|c| {
-            c.execute(
-                "INSERT INTO towers (id, place_key, place_path, created_at) VALUES ('tw_2', '/other', '/other', 1000)",
-                [],
+            c.execute_batch(
+                "INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('tw_2', '/other', '/other', '', 1000);
+                 INSERT INTO tower_state (tower_id, ended_at) VALUES ('tw_2', NULL);",
             )
             .map_err(internal)?;
             c.execute(

@@ -694,10 +694,14 @@ mod tests {
             .create_tower(
                 CreateTowerRequest {
                     place_key: "/places/t1".into(),
-                    place_path: "/places/t1".into(),
-                    repo_label: None,
+                    folder: Some("/places/t1".into()),
+                    label: None,
+                    reports_enabled: None,
                     controller_terminal_key: None,
                     workspace_id: None,
+                    space_folder: None,
+                    repo: None,
+                    controller: None,
                 },
                 &tx,
             )

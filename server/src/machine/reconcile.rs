@@ -139,7 +139,7 @@ fn reconcile_matching(
 fn active_tower_ids(store: &Store) -> Result<Vec<String>, StoreError> {
     store.with_conn(|conn| {
         let mut stmt = conn
-            .prepare("SELECT id FROM towers WHERE ended_at IS NULL ORDER BY id ASC")
+            .prepare("SELECT t.id FROM towers t JOIN tower_state ts ON ts.tower_id = t.id WHERE ts.ended_at IS NULL ORDER BY t.id ASC")
             .map_err(internal)?;
         stmt.query_map([], |r| r.get(0))
             .map_err(internal)?

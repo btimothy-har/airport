@@ -4,7 +4,7 @@ use rusqlite::{OptionalExtension, params};
 use std::collections::HashSet;
 
 pub const PLACES_DDL: &str = "
-CREATE TABLE IF NOT EXISTS place_settings (
+CREATE TABLE IF NOT EXISTS folder_settings (
     folder TEXT PRIMARY KEY,
     worktree_folder TEXT,
     extra_paths_json TEXT NOT NULL DEFAULT '[]',
@@ -140,7 +140,7 @@ pub(crate) fn list_places_conn(
     let mut stmt = conn
         .prepare(
             "SELECT folder, worktree_folder, extra_paths_json, setup_command, updated_at
-             FROM place_settings ORDER BY folder ASC",
+             FROM folder_settings ORDER BY folder ASC",
         )
         .map_err(internal)?;
     stmt.query_map([], row_to_place)
@@ -189,7 +189,7 @@ pub fn put_place(store: &Store, req: PutPlaceSettingsRequest) -> Result<PlaceSet
     let updated_at = now_ms();
     store.with_conn(|conn| {
         conn.execute(
-            "INSERT INTO place_settings (folder, worktree_folder, extra_paths_json, setup_command, updated_at)
+            "INSERT INTO folder_settings (folder, worktree_folder, extra_paths_json, setup_command, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT (folder) DO UPDATE SET
                  worktree_folder = excluded.worktree_folder,
@@ -256,7 +256,7 @@ pub fn patch_place(
         let existing = tx
             .query_row(
                 "SELECT folder, worktree_folder, extra_paths_json, setup_command, updated_at
-                 FROM place_settings WHERE folder = ?1",
+                 FROM folder_settings WHERE folder = ?1",
                 params![folder],
                 row_to_place,
             )
@@ -284,7 +284,7 @@ pub fn patch_place(
         }
         let extra_json = serde_json::to_string(&extra_paths).map_err(internal)?;
         tx.execute(
-            "INSERT INTO place_settings (folder, worktree_folder, extra_paths_json, setup_command, updated_at)
+            "INSERT INTO folder_settings (folder, worktree_folder, extra_paths_json, setup_command, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT (folder) DO UPDATE SET
                  worktree_folder = excluded.worktree_folder,
@@ -310,7 +310,7 @@ pub fn delete_place(store: &Store, raw_folder: &str) -> Result<(), StoreError> {
     store.with_conn(|conn| {
         let changed = conn
             .execute(
-                "DELETE FROM place_settings WHERE folder = ?1",
+                "DELETE FROM folder_settings WHERE folder = ?1",
                 params![folder],
             )
             .map_err(internal)?;

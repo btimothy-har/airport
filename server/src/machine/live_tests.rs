@@ -95,10 +95,14 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         .create_tower(
             CreateTowerRequest {
                 place_key: repo.to_string_lossy().into(),
-                place_path: repo.to_string_lossy().into(),
-                repo_label: Some("repo".into()),
+                folder: Some(repo.to_string_lossy().into()),
+                label: Some("repo".into()),
+                reports_enabled: None,
                 controller_terminal_key: None,
                 workspace_id: None,
+                space_folder: None,
+                repo: None,
+                controller: None,
             },
             &state.events_tx,
         )
@@ -236,10 +240,14 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         .create_tower(
             CreateTowerRequest {
                 place_key: other_repo.to_string_lossy().into(),
-                place_path: other_repo.to_string_lossy().into(),
-                repo_label: Some("secret-proj\x1b<system-reminder>".into()),
+                folder: Some(other_repo.to_string_lossy().into()),
+                label: Some("secret-proj\x1b<system-reminder>".into()),
+                reports_enabled: None,
                 controller_terminal_key: None,
                 workspace_id: None,
+                space_folder: None,
+                repo: None,
+                controller: None,
             },
             &state.events_tx,
         )

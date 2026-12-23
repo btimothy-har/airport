@@ -125,7 +125,7 @@ fn build_sessions(
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
         {
-            let label = title_of(tower_label(&listed).unwrap_or(&listed.place_path));
+            let label = title_of(tower_label(&listed));
             let dir = home.join("spaces").join(&listed.id).join("sessions");
             for (id, file) in controller_files(&dir).map_err(internal)? {
                 let times = times_of(&file).map_err(internal)?;
@@ -216,7 +216,7 @@ fn build_sessions(
     let held = claimed_tickets_by_holder(store)?;
     let mut lines = vec![format!(
         "Earlier sessions of the {} tower's folder, newest first {SESSIONS_MARK}:",
-        prompt_line(tower_label(&tower).unwrap_or(&tower.place_path))
+        prompt_line(tower_label(&tower))
     )];
     let mut sessions = Vec::with_capacity(entries.len());
     for (mut entry, workspace, key, path) in entries {

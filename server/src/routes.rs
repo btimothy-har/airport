@@ -680,10 +680,14 @@ mod tests {
                 .create_tower(
                     CreateTowerRequest {
                         place_key: format!("/tmp/repo-{i}"),
-                        place_path: format!("/tmp/repo-{i}"),
-                        repo_label: None,
+                        folder: Some(format!("/tmp/repo-{i}")),
+                        label: None,
+                        reports_enabled: None,
                         controller_terminal_key: None,
                         workspace_id: None,
+                        space_folder: None,
+                        repo: None,
+                        controller: None,
                     },
                     &events_tx,
                 )

@@ -217,8 +217,13 @@ impl LaunchHarness {
             .store
             .with_conn(|c| {
                 c.execute(
-                    "INSERT INTO towers (id, place_key, place_path, created_at) VALUES ('tw_1', ?1, ?1, 1000)",
+                    "INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('tw_1', ?1, ?1, '', 1000)",
                     [&main_s],
+                )
+                .map_err(internal)?;
+                c.execute(
+                    "INSERT INTO tower_state (tower_id, ended_at) VALUES ('tw_1', NULL)",
+                    [],
                 )
                 .map_err(internal)
             })

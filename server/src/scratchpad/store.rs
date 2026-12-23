@@ -25,7 +25,7 @@ pub const MAX_IMPORT_ID: i64 = (1_i64 << 53) - 1;
 pub const SCRATCHPAD_DDL: &str = "
 CREATE TABLE IF NOT EXISTS scratchpad_entries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    tower_id TEXT NOT NULL,
+    tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE RESTRICT,
     text TEXT NOT NULL,
     at INTEGER NOT NULL,
     standing_rule INTEGER NOT NULL DEFAULT 0,
@@ -212,6 +212,7 @@ pub fn create_entry(
 
     store.with_conn(|conn| {
         let tx = conn.transaction().map_err(internal)?;
+        crate::agents::towers::store::require_tower(&tx, tower_id)?;
         let scope = ScratchpadScope::resolve(&tx, tower_id)?;
         let standing: i64 = tx
             .query_row(

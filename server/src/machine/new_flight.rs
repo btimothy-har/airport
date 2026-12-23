@@ -191,7 +191,7 @@ pub async fn handle_new_flight(
     let Some(uhome) = user_home_from_env(&ProcessEnv) else {
         return map_err(StoreError::Internal("HOME is not set".into()));
     };
-    let tlabel = tower_label(&tower).unwrap_or(&tower.place_path).to_string();
+    let tlabel = tower_label(&tower).to_string();
     let path_env = state.machine.subprocess_env();
     let repo = {
         let (t, tl, fid, given, uh, pe) = (

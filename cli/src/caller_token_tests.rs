@@ -137,7 +137,7 @@ impl Fx {
     fn tower(&self) -> String {
         let (r, k) = (format!("{:?}", self.s("repo")), format!("{:?}", self.key()));
         format!(
-            r#"{{"id":"sp1","place_key":{k},"place_path":{r},"repo_label":"repo","controller_terminal_key":"t-ctrl","workspace_id":"sp1","ended_at":null,"reports_enabled":false,"created_at":1,"label":"repo","folder":{r},"space_folder":{r},"repo":{{"key":{k},"label":"repo","main":{r}}},"controller":null}}"#
+            r#"{{"id":"sp1","place_key":{k},"controller_terminal_key":"t-ctrl","workspace_id":"sp1","ended_at":null,"reports_enabled":false,"created_at":1,"label":"repo","folder":{r},"space_folder":{r},"repo":{{"key":{k},"label":"repo","main":{r}}},"controller":null}}"#
         )
     }
 

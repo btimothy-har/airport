@@ -329,8 +329,13 @@ async fn launch_turn_spaces_concurrent_and_failed_launches_across_towers() {
         .store
         .with_conn(|c| {
             c.execute(
-                "INSERT INTO towers (id, place_key, place_path, created_at) VALUES ('tw_2', ?1, ?1, 1000)",
+                "INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('tw_2', ?1, ?1, '', 1000)",
                 [&other_main_s],
+            )
+            .map_err(internal)?;
+            c.execute(
+                "INSERT INTO tower_state (tower_id, ended_at) VALUES ('tw_2', NULL)",
+                [],
             )
             .map_err(internal)
         })

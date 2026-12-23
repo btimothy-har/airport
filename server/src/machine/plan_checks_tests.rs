@@ -67,10 +67,14 @@ async fn recover_disk_result_applies_valid_report_and_enqueues_plan_check_withou
         .create_tower(
             CreateTowerRequest {
                 place_key: wt_str.clone(),
-                place_path: wt_str.clone(),
-                repo_label: None,
+                folder: Some(wt_str.clone()),
+                label: None,
+                reports_enabled: None,
                 controller_terminal_key: Some("controller:tw".into()),
                 workspace_id: None,
+                space_folder: None,
+                repo: None,
+                controller: None,
             },
             &events_tx,
         )
@@ -190,10 +194,14 @@ async fn stale_try_one_report_is_rejected_once_try_two_is_active() {
         .create_tower(
             CreateTowerRequest {
                 place_key: wt_str.clone(),
-                place_path: wt_str.clone(),
-                repo_label: None,
+                folder: Some(wt_str.clone()),
+                label: None,
+                reports_enabled: None,
                 controller_terminal_key: Some("controller:tw".into()),
                 workspace_id: None,
+                space_folder: None,
+                repo: None,
+                controller: None,
             },
             &events_tx,
         )
@@ -345,10 +353,14 @@ async fn external_post_deliveries_refuses_plan_check_for_all_roles() {
         .create_tower(
             CreateTowerRequest {
                 place_key: "/tmp/repo".into(),
-                place_path: "/tmp/repo".into(),
-                repo_label: None,
+                folder: Some("/tmp/repo".into()),
+                label: None,
+                reports_enabled: None,
                 controller_terminal_key: Some("controller:tw".into()),
                 workspace_id: None,
+                space_folder: None,
+                repo: None,
+                controller: None,
             },
             &state.events_tx,
         )

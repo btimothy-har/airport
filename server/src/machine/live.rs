@@ -124,12 +124,12 @@ pub(crate) fn flight_of<'a>(
     })
 }
 
-pub(crate) fn tower_label(tower: &Tower) -> Option<&str> {
-    tower
-        .label
-        .as_deref()
-        .or(tower.repo_label.as_deref())
-        .or_else(|| Path::new(&tower.place_path).file_name()?.to_str())
+pub(crate) fn tower_label(tower: &Tower) -> &str {
+    if !tower.label.is_empty() {
+        &tower.label
+    } else {
+        &tower.folder
+    }
 }
 
 pub(crate) fn others_in_worktree(
@@ -163,10 +163,8 @@ pub(crate) fn others_in_worktree(
                 format!("{who} ({})", row.terminal)
             } else if !reveal_other_towers {
                 "a flight of another tower".into()
-            } else if let Some(l) = tower_label(t) {
-                format!("{who} of the {} tower ({})", prompt_line(l), row.terminal)
             } else {
-                format!("{who} of another workspace ({})", row.terminal)
+                format!("{who} of the {} tower ({})", prompt_line(tower_label(t)), row.terminal)
             });
         }
     }

@@ -11,7 +11,7 @@ use crate::agents::towers::contract::{
 use crate::contract::ServerEvent;
 use crate::message_board::store::unread_pilot_posts;
 use crate::store::{
-    Store, StoreError, TOWER_COLS, internal, now_ms, row_to_tower, validate_workspace_id,
+    Store, StoreError, TOWER_SELECT, internal, now_ms, row_to_tower, validate_workspace_id,
     workspace_conflict,
 };
 use crate::tickets::news::{controller_news, newest_update_id, open_ticket_titles};
@@ -75,7 +75,7 @@ pub(crate) fn require_tower(conn: &Connection, tower_id: &str) -> Result<(), Sto
 
 fn tower_ended_at(conn: &Connection, tower_id: &str) -> Result<Option<Option<i64>>, StoreError> {
     conn.query_row(
-        "SELECT ended_at FROM towers WHERE id = ?1",
+        "SELECT ended_at FROM tower_state WHERE tower_id = ?1",
         [tower_id],
         |r| r.get(0),
     )
@@ -260,12 +260,7 @@ pub fn update_tower(
     tower_id: &str,
     req: UpdateTowerRequest,
 ) -> Result<Tower, StoreError> {
-    if req.label.as_deref().is_some_and(|s| s.trim().is_empty()) {
-        return Err(StoreError::BadRequest("label must be non-empty".into()));
-    }
-    if req.folder.as_deref().is_some_and(|s| s.trim().is_empty()) {
-        return Err(StoreError::BadRequest("folder must be non-empty".into()));
-    }
+    // Tower folder and label are immutable identity fields on `towers`.
     if req
         .space_folder
         .as_deref()
@@ -313,7 +308,7 @@ pub fn update_tower(
         .transpose()
         .map_err(internal)?;
 
-    let select_sql = format!("SELECT {TOWER_COLS} FROM towers WHERE id = ?1");
+    let select_sql = format!("{TOWER_SELECT} WHERE t.id = ?1");
     store.with_conn(|conn| {
         let tx = conn.transaction().map_err(internal)?;
         let Some(existing) = tx
@@ -339,20 +334,6 @@ pub fn update_tower(
             ));
         }
 
-        // Derive legacy columns from the merged state so concurrent PATCHes are order-independent,
-        // and keep place_key immutable after creation.
-        let merged_repo = req.repo.as_ref().or(existing.repo.as_ref());
-        let merged_label = req.label.as_ref().or(existing.label.as_ref());
-        let merged_folder = req.folder.as_ref().or(existing.folder.as_ref());
-
-        let next_place_path = merged_repo
-            .map(|r| r.main.clone())
-            .or_else(|| merged_folder.cloned())
-            .unwrap_or(existing.place_path);
-        let next_repo_label = merged_repo
-            .map(|r| r.label.clone())
-            .or_else(|| merged_label.cloned())
-            .or(existing.repo_label);
         let next_ctrl_term = req
             .controller
             .as_ref()
@@ -362,26 +343,18 @@ pub fn update_tower(
         let next_workspace = workspace_id.unwrap_or(existing.workspace_id.as_deref());
 
         tx.execute(
-            "UPDATE towers
-             SET place_path = ?2,
-                 repo_label = ?3,
-                 controller_terminal_key = ?4,
-                 reports_enabled = ?5,
-                 label = COALESCE(?6, label),
-                 folder = COALESCE(?7, folder),
-                 space_folder = COALESCE(?8, space_folder),
-                 repo_json = COALESCE(?9, repo_json),
-                 controller_json = COALESCE(?10, controller_json),
-                 workspace_id = ?11
-             WHERE id = ?1",
+            "UPDATE tower_state
+             SET controller_terminal_key = ?2,
+                 reports_enabled = ?3,
+                 space_folder = COALESCE(?4, space_folder),
+                 repo_json = COALESCE(?5, repo_json),
+                 controller_json = COALESCE(?6, controller_json),
+                 workspace_id = ?7
+             WHERE tower_id = ?1",
             params![
                 tower_id,
-                next_place_path,
-                next_repo_label,
                 next_ctrl_term,
                 i64::from(next_reports),
-                req.label,
-                req.folder,
                 req.space_folder,
                 repo_json,
                 controller_json,
@@ -408,7 +381,7 @@ pub fn end_tower(
     events_tx: &broadcast::Sender<ServerEvent>,
     tower_id: &str,
 ) -> Result<EndTowerResult, StoreError> {
-    let select_sql = format!("SELECT {TOWER_COLS} FROM towers WHERE id = ?1");
+    let select_sql = format!("{TOWER_SELECT} WHERE t.id = ?1");
     let cfg = store.cfg();
     store.with_conn(|conn| {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(internal)?;
@@ -435,7 +408,7 @@ pub fn end_tower(
         }
 
         let now = now_ms();
-        tx.execute("UPDATE towers SET ended_at = ?2, workspace_id = NULL, controller_json = NULL WHERE id = ?1", params![tower_id, now])
+        tx.execute("UPDATE tower_state SET ended_at = ?2, workspace_id = NULL, controller_json = NULL WHERE tower_id = ?1", params![tower_id, now])
             .map_err(internal)?;
         tx.execute("DELETE FROM folder_claims WHERE tower_id = ?1", params![tower_id]).map_err(internal)?;
         let revoked_tokens: Vec<(String, Option<String>)> = tx
@@ -776,7 +749,7 @@ pub(crate) fn read_tower_status_conn(
 ) -> Result<TowerStatusResponse, StoreError> {
     let tower: Tower = conn
         .query_row(
-            &format!("SELECT {TOWER_COLS} FROM towers WHERE id = ?1"),
+            &format!("{TOWER_SELECT} WHERE t.id = ?1"),
             params![tower_id],
             row_to_tower,
         )
@@ -809,7 +782,7 @@ pub(crate) fn read_tower_status_conn(
         });
 
     let place = if include_place {
-        crate::places::store::resolve_place_conn(conn, &tower.place_path)
+        crate::places::store::resolve_place_conn(conn, &tower.folder)
             .ok()
             .flatten()
     } else {
@@ -1046,9 +1019,9 @@ pub(crate) fn read_tower_status_conn(
 
     Ok(TowerStatusResponse {
         tower_id: tower.id,
-        label: tower.label,
+        label: Some(tower.label),
         place_key: tower.place_key,
-        place_path: tower.place_path,
+        place_path: tower.folder,
         server_commit: env!("AIRPORT_SERVER_COMMIT").to_string(),
         controller_presence,
         place,
@@ -1222,8 +1195,8 @@ pub(crate) fn clear_terminal_activity_marks(
             let mut stmt = tx
                 .prepare(
                     "SELECT f.tower_id, f.id FROM flights f
-                     JOIN towers t ON t.id = f.tower_id
-                     WHERE t.ended_at IS NULL AND f.terminal = ?1",
+                     JOIN tower_state ts ON ts.tower_id = f.tower_id
+                     WHERE ts.ended_at IS NULL AND f.terminal = ?1",
                 )
                 .map_err(internal)?;
             let flights: Vec<(String, String)> = stmt
@@ -1264,7 +1237,7 @@ pub fn get_scrub_context(
     store: &Store,
     tower_id: &str,
 ) -> Result<ScrubContextResponse, StoreError> {
-    let select_sql = format!("SELECT {TOWER_COLS} FROM towers WHERE id = ?1");
+    let select_sql = format!("{TOWER_SELECT} WHERE t.id = ?1");
     store.with_conn(|conn| {
         let Some(tower) = conn
             .query_row(&select_sql, params![tower_id], row_to_tower)
@@ -1283,8 +1256,7 @@ pub fn get_scrub_context(
             &mut seen_paths,
             Some(tower.place_key.clone()),
         );
-        push_unique(&mut place_paths, &mut seen_paths, Some(tower.place_path));
-        push_unique(&mut place_paths, &mut seen_paths, tower.folder);
+        push_unique(&mut place_paths, &mut seen_paths, Some(tower.folder));
         push_unique(&mut place_paths, &mut seen_paths, tower.space_folder);
         if let Some(repo) = &tower.repo {
             push_unique(&mut place_paths, &mut seen_paths, Some(repo.main.clone()));
@@ -1403,8 +1375,8 @@ pub fn claim_folder(
         let place_key = tower_place_key(&tx, tower_id)?;
         let existing = tx
             .query_row(
-                "SELECT c.place_key, c.tower_id, c.token_id, c.claimed_at, t.workspace_id
-                 FROM folder_claims c JOIN towers t ON t.id = c.tower_id WHERE c.place_key = ?1",
+                "SELECT c.place_key, c.tower_id, c.token_id, c.claimed_at, ts.workspace_id
+                 FROM folder_claims c JOIN tower_state ts ON ts.tower_id = c.tower_id WHERE c.place_key = ?1",
                 params![place_key],
                 |r| Ok((row_to_claim(r)?, r.get(4)?)),
             )
@@ -1464,7 +1436,7 @@ pub fn release_folder_claim(
             .map_err(internal)?;
         if removed > 0 {
             tx.execute(
-                "UPDATE towers SET workspace_id = NULL WHERE id = ?1",
+                "UPDATE tower_state SET workspace_id = NULL WHERE tower_id = ?1",
                 params![tower_id],
             )
             .map_err(internal)?;
@@ -1495,10 +1467,14 @@ mod tests {
             .create_tower(
                 CreateTowerRequest {
                     place_key: "/work/repo".into(),
-                    place_path: "/work/repo".into(),
-                    repo_label: None,
-                    controller_terminal_key: None,
+                    folder: None,
+                    label: None,
+                    reports_enabled: None,
                     workspace_id: None,
+                    space_folder: None,
+                    repo: None,
+                    controller_terminal_key: None,
+                    controller: None,
                 },
                 &tx,
             )

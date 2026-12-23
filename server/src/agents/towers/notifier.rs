@@ -298,9 +298,14 @@ mod tests {
                     let tid = format!("t{i}");
                     let place = format!("/work/p{i}");
                     tx.execute(
-                        "INSERT INTO towers (id, place_key, place_path, created_at, created_log_cursor)
-                         VALUES (?1, ?2, ?3, ?4, 0)",
+                        "INSERT INTO towers (id, place_key, folder, label, created_at, created_log_cursor)
+                         VALUES (?1, ?2, ?3, '', ?4, 0)",
                         params![tid, place, place, now],
+                    )
+                    .map_err(crate::store::internal)?;
+                    tx.execute(
+                        "INSERT INTO tower_state (tower_id, ended_at) VALUES (?1, NULL)",
+                        params![tid],
                     )
                     .map_err(crate::store::internal)?;
                     if i < 5 {
