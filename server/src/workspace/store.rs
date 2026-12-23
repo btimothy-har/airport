@@ -3,9 +3,9 @@ use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, internal, now_ms};
 use crate::text::{TextOrigin, clean_message_text, clean_subject, scrub_output, validate_word};
 use crate::workspace::contract::{
-    WorkspaceAsk, WorkspaceAuthor, WorkspaceChannelSummary, WorkspaceChannelUpdatedData,
-    WorkspaceChannelView, WorkspaceLastMessage, WorkspaceMessage, WorkspaceMessageEventData,
-    WorkspaceUnreadEventData, WorkspaceUnreadResponse, WorkspaceUnseenItem,
+    WorkspaceAuthor, WorkspaceChannelSummary, WorkspaceChannelUpdatedData, WorkspaceChannelView,
+    WorkspaceLastMessage, WorkspaceMessage, WorkspaceMessageEventData, WorkspaceUnreadEventData,
+    WorkspaceUnreadResponse, WorkspaceUnseenItem,
 };
 use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, params};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -240,7 +240,6 @@ impl Store {
                 author_kind: author,
                 text: scrub_output(&body),
                 at,
-                ask: WorkspaceAsk::None,
                 sent_now: false,
                 seen: false,
                 moved_from: None,
@@ -284,7 +283,6 @@ impl Store {
                         author_kind: parse_author(&r.get::<_, String>(2)?),
                         text: scrub_output(&r.get::<_, String>(3)?),
                         at: r.get(4)?,
-                        ask: WorkspaceAsk::None,
                         sent_now: false,
                         seen: r.get::<_, i64>(5)? != 0,
                         moved_from: None,

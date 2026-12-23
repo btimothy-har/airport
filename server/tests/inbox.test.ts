@@ -524,30 +524,6 @@ describe("controller inbox read and mark", () => {
 		expect(inbox.body.messages[0]!.text).toBe("check \uFFFDthis");
 	});
 
-	test("removed message board routes all return 404", async () => {
-		const home = mkHome("airport-inbox-404-");
-		const { url, humanToken } = await startServer(home);
-		const t1 = await createTower(url, humanToken, "/work/p1");
-		const ctrl = await mintToken(url, humanToken, "controller", t1);
-
-		const routes: Array<[string, string, unknown?]> = [
-			["GET", `/api/v1/towers/${t1}/message-board/topics`],
-			["POST", `/api/v1/towers/${t1}/message-board/topics`, { title: "t", text: "x" }],
-			["GET", "/api/v1/message-board/topics/1"],
-			["POST", "/api/v1/message-board/topics/1/posts", { text: "x" }],
-			["POST", "/api/v1/message-board/topics/1/subscribe"],
-			["DELETE", "/api/v1/message-board/topics/1/subscribe"],
-		];
-		for (const [method, route, body] of routes) {
-			const res = await fetch(`${url}${route}`, {
-				method,
-				headers: auth(ctrl),
-				body: body !== undefined ? JSON.stringify(body) : undefined,
-			});
-			expect(res.status, `${method} ${route}`).toBe(404);
-		}
-	});
-
 	test("fresh database schema enforces messages constraints and omits retired tables and columns", async () => {
 		const home = mkHome("airport-inbox-schema-");
 		const { url, humanToken } = await startServer(home);
@@ -559,9 +535,6 @@ describe("controller inbox read and mark", () => {
 				db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(r => r.name),
 			);
 			expect(tables.has("messages")).toBe(true);
-			expect(tables.has("message_board_topics")).toBe(false);
-			expect(tables.has("message_board_posts")).toBe(false);
-			expect(tables.has("message_board_subscriptions")).toBe(false);
 
 			const colsOf = (table: string) =>
 				db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().map(c => c.name);

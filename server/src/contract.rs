@@ -227,7 +227,7 @@ mod tests {
     use crate::messages::MessageSenderKind;
     use crate::plans::PlanState;
     use crate::tickets::TicketState;
-    use crate::workspace::{WorkspaceAsk, WorkspaceAuthor, WorkspaceMessage};
+    use crate::workspace::{WorkspaceAuthor, WorkspaceMessage};
 
     #[test]
     fn every_server_event_variant_round_trips_losslessly() {
@@ -276,7 +276,6 @@ mod tests {
                         channel_id: 1,
                         author_kind: WorkspaceAuthor::Human,
                         text: "hi".into(),
-                        ask: WorkspaceAsk::None,
                         sent_now: false,
                         seen: true,
                         moved_from: None,

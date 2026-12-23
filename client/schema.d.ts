@@ -1240,7 +1240,6 @@ export interface components {
             workspace_id?: string | null;
         };
         CreateWorkspaceChannelRequest: {
-            ask?: boolean | null;
             sent_now?: boolean | null;
             subject: string;
             text: string;
@@ -1766,7 +1765,6 @@ export interface components {
             update: components["schemas"]["TicketUpdate"];
         };
         PostWorkspaceMessageRequest: {
-            ask?: boolean | null;
             sent_now?: boolean | null;
             text: string;
         };
@@ -2169,8 +2167,6 @@ export interface components {
             subfolder?: string | null;
         };
         /** @enum {string} */
-        WorkspaceAsk: "none" | "waits" | "answered";
-        /** @enum {string} */
         WorkspaceAuthor: "human" | "controller";
         WorkspaceChannelListResponse: {
             channels: components["schemas"]["WorkspaceChannelSummary"][];
@@ -2217,7 +2213,6 @@ export interface components {
             text: string;
         };
         WorkspaceMessage: {
-            ask: components["schemas"]["WorkspaceAsk"];
             /** Format: int64 */
             at: number;
             author_kind: components["schemas"]["WorkspaceAuthor"];

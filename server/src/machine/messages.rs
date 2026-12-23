@@ -1,13 +1,13 @@
 use crate::agents::flights::store as flights_store;
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
-use crate::deliveries::routes::create_delivery_op;
+use crate::deliveries::routes::create_delivery_with_message_op;
+use crate::deliveries::store::DirectMessageRecord;
 use crate::machine::live::{conflict, live_flight, load_active_tower};
 use crate::machine::routes::require_tower_session;
 use crate::messages::MessageSenderKind;
 use crate::messages::store as messages_store;
 use crate::routes::{AppState, map_err};
-use crate::text::MAX_TEXT;
 use airport_machine::flight_state::{DELIVERY_MS, wait_outcome_error};
 use airport_machine::text::{CONTROLLER_SENDER, check_text, trim_js};
 use airport_protocol::{
@@ -95,9 +95,6 @@ pub async fn send_message(
         if let Err(msg) = check_text("send", &req.text, false, false) {
             return bad_request(msg);
         }
-        if req.text.chars().count() > MAX_TEXT {
-            return bad_request(format!("send needs a text of 1 to {MAX_TEXT} characters"));
-        }
         (CONTROLLER_SENDER.to_string(), req.text)
     };
     let (flight, _live) = match live_flight(&state, &tower, &flights, &req.to, from_flight, false) {
@@ -113,28 +110,30 @@ pub async fn send_message(
         ttl_ms: Some(DELIVERY_MS),
         expect_report: None,
     };
-    let deliv = match create_delivery_op(&state, Some(&auth.token_id), deliv_req, true).await {
-        Ok(r) => r,
-        Err(resp) => return resp,
-    };
-    if let Err(msg) = wait_outcome_error(deliv.outcome, &flight.id, from_flight) {
-        return conflict(msg);
-    }
     let sender_kind = if from_flight {
         MessageSenderKind::Pilot
     } else {
         MessageSenderKind::Controller
     };
-    if let Err(e) = messages_store::insert_message(
-        &state.store,
-        &state.events_tx,
-        &tower_id,
-        sender_kind,
-        Some(&sender),
-        &flight.id,
-        &text,
-    ) {
-        return map_err(e);
+    let deliv = match create_delivery_with_message_op(
+        &state,
+        Some(&auth.token_id),
+        deliv_req,
+        true,
+        Some(DirectMessageRecord {
+            sender_kind,
+            sender: Some(&sender),
+            recipient: &flight.id,
+            text: &text,
+        }),
+    )
+    .await
+    {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
+    if let Err(msg) = wait_outcome_error(deliv.outcome, &flight.id, from_flight) {
+        return conflict(msg);
     }
     (
         StatusCode::OK,

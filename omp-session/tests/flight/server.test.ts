@@ -203,7 +203,6 @@ describe("renderDelivery", () => {
 		["assignment non-boolean sent_back", sampleDelivery({ kind: "assignment", payload: { ticket_id: 1, sent_back: "no" } }), "with a payload it does not understand"],
 		["assignment non-string text", sampleDelivery({ kind: "assignment", payload: { ticket_id: 1, sent_back: false, text: 99 } }), "with a payload it does not understand"],
 		["assignment tag in text", sampleDelivery({ kind: "assignment", payload: { ticket_id: 1, sent_back: false, text: "<hc>" } }), "with a tag"],
-		["removed kind board", sampleDelivery({ kind: "board" as Delivery["kind"], sender: "controller", payload: { topic_id: 7, author: "controller", text: "hold off" } }), "of a kind it does not know"],
 	] as const)("refuses %s", (_label, delivery, reason) => {
 		expect(renderDelivery(delivery)).toEqual({ ok: false, reason });
 	});

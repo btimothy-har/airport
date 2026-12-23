@@ -1,9 +1,9 @@
 use crate::agents::towers::store::require_tower;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::messages::contract::{DirectMessage, MessageEventData, MessageSenderKind};
-use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
+use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, internal, now_ms};
 use crate::text::{MAX_TEXT, scrub_output};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, Transaction, params};
 use tokio::sync::broadcast;
 
 pub const MESSAGES_DDL: &str = "
@@ -57,6 +57,87 @@ fn row_to_message(r: &rusqlite::Row<'_>) -> rusqlite::Result<DirectMessage> {
     })
 }
 
+pub struct NewMessage<'a> {
+    pub tower_id: &'a str,
+    pub sender_kind: MessageSenderKind,
+    pub sender: Option<&'a str>,
+    pub recipient: &'a str,
+    pub text: &'a str,
+    pub at: i64,
+}
+
+pub(crate) fn insert_message_tx(
+    tx: &Transaction<'_>,
+    cfg: StoreConfig,
+    msg: NewMessage<'_>,
+) -> Result<(DirectMessage, ServerEvent), StoreError> {
+    if msg.text.is_empty() {
+        return Err(StoreError::BadRequest(
+            if msg.sender_kind == MessageSenderKind::Controller {
+                "a message needs a non-empty text".into()
+            } else {
+                format!("a message needs a text of 1 to {MAX_TEXT} characters")
+            },
+        ));
+    }
+    if msg.sender_kind != MessageSenderKind::Controller && msg.text.chars().count() > MAX_TEXT {
+        return Err(StoreError::BadRequest(format!(
+            "a message needs a text of 1 to {MAX_TEXT} characters"
+        )));
+    }
+    if (msg.sender_kind == MessageSenderKind::Program) != msg.sender.is_none() {
+        return Err(StoreError::BadRequest(
+            "program messages must omit sender; controller and pilot messages must include sender"
+                .into(),
+        ));
+    }
+    if msg.sender.is_some_and(|s| s.trim().is_empty()) {
+        return Err(StoreError::BadRequest("sender must be non-empty".into()));
+    }
+    if msg.recipient.trim().is_empty() {
+        return Err(StoreError::BadRequest("recipient must be non-empty".into()));
+    }
+    require_tower(tx, msg.tower_id)?;
+    tx.execute(
+        "INSERT INTO messages (tower_id, sender_kind, sender, recipient, text, at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            msg.tower_id,
+            sender_kind_to_str(msg.sender_kind),
+            msg.sender,
+            msg.recipient,
+            msg.text,
+            msg.at,
+        ],
+    )
+    .map_err(internal)?;
+    let id = tx.last_insert_rowid();
+    let event = insert_event_tx(
+        tx,
+        cfg,
+        EventType::MessageCreated,
+        Some(msg.tower_id.to_string()),
+        msg.at,
+        ServerEventData::MessageCreated(MessageEventData {
+            message_id: id,
+            tower_id: msg.tower_id.to_string(),
+            sender_kind: msg.sender_kind,
+        }),
+    )?;
+    Ok((
+        DirectMessage {
+            id,
+            tower_id: msg.tower_id.to_string(),
+            sender_kind: msg.sender_kind,
+            sender: msg.sender.map(str::to_string),
+            recipient: msg.recipient.to_string(),
+            text: scrub_output(msg.text),
+            at: msg.at,
+        },
+        event,
+    ))
+}
+
 pub fn insert_message(
     store: &Store,
     events_tx: &broadcast::Sender<ServerEvent>,
@@ -66,66 +147,26 @@ pub fn insert_message(
     recipient: &str,
     text: &str,
 ) -> Result<DirectMessage, StoreError> {
-    if text.is_empty() || text.chars().count() > MAX_TEXT {
-        return Err(StoreError::BadRequest(format!(
-            "a message needs a text of 1 to {MAX_TEXT} characters"
-        )));
-    }
-    if (sender_kind == MessageSenderKind::Program) != sender.is_none() {
-        return Err(StoreError::BadRequest(
-            "program messages must omit sender; controller and pilot messages must include sender"
-                .into(),
-        ));
-    }
-    if sender.is_some_and(|s| s.trim().is_empty()) {
-        return Err(StoreError::BadRequest("sender must be non-empty".into()));
-    }
-    if recipient.trim().is_empty() {
-        return Err(StoreError::BadRequest("recipient must be non-empty".into()));
-    }
     let cfg = store.cfg();
-    store.with_conn(|conn| {
+    let (message, event) = store.with_conn(|conn| {
         let tx = conn.transaction().map_err(internal)?;
-        require_tower(&tx, tower_id)?;
-        let at = now_ms();
-        tx.execute(
-            "INSERT INTO messages (tower_id, sender_kind, sender, recipient, text, at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
+        let res = insert_message_tx(
+            &tx,
+            cfg,
+            NewMessage {
                 tower_id,
-                sender_kind_to_str(sender_kind),
+                sender_kind,
                 sender,
                 recipient,
                 text,
-                at,
-            ],
-        )
-        .map_err(internal)?;
-        let id = tx.last_insert_rowid();
-        let event = insert_event_tx(
-            &tx,
-            cfg,
-            EventType::MessageCreated,
-            Some(tower_id.to_string()),
-            at,
-            ServerEventData::MessageCreated(MessageEventData {
-                message_id: id,
-                tower_id: tower_id.to_string(),
-                sender_kind,
-            }),
+                at: now_ms(),
+            },
         )?;
         tx.commit().map_err(internal)?;
-        let _ = events_tx.send(event);
-        Ok(DirectMessage {
-            id,
-            tower_id: tower_id.to_string(),
-            sender_kind,
-            sender: sender.map(str::to_string),
-            recipient: recipient.to_string(),
-            text: scrub_output(text),
-            at,
-        })
-    })
+        Ok(res)
+    })?;
+    let _ = events_tx.send(event);
+    Ok(message)
 }
 
 pub(crate) fn unread_controller_messages(
@@ -266,6 +307,30 @@ mod tests {
                 MessageSenderKind::Controller,
                 Some("controller"),
                 "owl-1",
+                "",
+            ),
+            Err(StoreError::BadRequest(_))
+        ));
+        assert!(matches!(
+            insert_message(
+                &store,
+                &events_tx,
+                &tower_id,
+                MessageSenderKind::Pilot,
+                Some("owl-1"),
+                "controller",
+                &"a".repeat(MAX_TEXT + 1),
+            ),
+            Err(StoreError::BadRequest(_))
+        ));
+        assert!(matches!(
+            insert_message(
+                &store,
+                &events_tx,
+                &tower_id,
+                MessageSenderKind::Program,
+                None,
+                "controller",
                 &"a".repeat(MAX_TEXT + 1),
             ),
             Err(StoreError::BadRequest(_))
@@ -409,6 +474,33 @@ mod tests {
             ServerEventData::MessageCreated(d) if d.message_id == m4.id && d.sender_kind == MessageSenderKind::Program
         ));
 
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn controller_messages_have_no_length_limit() {
+        let (home, store, events_tx, tower_id) = test_store("controller-long");
+        let long_text = "a".repeat(MAX_TEXT + 2_000);
+        let msg = insert_message(
+            &store,
+            &events_tx,
+            &tower_id,
+            MessageSenderKind::Controller,
+            Some("controller"),
+            "owl-1",
+            &long_text,
+        )
+        .unwrap();
+        assert_eq!(msg.text, long_text);
+        let stored: String = store
+            .with_conn(|conn| {
+                conn.query_row("SELECT text FROM messages WHERE id = ?1", [msg.id], |r| {
+                    r.get(0)
+                })
+                .map_err(internal)
+            })
+            .unwrap();
+        assert_eq!(stored, long_text);
         let _ = fs::remove_dir_all(&home);
     }
 }

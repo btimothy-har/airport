@@ -17,7 +17,7 @@ pub struct DirectMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sender: Option<String>,
     pub recipient: String,
-    #[schema(min_length = 1, max_length = 8000)]
+    #[schema(min_length = 1)]
     pub text: String,
     pub at: i64,
 }

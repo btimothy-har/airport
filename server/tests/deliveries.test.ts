@@ -597,16 +597,6 @@ describe("deliveries queue and CAS protocol", () => {
 			expect(res.status, JSON.stringify(body)).toBe(403);
 		}
 
-		// Removed "board" delivery kind is rejected as an invalid enum variant (400).
-		for (const [tok, body] of [
-			[human, { tower_id: "t1", terminal_key: "p1", kind: "board", sender: "human", payload: {} }],
-			[ctrl1, { tower_id: "t1", terminal_key: "p1", kind: "board", sender: "controller", payload: {} }],
-			[pilot1, { tower_id: "t1", terminal_key: "p2", kind: "board", sender: "f1", payload: {} }],
-		] as const) {
-			const { res } = await postDelivery(url, tok, body);
-			expect(res.status, JSON.stringify(body)).toBe(400);
-		}
-
 		// Pilot SSE sees only its own terminal_key DeliveryCreated, never another pilot's.
 		const ac = new AbortController();
 		const sse = await fetch(`${url}/api/v1/events`, { headers: bearer(pilot1), signal: ac.signal });

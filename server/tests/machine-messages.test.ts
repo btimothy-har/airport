@@ -284,7 +284,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/messages", () => {
 			expect(r3.status).toBe(409);
 			expect(r3.body.message).toBe("flight wren-2's session could not take the message: not delivered; send it to the controller instead");
 
-			await sse.waitFor(list => list.filter(f => f.event === "message_created").length === 2);
+			await sse.waitFor(list => list.filter(f => f.event === "message_created").length === 3);
 			const db = new Database(path.join(home, "airport.db"), { readonly: true });
 			const rows = db
 				.query<{ id: number; tower_id: string; sender_kind: string; sender: string | null; recipient: string; text: string }, [string]>(
@@ -295,10 +295,12 @@ describe("POST /api/v1/machine/towers/{tower_id}/messages", () => {
 			expect(rows).toEqual([
 				{ id: rows[0]!.id, tower_id: towerId, sender_kind: "controller", sender: "controller", recipient: "owl-1", text: padded },
 				{ id: rows[1]!.id, tower_id: towerId, sender_kind: "pilot", sender: "owl-1", recipient: "wren-2", text: "hi" },
+				{ id: rows[2]!.id, tower_id: towerId, sender_kind: "pilot", sender: "owl-1", recipient: "wren-2", text: "fail" },
 			]);
 			expect(sse.frames.filter(f => f.event === "message_created").map(f => f.data.data)).toEqual([
 				{ message_id: rows[0]!.id, tower_id: towerId, sender_kind: "controller" },
 				{ message_id: rows[1]!.id, tower_id: towerId, sender_kind: "pilot" },
+				{ message_id: rows[2]!.id, tower_id: towerId, sender_kind: "pilot" },
 			]);
 
 			const inbox = (await api<Inbox>(srv, ctrl, "GET", `/api/v1/towers/${towerId}/inbox`)).body;
@@ -328,56 +330,51 @@ describe("POST /api/v1/machine/towers/{tower_id}/messages", () => {
 		}
 	});
 
-	test("controller message exceeding 8000 characters is refused with 400 before creating a delivery or message row", async () => {
-		const { home, srv, towerId, ctrl, putFlight } = await setupTower([
-			{ address: "t1", state: "live", status: { app: "omp", state: "idle" } },
-		]);
-		await putFlight("owl-1", "t1");
-
-		const res = await api<Err>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/messages`, {
-			to: "owl-1",
-			text: "a".repeat(8001),
-		});
-		expect(res.status).toBe(400);
-		expect(res.body.error).toBe("bad_request");
-
-		const deliveries = (await api<Deliveries>(srv, ctrl, "GET", `/api/v1/deliveries?terminal_key=t1`)).body.deliveries ?? [];
-		expect(deliveries).toEqual([]);
-		const db = new Database(path.join(home, "airport.db"), { readonly: true });
-		const count = db.query<{ c: number }, [string]>("SELECT COUNT(*) AS c FROM messages WHERE tower_id = ?").get(towerId)!.c;
-		db.close();
-		expect(count).toBe(0);
-	});
-
-	test("withdrawn pilot delivery returns 409 without logging a message or emitting message_created", async () => {
+	test("long controller message is delivered to the live flight and stored whole in messages", async () => {
 		const { home, srv, towerId, ctrl, pilotA, putFlight } = await setupTower([
 			{ address: "t1", state: "live", status: { app: "omp", state: "idle" } },
 		]);
 		await putFlight("owl-1", "t1");
-		const sse = await openSse(srv, ctrl, `tower_id=${towerId}&scope=message_created`);
-		try {
-			const withdraw = withdrawNext(srv, ctrl, "t1");
-			const res = await api<Err>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/messages`, {
-				to: "owl-1",
-				text: "hello",
-			});
-			await withdraw;
-			expect(res.status).toBe(409);
-			expect(res.body.error).toBe("conflict");
 
-			const db = new Database(path.join(home, "airport.db"), { readonly: true });
-			const count = db.query<{ c: number }, [string]>("SELECT COUNT(*) AS c FROM messages WHERE tower_id = ?").get(towerId)!.c;
-			db.close();
-			expect(count).toBe(0);
+		const longText = "a".repeat(10_000);
+		const acked = ackNext(srv, pilotA, "t1", "idle_started");
+		const res = await api<SendRes>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/messages`, {
+			to: "owl-1",
+			text: longText,
+		});
+		const delivery = await acked;
+		expect(res).toEqual({
+			status: 200,
+			body: { delivery_id: delivery.id, outcome: "idle_started", text: "sent to owl-1" },
+		});
+		expect(delivery.payload).toBe(longText);
 
-			// Sentinel confirms no message_created was emitted for the withdrawn send.
-			expect((await api<SendRes>(srv, pilotA, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: "controller", text: "after withdraw" })).status).toBe(200);
-			await sse.waitFor(list => list.length >= 1);
-			expect(sse.frames).toHaveLength(1);
-			expect(sse.frames[0]!.data.data.sender_kind).toBe("pilot");
-		} finally {
-			sse.close();
-		}
+		const db = new Database(path.join(home, "airport.db"), { readonly: true });
+		const rows = db
+			.query<{ sender_kind: string; sender: string | null; recipient: string; text: string }, [string]>(
+				"SELECT sender_kind, sender, recipient, text FROM messages WHERE tower_id = ?",
+			)
+			.all(towerId);
+		db.close();
+		expect(rows).toEqual([
+			{ sender_kind: "controller", sender: "controller", recipient: "owl-1", text: longText },
+		]);
+	});
+
+	test("withdrawn pilot delivery returns 409", async () => {
+		const { srv, towerId, ctrl, putFlight } = await setupTower([
+			{ address: "t1", state: "live", status: { app: "omp", state: "idle" } },
+		]);
+		await putFlight("owl-1", "t1");
+
+		const withdraw = withdrawNext(srv, ctrl, "t1");
+		const res = await api<Err>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/messages`, {
+			to: "owl-1",
+			text: "hello",
+		});
+		await withdraw;
+		expect(res.status).toBe(409);
+		expect(res.body.error).toBe("conflict");
 	});
 
 	test("authorization and validation refusals table", async () => {

@@ -4,7 +4,7 @@ use crate::deliveries::contract::{
     AckDeliveryRequest, AckMode, CreateDeliveryRequest, CreateDeliveryResponse, Delivery,
     DeliveryKind, DeliveryListResponse, DeliveryState, WaitOutcome,
 };
-use crate::deliveries::store::{self, CreateDeliveryInput, DeliveryRow};
+use crate::deliveries::store::{self, CreateDeliveryInput, DeliveryRow, DirectMessageRecord};
 use crate::routes::AppState;
 use crate::store::{Store, StoreError, now_ms};
 use axum::{
@@ -53,6 +53,16 @@ pub async fn create_delivery_op(
     req: CreateDeliveryRequest,
     wait: bool,
 ) -> Result<CreateDeliveryResponse, Response> {
+    create_delivery_with_message_op(state, sender_token_id, req, wait, None).await
+}
+
+pub async fn create_delivery_with_message_op(
+    state: &AppState,
+    sender_token_id: Option<&str>,
+    req: CreateDeliveryRequest,
+    wait: bool,
+    message: Option<DirectMessageRecord<'_>>,
+) -> Result<CreateDeliveryResponse, Response> {
     let tower_id = req.tower_id.trim().to_string();
     let terminal_key = req.terminal_key.trim().to_string();
     let sender = req.sender.trim().to_string();
@@ -75,7 +85,7 @@ pub async fn create_delivery_op(
     // Subscribe before committing so fast claim/ack events are never missed.
     let rx = wait.then(|| state.events_tx.subscribe());
 
-    let delivery = store::create_delivery(
+    let delivery = store::create_delivery_with_message(
         &state.store,
         &state.events_tx,
         CreateDeliveryInput {
@@ -89,6 +99,7 @@ pub async fn create_delivery_op(
             now,
             expires_at,
         },
+        message,
     )
     .map_err(map_store_err)?;
 

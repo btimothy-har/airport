@@ -32,7 +32,7 @@ describe("roles", () => {
 		expect(registered).toEqual([]);
 	});
 
-	test("a controller needs only its home and workspace, a flight its seven variables, a variable of spaces counts as set, both get the report and flight tools and neither gets a board tool, only the controller the scratchpad tool, and a flight's flight tool offers only status and send", async () => {
+	test("a controller needs only its home and workspace, a flight its seven variables, a variable of spaces counts as set, both get the report and flight tools, only the controller the scratchpad tool, and a flight's flight tool offers only status and send", async () => {
 		const controller = await boot({ AIRPORT_ROLE: "controller", AIRPORT_SPACE: SPACE });
 		expect(sorted(controller.tools.map(tool => tool.name))).toEqual(["flight", "flightplan", "report", "scratchpad", "ticket"]);
 		const steering = controller.tools.find(tool => tool.name === "flight")!.description;

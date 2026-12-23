@@ -6232,12 +6232,6 @@
           "text"
         ],
         "properties": {
-          "ask": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
           "sent_now": {
             "type": [
               "boolean",
@@ -6434,7 +6428,6 @@
           },
           "text": {
             "type": "string",
-            "maxLength": 8000,
             "minLength": 1
           },
           "tower_id": {
@@ -8539,12 +8532,6 @@
           "text"
         ],
         "properties": {
-          "ask": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
           "sent_now": {
             "type": [
               "boolean",
@@ -10331,14 +10318,6 @@
           }
         }
       },
-      "WorkspaceAsk": {
-        "type": "string",
-        "enum": [
-          "none",
-          "waits",
-          "answered"
-        ]
-      },
       "WorkspaceAuthor": {
         "type": "string",
         "enum": [
@@ -10517,14 +10496,10 @@
           "author_kind",
           "text",
           "at",
-          "ask",
           "sent_now",
           "seen"
         ],
         "properties": {
-          "ask": {
-            "$ref": "#/components/schemas/WorkspaceAsk"
-          },
           "at": {
             "type": "integer",
             "format": "int64"

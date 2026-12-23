@@ -333,7 +333,7 @@ impl Modify for SecurityAddon {
         ServerEventData, ServerEvent, TokenRole, AuthIdentity, TokenRecord, TokenListResponse,
         MintTokenRequest, MintTokenResponse, DeliveryKind, DeliveryState, AckMode, WaitOutcome,
         Delivery, CreateDeliveryRequest, CreateDeliveryResponse, DeliveryListResponse,
-        AckDeliveryRequest, WorkspaceAuthor, WorkspaceAsk, WorkspaceShowFilter,
+        AckDeliveryRequest, WorkspaceAuthor, WorkspaceShowFilter,
         WorkspaceMovedFrom, WorkspaceMovedOut, WorkspaceMessage, WorkspaceLastMessage,
         WorkspaceChannelSummary, WorkspaceChannelListResponse, WorkspaceChannelView,
         CreateWorkspaceChannelRequest, PostWorkspaceMessageRequest, WriteWorkspaceMessageResponse,

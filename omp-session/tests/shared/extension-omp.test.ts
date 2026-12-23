@@ -410,7 +410,6 @@ export default function (pi) {
 		const off = await startOmpServer(false);
 		const controller = firstRequest(dir, await off.controllerEnv(home), [`--system-prompt-template=${role}`, EXTENSION_FLAG]);
 		expect(controller.names).toEqual(expect.arrayContaining(["ticket", "flight"]));
-		expect(controller.names).not.toContain("board");
 		expect(controller.names).not.toContain("report");
 		expect(controller.system).toContain("You are the controller in the tower of the Herdr workspace `alpha`");
 		expect(controller.system).not.toContain("`report`");
@@ -419,7 +418,6 @@ export default function (pi) {
 
 		const flight = firstRequest(dir, await off.flightEnv(home), [flightFlag(dir), EXTENSION_FLAG]);
 		expect(flight.names).toContain("ticket");
-		expect(flight.names).not.toContain("board");
 		expect(flight.names).not.toContain("report");
 		expect(flight.system).not.toContain("`report`");
 

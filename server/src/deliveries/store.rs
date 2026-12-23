@@ -3,6 +3,8 @@ use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::deliveries::contract::{
     AckMode, Delivery, DeliveryCreatedData, DeliveryKind, DeliveryState, DeliveryUpdatedData,
 };
+use crate::messages::MessageSenderKind;
+use crate::messages::store::{NewMessage, insert_message_tx};
 use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, now_ms};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::Value;
@@ -43,6 +45,13 @@ pub struct CreateDeliveryInput<'a> {
     pub expect_report: bool,
     pub now: i64,
     pub expires_at: i64,
+}
+
+pub struct DirectMessageRecord<'a> {
+    pub sender_kind: MessageSenderKind,
+    pub sender: Option<&'a str>,
+    pub recipient: &'a str,
+    pub text: &'a str,
 }
 
 fn internal(e: impl std::fmt::Display) -> StoreError {
@@ -220,19 +229,52 @@ pub fn create_delivery_tx(
     ))
 }
 
+pub fn create_delivery_with_message(
+    store: &Store,
+    events_tx: &broadcast::Sender<ServerEvent>,
+    input: CreateDeliveryInput<'_>,
+    message: Option<DirectMessageRecord<'_>>,
+) -> Result<Delivery, StoreError> {
+    let cfg = store.cfg();
+    let (delivery, delivery_event, message_event) = store.with_conn(|conn| {
+        let tx = conn.transaction().map_err(internal)?;
+        let tower_id = input.tower_id.clone();
+        let now = input.now;
+        let (delivery, delivery_event) = create_delivery_tx(&tx, cfg, input)?;
+        let message_event = match message {
+            Some(m) => Some(
+                insert_message_tx(
+                    &tx,
+                    cfg,
+                    NewMessage {
+                        tower_id: &tower_id,
+                        sender_kind: m.sender_kind,
+                        sender: m.sender,
+                        recipient: m.recipient,
+                        text: m.text,
+                        at: now,
+                    },
+                )?
+                .1,
+            ),
+            None => None,
+        };
+        tx.commit().map_err(internal)?;
+        Ok((delivery, delivery_event, message_event))
+    })?;
+    let _ = events_tx.send(delivery_event);
+    if let Some(ev) = message_event {
+        let _ = events_tx.send(ev);
+    }
+    Ok(delivery)
+}
+
 pub fn create_delivery(
     store: &Store,
     events_tx: &broadcast::Sender<ServerEvent>,
     input: CreateDeliveryInput<'_>,
 ) -> Result<Delivery, StoreError> {
-    let cfg = store.cfg();
-    store.with_conn(|conn| {
-        let tx = conn.transaction().map_err(internal)?;
-        let (delivery, event) = create_delivery_tx(&tx, cfg, input)?;
-        tx.commit().map_err(internal)?;
-        let _ = events_tx.send(event);
-        Ok(delivery)
-    })
+    create_delivery_with_message(store, events_tx, input, None)
 }
 
 pub fn list_deliveries(
@@ -520,5 +562,87 @@ mod tests {
         let claimed = claim_alive.expect("expires_at == now + 1 must be claimable");
         assert_eq!(claimed.id, just_alive.id);
         assert_eq!(claimed.state, DeliveryState::Claimed);
+    }
+
+    #[test]
+    fn create_delivery_with_message_rolls_back_on_message_insert_failure() {
+        use crate::agents::towers::contract::CreateTowerRequest;
+
+        let home = TempHome::new("atomic-rollback");
+        let store = home.open_store();
+        let (events_tx, _) = broadcast::channel(16);
+        let tower = store
+            .create_tower(
+                CreateTowerRequest {
+                    place_key: "/tmp/repo".into(),
+                    place_path: "/tmp/repo".into(),
+                    repo_label: None,
+                    controller_terminal_key: Some("controller:tw".into()),
+                    workspace_id: None,
+                },
+                &events_tx,
+            )
+            .expect("create tower");
+
+        store
+            .with_conn(|conn| {
+                conn.execute_batch(
+                    "CREATE TRIGGER abort_message_insert
+                     BEFORE INSERT ON messages
+                     BEGIN
+                         SELECT RAISE(ABORT, 'simulated message insert failure');
+                     END;",
+                )
+                .map_err(internal)
+            })
+            .expect("install abort trigger");
+
+        let mut rx = events_tx.subscribe();
+        let now = 1_700_000_000_000_i64;
+        let err = create_delivery_with_message(
+            &store,
+            &events_tx,
+            CreateDeliveryInput {
+                tower_id: tower.id.clone(),
+                terminal_key: "p1".into(),
+                kind: DeliveryKind::Direct,
+                sender: "controller".into(),
+                sender_token_id: None,
+                payload: json!("hello"),
+                expect_report: false,
+                now,
+                expires_at: now + 5_000,
+            },
+            Some(DirectMessageRecord {
+                sender_kind: MessageSenderKind::Controller,
+                sender: Some("controller"),
+                recipient: "owl-1",
+                text: "hello",
+            }),
+        );
+        assert!(err.is_err());
+
+        let (delivery_count, message_count, delivery_event_count): (i64, i64, i64) = store
+            .with_conn(|conn| {
+                let d = conn
+                    .query_row("SELECT COUNT(*) FROM deliveries", [], |r| r.get(0))
+                    .map_err(internal)?;
+                let m = conn
+                    .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))
+                    .map_err(internal)?;
+                let e = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM events WHERE event_type IN ('delivery_created', 'message_created')",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .map_err(internal)?;
+                Ok((d, m, e))
+            })
+            .expect("query counts");
+        assert_eq!(delivery_count, 0);
+        assert_eq!(message_count, 0);
+        assert_eq!(delivery_event_count, 0);
+        assert!(rx.try_recv().is_err());
     }
 }
