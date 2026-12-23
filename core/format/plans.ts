@@ -99,7 +99,11 @@ function holdLines(plan: Plan, now: number): string[] {
 	const quoted = quoteAgentLine(hold.text, REASON_MAX);
 	const headPrefix = `hold ${plan.holds} (${duration(now - hold.since)}):`;
 	if (hold.reason === "declined") {
-		const declined = (holdStep?.items ?? []).filter(item => item.state === "declined");
+		const stepItems = holdStep?.items ?? [];
+		const declinedIds = new Set(stepItems.filter(item => item.state === "declined").map(item => item.id));
+		const declined = stepItems.filter(
+			item => item.state === "declined" || (item.state === "duplicate" && item.duplicateOf !== undefined && declinedIds.has(item.duplicateOf)),
+		);
 		return [
 			`${headPrefix} step ${step} has a declined blocking item: ${quoted}`,
 			"approve: the decline stands and the item is closed; refuse (with words): the pilot must fix it.",
