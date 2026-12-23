@@ -219,30 +219,13 @@ mod tests {
         let home = TempHome::new("corrupt-json");
         let store = home.open_store();
         let (events_tx, _) = broadcast::channel(16);
-        let tower_id = store
-            .create_tower(
-                crate::agents::towers::CreateTowerRequest {
-                    place_key: "/tmp/repo-corrupt".into(),
-                    folder: Some("/tmp/repo-corrupt".into()),
-                    label: None,
-                    controller_terminal_key: None,
-                    workspace_id: None,
-                    reports_enabled: None,
-                    space_folder: None,
-                    repo: None,
-                    controller: None,
-                },
-                &events_tx,
-            )
-            .expect("create tower")
-            .id;
         let good_owner = PlanOwner {
-            tower_id: Some(tower_id.clone()),
+            tower_id: Some("t1".into()),
             flight_id: Some("f-good".into()),
             terminal_key: Some("term-1".into()),
         };
         let bad_owner = PlanOwner {
-            tower_id: Some(tower_id.clone()),
+            tower_id: Some("t1".into()),
             flight_id: Some("f-bad".into()),
             terminal_key: Some("term-2".into()),
         };
@@ -276,11 +259,11 @@ mod tests {
             })
             .expect("corrupt doc column");
 
-        let err = get_plan_by_flight(&store, Some(&tower_id), "f-bad").unwrap_err();
+        let err = get_plan_by_flight(&store, Some("t1"), "f-bad").unwrap_err();
         assert!(matches!(err, StoreError::Internal(msg) if msg.contains("not JSON")));
         assert!(get_plan(&store, bad.id).is_err());
 
-        let read_good = get_plan_by_flight(&store, Some(&tower_id), "f-good")
+        let read_good = get_plan_by_flight(&store, Some("t1"), "f-good")
             .expect("good flight read succeeds")
             .expect("good plan exists");
         assert_eq!(read_good.plan.id, good.id);

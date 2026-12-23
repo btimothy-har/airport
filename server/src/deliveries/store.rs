@@ -461,29 +461,12 @@ mod tests {
         let store = home.open_store();
         let (events_tx, _) = broadcast::channel(16);
         let now = 1_700_000_000_000_i64;
-        let tower_id = store
-            .create_tower(
-                crate::agents::towers::CreateTowerRequest {
-                    place_key: "/tmp/repo-expiry".into(),
-                    folder: Some("/tmp/repo-expiry".into()),
-                    label: None,
-                    controller_terminal_key: None,
-                    workspace_id: None,
-                    reports_enabled: None,
-                    space_folder: None,
-                    repo: None,
-                    controller: None,
-                },
-                &events_tx,
-            )
-            .expect("create tower")
-            .id;
 
         let at_cutoff = create_delivery(
             &store,
             &events_tx,
             CreateDeliveryInput {
-                tower_id: tower_id.clone(),
+                tower_id: "t1".into(),
                 terminal_key: "p1".into(),
                 kind: DeliveryKind::Direct,
                 sender: "controller".into(),
@@ -500,7 +483,7 @@ mod tests {
             &store,
             &events_tx,
             CreateDeliveryInput {
-                tower_id: tower_id.clone(),
+                tower_id: "t1".into(),
                 terminal_key: "p1".into(),
                 kind: DeliveryKind::Direct,
                 sender: "controller".into(),
@@ -513,14 +496,9 @@ mod tests {
         )
         .expect("create just_alive");
 
-        let listed = list_deliveries_at(
-            &store,
-            "p1",
-            Some(&tower_id),
-            Some(DeliveryState::Pending),
-            now,
-        )
-        .expect("list pending");
+        let listed =
+            list_deliveries_at(&store, "p1", Some("t1"), Some(DeliveryState::Pending), now)
+                .expect("list pending");
         assert_eq!(
             listed.iter().map(|d| d.id).collect::<Vec<_>>(),
             vec![just_alive.id]

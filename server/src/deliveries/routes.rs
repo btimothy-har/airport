@@ -415,30 +415,13 @@ mod tests {
                 Arc::new(crate::machine::MachineRuntime::for_tests()),
             ),
         };
-        let tower_id = store
-            .create_tower(
-                crate::agents::towers::CreateTowerRequest {
-                    place_key: "/tmp/repo-ack".into(),
-                    folder: Some("/tmp/repo-ack".into()),
-                    label: None,
-                    controller_terminal_key: None,
-                    workspace_id: None,
-                    reports_enabled: None,
-                    space_folder: None,
-                    repo: None,
-                    controller: None,
-                },
-                &events_tx,
-            )
-            .unwrap()
-            .id;
         let ctrl = AuthUser {
             token_id: "tok_ctrl".into(),
             identity: AuthIdentity {
                 role: TokenRole::Controller,
-                tower_id: Some(tower_id.clone()),
+                tower_id: Some("t1".into()),
                 flight_id: None,
-                terminal_key: Some(format!("controller:{tower_id}")),
+                terminal_key: Some("controller:t1".into()),
             },
         };
 
@@ -447,8 +430,8 @@ mod tests {
                 &state,
                 None,
                 CreateDeliveryRequest {
-                    tower_id: tower_id.clone(),
-                    terminal_key: format!("controller:{tower_id}"),
+                    tower_id: "t1".into(),
+                    terminal_key: "controller:t1".into(),
                     kind: DeliveryKind::WorkspaceSendNow,
                     sender: "human".into(),
                     payload: serde_json::json!({ "channel_id": 1, "message_ids": [10] }),
