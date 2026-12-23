@@ -130,8 +130,10 @@ fn checked_step_types_table_enforces_start_prompt_first_look_and_later_look_ruli
         );
         for (look, above) in [(1, above1), (2, above2)] {
             assert!(
-                above.contains("`timeout` (up to 3600 seconds)")
-                    && above.contains("while a command of yours still runs"),
+                above.contains("`timeout` parameter (up to 3600 seconds)")
+                    && above.contains("leave time to report")
+                    && above.contains("NEVER report while a command of yours still runs")
+                    && above.contains("end your turn without a report"),
                 "{id}#{look}: missing the rules for a long command"
             );
         }
