@@ -49,7 +49,7 @@ describeCli("caller-token selection", target => {
 		const customWt = mkTempDir("airport-caller-wt-");
 		await admin.places.set({ folder: f.placeKey, worktree_folder: customWt });
 
-		const ctrlMint = await admin.http.mintToken({ role: "controller", tower_id: towerId, flight_id: null, terminal_key: ctrlTerm });
+		const ctrlMint = await admin.http.mintToken({ role: "controller", tower_id: towerId, flight_id: null });
 		const ctrlTokenFile = path.join(mkTempDir("airport-caller-ctrl-"), "controller.token");
 		fs.copyFileSync(ctrlMint.token_file, ctrlTokenFile);
 		fs.chmodSync(ctrlTokenFile, 0o600);
@@ -81,7 +81,7 @@ describeCli("caller-token selection", target => {
 			repo: { key: f.placeKey, label: "alpha", main: f.repo }, terminal: owlTerm, launched: 1000,
 			copy: { kind: "full", path: f.repo, branch: "wt/owl-1", base: "refs/heads/main" },
 		});
-		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: towerId, flight_id: "owl-1", terminal_key: owlTerm });
+		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: towerId, flight_id: "owl-1" });
 
 		const pilotEnv = {
 			AIRPORT_TOKEN_FILE: pilotMint.token_file, AIRPORT_SPACE: towerId,
@@ -107,7 +107,7 @@ describeCli("caller-token selection", target => {
 		const mintResp = await fetch(`${f.server!.url}/api/v1/tokens`, {
 			method: "POST",
 			headers: { authorization: `Bearer ${pilotTok}`, "content-type": "application/json" },
-			body: JSON.stringify({ role: "pilot", tower_id: towerId, flight_id: "kestrel-99999", terminal_key: "t9" }),
+			body: JSON.stringify({ role: "pilot", tower_id: towerId, flight_id: "kestrel-99999" }),
 		});
 		expect(mintResp.status).toBe(403);
 		expect(await mintResp.text()).toContain("pilots cannot mint tokens");
