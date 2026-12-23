@@ -199,8 +199,14 @@ fn checker_stash_and_branch_do_not_change_pilot_refs() {
     let co = create_nested_checkout(wt, "check-refs", &tree, &SandboxRunner).unwrap();
     assert_eq!(run_git(wt, &["worktree", "list", "--porcelain"]), wt_list);
     assert_eq!(run_git(&co, &["stash", "list"]), "");
+    assert_eq!(run_git(&co, &["remote"]), "");
 
     run_git(&co, &["checkout", "-q", "-b", "checker-branch"]);
+    assert_ne!(
+        git_exit(&co, &["push", "origin", "checker-branch"]),
+        0,
+        "checker clone must not push to the pilot's repository"
+    );
     fs::write(co.join("f.txt"), "checker stash\n").unwrap();
     run_git(&co, &["stash", "push", "-m", "checker"]);
     run_git(&co, &["stash", "pop"]);
