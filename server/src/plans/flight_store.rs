@@ -1,10 +1,10 @@
 //! Flight-keyed plan persistence helpers sharing the `flight_plans` table with `store.rs`.
 
 use crate::contract::{EventType, ServerEvent, ServerEventData};
-use crate::plans::contract::{CreateFlightPlanRequest, Plan, PlanItem, PlanState};
+use crate::plans::contract::{CreateFlightPlanRequest, Plan, PlanState};
 use crate::plans::rules::new_flight_plan;
 use crate::plans::store::{
-    PlanOwner, PlanRecord, SELECT_COLS, get_plan, plan_event_data, row_to_record, state_to_str,
+    PlanOwner, PlanRecord, SELECT_COLS, plan_event_data, row_to_record, state_to_str,
 };
 use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
 use rusqlite::{ErrorCode, OptionalExtension, TransactionBehavior, params};
@@ -140,24 +140,6 @@ pub fn get_plan_by_flight(
         .optional()
         .map_err(internal)
     })
-}
-
-pub fn get_plan_item(
-    store: &Store,
-    plan_id: i64,
-    step_id: &str,
-    item_id: &str,
-) -> Result<Option<(PlanOwner, PlanItem)>, StoreError> {
-    let Some(record) = get_plan(store, plan_id)? else {
-        return Ok(None);
-    };
-    let item = record
-        .plan
-        .steps
-        .into_iter()
-        .find(|s| s.id == step_id)
-        .and_then(|s| s.items.into_iter().find(|i| i.id == item_id));
-    Ok(item.map(|i| (record.owner, i)))
 }
 
 /// Persists a flight-keyed plan mutation atomically, clears `held` conditions on unhold, and emits `PlanUpdated`.

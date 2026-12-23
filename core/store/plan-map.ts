@@ -8,9 +8,10 @@ import {
 	type PlanActor,
 	type PlanItem as ServerPlanItem,
 	type PlanItemAnswer as ServerPlanItemAnswer,
+	type PlanStep as ServerPlanStep,
 } from "../../client/index.ts";
 import { scrub } from "../format/text.ts";
-import type { Act as PlanAct, EndStepResult, Item, ItemAnswer, Plan, StepKind } from "./plans.ts";
+import type { Act as PlanAct, EndStepResult, Item, ItemAnswer, Plan, Step, StepKind } from "./plans.ts";
 
 export function toPlanItem(item: ServerPlanItem): Item {
 	return {
@@ -52,6 +53,38 @@ export function toEndStepResult(res: ServerEndPlanStepResponse): EndStepResult {
 	};
 }
 
+export function toPlanStep(s: ServerPlanStep): Step {
+	return {
+		id: s.id,
+		kind: s.kind as StepKind,
+		goal: s.goal,
+		criteria: s.criteria,
+		state: s.state,
+		items: (s.items ?? []).map(toPlanItem),
+		...(s.check_state
+			? {
+					checkState: {
+						look: s.check_state.look,
+						attempt: s.check_state.attempt,
+						wholeChange: s.check_state.whole_change,
+						startedAt: s.check_state.started_at,
+						...(s.check_state.terminal !== undefined && s.check_state.terminal !== null ? { terminal: s.check_state.terminal } : {}),
+						...(s.check_state.result_file !== undefined && s.check_state.result_file !== null ? { resultFile: s.check_state.result_file } : {}),
+						...(s.check_state.patch_id !== undefined && s.check_state.patch_id !== null ? { patchId: s.check_state.patch_id } : {}),
+					},
+				}
+			: {}),
+		...(s.patch ? { patch: { patchId: s.patch.patch_id, added: s.patch.added, deleted: s.patch.deleted, ...(s.patch.file !== undefined && s.patch.file !== null ? { file: s.patch.file } : {}) } } : {}),
+		...(s.estimate_lines !== undefined && s.estimate_lines !== null ? { estimateLines: s.estimate_lines } : {}),
+		...(s.looks !== undefined && s.looks !== null ? { looks: s.looks } : {}),
+		...(s.spec ? { spec: s.spec } : {}),
+		...(s.started !== undefined && s.started !== null ? { started: s.started } : {}),
+		...(s.finished !== undefined && s.finished !== null ? { finished: s.finished } : {}),
+		...(s.result ? { result: s.result } : {}),
+		...(s.dropped ? { dropped: s.dropped } : {}),
+	};
+}
+
 export function toPlan(p: ServerPlan): Plan {
 	return {
 		id: p.id,
@@ -62,37 +95,7 @@ export function toPlan(p: ServerPlan): Plan {
 		base: p.base,
 		filed: p.filed,
 		holds: p.holds,
-		steps: p.steps.map(
-			(s): Plan["steps"][number] => ({
-				id: s.id,
-				kind: s.kind as StepKind,
-				goal: s.goal,
-				criteria: s.criteria,
-				state: s.state,
-				items: (s.items ?? []).map(toPlanItem),
-				...(s.check_state
-					? {
-							checkState: {
-								look: s.check_state.look,
-								attempt: s.check_state.attempt,
-								wholeChange: s.check_state.whole_change,
-								startedAt: s.check_state.started_at,
-								...(s.check_state.terminal !== undefined && s.check_state.terminal !== null ? { terminal: s.check_state.terminal } : {}),
-								...(s.check_state.result_file !== undefined && s.check_state.result_file !== null ? { resultFile: s.check_state.result_file } : {}),
-								...(s.check_state.patch_id !== undefined && s.check_state.patch_id !== null ? { patchId: s.check_state.patch_id } : {}),
-							},
-						}
-					: {}),
-				...(s.patch ? { patch: { patchId: s.patch.patch_id, added: s.patch.added, deleted: s.patch.deleted, ...(s.patch.file !== undefined && s.patch.file !== null ? { file: s.patch.file } : {}) } } : {}),
-				...(s.estimate_lines !== undefined && s.estimate_lines !== null ? { estimateLines: s.estimate_lines } : {}),
-				...(s.looks !== undefined && s.looks !== null ? { looks: s.looks } : {}),
-				...(s.spec ? { spec: s.spec } : {}),
-				...(s.started !== undefined && s.started !== null ? { started: s.started } : {}),
-				...(s.finished !== undefined && s.finished !== null ? { finished: s.finished } : {}),
-				...(s.result ? { result: s.result } : {}),
-				...(s.dropped ? { dropped: s.dropped } : {}),
-			}),
-		),
+		steps: p.steps.map(toPlanStep),
 		...(p.hold ? { hold: { reason: p.hold.reason, text: p.hold.text, since: p.hold.since, ...(p.hold.step ? { step: p.hold.step } : {}), ...(p.hold.value !== undefined && p.hold.value !== null ? { value: p.hold.value } : {}) } } : {}),
 		...(p.ended ? { ended: p.ended } : {}),
 		...(p.closed !== undefined && p.closed !== null ? { closed: p.closed } : {}),

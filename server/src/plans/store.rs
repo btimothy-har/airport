@@ -1,8 +1,6 @@
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::plans::contract::{Plan, PlanActor, PlanEventData, PlanState};
-pub use crate::plans::flight_store::{
-    create_flight_plan, get_plan_by_flight, get_plan_item, update_flight_plan,
-};
+pub use crate::plans::flight_store::{create_flight_plan, get_plan_by_flight, update_flight_plan};
 use crate::plans::rules::{PlanChange, apply_act};
 use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, internal};
 use rusqlite::{OptionalExtension, Transaction, params};

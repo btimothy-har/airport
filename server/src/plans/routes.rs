@@ -21,10 +21,14 @@ pub fn routes() -> Router<AppState> {
             "/api/v1/plans/by-flight/{flight_id}",
             get(flight_routes::get_plan_by_flight),
         )
+        .route(
+            "/api/v1/plans/{plan_id}",
+            get(flight_routes::get_plan_by_id),
+        )
         .route("/api/v1/plans/{plan_id}/act", post(act_on_plan))
         .route(
-            "/api/v1/plans/{plan_id}/steps/{step_id}/items/{item_id}",
-            get(flight_routes::get_plan_item),
+            "/api/v1/plans/{plan_id}/steps/{step_id}",
+            get(flight_routes::get_plan_step),
         )
         .route(
             "/api/v1/plans/{plan_id}/steps/{step_id}/start",

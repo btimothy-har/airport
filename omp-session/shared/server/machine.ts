@@ -31,7 +31,7 @@ function machineRefusalMessage(error: ClientError): string {
 }
 
 const SEND_ABORTED = "the send was aborted: it may have arrived; check the flight's status before you send it again";
-const PLAN_ANSWER_ABORTED = "the plan answer was aborted: check flightplan show before answering again";
+const PLAN_ANSWER_ABORTED = "the plan answer was aborted: check flightplan status before answering again";
 
 function throwMachineError(error: unknown, signal?: AbortSignal, abortedMessage = "the call was aborted"): never {
 	if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
@@ -68,9 +68,9 @@ export function serverMachine(client: AirportClient): MachineDomain {
 				throwMachineError(error, opts?.signal, SEND_ABORTED);
 			}
 		},
-		async answerPlan(space, flightId, req, opts) {
+		async answerPlan(space, planId, req, opts) {
 			try {
-				const res = await client.machine.answerPlan(space, flightId, req, opts);
+				const res = await client.machine.answerPlan(space, planId, req, opts);
 				return res.text;
 			} catch (error) {
 				throwMachineError(error, opts?.signal, PLAN_ANSWER_ABORTED);
