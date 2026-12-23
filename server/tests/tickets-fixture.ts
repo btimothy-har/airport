@@ -9,6 +9,7 @@ type ErrBody = components["schemas"]["ErrorResponse"];
 type MintResp = components["schemas"]["MintTokenResponse"];
 type Ticket = components["schemas"]["Ticket"];
 type PostTicketUpdateResponse = components["schemas"]["PostTicketUpdateResponse"];
+type ServerEvent = components["schemas"]["ServerEvent"];
 
 const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../../target/debug/airport-server");
 
@@ -212,4 +213,62 @@ export function createTicketHarness(prefix: string) {
 	}
 
 	return { startServer, setupWorld, cleanup };
+}
+
+export async function flightId(url: string, tok: string, towerId: string, callsign: string): Promise<string> {
+	const r = await api<{ flights: Array<{ id: string; callsign: string; status: string }> }>(
+		url,
+		`/api/v1/towers/${towerId}/flights`,
+		"GET",
+		bearer(tok),
+	);
+	expect(r.status).toBe(200);
+	return r.body.flights.find(f => f.callsign === callsign && f.status === "open")!.id;
+}
+
+export async function openSse(url: string, tok: string, scope?: string) {
+	const ac = new AbortController();
+	const qs = scope ? `?scope=${encodeURIComponent(scope)}` : "";
+	const res = await fetch(`${url}/api/v1/events${qs}`, {
+		headers: { authorization: `Bearer ${tok}` },
+		signal: ac.signal,
+	});
+	expect(res.status).toBe(200);
+	const reader = res.body!.getReader();
+	const dec = new TextDecoder();
+	let buf = "";
+
+	async function nextEvent(timeoutMs = 3000): Promise<ServerEvent> {
+		const timer = setTimeout(() => ac.abort(), timeoutMs);
+		try {
+			while (true) {
+				const sep = buf.indexOf("\n\n");
+				if (sep !== -1) {
+					const raw = buf.slice(0, sep);
+					buf = buf.slice(sep + 2);
+					if (!raw.trim() || raw.startsWith(":")) continue;
+					for (const line of raw.split("\n")) {
+						if (!line.startsWith("data:")) continue;
+						const ev = JSON.parse(line.slice(5).trim()) as ServerEvent;
+						if (ev.type !== "inbox_unread_updated") return ev;
+					}
+				}
+				const { value, done } = await reader.read();
+				if (done) throw new Error("SSE stream closed before expected event");
+				buf += dec.decode(value, { stream: true });
+			}
+		} finally {
+			clearTimeout(timer);
+		}
+	}
+
+	return {
+		nextEvent,
+		close: () => {
+			ac.abort();
+			reader.cancel().catch(() => {
+				// Best-effort cleanup: stream may already be aborted.
+			});
+		},
+	};
 }
