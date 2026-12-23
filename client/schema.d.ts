@@ -676,6 +676,38 @@ export interface paths {
         patch: operations["update_tower"];
         trace?: never;
     };
+    "/api/v1/towers/{tower_id}/checkpoints": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_checkpoints"];
+        put?: never;
+        post: operations["create_checkpoint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/towers/{tower_id}/checkpoints/{seq}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_checkpoint"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/towers/{tower_id}/claim": {
         parameters: {
             query?: never;
@@ -1136,6 +1168,53 @@ export interface components {
         };
         /** @enum {string} */
         CloseReason: "merged" | "dropped" | "completed";
+        CompactionCheckpoint: {
+            /** Format: int64 */
+            at: number;
+            compaction_entry_id: string;
+            first_kept_entry_id?: string | null;
+            flight_id?: string | null;
+            omp_session_id?: string | null;
+            reason: components["schemas"]["CompactionReason"];
+            /** Format: int64 */
+            seq: number;
+            session_key: string;
+            short_summary?: string | null;
+            summary: string;
+            summary_truncated?: boolean;
+            /** Format: int64 */
+            tokens_after?: number | null;
+            /** Format: int64 */
+            tokens_before: number;
+            tower_id: string;
+        };
+        CompactionCheckpointListResponse: {
+            checkpoints: components["schemas"]["CompactionCheckpointSummary"][];
+            /** Format: int64 */
+            more: number;
+        };
+        CompactionCheckpointSummary: {
+            /** Format: int64 */
+            at: number;
+            compaction_entry_id: string;
+            first_kept_entry_id?: string | null;
+            flight_id?: string | null;
+            omp_session_id?: string | null;
+            reason: components["schemas"]["CompactionReason"];
+            /** Format: int64 */
+            seq: number;
+            session_key: string;
+            short_summary?: string | null;
+            summary_preview: string;
+            summary_truncated?: boolean;
+            /** Format: int64 */
+            tokens_after?: number | null;
+            /** Format: int64 */
+            tokens_before: number;
+            tower_id: string;
+        };
+        /** @enum {string} */
+        CompactionReason: "threshold" | "overflow" | "idle" | "incomplete";
         ConditionEntry: {
             condition: components["schemas"]["FlightCondition"];
             flight_terminal: string;
@@ -1185,6 +1264,21 @@ export interface components {
             tower_id: string;
             /** Format: int64 */
             watch_seconds: number;
+        };
+        CreateCompactionCheckpointRequest: {
+            compaction_entry_id: string;
+            first_kept_entry_id?: string | null;
+            flight_id?: string | null;
+            omp_session_id?: string | null;
+            reason: components["schemas"]["CompactionReason"];
+            session_key: string;
+            short_summary?: string | null;
+            summary: string;
+            summary_truncated?: boolean;
+            /** Format: int64 */
+            tokens_after?: number | null;
+            /** Format: int64 */
+            tokens_before: number;
         };
         CreateDeliveryRequest: {
             expect_report?: boolean | null;
@@ -4689,6 +4783,157 @@ export interface operations {
                 };
             };
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_checkpoints: {
+        parameters: {
+            query?: {
+                flight?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompactionCheckpointListResponse"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_checkpoint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCompactionCheckpointRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompactionCheckpoint"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_checkpoint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+                seq: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompactionCheckpoint"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

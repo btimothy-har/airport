@@ -1,13 +1,14 @@
 /**
  * Server-backed `SessionStore`: opens one `AirportClient` from `ServerConfig`
  * (re-reading the token file per request so `/new` or token rotation picks up
- * fresh credentials) and composes the seven per-domain modules.
+ * fresh credentials) and composes the eight per-domain modules.
  */
 import { ClientError, createClient, readUrlFile } from "../../../client/index.ts";
 import { scrub } from "../../../core/format/text.ts";
 import type { ServerConfig } from "../../../core/host/server-env.ts";
 import { AirportError } from "../../../core/store/store.ts";
 import type { SessionStore, SessionStoreOptions } from "../store.ts";
+import { serverCheckpoints } from "./checkpoints.ts";
 import { serverDeliveries } from "./deliveries.ts";
 import { serverMachine } from "./machine.ts";
 import { serverNews } from "./news.ts";
@@ -80,6 +81,7 @@ export function serverSessionStore(config: ServerConfig, options?: SessionStoreO
 		...serverTowers(client),
 		...serverPlans(client),
 		...serverScratchpad(client),
+		...serverCheckpoints(client),
 		...serverDeliveries(client),
 		...serverTickets(client),
 		...serverNews(client),

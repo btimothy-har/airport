@@ -3,6 +3,10 @@ import type {
 	AckMode,
 	AnswerPlanRequest,
 	AssignFlightRequest,
+	CompactionCheckpoint,
+	CompactionCheckpointListQuery,
+	CompactionCheckpointListResponse,
+	CreateCompactionCheckpointRequest,
 	Delivery,
 	DirectMessage,
 	EventStream,
@@ -98,6 +102,11 @@ export interface SessionStore {
 	getScratchpad(space: string, ids: number[]): Promise<PadEntry[]>;
 	strikeScratchpad(space: string, id: number, reason: string): Promise<PadEntry>;
 	allScratchpad(space: string): Promise<PadEntry[]>;
+
+	// Compaction checkpoints
+	createCheckpoint(space: string, req: CreateCompactionCheckpointRequest): Promise<CompactionCheckpoint>;
+	listCheckpoints(space: string, query?: CompactionCheckpointListQuery): Promise<CompactionCheckpointListResponse>;
+	getCheckpoint(space: string, seq: number): Promise<CompactionCheckpoint>;
 
 	// Deliveries
 	listPendingDeliveries(terminalKey: string): Promise<Delivery[]>;

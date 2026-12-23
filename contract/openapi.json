@@ -3375,6 +3375,233 @@
         }
       }
     },
+    "/api/v1/towers/{tower_id}/checkpoints": {
+      "get": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "list_checkpoints",
+        "parameters": [
+          {
+            "name": "tower_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "flight",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompactionCheckpointListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "create_checkpoint",
+        "parameters": [
+          {
+            "name": "tower_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCompactionCheckpointRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompactionCheckpoint"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/towers/{tower_id}/checkpoints/{seq}": {
+      "get": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "get_checkpoint",
+        "parameters": [
+          {
+            "name": "tower_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "seq",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompactionCheckpoint"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/towers/{tower_id}/claim": {
       "post": {
         "tags": [
@@ -5797,6 +6024,210 @@
           "completed"
         ]
       },
+      "CompactionCheckpoint": {
+        "type": "object",
+        "required": [
+          "tower_id",
+          "seq",
+          "at",
+          "session_key",
+          "compaction_entry_id",
+          "reason",
+          "tokens_before",
+          "summary"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "compaction_entry_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "first_kept_entry_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "flight_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "omp_session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "reason": {
+            "$ref": "#/components/schemas/CompactionReason"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "session_key": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "short_summary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 32000,
+            "minLength": 1
+          },
+          "summary_truncated": {
+            "type": "boolean"
+          },
+          "tokens_after": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "tokens_before": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "tower_id": {
+            "type": "string"
+          }
+        }
+      },
+      "CompactionCheckpointListResponse": {
+        "type": "object",
+        "required": [
+          "checkpoints",
+          "more"
+        ],
+        "properties": {
+          "checkpoints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompactionCheckpointSummary"
+            }
+          },
+          "more": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "CompactionCheckpointSummary": {
+        "type": "object",
+        "required": [
+          "tower_id",
+          "seq",
+          "at",
+          "session_key",
+          "compaction_entry_id",
+          "reason",
+          "tokens_before",
+          "summary_preview"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "compaction_entry_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "first_kept_entry_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "flight_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "omp_session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "reason": {
+            "$ref": "#/components/schemas/CompactionReason"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "session_key": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "short_summary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000
+          },
+          "summary_preview": {
+            "type": "string"
+          },
+          "summary_truncated": {
+            "type": "boolean"
+          },
+          "tokens_after": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "tokens_before": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "tower_id": {
+            "type": "string"
+          }
+        }
+      },
+      "CompactionReason": {
+        "type": "string",
+        "enum": [
+          "threshold",
+          "overflow",
+          "idle",
+          "incomplete"
+        ]
+      },
       "ConditionEntry": {
         "type": "object",
         "required": [
@@ -5991,6 +6422,81 @@
             "type": "integer",
             "format": "int64",
             "maximum": 86400,
+            "minimum": 0
+          }
+        }
+      },
+      "CreateCompactionCheckpointRequest": {
+        "type": "object",
+        "required": [
+          "session_key",
+          "compaction_entry_id",
+          "reason",
+          "tokens_before",
+          "summary"
+        ],
+        "properties": {
+          "compaction_entry_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "first_kept_entry_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "flight_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "omp_session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "reason": {
+            "$ref": "#/components/schemas/CompactionReason"
+          },
+          "session_key": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "short_summary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 32000,
+            "minLength": 1
+          },
+          "summary_truncated": {
+            "type": "boolean"
+          },
+          "tokens_after": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "tokens_before": {
+            "type": "integer",
+            "format": "int64",
             "minimum": 0
           }
         }

@@ -1,8 +1,8 @@
 /** The `flight` tool's operations and what each needs, which a controller's tool and a flight's both check. */
 import type { Effort } from "../../core/store/store.ts";
 
-export type FlightOp = "new" | "start" | "assign" | "send" | "close" | "status" | "sessions" | "updates" | "watch";
-export type FlightParams = { op: FlightOp; flight?: string; title?: string; charter?: string; repo?: string; effort?: Effort; ticket?: number; text?: string; seconds?: number; limit?: number; status?: boolean };
+export type FlightOp = "new" | "start" | "assign" | "send" | "close" | "status" | "sessions" | "updates" | "watch" | "checkpoints";
+export type FlightParams = { op: FlightOp; flight?: string; title?: string; charter?: string; repo?: string; effort?: Effort; ticket?: number; text?: string; seconds?: number; limit?: number; status?: boolean; checkpoint?: number };
 
 export const FLIGHT_NEEDS: Record<FlightOp, (keyof FlightParams)[]> = {
 	new: ["title", "charter"],
@@ -14,4 +14,5 @@ export const FLIGHT_NEEDS: Record<FlightOp, (keyof FlightParams)[]> = {
 	sessions: [],
 	updates: [],
 	watch: ["seconds"],
+	checkpoints: [],
 };

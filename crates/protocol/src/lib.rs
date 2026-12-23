@@ -1,9 +1,11 @@
 pub mod agents;
+pub mod checkpoints;
 pub mod deliveries;
 pub mod machine;
 pub mod plans;
 pub mod token_path;
 pub use agents::*;
+pub use checkpoints::*;
 pub use deliveries::*;
 pub use machine::*;
 pub use plans::*;

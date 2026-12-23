@@ -17,6 +17,7 @@ import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { createSession } from "./session.ts";
 import { registerTicketTool } from "./ticket-tool.ts";
 import { registerReportTool } from "./report-tool.ts";
+import { registerCompactionCheckpoints } from "./compaction.ts";
 import { registerLifecycle } from "./lifecycle.ts";
 import { registerController } from "../controller/register.ts";
 import { registerFlight } from "../flight/register.ts";
@@ -25,6 +26,7 @@ export default function airportExtension(pi: ExtensionAPI): void {
 	const s = createSession(pi);
 	if (!s) return;
 	registerLifecycle(s);
+	registerCompactionCheckpoints(s);
 	registerTicketTool(s);
 	registerReportTool(s);
 	if (s.controller) registerController(s);

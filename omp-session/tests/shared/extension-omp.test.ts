@@ -64,9 +64,9 @@ const TICKET_SCHEMA = {
 	required: ["op"],
 };
 
-const FLIGHT_SCHEMA = { properties: { op: { enum: FLIGHT_OPS, type: "string" }, flight: STRING, title: STRING, charter: STRING, repo: STRING, effort: { enum: ["lo", "med", "hi"], type: "string" }, ticket: NUMBER, text: STRING, seconds: NUMBER, limit: NUMBER, status: { type: "boolean" } }, required: ["op"] };
+const FLIGHT_SCHEMA = { properties: { op: { enum: FLIGHT_OPS, type: "string" }, flight: STRING, title: STRING, charter: STRING, repo: STRING, effort: { enum: ["lo", "med", "hi"], type: "string" }, ticket: NUMBER, text: STRING, seconds: NUMBER, limit: NUMBER, status: { type: "boolean" }, checkpoint: NUMBER }, required: ["op"] };
 
-const FLIGHT_FLIGHT_SCHEMA = { properties: { op: { enum: ["status", "send"], type: "string" }, flight: STRING, text: STRING }, required: ["op"] };
+const FLIGHT_FLIGHT_SCHEMA = { properties: { op: { enum: ["status", "send", "checkpoints"], type: "string" }, flight: STRING, text: STRING, checkpoint: NUMBER, limit: NUMBER }, required: ["op"] };
 
 const REPORT_SCHEMA = { properties: { title: STRING, happened: STRING, expected: STRING, evidence: STRING }, required: ["title", "happened", "expected", "evidence"] };
 
