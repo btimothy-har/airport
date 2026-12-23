@@ -35,6 +35,7 @@ pub struct LaunchSpec<'a> {
     pub wait_timeout: Duration,
     pub turn_wait: Duration,
     pub reveal_other_towers: bool,
+    pub record_before_wait: bool,
 }
 
 impl<'a> LaunchSpec<'a> {
@@ -48,6 +49,7 @@ impl<'a> LaunchSpec<'a> {
             wait_timeout: LAUNCH_WAIT,
             turn_wait: Duration::from_millis(LAUNCH_TURN_WAIT_MS as u64),
             reveal_other_towers: false,
+            record_before_wait: false,
         }
     }
 }
@@ -194,6 +196,7 @@ where
     let wait_timeout = spec.wait_timeout;
     let turn_wait = spec.turn_wait;
     let reveal_other_towers = spec.reveal_other_towers;
+    let record_before_wait = spec.record_before_wait;
     tokio::spawn(async move {
         let home = &state_owned.machine.airport_home;
         let address = {
@@ -226,12 +229,16 @@ where
         };
 
         let session = flight_session_key(&tower_owned.id, &flight_owned.callsign, &address);
+        let mut record = Some(record);
         let mut exited = false;
         let outcome: Result<(), (LaunchErrorKind, String)> = async {
             let mut next = flight_owned.clone();
             next.terminal = address.clone();
             next.launched = now_ms();
-            record(&next).map_err(|m| (LaunchErrorKind::Launch, m))?;
+            if record_before_wait {
+                (record.take().expect("record called once"))(&next)
+                    .map_err(|m| (LaunchErrorKind::Launch, m))?;
+            }
             mint_flight_token(
                 &state_owned.store,
                 &state_owned.connections,
@@ -310,10 +317,12 @@ where
                     }
                 }
             }
+            if let Some(rec) = record.take() {
+                rec(&next).map_err(|m| (LaunchErrorKind::Launch, m))?;
+            }
             Ok(())
         }
         .await;
-
         if let Err((err_kind, err_msg)) = outcome {
             let left = client_owned.end_terminal(&address, END_WAIT).await.err();
             let revoke_err = revoke_flight_token(

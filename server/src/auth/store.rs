@@ -149,7 +149,9 @@ pub fn ensure_bootstrap_human_token(
 
 pub fn lookup_token(store: &Store, raw: &str) -> Result<Option<StoredAuth>, StoreError> {
     let hash = sha256_hex(raw);
-    let sql = format!("{TOKEN_IDENTITY_SELECT} WHERE t.token_hash = ?1 AND t.revoked_at IS NULL");
+    let sql = format!(
+        "{TOKEN_IDENTITY_SELECT} WHERE t.token_hash = ?1 AND t.revoked_at IS NULL AND (t.role != 'pilot' OR fs.status = 'open')"
+    );
     store.with_conn(|conn| {
         conn.query_row(&sql, params![hash], |r| {
             let role = str_to_role(&r.get::<_, String>(1)?)?;

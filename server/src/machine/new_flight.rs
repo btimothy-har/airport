@@ -285,7 +285,7 @@ pub async fn handle_new_flight(
         };
         let mut spec = LaunchSpec::new(&tlabel, &main_path, Some(&copy.path));
         spec.parent = parent_terminal.as_deref();
-
+        spec.record_before_wait = true;
         let recorded = Arc::new(Mutex::new(None::<FlightRecord>));
         let upsert_conflict = Arc::new(AtomicBool::new(false));
         let (store_cb, events_cb, tower_id_cb) = (

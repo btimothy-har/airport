@@ -12,6 +12,7 @@ pub(super) const TOKEN_IDENTITY_SELECT: &str = "
     LEFT JOIN agents a ON a.id = t.agent_id
     LEFT JOIN agent_state ast ON ast.agent_id = a.id
     LEFT JOIN flights f ON f.id = a.flight_id
+    LEFT JOIN flight_state fs ON fs.flight_id = a.flight_id
 ";
 
 pub(super) struct ResolvedMintTarget {
