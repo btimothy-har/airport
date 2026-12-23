@@ -429,7 +429,7 @@ pub fn end_tower(
         )
         .map_err(internal)?;
 
-        let (mut released_tickets, events) = crate::tickets::actors::release_tickets_for_tower_tx(
+        let (mut released_tickets, events) = crate::tickets::release::release_tickets_for_tower_tx(
             &tx,
             cfg,
             tower_id,

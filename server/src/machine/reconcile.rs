@@ -15,9 +15,8 @@ use crate::contract::ServerEvent;
 use crate::machine::feed::HerdrFeed;
 use crate::machine::runtime::MachineRuntime;
 use crate::store::{Store, StoreConfig, StoreError, internal, now_ms};
-use crate::tickets::updates::{
-    ReleaseTarget, release_target_for_agent_tx, release_tickets_for_target_tx,
-};
+use crate::tickets::release::{ReleaseTarget, release_target_for_agent_tx};
+use crate::tickets::updates::release_tickets_for_target_tx;
 
 const SERVER_AUTHOR: &str = "server";
 const SESSION_ENDED_REASON: &str = "the flight's session ended";

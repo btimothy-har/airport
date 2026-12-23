@@ -10,7 +10,8 @@ use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::events::insert_event_tx;
 use crate::plans::store::end_plan_of_closed_flight_tx;
 use crate::store::{Store, StoreError, internal, now_ms};
-use crate::tickets::updates::{ReleaseTarget, release_tickets_for_target_tx};
+use crate::tickets::release::ReleaseTarget;
+use crate::tickets::updates::release_tickets_for_target_tx;
 
 pub(crate) struct CloseSettlement {
     pub released_tickets: Vec<i64>,
