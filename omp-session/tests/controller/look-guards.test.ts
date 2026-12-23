@@ -230,4 +230,84 @@ describe("the controller's pushed inbox notifier", () => {
 		for (const timer of controller.delayed.filter(t => !t.cleared)) await timer.run();
 		expect(controller.sent.at(-1)).toEqual([unreadLine(2), { attribution: "agent" }]);
 	});
+
+	test("a failed post-read GET /inbox delivers a known pending count or retries once with a longer delay", async () => {
+		// Case 1: known pendingCounts from SSE after read survives failed GET /inbox and is delivered immediately.
+		const c1 = await boot(CONTROLLER_ENV);
+		await c1.fire("session_start");
+		await waitForLive(c1);
+		const p1 = await pilotClient(c1);
+		await p1.messageBoard.createTopic(c1.space, { title: "First", text: "body-1" });
+		await waitFor(() => c1.sent.length === 1);
+		c1.idle = () => false;
+		await c1.fire("before_agent_start", { systemPrompt: [] });
+		await c1.run("flight", { op: "updates" });
+		await p1.messageBoard.createTopic(c1.space, { title: "Second", text: "body-2" });
+		await Bun.sleep(150);
+		await c1.fire("agent_end", { willContinue: false });
+
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (url.endsWith("/inbox")) return new Response("boom", { status: 503 });
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			c1.idle = () => true;
+			for (const timer of c1.delayed.filter(t => !t.cleared)) await timer.run();
+			await waitFor(() => c1.sent.length === 2, 1000);
+			expect(c1.sent[1]).toEqual([unreadLine(1), { attribution: "agent" }]);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+
+		// Case 2: no known pendingCounts (coalesced SSE) + failed GET /inbox arms one longer-delay retry and delivers when retry succeeds.
+		const c2 = await boot(CONTROLLER_ENV);
+		let dropSse = false;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			const resp = await realFetch(input, init);
+			if (!url.includes("/api/v1/events") || !resp.body) return resp;
+			return new Response(
+				resp.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform(chunk, ctrl) { if (!dropSse) ctrl.enqueue(chunk); } })),
+				{ status: resp.status, headers: resp.headers },
+			);
+		}) as typeof fetch;
+		try {
+			await c2.fire("session_start");
+			await waitForLive(c2);
+			const p2 = await pilotClient(c2);
+			await p2.messageBoard.createTopic(c2.space, { title: "First", text: "body-1" });
+			await waitFor(() => c2.sent.length === 1);
+			c2.idle = () => false;
+			await c2.fire("before_agent_start", { systemPrompt: [] });
+			dropSse = true;
+			await c2.run("flight", { op: "updates" });
+			await p2.messageBoard.createTopic(c2.space, { title: "Second", text: "body-2" });
+			await c2.fire("agent_end", { willContinue: false });
+
+			const sseFetch = globalThis.fetch;
+			let failOnce = true;
+			globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+				const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+				if (url.endsWith("/inbox") && failOnce) {
+					failOnce = false;
+					return new Response("boom", { status: 503 });
+				}
+				return sseFetch(input, init);
+			}) as typeof fetch;
+			c2.idle = () => true;
+			const firstTimer = c2.delayed.filter(t => !t.cleared).at(-1)!;
+			const beforeRetry = c2.delayed.length;
+			await firstTimer.run();
+			await waitFor(() => c2.delayed.length > beforeRetry, 1000);
+			const retryTimer = c2.delayed.at(-1)!;
+			expect(retryTimer.ms).toBeGreaterThan(firstTimer.ms);
+			await retryTimer.run();
+			await waitFor(() => c2.sent.length === 2, 1000);
+			expect(c2.sent[1]).toEqual([unreadLine(1), { attribution: "agent" }]);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
 });
