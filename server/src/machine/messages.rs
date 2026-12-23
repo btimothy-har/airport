@@ -4,14 +4,14 @@ use crate::contract::api_error;
 use crate::deliveries::routes::create_delivery_op;
 use crate::machine::live::{conflict, live_flight, load_active_tower};
 use crate::machine::routes::require_tower_session;
-use crate::message_board::MessageBoardAuthorKind;
-use crate::message_board::store::{self as board_store, PostActor};
+use crate::messages::MessageSenderKind;
+use crate::messages::store as messages_store;
 use crate::routes::{AppState, map_err};
+use crate::text::MAX_TEXT;
 use airport_machine::flight_state::{DELIVERY_MS, wait_outcome_error};
 use airport_machine::text::{CONTROLLER_SENDER, check_text, trim_js};
 use airport_protocol::{
-    CreateDeliveryRequest, CreateMessageBoardTopicRequest, DeliveryKind, SendMessageRequest,
-    SendMessageResponse,
+    CreateDeliveryRequest, DeliveryKind, SendMessageRequest, SendMessageResponse,
 };
 use axum::Json;
 use axum::extract::{Path, State, rejection::JsonRejection};
@@ -66,20 +66,15 @@ pub async fn send_message(
             return bad_request(msg);
         }
         if req.to == CONTROLLER_SENDER {
-            let actor = PostActor {
-                kind: MessageBoardAuthorKind::Pilot,
-                author: sender.to_string(),
-                token_id: &auth.token_id,
-            };
-            let topic = CreateMessageBoardTopicRequest {
-                title: format!("flight {sender}"),
-                text: trimmed,
-                ticket_id: None,
-                mentions: None,
-            };
-            if let Err(e) =
-                board_store::create_topic(&state.store, &state.events_tx, &tower_id, actor, topic)
-            {
+            if let Err(e) = messages_store::insert_message(
+                &state.store,
+                &state.events_tx,
+                &tower_id,
+                MessageSenderKind::Pilot,
+                Some(sender),
+                CONTROLLER_SENDER,
+                &trimmed,
+            ) {
                 return map_err(e);
             }
             return (
@@ -100,6 +95,9 @@ pub async fn send_message(
         if let Err(msg) = check_text("send", &req.text, false, false) {
             return bad_request(msg);
         }
+        if req.text.chars().count() > MAX_TEXT {
+            return bad_request(format!("send needs a text of 1 to {MAX_TEXT} characters"));
+        }
         (CONTROLLER_SENDER.to_string(), req.text)
     };
     let (flight, _live) = match live_flight(&state, &tower, &flights, &req.to, from_flight, false) {
@@ -107,11 +105,11 @@ pub async fn send_message(
         Err(resp) => return resp,
     };
     let deliv_req = CreateDeliveryRequest {
-        tower_id,
+        tower_id: tower_id.clone(),
         terminal_key: flight.terminal.clone(),
         kind: DeliveryKind::Direct,
-        sender,
-        payload: Value::String(text),
+        sender: sender.clone(),
+        payload: Value::String(text.clone()),
         ttl_ms: Some(DELIVERY_MS),
         expect_report: None,
     };
@@ -121,6 +119,22 @@ pub async fn send_message(
     };
     if let Err(msg) = wait_outcome_error(deliv.outcome, &flight.id, from_flight) {
         return conflict(msg);
+    }
+    let sender_kind = if from_flight {
+        MessageSenderKind::Pilot
+    } else {
+        MessageSenderKind::Controller
+    };
+    if let Err(e) = messages_store::insert_message(
+        &state.store,
+        &state.events_tx,
+        &tower_id,
+        sender_kind,
+        Some(&sender),
+        &flight.id,
+        &text,
+    ) {
+        return map_err(e);
     }
     (
         StatusCode::OK,

@@ -69,12 +69,6 @@ export interface LogEntry<K extends LogKind = HistoryLogKind> {
 	text: string;
 	at: number;
 }
-/** A flight session's message to its controller; `author` is the session's name. */
-export interface Message {
-	author: string;
-	text: string;
-	at: number;
-}
 export interface SessionRow {
 	key: string;
 	terminal: string;

@@ -592,12 +592,19 @@ describe("deliveries queue and CAS protocol", () => {
 			[pilot1, { tower_id: "t1", terminal_key: "p2", kind: "assignment", sender: "f1", payload: {} }],
 			[pilot1, { tower_id: "t2", terminal_key: "t2/f2@p2", kind: "direct", sender: "f1", payload: {} }],
 			[pilot1, { tower_id: "t1", terminal_key: "p2", kind: "direct", sender: "controller", payload: {} }],
+		] as const) {
+			const { res } = await postDelivery(url, tok, body);
+			expect(res.status, JSON.stringify(body)).toBe(403);
+		}
+
+		// Removed "board" delivery kind is rejected as an invalid enum variant (400).
+		for (const [tok, body] of [
 			[human, { tower_id: "t1", terminal_key: "p1", kind: "board", sender: "human", payload: {} }],
 			[ctrl1, { tower_id: "t1", terminal_key: "p1", kind: "board", sender: "controller", payload: {} }],
 			[pilot1, { tower_id: "t1", terminal_key: "p2", kind: "board", sender: "f1", payload: {} }],
 		] as const) {
 			const { res } = await postDelivery(url, tok, body);
-			expect(res.status, JSON.stringify(body)).toBe(403);
+			expect(res.status, JSON.stringify(body)).toBe(400);
 		}
 
 		// Pilot SSE sees only its own terminal_key DeliveryCreated, never another pilot's.

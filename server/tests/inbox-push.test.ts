@@ -122,6 +122,23 @@ async function mintToken(
 	return fs.readFileSync(res.body.token_file, "utf8").trim();
 }
 
+async function putFlight(baseUrl: string, token: string, towerId: string, id: string, title = id, terminal = "p1") {
+	const res = await req(`${baseUrl}/api/v1/towers/${towerId}/flights/${id}`, token, {
+		method: "PUT",
+		body: JSON.stringify({
+			id,
+			title,
+			charter: "c",
+			repo: { key: "/work/p1/.git", label: "p1", main: "/work/p1", folder: null },
+			effort: "med",
+			terminal,
+			launched: Date.now(),
+			copy: { kind: "full", path: `/work/wt/${id}`, branch: "feat/x", base: "refs/remotes/origin/main" },
+		}),
+	});
+	expect(res.status).toBe(200);
+}
+
 async function openSseFrames(url: string, token: string, extraHeaders: Record<string, string> = {}) {
 	const ac = new AbortController();
 	aborters.push(ac);
@@ -202,34 +219,18 @@ describe("pushed controller inbox unread count", () => {
 			).status,
 		).toBe(201);
 
-		// 2. Pilot message board post
+		// 2. Pilot direct message to controller
+		await putFlight(url, humanToken, t1, "f1", MARKER, "p1");
 		expect(
 			(
-				await req(`${url}/api/v1/towers/${t1}/message-board/topics`, pilot1, {
+				await req(`${url}/api/v1/machine/towers/${t1}/messages`, pilot1, {
 					method: "POST",
-					body: JSON.stringify({ title: MARKER, text: MARKER }),
-				})
-			).status,
-		).toBe(201);
-
-		// 3. Flight ended condition
-		expect(
-			(
-				await req(`${url}/api/v1/towers/${t1}/flights/f1`, humanToken, {
-					method: "PUT",
-					body: JSON.stringify({
-						id: "f1",
-						title: MARKER,
-						charter: "c",
-						repo: { key: "/work/p1/.git", label: "p1", main: "/work/p1", folder: null },
-						effort: "med",
-						terminal: "p1",
-						launched: 1000,
-						copy: { kind: "full", path: "/work/wt/f1", branch: "feat/x", base: "refs/remotes/origin/main" },
-					}),
+					body: JSON.stringify({ to: "controller", text: MARKER }),
 				})
 			).status,
 		).toBe(200);
+
+		// 3. Flight ended condition
 		expect(
 			(
 				await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
@@ -267,19 +268,23 @@ describe("pushed controller inbox unread count", () => {
 		const t1 = await createTower(url, humanToken, "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", t1);
 		const pilot = await mintToken(url, humanToken, "pilot", t1, "f1");
-
+		await putFlight(url, humanToken, t1, "f1");
 		const sse = await openSseFrames(`${url}/api/v1/events?tower_id=${t1}&scope=inbox_unread_updated`, ctrl);
 
-		await req(`${url}/api/v1/towers/${t1}/message-board/topics`, pilot, {
-			method: "POST",
-			body: JSON.stringify({ title: "q", text: "hi" }),
-		});
+		expect(
+			(
+				await req(`${url}/api/v1/machine/towers/${t1}/messages`, pilot, {
+					method: "POST",
+					body: JSON.stringify({ to: "controller", text: "hi" }),
+				})
+			).status,
+		).toBe(200);
 		await sse.waitFor((list) => list.length >= 1);
 		const afterPostCount = sse.frames.length;
 		const pushedBefore = (JSON.parse(sse.frames.at(-1)!.data) as InboxUnreadEvent).data;
 
-		// Repeated GET /inbox must emit zero pushes and agree with the pushed counts (R2).
-		const inbox1 = await req<{ counts: { total: number; updates: number; messages: number; conditions: number }; post_cursor: number }>(
+		// Repeated GET /inbox must emit zero pushes and agree with the pushed counts.
+		const inbox1 = await req<{ counts: { total: number; updates: number; messages: number; conditions: number }; message_cursor: number }>(
 			`${url}/api/v1/towers/${t1}/inbox`,
 			ctrl,
 		);
@@ -302,7 +307,7 @@ describe("pushed controller inbox unread count", () => {
 			ctrl,
 			{
 				method: "POST",
-				body: JSON.stringify({ post_cursor: inbox1.body.post_cursor }),
+				body: JSON.stringify({ message_cursor: inbox1.body.message_cursor }),
 			},
 		);
 		expect(readResp.status).toBe(200);
@@ -324,7 +329,7 @@ describe("pushed controller inbox unread count", () => {
 		// Duplicate mark-read with same cursor emits zero pushes.
 		await req(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
 			method: "POST",
-			body: JSON.stringify({ post_cursor: inbox1.body.post_cursor }),
+			body: JSON.stringify({ message_cursor: inbox1.body.message_cursor }),
 		});
 		await Bun.sleep(80);
 		expect(sse.frames.length).toBe(afterPostCount + 1);
@@ -370,11 +375,15 @@ describe("pushed controller inbox unread count", () => {
 		const ctrl = await mintToken(first.url, first.humanToken, "controller", t1);
 		const pilot = await mintToken(first.url, first.humanToken, "pilot", t1, "f1");
 		const marker = "SECRET_RESTART_MARKER_7391";
-
-		await req(`${first.url}/api/v1/towers/${t1}/message-board/topics`, pilot, {
-			method: "POST",
-			body: JSON.stringify({ title: `before restart ${marker}`, text: `unread ${marker}` }),
-		});
+		await putFlight(first.url, first.humanToken, t1, "f1");
+		expect(
+			(
+				await req(`${first.url}/api/v1/machine/towers/${t1}/messages`, pilot, {
+					method: "POST",
+					body: JSON.stringify({ to: "controller", text: `unread ${marker}` }),
+				})
+			).status,
+		).toBe(200);
 		first.proc.kill("SIGTERM");
 		await first.proc.exited;
 
@@ -423,10 +432,14 @@ describe("pushed controller inbox unread count", () => {
 		expect(sWithCursor.frames.length).toBe(1);
 
 		// A genuine new unread item after restart pushes total=2.
-		await req(`${second.url}/api/v1/towers/${t1}/message-board/topics`, pilot, {
-			method: "POST",
-			body: JSON.stringify({ title: "after restart", text: "second" }),
-		});
+		expect(
+			(
+				await req(`${second.url}/api/v1/machine/towers/${t1}/messages`, pilot, {
+					method: "POST",
+					body: JSON.stringify({ to: "controller", text: "second" }),
+				})
+			).status,
+		).toBe(200);
 		await sNoCursor.waitFor((list) => list.length === 2);
 		expect((JSON.parse(sNoCursor.frames[1]!.data) as InboxUnreadEvent).data).toEqual({
 			tower_id: t1,
@@ -442,6 +455,7 @@ describe("pushed controller inbox unread count", () => {
 		const t1 = await createTower(url, humanToken, "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", t1);
 		const pilot = await mintToken(url, humanToken, "pilot", t1, "f1");
+		await putFlight(url, humanToken, t1, "f1");
 
 		// Zero unread: connecting controller gets nothing.
 		const sZero = await openSseFrames(`${url}/api/v1/events?tower_id=${t1}&scope=inbox_unread_updated`, ctrl);
@@ -457,10 +471,14 @@ describe("pushed controller inbox unread count", () => {
 			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: markerTicket, body: markerTicket }),
 		});
 		expect(filed.status).toBe(201);
-		await req(`${url}/api/v1/towers/${t1}/message-board/topics`, pilot, {
-			method: "POST",
-			body: JSON.stringify({ title: markerMsg, text: markerMsg }),
-		});
+		expect(
+			(
+				await req(`${url}/api/v1/machine/towers/${t1}/messages`, pilot, {
+					method: "POST",
+					body: JSON.stringify({ to: "controller", text: markerMsg }),
+				})
+			).status,
+		).toBe(200);
 
 		// Controller connects: receives current count immediately without any further change, no SSE id, no markers.
 		const s1 = await openSseFrames(`${url}/api/v1/events?tower_id=${t1}&scope=inbox_unread_updated`, ctrl);

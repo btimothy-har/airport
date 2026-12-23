@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     tower_id TEXT NOT NULL,
     terminal_key TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('assignment', 'direct', 'board', 'workspace_send_now', 'plan_hold', 'plan_check')),
+    kind TEXT NOT NULL CHECK (kind IN ('assignment', 'direct', 'workspace_send_now', 'plan_hold', 'plan_check')),
     sender TEXT NOT NULL,
     sender_token_id TEXT,
     nonce TEXT NOT NULL,
@@ -23,8 +23,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
     expect_report INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
-    claimed_at INTEGER,
-    settled_at INTEGER
+    claimed_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_deliveries_terminal_state ON deliveries (terminal_key, state, id);";
 
@@ -54,7 +53,6 @@ pub(super) fn kind_to_str(k: DeliveryKind) -> &'static str {
     match k {
         DeliveryKind::Assignment => "assignment",
         DeliveryKind::Direct => "direct",
-        DeliveryKind::Board => "board",
         DeliveryKind::WorkspaceSendNow => "workspace_send_now",
         DeliveryKind::PlanHold => "plan_hold",
         DeliveryKind::PlanCheck => "plan_check",
@@ -65,7 +63,6 @@ fn str_to_kind(s: &str) -> rusqlite::Result<DeliveryKind> {
     match s {
         "assignment" => Ok(DeliveryKind::Assignment),
         "direct" => Ok(DeliveryKind::Direct),
-        "board" => Ok(DeliveryKind::Board),
         "workspace_send_now" => Ok(DeliveryKind::WorkspaceSendNow),
         "plan_hold" => Ok(DeliveryKind::PlanHold),
         "plan_check" => Ok(DeliveryKind::PlanCheck),
@@ -346,9 +343,9 @@ pub fn ack_delivery(
         let tx = conn.transaction().map_err(internal)?;
         let changed = tx
             .execute(
-                "UPDATE deliveries SET state = ?1, ack_mode = ?2, settled_at = ?3
-                 WHERE id = ?4 AND state = 'claimed'",
-                params![state_to_str(next_state), ack_to_str(mode), now, id],
+                "UPDATE deliveries SET state = ?1, ack_mode = ?2
+                 WHERE id = ?3 AND state = 'claimed'",
+                params![state_to_str(next_state), ack_to_str(mode), id],
             )
             .map_err(internal)?;
         if changed != 1 {
@@ -391,8 +388,8 @@ pub fn try_withdraw(
         let tx = conn.transaction().map_err(internal)?;
         let changed = tx
             .execute(
-                "UPDATE deliveries SET state = 'withdrawn', settled_at = ?1 WHERE id = ?2 AND state = 'pending'",
-                params![now, id],
+                "UPDATE deliveries SET state = 'withdrawn' WHERE id = ?1 AND state = 'pending'",
+                params![id],
             )
             .map_err(internal)?;
         if changed != 1 {

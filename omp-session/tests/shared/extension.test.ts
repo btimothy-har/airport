@@ -32,9 +32,9 @@ describe("roles", () => {
 		expect(registered).toEqual([]);
 	});
 
-	test("a controller needs only its home and workspace, a flight its seven variables, a variable of spaces counts as set, both get the board, report and flight tools, only the controller the scratchpad tool, and a flight's flight tool offers only status and send", async () => {
+	test("a controller needs only its home and workspace, a flight its seven variables, a variable of spaces counts as set, both get the report and flight tools and neither gets a board tool, only the controller the scratchpad tool, and a flight's flight tool offers only status and send", async () => {
 		const controller = await boot({ AIRPORT_ROLE: "controller", AIRPORT_SPACE: SPACE });
-		expect(sorted(controller.tools.map(tool => tool.name))).toEqual(["board", "flight", "flightplan", "report", "scratchpad", "ticket"]);
+		expect(sorted(controller.tools.map(tool => tool.name))).toEqual(["flight", "flightplan", "report", "scratchpad", "ticket"]);
 		const steering = controller.tools.find(tool => tool.name === "flight")!.description;
 		expect(steering).toContain("- `new` {flight?, title, charter, repo?, effort?}");
 		expect(steering).toContain("Leave `flight` out: the program gives the flight a callsign, a bird and a two-digit number such as `kestrel-42`, and its answer names it; use that name from then on.");
@@ -53,7 +53,7 @@ describe("roles", () => {
 		expect(steering).toContain("A flight is an omp session that works an assigned scope (its tickets and the tasks sent to it, which may land as one pull request, several, or a report)");
 		for (const gone of ["long-lived", "theme"]) expect(steering).not.toContain(gone);
 		const flight = await boot(SERVER_FLIGHT_ENV);
-		expect(sorted(flight.tools.map(tool => tool.name))).toEqual(["board", "flight", "report", "ticket"]);
+		expect(sorted(flight.tools.map(tool => tool.name))).toEqual(["flight", "report", "ticket"]);
 		const own = flight.tools.find(tool => tool.name === "flight")!.description;
 		expect(own).toContain("- `status`:");
 		expect(own).toContain("- `send` {flight, text}:");
@@ -77,10 +77,10 @@ describe("roles", () => {
 		}
 		for (const op of ["`new`", "`start`", "`assign`", "`close`", "`watch`"]) expect(own).not.toContain(op);
 		const crowded = await boot({ ...SERVER_FLIGHT_ENV, ...CONTROLLER_ENV });
-		expect(sorted(crowded.tools.map(tool => tool.name))).toEqual(["board", "flight", "flightplan", "report", "scratchpad", "ticket"]);
+		expect(sorted(crowded.tools.map(tool => tool.name))).toEqual(["flight", "flightplan", "report", "scratchpad", "ticket"]);
 		const spaces = { ...Object.fromEntries(ROLE_VARS.map(name => [name, " "])), AIRPORT_SPACE: SPACE, AIRPORT_SERVER_URL: "http://127.0.0.1:1" };
-		expect(sorted((await boot({ ...spaces, AIRPORT_ROLE: "controller" }, { server: false })).tools.map(tool => tool.name))).toEqual(["board", "flight", "flightplan", "report", "scratchpad", "ticket"]);
-		expect(sorted((await boot({ ...spaces, AIRPORT_ROLE: "flight" }, { server: false })).tools.map(tool => tool.name))).toEqual(["board", "flight", "report", "ticket"]);
+		expect(sorted((await boot({ ...spaces, AIRPORT_ROLE: "controller" }, { server: false })).tools.map(tool => tool.name))).toEqual(["flight", "flightplan", "report", "scratchpad", "ticket"]);
+		expect(sorted((await boot({ ...spaces, AIRPORT_ROLE: "flight" }, { server: false })).tools.map(tool => tool.name))).toEqual(["flight", "report", "ticket"]);
 	});
 
 	test("every tool is essential and inactive by default, and a ticket tool's description lists the operations of its role and no other", async () => {
@@ -195,31 +195,31 @@ describe("roles", () => {
 		const controller = await boot(CONTROLLER_ENV);
 		controller.active = [...others, ...WORK_TOOLS];
 		await controller.fire("session_start");
-		expect(sorted(controller.active)).toEqual(sorted([...others, "board", "ticket", "flight", "flightplan", "scratchpad", "report"]));
+		expect(sorted(controller.active)).toEqual(sorted([...others, "ticket", "flight", "flightplan", "scratchpad", "report"]));
 		// The user turned tools on and off in between: only what is active at the switch counts, and none is listed twice.
 		controller.active = ["read", "edit", "web_search", "ticket", "write"];
 		await controller.fire("session_switch");
-		expect(sorted(controller.active)).toEqual(["board", "flight", "flightplan", "read", "report", "scratchpad", "ticket", "web_search"]);
+		expect(sorted(controller.active)).toEqual(["flight", "flightplan", "read", "report", "scratchpad", "ticket", "web_search"]);
 
 		const reportsOff = await boot(CONTROLLER_ENV, { server: { reportsEnabled: false } });
 		reportsOff.active = ["read", "edit", "report"];
 		await reportsOff.fire("session_start");
-		expect(sorted(reportsOff.active)).toEqual(["board", "flight", "flightplan", "read", "scratchpad", "ticket"]);
+		expect(sorted(reportsOff.active)).toEqual(["flight", "flightplan", "read", "scratchpad", "ticket"]);
 
 		const flight = await boot(SERVER_FLIGHT_ENV);
 		flight.active = [...others, ...WORK_TOOLS];
 		await flight.fire("session_start");
 		// A flight keeps every tool that changes things, and has no `ask`: a dialog stops its turn with nobody to answer.
-		expect(sorted(flight.active)).toEqual(sorted([...others, ...WORK_TOOLS.filter(name => name !== "ask"), "board", "ticket", "flight", "report"]));
+		expect(sorted(flight.active)).toEqual(sorted([...others, ...WORK_TOOLS.filter(name => name !== "ask"), "ticket", "flight", "report"]));
 		flight.active = ["read", "edit"];
 		await flight.fire("session_switch");
-		expect(sorted(flight.active)).toEqual(["board", "edit", "flight", "read", "report", "ticket"]);
+		expect(sorted(flight.active)).toEqual(["edit", "flight", "read", "report", "ticket"]);
 		flight.active = ["read", "ask", "ticket", "edit"];
 		await flight.fire("session_switch");
-		expect(sorted(flight.active)).toEqual(["board", "edit", "flight", "read", "report", "ticket"]);
+		expect(sorted(flight.active)).toEqual(["edit", "flight", "read", "report", "ticket"]);
 		flight.active = ["bash"];
 		await flight.fire("session_start");
-		expect(sorted(flight.active)).toEqual(["bash", "board", "flight", "report", "ticket"]);
+		expect(sorted(flight.active)).toEqual(["bash", "flight", "report", "ticket"]);
 	});
 });
 

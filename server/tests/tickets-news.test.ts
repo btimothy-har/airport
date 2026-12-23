@@ -203,7 +203,7 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 			updates: [],
 			cursor: u2,
 			messages: [],
-			post_cursor: 0,
+			message_cursor: 0,
 			conditions: [],
 		});
 
@@ -214,7 +214,7 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 			updates: [],
 			cursor: u2,
 			messages: [],
-			post_cursor: 0,
+			message_cursor: 0,
 			conditions: [],
 		});
 	});

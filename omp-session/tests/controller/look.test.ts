@@ -7,7 +7,7 @@ import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { unreadLine } from "../../controller/updates.ts";
 import { AFTER_TURN_MS } from "../../shared/turns.ts";
 import { ALPHA, CONTROLLER_ENV, boot, closeRigs } from "../../../testing/extension-rig.ts";
-import { pilotClient, waitFor, waitForLive } from "./look-helpers.ts";
+import { pilotClient, sendToController, waitFor, waitForLive } from "./look-helpers.ts";
 
 afterEach(closeRigs);
 afterAll(closeRigs);
@@ -22,7 +22,7 @@ describe("the controller's pushed inbox notifier", () => {
 		expect(await controller.run("flight", { op: "watch", seconds: 10 })).toEqual({ text: "pushed notices are on" });
 		expect(controller.timers).toEqual([]);
 
-		// A pilot files a ticket and posts a board message; pushed line carries ONLY the count, zero item text.
+		// A pilot files a ticket and sends a direct message; pushed line carries ONLY the count, zero item text.
 		const pilot = await pilotClient(controller);
 		const ticket = await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Secret ticket title XYZ", body: "Secret body" });
 		await waitFor(() => controller.sent.length === 1);
@@ -33,7 +33,7 @@ describe("the controller's pushed inbox notifier", () => {
 		expect(pushed).not.toContain("flight a");
 
 		// A pilot message with distinct secret text pushes count 2 with zero message text.
-		await pilot.messageBoard.createTopic(controller.space, { title: "Question", text: "secret pilot body 999" });
+		await sendToController(pilot, controller.space, "secret pilot body 999");
 		await waitFor(() => controller.sent.length === 2);
 		expect(controller.sent[1]).toEqual([unreadLine(2), { attribution: "agent" }]);
 		expect(controller.sent[1][0]).not.toContain("secret pilot body 999");

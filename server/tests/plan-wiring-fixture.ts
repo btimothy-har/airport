@@ -14,8 +14,6 @@ export type PlanItem = components["schemas"]["PlanItem"];
 export type AnswerRes = components["schemas"]["AnswerPlanResponse"];
 export type Deliveries = components["schemas"]["DeliveryListResponse"];
 export type Inbox = components["schemas"]["ControllerInboxResponse"];
-export type TopicList = components["schemas"]["MessageBoardTopicListResponse"];
-export type TopicView = components["schemas"]["MessageBoardTopicView"];
 export type TowerStatus = components["schemas"]["TowerStatusResponse"];
 export type ErrBody = components["schemas"]["ErrorResponse"];
 

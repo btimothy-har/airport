@@ -4,7 +4,7 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { unreadLine } from "../../controller/updates.ts";
 import { CONTROLLER_ENV, boot, closeRigs } from "../../../testing/extension-rig.ts";
-import { pilotClient, waitFor, waitForLive } from "./look-helpers.ts";
+import { pilotClient, sendToController, waitFor, waitForLive } from "./look-helpers.ts";
 
 afterEach(closeRigs);
 afterAll(closeRigs);
@@ -17,13 +17,13 @@ describe("the controller's pushed inbox notifier", () => {
 		const pilot = await pilotClient(controller);
 		// Push 1 arrives while busy and is deferred in pendingCounts.
 		controller.idle = () => false;
-		await pilot.messageBoard.createTopic(controller.space, { title: "First", text: "body-1" });
+		await sendToController(pilot, controller.space, "body-1");
 		await Bun.sleep(150);
 		expect(controller.sent).toEqual([]);
 
 		// Controller becomes idle and push 2 arrives, delivering unreadLine(2) immediately.
 		controller.idle = () => true;
-		await pilot.messageBoard.createTopic(controller.space, { title: "Second", text: "body-2" });
+		await sendToController(pilot, controller.space, "body-2");
 		await waitFor(() => controller.sent.length === 1);
 		expect(controller.sent[0]).toEqual([unreadLine(2), { attribution: "agent" }]);
 
@@ -40,13 +40,13 @@ describe("the controller's pushed inbox notifier", () => {
 		await controller.fire("session_start");
 		await waitForLive(controller);
 		const pilot = await pilotClient(controller);
-		await pilot.messageBoard.createTopic(controller.space, { title: "First", text: "body-1" });
+		await sendToController(pilot, controller.space, "body-1");
 		await waitFor(() => controller.sent.length === 1);
 
 		controller.idle = () => false;
 		await controller.fire("before_agent_start", { systemPrompt: [] });
 		await controller.run("flight", { op: "updates" });
-		await pilot.messageBoard.createTopic(controller.space, { title: "Second", text: "body-2" });
+		await sendToController(pilot, controller.space, "body-2");
 		await Bun.sleep(100);
 		await controller.fire("agent_end", { willContinue: false });
 
@@ -70,7 +70,7 @@ describe("the controller's pushed inbox notifier", () => {
 			controller.idle = () => true;
 			for (const timer of controller.delayed.filter(t => !t.cleared)) await timer.run();
 			await inboxEntered.promise;
-			await pilot.messageBoard.createTopic(controller.space, { title: "Third", text: "body-3" });
+			await sendToController(pilot, controller.space, "body-3");
 			await waitFor(() => controller.sent.length === 2);
 			expect(controller.sent[1]).toEqual([unreadLine(2), { attribution: "agent" }]);
 			// Now release the stale GET /inbox (total=1); it must be discarded.
@@ -87,7 +87,7 @@ describe("the controller's pushed inbox notifier", () => {
 		await controller.fire("session_start");
 		await waitForLive(controller);
 		const pilot = await pilotClient(controller);
-		await pilot.messageBoard.createTopic(controller.space, { title: "First", text: "body-1" });
+		await sendToController(pilot, controller.space, "body-1");
 		await waitFor(() => controller.sent.length === 1);
 
 		controller.idle = () => false;
@@ -99,10 +99,10 @@ describe("the controller's pushed inbox notifier", () => {
 			if (!intercepted && url.includes("/inbox/read")) {
 				intercepted = true;
 				// Msg 2 arrives before mark -> POST /inbox/read returns remaining=1.
-				await pilot.messageBoard.createTopic(controller.space, { title: "Second", text: "body-2" });
+				await sendToController(pilot, controller.space, "body-2");
 				const resp = await realFetch(input, init);
 				// Msg 3 arrives after mark (server total=2) before HTTP response (remaining=1) returns to onRead.
-				await pilot.messageBoard.createTopic(controller.space, { title: "Third", text: "body-3" });
+				await sendToController(pilot, controller.space, "body-3");
 				await Bun.sleep(150);
 				return resp;
 			}
@@ -134,7 +134,7 @@ describe("the controller's pushed inbox notifier", () => {
 		await controller.fire("before_agent_start", { systemPrompt: [] });
 
 		// A push arriving mid-Turn 2 must NOT arm an afterTurn timer before Turn 2's own agent_end.
-		await pilot.messageBoard.createTopic(controller.space, { title: "Mid-turn 2", text: "body" });
+		await sendToController(pilot, controller.space, "body");
 		await Bun.sleep(150);
 		expect(controller.delayed.filter(t => !t.cleared)).toEqual([]);
 		expect(controller.sent).toEqual([]);
@@ -172,14 +172,14 @@ describe("the controller's pushed inbox notifier", () => {
 			await controller.fire("session_start");
 			await waitForLive(controller);
 			const pilot = await pilotClient(controller);
-			await pilot.messageBoard.createTopic(controller.space, { title: "First", text: "body-1" });
+			await sendToController(pilot, controller.space, "body-1");
 			await waitFor(() => controller.sent.length === 1);
 
 			controller.idle = () => false;
 			await controller.fire("before_agent_start", { systemPrompt: [] });
 			holdZero = true;
 			await controller.run("flight", { op: "updates" });
-			await pilot.messageBoard.createTopic(controller.space, { title: "Second", text: "body-2" });
+			await sendToController(pilot, controller.space, "body-2");
 			await controller.fire("agent_end", { willContinue: false });
 			await waitFor(() => heldZeroChunk !== undefined);
 
@@ -214,12 +214,12 @@ describe("the controller's pushed inbox notifier", () => {
 		const pilot = await pilotClient(controller);
 
 		// Message 1 starts an idle deliver(1) whose promise has not rejected yet.
-		await pilot.messageBoard.createTopic(controller.space, { title: "First", text: "body-1" });
+		await sendToController(pilot, controller.space, "body-1");
 		await waitFor(() => firstReject !== undefined);
 		controller.idle = () => false;
 
 		// Message 2 arrives while busy -> pendingCounts becomes 2; then deliver(1) rejects asynchronously.
-		await pilot.messageBoard.createTopic(controller.space, { title: "Second", text: "body-2" });
+		await sendToController(pilot, controller.space, "body-2");
 		await Bun.sleep(150);
 		firstReject!(new Error("omp busy"));
 		await Promise.resolve();
@@ -237,12 +237,12 @@ describe("the controller's pushed inbox notifier", () => {
 		await c1.fire("session_start");
 		await waitForLive(c1);
 		const p1 = await pilotClient(c1);
-		await p1.messageBoard.createTopic(c1.space, { title: "First", text: "body-1" });
+		await sendToController(p1, c1.space, "body-1");
 		await waitFor(() => c1.sent.length === 1);
 		c1.idle = () => false;
 		await c1.fire("before_agent_start", { systemPrompt: [] });
 		await c1.run("flight", { op: "updates" });
-		await p1.messageBoard.createTopic(c1.space, { title: "Second", text: "body-2" });
+		await sendToController(p1, c1.space, "body-2");
 		await Bun.sleep(150);
 		await c1.fire("agent_end", { willContinue: false });
 
@@ -277,13 +277,13 @@ describe("the controller's pushed inbox notifier", () => {
 			await c2.fire("session_start");
 			await waitForLive(c2);
 			const p2 = await pilotClient(c2);
-			await p2.messageBoard.createTopic(c2.space, { title: "First", text: "body-1" });
+			await sendToController(p2, c2.space, "body-1");
 			await waitFor(() => c2.sent.length === 1);
 			c2.idle = () => false;
 			await c2.fire("before_agent_start", { systemPrompt: [] });
 			dropSse = true;
 			await c2.run("flight", { op: "updates" });
-			await p2.messageBoard.createTopic(c2.space, { title: "Second", text: "body-2" });
+			await sendToController(p2, c2.space, "body-2");
 			await c2.fire("agent_end", { willContinue: false });
 
 			const sseFetch = globalThis.fetch;

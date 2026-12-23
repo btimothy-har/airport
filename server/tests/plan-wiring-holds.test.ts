@@ -11,8 +11,6 @@ import {
 	type Inbox,
 	type Plan,
 	setupFlight,
-	type TopicList,
-	type TopicView,
 	waitPendingDelivery,
 } from "./plan-wiring-fixture.ts";
 
@@ -162,27 +160,96 @@ describe("flight-keyed plan holds, answers, and size notices", () => {
 		expect(approved.body.plan.state).toBe("complete");
 	});
 
-	test("size notice posts under program author kind and reaches controller inbox without blocking", async () => {
+	test("size notice posts under program sender kind and reaches controller inbox without blocking", async () => {
 		const ctx = await setupFlight(({ resultFile, finish }) => {
 			fs.writeFileSync(resultFile, JSON.stringify({ summary: "ok", items: [] }));
 			finish(0);
 		});
-		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
-			steps: [{ id: "a", kind: "build", goal: "Big", criteria: ["ok"], estimate_lines: 100 }],
-		})).body.id;
-		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
-		fs.writeFileSync(path.join(ctx.wt, "big.txt"), Array.from({ length: 220 }, (_, i) => `line ${i}`).join("\n") + "\n");
-		const done = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "big" });
-		expect(done.body.outcome).toBe("completed");
+		const ac = new AbortController();
+		const sseRes = await fetch(
+			`${ctx.srv.url}/api/v1/events?tower_id=${ctx.towerId}&scope=message_created,inbox_unread_updated`,
+			{ headers: { authorization: `Bearer ${ctx.ctrl}` }, signal: ac.signal },
+		);
+		expect(sseRes.status).toBe(200);
+		const reader = sseRes.body!.getReader();
+		const dec = new TextDecoder();
+		const frames: Array<{ event?: string; data: { type: string; data: Record<string, unknown> } }> = [];
+		const waiters: Array<() => void> = [];
+		const notify = () => {
+			while (waiters.length) waiters.pop()!();
+		};
+		let buf = "";
+		void (async () => {
+			try {
+				while (true) {
+					const { done, value } = await reader.read();
+					if (done) break;
+					buf += dec.decode(value, { stream: true });
+					for (let sep = buf.indexOf("\n\n"); sep !== -1; sep = buf.indexOf("\n\n")) {
+						const block = buf.slice(0, sep);
+						buf = buf.slice(sep + 2);
+						let event: string | undefined;
+						const dataLines: string[] = [];
+						for (const line of block.split("\n")) {
+							if (line.startsWith("event:")) event = line.slice(6).trim();
+							else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+						}
+						if (dataLines.length) {
+							frames.push({ event, data: JSON.parse(dataLines.join("\n")) });
+							notify();
+						}
+					}
+				}
+			} catch {
+				// Aborted on cleanup.
+			} finally {
+				notify();
+			}
+		})();
 
-		const topics = (await api<TopicList>(ctx.srv, ctx.ctrl, "GET", `/api/v1/towers/${ctx.towerId}/message-board/topics`)).body.topics;
-		expect(topics.length).toBe(1);
-		const view = (await api<TopicView>(ctx.srv, ctx.ctrl, "GET", `/api/v1/message-board/topics/${topics[0]!.id}`)).body;
-		expect(view.posts[0]!.author).toBe("airport");
-		expect(view.posts[0]!.author_kind).toBe("program");
-		expect(view.posts[0]!.text).toContain("220 lines");
-		const inbox = (await api<Inbox>(ctx.srv, ctx.ctrl, "GET", `/api/v1/towers/${ctx.towerId}/inbox`)).body;
-		expect(inbox.messages.some(m => m.author_kind === "program")).toBe(true);
+		try {
+			const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
+				flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+				steps: [{ id: "a", kind: "build", goal: "Big", criteria: ["ok"], estimate_lines: 100 }],
+			})).body.id;
+			await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
+			fs.writeFileSync(path.join(ctx.wt, "big.txt"), Array.from({ length: 220 }, (_, i) => `line ${i}`).join("\n") + "\n");
+			const done = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "big" });
+			expect(done.body.outcome).toBe("completed");
+
+			const inbox = (await api<Inbox>(ctx.srv, ctx.ctrl, "GET", `/api/v1/towers/${ctx.towerId}/inbox`)).body;
+			expect(inbox.counts.messages).toBe(1);
+			expect(inbox.messages).toHaveLength(1);
+			const msg = inbox.messages[0]!;
+			expect(msg).toMatchObject({
+				tower_id: ctx.towerId,
+				sender_kind: "program",
+				recipient: "controller",
+			});
+			expect("sender" in msg).toBe(false);
+			expect(msg.text.startsWith("Flight owl-1: ")).toBe(true);
+			expect(msg.text).toContain("220 lines");
+
+			while (
+				!(
+					frames.some(f => f.event === "message_created") &&
+					frames.some(f => f.event === "inbox_unread_updated" && f.data.data.messages === 1)
+				)
+			) {
+				const gate = Promise.withResolvers<void>();
+				waiters.push(gate.resolve);
+				await gate.promise;
+			}
+			const msgCreated = frames.find(f => f.event === "message_created");
+			expect(msgCreated?.data.data).toEqual({
+				message_id: msg.id,
+				tower_id: ctx.towerId,
+				sender_kind: "program",
+			});
+			const unreadEv = frames.find(f => f.event === "inbox_unread_updated" && f.data.data.messages === 1);
+			expect(unreadEv?.data.data).toMatchObject({ tower_id: ctx.towerId, messages: 1 });
+		} finally {
+			ac.abort();
+		}
 	});
 });

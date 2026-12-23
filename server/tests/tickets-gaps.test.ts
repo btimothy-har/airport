@@ -12,7 +12,6 @@ type ControllerInbox = components["schemas"]["ControllerInboxResponse"];
 type ControllerState = components["schemas"]["ControllerState"];
 type ErrBody = components["schemas"]["ErrorResponse"];
 type LabelList = components["schemas"]["LabelListResponse"];
-type Post = components["schemas"]["MessageBoardPost"];
 type ReleaseAllResp = components["schemas"]["ReleaseAllTicketsResponse"];
 type SessionList = components["schemas"]["SessionListResponse"];
 type SessionRecord = components["schemas"]["SessionRecord"];
@@ -20,7 +19,6 @@ type Ticket = components["schemas"]["Ticket"];
 type TicketList = components["schemas"]["TicketListResponse"];
 type TicketPlaceList = components["schemas"]["TicketPlaceListResponse"];
 type TicketView = components["schemas"]["TicketView"];
-type TopicView = components["schemas"]["MessageBoardTopicView"];
 
 const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../../target/debug/airport-server");
 const temps: string[] = [];
@@ -224,7 +222,7 @@ describe("durability and database open", () => {
 		const negRun = await runServeExpectFail(homeNeg);
 		expect(negRun.exitCode).not.toBe(0);
 		expect(negRun.stderr).toContain(
-			"this database was made by another build of the airport (schema version -1, this build uses 23)",
+			"this database was made by another build of the airport (schema version -1, this build uses 24)",
 		);
 		expect(fs.readFileSync(negPath).equals(negBytes)).toBe(true);
 		expect([`${negPath}-wal`, `${negPath}-shm`].map(f => fs.existsSync(f))).toEqual([false, false]);
@@ -243,7 +241,7 @@ describe("durability and database open", () => {
 		const walRun = await runServeExpectFail(s.home);
 		expect(walRun.exitCode).not.toBe(0);
 		expect(walRun.stderr).toContain(
-			"this database was made by another build of the airport (schema version 999, this build uses 23)",
+			"this database was made by another build of the airport (schema version 999, this build uses 24)",
 		);
 		expect(fs.readFileSync(walPath).equals(walBytes)).toBe(true);
 		expect([`${walPath}-wal`, `${walPath}-shm`].map(f => fs.existsSync(f))).toEqual([false, false]);
@@ -806,18 +804,31 @@ describe("controller news, state, and session rows", () => {
 		const t3 = await mkTicket(w.url, w.pilot1a, { title: "U3" });
 		const u2 = (await getTicket(w.url, w.ctrl1, t2.id)).body.updates[0]!.id;
 
-		const topic = await api<TopicView>(w.url, `/api/v1/towers/${w.t1}/message-board/topics`, "POST", bearer(w.pilot1a), {
-			title: "Updates",
-			text: "p1",
-		});
-		expect(topic.status).toBe(201);
-		const p2 = await api<Post>(w.url, `/api/v1/message-board/topics/${topic.body.id}/posts`, "POST", bearer(w.pilot1a), { text: "p2" });
-		const p3 = await api<Post>(w.url, `/api/v1/message-board/topics/${topic.body.id}/posts`, "POST", bearer(w.pilot1a), { text: "p3" });
-		expect([p2.status, p3.status]).toEqual([201, 201]);
+		expect(
+			(
+				await api(w.url, `/api/v1/towers/${w.t1}/flights/f1`, "PUT", bearer(w.ctrl1), {
+					id: "f1",
+					title: "f1",
+					charter: "work",
+					repo: { key: "/work/repo-t1", label: "Repo T1", main: "/work/repo-t1", folder: null },
+					effort: "med",
+					terminal: "term1",
+					launched: Date.now(),
+					copy: { kind: "full", path: "/work/wt/f1", branch: "wt/f1", base: "origin/main" },
+				})
+			).status,
+		).toBe(200);
+		for (const text of ["p1", "p2", "p3"]) {
+			expect(
+				(await api(w.url, `/api/v1/machine/towers/${w.t1}/messages`, "POST", bearer(w.pilot1a), { to: "controller", text })).status,
+			).toBe(200);
+		}
+		const sentIds = (await getInbox(w.url, w.ctrl1, w.t1)).body.messages.map(m => m.id);
+		expect(sentIds).toHaveLength(3);
 
 		// Opposed read marks advance each cursor independently and explicit 0 leaves initialized cursor alone.
-		expect((await markRead(w.url, w.ctrl1, { cursor: u2, post_cursor: 0 }, w.t1)).status).toBe(200);
-		expect((await markRead(w.url, w.ctrl1, { cursor: 0, post_cursor: p2.body.id }, w.t1)).status).toBe(200);
+		expect((await markRead(w.url, w.ctrl1, { cursor: u2, message_cursor: 0 }, w.t1)).status).toBe(200);
+		expect((await markRead(w.url, w.ctrl1, { cursor: 0, message_cursor: sentIds[1]! }, w.t1)).status).toBe(200);
 		const heard = await getInbox(w.url, w.ctrl1, w.t1);
 		expect(heard.body.updates.map(u => u.ticket_id)).toEqual([t3.id]);
 		expect(heard.body.messages.map(p => p.text)).toEqual(["p3"]);

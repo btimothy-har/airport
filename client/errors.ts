@@ -38,7 +38,6 @@ export class AirportError extends ClientError {
 }
 
 export class TicketError extends ClientError {}
-export class MessageBoardError extends ClientError {}
 export class ScratchpadError extends ClientError {}
 export class PlanError extends ClientError {}
 export class DeliveryError extends ClientError {}

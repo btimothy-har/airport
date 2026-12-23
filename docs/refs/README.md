@@ -9,7 +9,7 @@
 | [layout-core.md](layout-core.md) | shared types and server-mapping helpers, `core/host/`, `core/format/` |
 | [`server/src/machine/`](../../server/src/machine/) | flight and tower machine operations (opening towers, launching/closing/parking flights, assigning, messaging) |
 | [`server/src/agents/`](../../server/src/agents/) | tower, flight, and session records |
-| [`server/src/message_board/`](../../server/src/message_board/) | message board data and routes |
+| [`server/src/messages/`](../../server/src/messages/) | direct messages persistence |
 | [`cli/src/`](../../cli/src/) | `airport` CLI entry points |
 | [`crates/machine/src/`](../../crates/machine/src/) | Herdr core connection, host env/clock seams, text sanitizers, subprocess runner, git working copies, local omp transcript readers |
 | [layout-install.md](layout-install.md) | checkout install, server login agent, extras |

@@ -16,8 +16,7 @@ CREATE TABLE workspace_channels (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE CASCADE,
     subject TEXT NOT NULL,
-    ticket_id INTEGER,
-    archived_through INTEGER NOT NULL DEFAULT 0
+    ticket_id INTEGER
 );
 CREATE INDEX idx_workspace_channels_tower ON workspace_channels (tower_id);
 CREATE TABLE workspace_messages (
@@ -26,7 +25,6 @@ CREATE TABLE workspace_messages (
     author_kind TEXT NOT NULL CHECK (author_kind IN ('human', 'controller')),
     text TEXT NOT NULL,
     at INTEGER NOT NULL,
-    ask TEXT NOT NULL DEFAULT 'none' CHECK (ask IN ('none', 'waits', 'answered')),
     sent_now INTEGER NOT NULL DEFAULT 0,
     seen INTEGER NOT NULL DEFAULT 0
 );

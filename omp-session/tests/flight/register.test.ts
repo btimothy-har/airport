@@ -664,8 +664,11 @@ describe("the flight tool of a flight", () => {
 		expect(stopped.isError).toBe(true);
 		expect(stopped.content[0].text).toMatch(/abort/i);
 		expect(stopped.content[0].text).toContain("may have arrived");
-		expect(await flight.server!.admin.messageBoard.listTopics(flight.space)).toEqual([]);
+		expect((await flight.server!.admin.agents.getControllerInbox(flight.space)).messages).toEqual([]);
 		expect(await flight.run("flight", { op: "send", flight: "controller", text: "Which name should it have?" })).toEqual({ text: "sent to the controller: it reads it with its updates" });
+		expect((await flight.server!.admin.agents.getControllerInbox(flight.space)).messages).toMatchObject([
+			{ tower_id: flight.space, sender_kind: "pilot", sender: "a", recipient: "controller", text: "Which name should it have?" },
+		]);
 	});
 
 	test("a flight's send without a flight or a text, disallowed ops, and a subagent call are refused before any call runs", async () => {

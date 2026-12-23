@@ -4,7 +4,7 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { unreadLine } from "../../controller/updates.ts";
 import { CONTROLLER_ENV, boot, closeRigs } from "../../../testing/extension-rig.ts";
-import { pilotClient, waitFor, waitForLive } from "./look-helpers.ts";
+import { pilotClient, sendToController, waitFor, waitForLive } from "./look-helpers.ts";
 
 afterEach(closeRigs);
 afterAll(closeRigs);
@@ -60,7 +60,7 @@ describe("the controller's pushed inbox notifier", () => {
 			await controller.fire("session_start");
 			await waitForLive(controller);
 			const pilot = await pilotClient(controller);
-			const postMsg = (body: string) => pilot.messageBoard.createTopic(controller.space, { title: "Update", text: body });
+			const sendMsg = (body: string) => sendToController(pilot, controller.space, body);
 			const waitSseTotal = async (expectedTotal: number, fromIndex: number) => {
 				await waitFor(() => sseTotals.slice(fromIndex).includes(expectedTotal));
 				// Allow the SSE stream reader loop to parse the enqueued chunk and invoke onUnreadCounts.
@@ -69,7 +69,7 @@ describe("the controller's pushed inbox notifier", () => {
 			};
 			const postAndWaitSse = async (body: string, expectedTotal: number) => {
 				const from = sseTotals.length;
-				await postMsg(body);
+				await sendMsg(body);
 				await waitSseTotal(expectedTotal, from);
 			};
 			const runArmedTimers = async () => {
@@ -91,7 +91,7 @@ describe("the controller's pushed inbox notifier", () => {
 			}
 
 			// Message 1 arrives while idle and starts turn 1.
-			await postMsg("secret-first-msg");
+			await sendMsg("secret-first-msg");
 			await waitFor(() => controller.sent.length === 1);
 			expect(controller.sent[0]).toEqual([unreadLine(1), { attribution: "agent" }]);
 			controller.idle = () => false;
@@ -135,7 +135,7 @@ describe("the controller's pushed inbox notifier", () => {
 				} else if (moment === "after_mark_coalesced") {
 					dropSse = true;
 					await controller.run("flight", { op: "updates" });
-					await postMsg("secret-second-msg");
+					await sendMsg("secret-second-msg");
 				} else if (moment === "during_reply") {
 					const from0 = sseTotals.length;
 					await controller.run("flight", { op: "updates" });
@@ -153,7 +153,7 @@ describe("the controller's pushed inbox notifier", () => {
 			await finishTurn();
 			controller.idle = () => true;
 			if (moment === "after_idle") {
-				await postMsg("secret-second-msg");
+				await sendMsg("secret-second-msg");
 				await waitFor(() => controller.sent.length === 2);
 				await runArmedTimers();
 			} else {

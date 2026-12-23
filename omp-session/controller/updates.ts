@@ -110,14 +110,15 @@ export async function updatesAnswer(
 		const line = LOG_NEWS[entry.kind]?.(entry, authorLabel, space);
 		if (line) unreadNews.push({ line, id: entry.id });
 	}
-	const unreadMessages = inbox.posts.map(message => ({
-		from: postAuthorLabel(message.author),
-		at: message.at,
+	const now = Date.now();
+	const unreadMessages = inbox.messages.map(message => ({
+		heading:
+			message.sender_kind === "program" || !message.sender
+				? `- From airport, ${since(message.at, now)}:`
+				: `- From flight ${postAuthorLabel(message.sender)}, ${since(message.at, now)}:`,
 		text: message.text,
 		id: message.id,
 	}));
-
-	const now = Date.now();
 	const conditions = inbox.conditions.map(conditionLine);
 	const head = includeStatus && inbox.status ? formatServerStatus(inbox.status) : undefined;
 	let size = Buffer.byteLength([...(head ? [head, ""] : []), ...conditions].join("\n"));
@@ -134,13 +135,13 @@ export async function updatesAnswer(
 	};
 	const news = unreadNews.filter(item => fits(`- ${item.line}`));
 	const messages = unreadMessages
-		.map(message => ({ ...message, shown: [`- From flight ${message.from}, ${since(message.at, now)}:`, ...linesOf(message.text).map(line => `  | ${line}`)] }))
+		.map(message => ({ ...message, shown: [message.heading, ...linesOf(message.text).map(line => `  | ${line}`)] }))
 		.filter(message => fits(message.shown.join("\n")));
 
 	// Read is what this answer shows: advance cursors only past shown items, and mark all shown conditions via /inbox/read.
 	const cursor = news.length === unreadNews.length ? inbox.cursor : unreadNews[news.length].id - 1;
-	const post_cursor = messages.length === unreadMessages.length ? inbox.post_cursor : (messages.at(-1)?.id ?? 0);
-	const remaining = await store.markInboxRead(space, { cursor, post_cursor, conditions: inbox.conditions });
+	const message_cursor = messages.length === unreadMessages.length ? inbox.message_cursor : (messages.at(-1)?.id ?? 0);
+	const remaining = await store.markInboxRead(space, { cursor, message_cursor, conditions: inbox.conditions });
 	onRead?.(remaining);
 
 	const shown = conditions.length + news.length + messages.length;

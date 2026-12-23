@@ -6,7 +6,7 @@ use crate::auth::*;
 use crate::contract::*;
 use crate::deliveries::*;
 use crate::machine::*;
-use crate::message_board::*;
+use crate::messages::*;
 use crate::places::*;
 use crate::plans::*;
 use crate::scratchpad::*;
@@ -135,26 +135,6 @@ mod paths {
 
     #[utoipa::path(patch, path = "/api/v1/labels/{name}", params(("name" = String, Path)), request_body = UpdateLabelColourRequest, responses((status = 200, body = TicketLabel), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn update_label_colour() {}
-
-    // --- Message Board (human reads only; 403 on write) ---
-
-    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/message-board/topics", params(("tower_id" = String, Path), ("ticket_id" = Option<i64>, Query)), responses((status = 200, body = MessageBoardTopicListResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn list_message_board_topics() {}
-
-    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/message-board/topics", params(("tower_id" = String, Path)), request_body = CreateMessageBoardTopicRequest, responses((status = 201, body = MessageBoardTopicView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn create_message_board_topic() {}
-
-    #[utoipa::path(get, path = "/api/v1/message-board/topics/{topic_id}", params(("topic_id" = i64, Path)), responses((status = 200, body = MessageBoardTopicView), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn get_message_board_topic() {}
-
-    #[utoipa::path(post, path = "/api/v1/message-board/topics/{topic_id}/posts", params(("topic_id" = i64, Path)), request_body = PostMessageBoardMessageRequest, responses((status = 201, body = MessageBoardPost), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn post_message_board_message() {}
-
-    #[utoipa::path(post, path = "/api/v1/message-board/topics/{topic_id}/subscribe", params(("topic_id" = i64, Path)), responses((status = 204), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn subscribe_message_board_topic() {}
-
-    #[utoipa::path(delete, path = "/api/v1/message-board/topics/{topic_id}/subscribe", params(("topic_id" = i64, Path)), responses((status = 204), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn unsubscribe_message_board_topic() {}
 
     // --- Scratchpad (controller only; 403 for pilot/human) ---
 
@@ -324,8 +304,6 @@ impl Modify for SecurityAddon {
         paths::list_tickets, paths::create_ticket, paths::release_all_tickets, paths::list_ticket_places,
         paths::get_ticket, paths::post_ticket_update, paths::update_ticket_metadata,
         paths::assign_ticket, paths::withdraw_ticket_assignment, paths::list_labels, paths::update_label_colour,
-        paths::list_message_board_topics, paths::create_message_board_topic, paths::get_message_board_topic,
-        paths::post_message_board_message, paths::subscribe_message_board_topic, paths::unsubscribe_message_board_topic,
         paths::list_scratchpad, paths::create_scratchpad_entry, paths::strike_scratchpad_entry,
         paths::update_tower, paths::end_tower, paths::list_flights, paths::upsert_flight, paths::delete_flight,
         paths::list_sessions, paths::register_session, paths::forget_sessions, paths::update_session,
@@ -346,7 +324,7 @@ impl Modify for SecurityAddon {
         EventType, ResyncReason, ResyncData, DeliveryCreatedData, DeliveryUpdatedData,
         WorkspaceMessageEventData, WorkspaceChannelUpdatedData, WorkspaceUnreadEventData,
         TicketCreatedEventData, TicketUpdatedEventData, TicketMetadataUpdatedEventData,
-        TicketAssignedEventData, MessageBoardTopicEventData, MessageBoardPostEventData,
+        TicketAssignedEventData, MessageEventData,
         ScratchpadEventData, FlightEventData, PlanEventData, SessionPresenceEventData, InboxUnreadEventData,
         ServerEventData, ServerEvent, TokenRole, AuthIdentity, TokenRecord, TokenListResponse,
         MintTokenRequest, MintTokenResponse, DeliveryKind, DeliveryState, AckMode, WaitOutcome,
@@ -365,9 +343,7 @@ impl Modify for SecurityAddon {
         CreateTicketRequest, PostTicketUpdateRequest, PostTicketUpdateResponse,
         TicketMetadataUpdateRequest, AssignTicketRequest, AssignTicketResponse,
         ReleaseAllTicketsRequest, ReleaseAllTicketsResponse,
-        MessageBoardAuthorKind, MessageBoardPost, MessageBoardTopicSummary,
-        MessageBoardTopicListResponse, MessageBoardTopicView,
-        CreateMessageBoardTopicRequest, PostMessageBoardMessageRequest,
+        MessageSenderKind, DirectMessage,
         ScratchpadEntry, ScratchpadListResponse, CreateScratchpadEntryRequest,
         StrikeScratchpadEntryRequest,
         FlightEffort, FlightCondition, InboxCondition, InboxConditionEntry, PlaceRef, WorkingCopyKind, WorkingCopyRecord, FlightRecord,
@@ -434,7 +410,7 @@ mod tests {
             .values()
             .map(|item| item.as_object().expect("path item").len())
             .sum();
-        assert_eq!(op_count, 86);
+        assert_eq!(op_count, 80);
     }
 
     #[tokio::test]
@@ -513,15 +489,6 @@ mod tests {
             ),
             ("post", "/api/v1/towers/{tower_id}/workspace/seen"),
             ("get", "/api/v1/towers/{tower_id}/workspace/unread"),
-            ("get", "/api/v1/towers/{tower_id}/message-board/topics"),
-            ("post", "/api/v1/towers/{tower_id}/message-board/topics"),
-            ("get", "/api/v1/message-board/topics/{topic_id}"),
-            ("post", "/api/v1/message-board/topics/{topic_id}/posts"),
-            ("post", "/api/v1/message-board/topics/{topic_id}/subscribe"),
-            (
-                "delete",
-                "/api/v1/message-board/topics/{topic_id}/subscribe",
-            ),
             ("get", "/api/v1/towers/{tower_id}/scratchpad"),
             ("post", "/api/v1/towers/{tower_id}/scratchpad"),
             (
@@ -607,7 +574,6 @@ mod tests {
                 .replace("{message_id}", "1")
                 .replace("{ticket_id}", "1")
                 .replace("{name}", "bug")
-                .replace("{topic_id}", "1")
                 .replace("{entry_id}", "1")
                 .replace("{flight_id}", "falcon-10")
                 .replace("{session_key}", "s1")

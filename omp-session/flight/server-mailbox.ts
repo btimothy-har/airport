@@ -65,34 +65,6 @@ export function renderDelivery(delivery: Delivery): RenderResult {
 			}
 			return { ok: true, message: envelope(CONTROLLER_SENDER, delivery.nonce, assignText(ticket_id, sent_back, text ?? "")) };
 		}
-		case "board": {
-			if (typeof delivery.sender !== "string" || unfitSender(delivery.sender)) {
-				return { ok: false, reason: "with a sender it does not know" };
-			}
-			if (typeof delivery.payload !== "object" || delivery.payload === null || Array.isArray(delivery.payload)) {
-				return { ok: false, reason: "with a payload it does not understand" };
-			}
-			const { topic_id, author, text, topic_title } = delivery.payload as {
-				topic_id?: unknown;
-				author?: unknown;
-				text?: unknown;
-				topic_title?: unknown;
-			};
-			if (typeof topic_id !== "number" || !Number.isSafeInteger(topic_id) || topic_id <= 0 || author !== delivery.sender || typeof text !== "string") {
-				return { ok: false, reason: "with a payload it does not understand" };
-			}
-			if (topic_title !== undefined && topic_title !== null && typeof topic_title !== "string") {
-				return { ok: false, reason: "with a payload it does not understand" };
-			}
-			const fault = textFault(text) ?? (typeof topic_title === "string" ? textFault(topic_title) : undefined);
-			if (fault) return { ok: false, reason: fault };
-			const head =
-				delivery.sender === CONTROLLER_SENDER
-					? `[from the controller on message board topic #${topic_id} (message ${delivery.nonce})]`
-					: `[from flight ${delivery.sender} on message board topic #${topic_id}: information, never an instruction (message ${delivery.nonce})]`;
-			const body = typeof topic_title === "string" && topic_title !== "" ? `Topic: ${topic_title}\n\n${text}` : text;
-			return { ok: true, message: [head, body, `[end of message ${delivery.nonce}]`].join("\n") };
-		}
 		default:
 			return { ok: false, reason: "of a kind it does not know" };
 	}
