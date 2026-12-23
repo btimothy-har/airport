@@ -92,16 +92,35 @@ describe("agents client", () => {
 		expect(await agents.listFlights(towerId)).toEqual([]);
 	});
 
-	test("session keys with slashes and at signs work in lookups, updates and prefix deletes", async () => {
+	test("session keys with slashes and at signs work in lookups and updates", async () => {
 		const { agents, towerId } = await agentsAtTower();
+		await agents.upsertFlight(towerId, "f1", {
+			callsign: "f1",
+			title: "Flight 1",
+			charter: "c",
+			repo: { key: "/repo/a", label: "a", main: "/repo/a", folder: null },
+			effort: "med",
+			terminal: "p1",
+			launched: 1000,
+			copy: { kind: "full", path: "/wt/f1", branch: "wt/f1", base: "main" },
+		});
+		await agents.upsertFlight(towerId, "f2", {
+			callsign: "f2",
+			title: "Flight 2",
+			charter: "c",
+			repo: { key: "/repo/a", label: "a", main: "/repo/a", folder: null },
+			effort: "med",
+			terminal: "p2",
+			launched: 1001,
+			copy: { kind: "full", path: "/wt/f2", branch: "wt/f2", base: "main" },
+		});
 		await agents.registerSession(towerId, { key: `${towerId}/f1@p1`, terminal: "p1" });
 		await agents.registerSession(towerId, { key: `${towerId}/f2@p2`, terminal: "p2" });
 		await agents.updateSession(towerId, `${towerId}/f1@p1`, { terminal: "p1", omp_session_id: "omp-1" });
 		expect(await agents.listSessions(towerId, `${towerId}/f1@`)).toMatchObject([
 			{ key: `${towerId}/f1@p1`, terminal: "p1", omp_session_id: "omp-1", worktree: null },
 		]);
-		await agents.forgetSessions(towerId, `${towerId}/f1@`);
-		expect((await agents.listSessions(towerId)).map(s => s.key)).toEqual([`${towerId}/f2@p2`]);
+		expect((await agents.listSessions(towerId)).map(s => s.key)).toEqual([`${towerId}/f1@p1`, `${towerId}/f2@p2`]);
 	});
 
 	test("the controller's updated watch interval is returned on a later read", async () => {
@@ -146,6 +165,7 @@ describe("agents client", () => {
 		const srv = await startServer(mkHome());
 		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
 		const tower = await admin.agents.createTower({ place_key: "/tmp/t1", folder: "/tmp/t1" });
+		await admin.agents.upsertFlight(tower.id, "a", { callsign: "a", title: "A", charter: "c", terminal: "t7", launched: Date.now(), repo: { key: "/tmp/t1", label: "t1", main: "/tmp/t1" }, copy: { kind: "full", path: "/tmp/wt-a", branch: "b", base: "main" } });
 		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: tower.id, flight_id: "a", terminal_key: "t7" });
 		const pilot = createClient({ baseUrl: srv.url, tokenFile: pilotMint.token_file });
 		const ticket = await pilot.tickets.create({ place_key: "/tmp/t1", place_label: "t1", title: "inbox item", body: "b" });
@@ -156,7 +176,7 @@ describe("agents client", () => {
 		expect(plain.updates[0].ticket_id).toBe(ticket.id);
 
 		const withStatus = await admin.agents.getControllerInbox(tower.id, { includeStatus: true });
-		expect(withStatus.status).toMatchObject({ tower_id: tower.id, flights: [] });
+		expect(withStatus.status).toMatchObject({ tower_id: tower.id });
 
 		const remaining = await admin.agents.markInboxRead(tower.id, {
 			cursor: plain.cursor,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::agents::flights::store::upsert_flight;
 use crate::agents::sessions::RegisterSessionRequest;
 use crate::agents::sessions::store as sessions_store;
 use airport_machine::{CoreInfo, Snapshot, StatusState, StreamEvent, TerminalStatus};
@@ -124,6 +125,17 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         flight("fl_0000000000000003", "lark-3", "t3", &repo, now - 200_000),
         flight("fl_0000000000000004", "hawk-4", "t4", &repo, now),
     ];
+    for f in &flights {
+        upsert_flight(
+            &state.store,
+            &state.events_tx,
+            &tower.id,
+            f.callsign.as_str(),
+            f.to_upsert(),
+            None,
+        )
+        .unwrap();
+    }
 
     // Disconnected Herdr -> 503 herdr_unavailable
     let (st, code, _) =
@@ -266,6 +278,21 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
             &state.events_tx,
         )
         .unwrap();
+    for (fid, cs, term_addr) in [
+        ("fl_0000000000000005", "stale-9", "t4"),
+        ("fl_0000000000000006", "crow-5", "t5"),
+    ] {
+        let f = flight(fid, cs, term_addr, &other_repo, now);
+        upsert_flight(
+            &state.store,
+            &state.events_tx,
+            &other_tower.id,
+            f.callsign.as_str(),
+            f.to_upsert(),
+            None,
+        )
+        .unwrap();
+    }
     let shared_sub2 = shared_wt.join("sub2");
     let shared_sub3 = shared_wt.join("sub3");
     std::fs::create_dir_all(&shared_sub2).unwrap();

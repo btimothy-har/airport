@@ -201,7 +201,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		const emptyTower = await human.agents.createTower({ place_key: repoEmpty, folder: repoEmpty, label: "repo-empty" });
 		await human.agents.updateTower(emptyTower.id, { repo: { key: repoEmpty, label: "repo-empty", main: repoEmpty } });
 		const plainTower = await human.agents.createTower({ place_key: plainReal, folder: plainReal });
-		await human.agents.registerSession(tower.id, { key: `${tower.id}/falcon-10@t_old`, terminal: "t_old" });
 
 		const postNew = (tid: string, body: Record<string, unknown>, token = srv.humanToken) =>
 			fetch(`${srv.url}/api/v1/machine/towers/${tid}/flights`, {
@@ -233,7 +232,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(runParams[0].labels).toEqual({ "airport.tower": tower.id, "airport.role": "flight", "airport.flight": "falcon-10" });
 		expect(created.text).toBe("started falcon-10 · Fix bug as t_1");
 		expect((await human.agents.listFlights(tower.id)).map(f => f.callsign)).toContain("falcon-10");
-		expect((await human.agents.listSessions(tower.id, `${tower.id}/falcon-10@`)).some(s => s.terminal === "t_old")).toBe(false);
 		expect(fs.existsSync(path.join(fakeUserHome, ".local/state/airport-launch.lock"))).toBe(false);
 		expect(fs.existsSync(path.join(fakeUserHome, ".local/state/airport-launch-settled"))).toBe(false);
 
@@ -271,12 +269,12 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 			launched: 100,
 			copy: { kind: "full", path: path.join(home, "old-wt-heron"), branch: "wt/old-heron", base: "main" },
 		});
-		await human.agents.deleteFlight(tower.id, oldHeron.id);
 		const pilotHeron = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "heron-13", terminal_key: "t0" });
 		const pilotHeronClient = createClient({ baseUrl: srv.url, token: pilotHeron.token });
 		const tk = await human.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Held", body: "b" });
 		await human.tickets.postUpdate(tk.id, { state: "ready", text: "r" });
 		await pilotHeronClient.tickets.postUpdate(tk.id, { state: "claimed", text: "c" });
+		await human.agents.deleteFlight(tower.id, oldHeron.id);
 		// Validation (400) and conflict (409) errors create no flight row or worktree.
 		const flightsBeforeErrors = (await human.agents.listFlights(tower.id)).map(f => f.id);
 		const wtsBeforeErrors = listWts();

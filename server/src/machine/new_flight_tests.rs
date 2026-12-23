@@ -13,7 +13,9 @@ async fn callsign_pick_avoids_other_tower_flights_and_open_ticket_reserved_names
         .with_conn(|c| {
             c.execute_batch(
                 "INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('tw_2', '/other', '/other', '', 1000);
-                 INSERT INTO tower_state (tower_id, ended_at) VALUES ('tw_2', NULL);",
+                 INSERT INTO tower_state (tower_id, ended_at) VALUES ('tw_2', NULL);
+                 INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES ('ag_c000000000000002', 'tw_2', NULL, 'controller', 1000);
+                 INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab) VALUES ('ag_c000000000000002', 0, 1000, NULL, NULL, NULL);",
             )
             .map_err(internal)?;
             let tx = c.unchecked_transaction().map_err(internal)?;
@@ -26,8 +28,20 @@ async fn callsign_pick_avoids_other_tower_flights_and_open_ticket_reserved_names
                     .map_err(internal)?;
                 let mut stmt_fs = tx
                     .prepare(
-                        "INSERT INTO flight_state (flight_id, status, copy_json, terminal, launched, closed_at)
-                         VALUES (?1, 'open', '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}', 't', 1, NULL)",
+                        "INSERT INTO flight_state (flight_id, status, copy_json, launched, closed_at)
+                         VALUES (?1, 'open', '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}', 1, NULL)",
+                    )
+                    .map_err(internal)?;
+                let mut stmt_a = tx
+                    .prepare(
+                        "INSERT INTO agents (id, tower_id, flight_id, kind, created_at)
+                         VALUES (?1, 'tw_2', ?2, 'pilot', 1)",
+                    )
+                    .map_err(internal)?;
+                let mut stmt_as = tx
+                    .prepare(
+                        "INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab)
+                         VALUES (?1, 0, 1, NULL, 't', NULL)",
                     )
                     .map_err(internal)?;
                 let mut idx: u64 = 1;
@@ -38,9 +52,12 @@ async fn callsign_pick_avoids_other_tower_flights_and_open_ticket_reserved_names
                             continue;
                         }
                         let fid = format!("fl_{idx:016x}");
+                        let aid = format!("ag_{idx:016x}");
                         idx += 1;
                         stmt_f.execute([&fid, &name]).map_err(internal)?;
                         stmt_fs.execute([&fid]).map_err(internal)?;
+                        stmt_a.execute([&aid, &fid]).map_err(internal)?;
+                        stmt_as.execute([&aid]).map_err(internal)?;
                     }
                 }
             }
@@ -80,8 +97,20 @@ async fn callsign_pick_avoids_other_tower_flights_and_open_ticket_reserved_names
             )
             .map_err(internal)?;
             c.execute(
-                "INSERT INTO flight_state (flight_id, status, copy_json, terminal, launched, closed_at)
-                 VALUES ('fl_000000000000ffff', 'open', '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}', 't', 1, NULL)",
+                "INSERT INTO flight_state (flight_id, status, copy_json, launched, closed_at)
+                 VALUES ('fl_000000000000ffff', 'open', '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}', 1, NULL)",
+                [],
+            )
+            .map_err(internal)?;
+            c.execute(
+                "INSERT INTO agents (id, tower_id, flight_id, kind, created_at)
+                 VALUES ('ag_000000000000ffff', 'tw_2', 'fl_000000000000ffff', 'pilot', 1)",
+                [],
+            )
+            .map_err(internal)?;
+            c.execute(
+                "INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab)
+                 VALUES ('ag_000000000000ffff', 0, 1, NULL, 't', NULL)",
                 [],
             )
             .map_err(internal)
@@ -192,7 +221,9 @@ async fn callsign_pick_prefers_bird_not_already_used_by_this_tower() {
         .with_conn(|c| {
             c.execute_batch(
                 "INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('tw_2', '/other', '/other', '', 1000);
-                 INSERT INTO tower_state (tower_id, ended_at) VALUES ('tw_2', NULL);",
+                 INSERT INTO tower_state (tower_id, ended_at) VALUES ('tw_2', NULL);
+                 INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES ('ag_c000000000000002', 'tw_2', NULL, 'controller', 1000);
+                 INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab) VALUES ('ag_c000000000000002', 0, 1000, NULL, NULL, NULL);",
             )
             .map_err(internal)?;
             c.execute(
@@ -202,8 +233,20 @@ async fn callsign_pick_prefers_bird_not_already_used_by_this_tower() {
             )
             .map_err(internal)?;
             c.execute(
-                "INSERT INTO flight_state (flight_id, status, copy_json, terminal, launched, closed_at)
-                 VALUES ('fl_0000000000010000', 'open', '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}', 't', 1, NULL)",
+                "INSERT INTO flight_state (flight_id, status, copy_json, launched, closed_at)
+                 VALUES ('fl_0000000000010000', 'open', '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}', 1, NULL)",
+                [],
+            )
+            .map_err(internal)?;
+            c.execute(
+                "INSERT INTO agents (id, tower_id, flight_id, kind, created_at)
+                 VALUES ('ag_0000000000010000', 'tw_1', 'fl_0000000000010000', 'pilot', 1)",
+                [],
+            )
+            .map_err(internal)?;
+            c.execute(
+                "INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab)
+                 VALUES ('ag_0000000000010000', 0, 1, NULL, 't', NULL)",
                 [],
             )
             .map_err(internal)?;
@@ -217,8 +260,20 @@ async fn callsign_pick_prefers_bird_not_already_used_by_this_tower() {
                     .map_err(internal)?;
                 let mut stmt_fs = tx
                     .prepare(
-                        "INSERT INTO flight_state (flight_id, status, copy_json, terminal, launched, closed_at)
-                         VALUES (?1, 'open', '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}', 't', 1, NULL)",
+                        "INSERT INTO flight_state (flight_id, status, copy_json, launched, closed_at)
+                         VALUES (?1, 'open', '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}', 1, NULL)",
+                    )
+                    .map_err(internal)?;
+                let mut stmt_a = tx
+                    .prepare(
+                        "INSERT INTO agents (id, tower_id, flight_id, kind, created_at)
+                         VALUES (?1, 'tw_2', ?2, 'pilot', 1)",
+                    )
+                    .map_err(internal)?;
+                let mut stmt_as = tx
+                    .prepare(
+                        "INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab)
+                         VALUES (?1, 0, 1, NULL, 't', NULL)",
                     )
                     .map_err(internal)?;
                 let mut idx: u64 = 0x20000;
@@ -229,9 +284,12 @@ async fn callsign_pick_prefers_bird_not_already_used_by_this_tower() {
                             continue;
                         }
                         let fid = format!("fl_{idx:016x}");
+                        let aid = format!("ag_{idx:016x}");
                         idx += 1;
                         stmt_f.execute([&fid, &name]).map_err(internal)?;
                         stmt_fs.execute([&fid]).map_err(internal)?;
+                        stmt_a.execute([&aid, &fid]).map_err(internal)?;
+                        stmt_as.execute([&aid]).map_err(internal)?;
                     }
                 }
             }
@@ -274,10 +332,18 @@ async fn excluded_callsigns_keeps_open_and_ticket_reserved_but_not_unreserved_cl
                    VALUES ('fl_0000000000000001', 'tw_1', 'falcon-10', 'Open', 'C', '{\"key\":\"/o\",\"label\":\"o\",\"main\":\"/o\"}', 1),
                           ('fl_0000000000000002', 'tw_1', 'heron-13', 'Closed reserved', 'C', '{\"key\":\"/o\",\"label\":\"o\",\"main\":\"/o\"}', 1),
                           ('fl_0000000000000003', 'tw_1', 'wren-22', 'Closed free', 'C', '{\"key\":\"/o\",\"label\":\"o\",\"main\":\"/o\"}', 1);
-                 INSERT INTO flight_state (flight_id, status, copy_json, terminal, launched, closed_at)
-                   VALUES ('fl_0000000000000001', 'open', '{\"kind\":\"full\",\"path\":\"/w1\",\"branch\":\"b1\",\"base\":\"m\"}', 't1', 1, NULL),
-                          ('fl_0000000000000002', 'closed', '{\"kind\":\"full\",\"path\":\"/w2\",\"branch\":\"b2\",\"base\":\"m\"}', 't2', 1, 2),
-                          ('fl_0000000000000003', 'closed', '{\"kind\":\"full\",\"path\":\"/w3\",\"branch\":\"b3\",\"base\":\"m\"}', 't3', 1, 2);",
+                 INSERT INTO flight_state (flight_id, status, copy_json, launched, closed_at)
+                   VALUES ('fl_0000000000000001', 'open', '{\"kind\":\"full\",\"path\":\"/w1\",\"branch\":\"b1\",\"base\":\"m\"}', 1, NULL),
+                          ('fl_0000000000000002', 'closed', '{\"kind\":\"full\",\"path\":\"/w2\",\"branch\":\"b2\",\"base\":\"m\"}', 1, 2),
+                          ('fl_0000000000000003', 'closed', '{\"kind\":\"full\",\"path\":\"/w3\",\"branch\":\"b3\",\"base\":\"m\"}', 1, 2);
+                 INSERT INTO agents (id, tower_id, flight_id, kind, created_at)
+                   VALUES ('ag_0000000000000001', 'tw_1', 'fl_0000000000000001', 'pilot', 1),
+                          ('ag_0000000000000002', 'tw_1', 'fl_0000000000000002', 'pilot', 1),
+                          ('ag_0000000000000003', 'tw_1', 'fl_0000000000000003', 'pilot', 1);
+                 INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab)
+                   VALUES ('ag_0000000000000001', 0, 1, NULL, 't1', NULL),
+                          ('ag_0000000000000002', 0, 1, NULL, 't2', NULL),
+                          ('ag_0000000000000003', 0, 1, NULL, 't3', NULL);",
             )
             .map_err(internal)
         })

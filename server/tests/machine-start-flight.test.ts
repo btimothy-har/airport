@@ -108,10 +108,11 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
 		const tw2 = await createTower(srv, human, { place_key: otherRepo, folder: otherRepo });
 		await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
+		await putFlight(srv, tw2, otherRepo, "hawk-1", "t2", otherRepo);
 		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null, terminal_key: `controller:${tw1}` })).token;
 		const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "hawk-1", terminal_key: "t1" })).token;
 		const earlierPilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "hawk-1", terminal_key: "t0" })).token;
-		const otherTowerPilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tw2, flight_id: "hawk-1", terminal_key: "t1" })).token;
+		const otherTowerPilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tw2, flight_id: "hawk-1", terminal_key: "t2" })).token;
 		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/hawk-1@t1`, terminal: "t1", run_id: "r1", worktree: wt });
 
 		const held = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "held", body: "b" }));
@@ -139,25 +140,25 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		expect(res.status).toBe(200);
 		const body = await readJson<StartFlightResponse>(res);
 		expect(body.remade_copy).toBe(false);
-		expect(body.released_tickets).toEqual([held.id, blocked.id]);
+		expect(body.released_tickets).toEqual([held.id, blocked.id, earlierHeld.id]);
 		expect(body.unclaimed_assigned_tickets).toEqual([assigned.id]);
 		expect(body.flight.terminal).toBe("tnew1");
 		expect(body.flight.copy.path).toBe(wt);
 		expect(body.text).toContain(`started hawk-1 again as tnew1 in ${wt}`);
-		expect(body.text).toContain(`Back in the queue: #${held.id}, #${blocked.id}`);
+		expect(body.text).toContain(`Back in the queue: #${held.id}, #${blocked.id}, #${earlierHeld.id}`);
 		expect(body.text).toContain(`Assigned to its earlier session and not claimed: #${assigned.id}: assign them again`);
 
 		const runCall = standIn.calls.find(c => c.method === "terminal.run");
 		expect(((runCall?.params?.argv as string[] | undefined) ?? []).join(" ")).toContain("--continue");
 
-		for (const id of [held.id, blocked.id]) {
+		for (const id of [held.id, blocked.id, earlierHeld.id]) {
 			const view = await readJson<{ ticket: { state: string }; updates: Array<{ text: string }> }>(
 				await fetch(`${srv.url}/api/v1/tickets/${id}`, { headers: hdrs(human) }),
 			);
 			expect(view.ticket.state).toBe("ready");
 			expect(view.updates.at(-1)?.text).toBe("the flight was started again");
 		}
-		for (const id of [earlierHeld.id, otherHeld.id]) {
+		for (const id of [otherHeld.id]) {
 			const view = await readJson<{ ticket: { state: string } }>(
 				await fetch(`${srv.url}/api/v1/tickets/${id}`, { headers: hdrs(human) }),
 			);
@@ -249,7 +250,13 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 			`flight hawk-1: its worktree ${wt} is the worktree of owl-2 (t2): bring it to the user`,
 		);
 
-		expect((await fetch(`${srv.url}/api/v1/towers/${tw1}/sessions?prefix=${tw1}/owl-2@t2`, { method: "DELETE", headers: hdrs(human) })).status).toBe(204);
+		expect((await fetch(`${srv.url}/api/v1/towers/${tw1}/flights/owl-2`, { method: "DELETE", headers: hdrs(human) })).status).toBe(204);
+		standIn.standIn.setNextSnapshot([
+			{ address: "t1", state: "finished", labels: { "airport.tower": tw1, "airport.flight": "hawk-1" } },
+			{ address: "t3", state: "live", labels: { "airport.tower": tw2, "airport.flight": "jay-3" }, status: { app: "omp", state: "idle" } },
+		]);
+		standIn.standIn.dropClient();
+		await standIn.standIn.waitConnected(3);
 		await post(`${srv.url}/api/v1/towers/${tw2}/sessions`, human, { key: `${tw2}/jay-3@t3`, terminal: "t3", run_id: "r3", worktree: wt });
 
 		const ctrlRes = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/hawk-1/start`, ctrl);

@@ -146,6 +146,7 @@ describe("airport-server request log", () => {
 		const { id: towerId } = (await towerRes.json()) as { id: string };
 
 		const ctrlTok = await mintToken(url, auth, { role: "controller", tower_id: towerId, terminal_key: `controller:${towerId}` });
+		expect((await fetch(`${url}/api/v1/towers/${towerId}/flights/avocet-24`, { method: "PUT", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ callsign: "avocet-24", title: "A", charter: "c", terminal: "flight:avocet-24", launched: 1, repo: { key: "/work/repo", label: "repo", main: "/work/repo" }, copy: { kind: "full", path: "/tmp/wt-av", branch: "b", base: "main" } }) })).status).toBe(200);
 		const pilotTok = await mintToken(url, auth, {
 			role: "pilot",
 			tower_id: towerId,

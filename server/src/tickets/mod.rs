@@ -10,6 +10,8 @@ pub mod routes;
 pub mod store;
 #[cfg(test)]
 mod store_tests;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub mod text;
 pub mod updates;
 

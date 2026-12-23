@@ -79,11 +79,16 @@ describe("compaction checkpoints auth and scoping", () => {
 			expect(got.body.summary).toBe("Pilot summary");
 		}
 
-		const del = await fetch(
+		const forgetRes = await fetch(
 			`${srv.url}/api/v1/towers/${towerId}/sessions?prefix=${encodeURIComponent(kestrel.key)}`,
 			{ method: "DELETE", headers: bearer(ctrl) },
 		);
-		expect(del.status).toBe(204);
+		expect(forgetRes.status).toBe(405);
+		const closeFlight = await fetch(
+			`${srv.url}/api/v1/towers/${towerId}/flights/kestrel-1`,
+			{ method: "DELETE", headers: bearer(ctrl) },
+		);
+		expect(closeFlight.status).toBe(204);
 		const afterForget = await getCheckpoints<CompactionCheckpoint>(srv, towerId, ctrl, "/2");
 		expect(afterForget.res.status).toBe(200);
 		expect(afterForget.body.summary).toBe("Pilot summary");
@@ -97,7 +102,7 @@ describe("compaction checkpoints auth and scoping", () => {
 		expect((await postCheckpoint(srv, towerId, ctrl, checkpointPayload(ctrlKey, { compaction_entry_id: "c2" }))).res.status).toBe(201);
 		const db = new Database(path.join(home, "airport.db"));
 		try {
-			db.run("UPDATE compaction_checkpoints SET at = CASE seq WHEN 1 THEN 3000 WHEN 2 THEN 2000 ELSE 1000 END WHERE tower_id = ?", [towerId]);
+			db.run("UPDATE checkpoints SET at = CASE seq WHEN 1 THEN 3000 WHEN 2 THEN 2000 ELSE 1000 END WHERE tower_id = ?", [towerId]);
 		} finally {
 			db.close();
 		}
@@ -135,7 +140,7 @@ describe("compaction checkpoints auth and scoping", () => {
 			headers: { ...bearer(srv.humanToken), "content-type": "application/json" },
 			body: "{not-json",
 		});
-		expect(humanBadJson.status).toBe(403);
+		expect(humanBadJson.status).toBe(400);
 
 		expect((await getCheckpoints(srv, tw2, ctrl1.token, "?limit=0")).res.status).toBe(403);
 		expect((await getCheckpoints(srv, tw2, ctrl1.token, "/abc")).res.status).toBe(403);
@@ -163,14 +168,15 @@ describe("compaction checkpoints auth and scoping", () => {
 		const srv = await startServer(home);
 		const tw1 = await createTower(srv, "/work/tw1");
 		const tw2 = await createTower(srv, "/work/tw2");
-		const ctrl2Key = `controller:${tw2}`;
+		const ctrl2Key = `${tw2}/controller`;
+		const ctrl2Terminal = `controller:${tw2}`;
 		const ctrl2 = await mintTokenFile(srv, {
 			role: "controller",
 			tower_id: tw2,
 			flight_id: null,
-			terminal_key: ctrl2Key,
+			terminal_key: ctrl2Terminal,
 		});
-		await registerSession(srv, tw2, ctrl2.token, ctrl2Key, ctrl2Key);
+		await registerSession(srv, tw2, ctrl2.token, ctrl2Key, ctrl2Terminal);
 		const kestrel = await mintPilot(srv, tw1, "kestrel-1", "t1");
 		const unregistered = await mintPilot(srv, tw1, "unregistered-9", "t9", false);
 
@@ -185,7 +191,7 @@ describe("compaction checkpoints auth and scoping", () => {
 			`${srv.url}/api/v1/towers/${tw2}/sessions?prefix=${encodeURIComponent("controller:")}`,
 			{ method: "DELETE", headers: bearer(ctrl2.token) },
 		);
-		expect(delTw2Sessions.status).toBe(204);
+		expect(delTw2Sessions.status).toBe(405);
 		const db = new Database(path.join(home, "airport.db"));
 		try {
 			db.run("UPDATE tower_state SET ended_at = 1 WHERE tower_id = ?", [tw2]);
@@ -199,8 +205,8 @@ describe("compaction checkpoints auth and scoping", () => {
 			unregistered.token,
 			checkpointPayload(unregistered.key),
 		);
-		expect(missingSession.res.status).toBe(404);
-		expect(missingSession.body.error).toBe("not_found");
+		expect(missingSession.res.status).toBe(409);
+		expect(missingSession.body.error).toBe("conflict");
 
 		const endedPost = await postCheckpoint<ErrorResponse>(srv, tw2, ctrl2.token, checkpointPayload(ctrl2Key));
 		expect(endedPost.res.status).toBe(409);

@@ -66,22 +66,55 @@ fn bad_limit() -> Response {
     )
 }
 
-fn claimed_tickets_by_holder(store: &Store) -> Result<HashMap<String, Vec<i64>>, StoreError> {
+fn claimed_tickets_by_flight(
+    store: &Store,
+) -> Result<HashMap<airport_protocol::FlightId, Vec<i64>>, StoreError> {
     store.with_conn(|conn| {
         let mut stmt = conn
             .prepare(
-                "SELECT id, holder FROM tickets WHERE state = 'claimed' AND holder IS NOT NULL ORDER BY id ASC",
+                "SELECT id, holding_flight_id FROM tickets
+                 WHERE state = 'claimed' AND holding_flight_id IS NOT NULL
+                 ORDER BY id ASC",
             )
             .map_err(internal)?;
-        let mut held: HashMap<String, Vec<i64>> = HashMap::new();
+        let mut held: HashMap<airport_protocol::FlightId, Vec<i64>> = HashMap::new();
         for row in stmt
-            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    airport_protocol::FlightId::new(r.get::<_, String>(1)?),
+                ))
+            })
             .map_err(internal)?
         {
-            let (id, holder) = row.map_err(internal)?;
-            held.entry(holder).or_default().push(id);
+            let (id, fid) = row.map_err(internal)?;
+            held.entry(fid).or_default().push(id);
         }
         Ok(held)
+    })
+}
+
+fn agent_flight_ids(
+    store: &Store,
+) -> Result<HashMap<airport_protocol::AgentId, airport_protocol::FlightId>, StoreError> {
+    store.with_conn(|conn| {
+        let mut stmt = conn
+            .prepare("SELECT id, flight_id FROM agents WHERE flight_id IS NOT NULL")
+            .map_err(internal)?;
+        let mut map = HashMap::new();
+        for row in stmt
+            .query_map([], |r| {
+                Ok((
+                    airport_protocol::AgentId::new(r.get::<_, String>(0)?),
+                    airport_protocol::FlightId::new(r.get::<_, String>(1)?),
+                ))
+            })
+            .map_err(internal)?
+        {
+            let (aid, fid) = row.map_err(internal)?;
+            map.insert(aid, fid);
+        }
+        Ok(map)
     })
 }
 
@@ -185,7 +218,7 @@ fn build_sessions(
                     held_tickets: Vec::new(),
                 },
                 shown_space.to_string(),
-                Some(row.key),
+                Some(row.agent_id),
                 file,
             ));
         }
@@ -216,13 +249,14 @@ fn build_sessions(
 
     let more = entries.len().saturating_sub(limit) as i64;
     entries.truncate(limit);
-    let held = claimed_tickets_by_holder(store)?;
+    let held = claimed_tickets_by_flight(store)?;
+    let agent_flights = agent_flight_ids(store)?;
     let mut lines = vec![format!(
         "Earlier sessions of the {} tower's folder, newest first {SESSIONS_MARK}:",
         prompt_line(tower_label(&tower))
     )];
     let mut sessions = Vec::with_capacity(entries.len());
-    for (mut entry, workspace, key, path) in entries {
+    for (mut entry, workspace, agent_id, path) in entries {
         if matches!(
             entry.kind,
             MachineSessionKind::Closed | MachineSessionKind::Earlier
@@ -235,7 +269,12 @@ fn build_sessions(
         {
             entry.title = Some(t);
         }
-        if let Some(ids) = key.as_deref().and_then(|k| held.get(k)) {
+        if entry.kind != MachineSessionKind::Earlier
+            && let Some(ids) = agent_id
+                .as_ref()
+                .and_then(|aid| agent_flights.get(aid))
+                .and_then(|fid| held.get(fid))
+        {
             entry.held_tickets = ids.clone();
         }
         lines.extend(entry_lines(&entry, &workspace));

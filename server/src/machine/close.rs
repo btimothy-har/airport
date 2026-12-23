@@ -221,14 +221,11 @@ pub async fn close_flight(
             .and_then(|root| session_files(&root, &[id]).remove(id))
             .map(|p| p.display().to_string())
     });
-    let unclaimed_assigned_tickets = match close_store::open_assigned_tickets(
-        &state.store,
-        &tower.place_key,
-        &flight.terminal,
-    ) {
-        Ok(ids) => ids,
-        Err(err) => return map_err(err),
-    };
+    let unclaimed_assigned_tickets =
+        match close_store::open_assigned_tickets(&state.store, &tower.place_key, &flight.id) {
+            Ok(ids) => ids,
+            Err(err) => return map_err(err),
+        };
 
     let mut lines = vec![format!("closed {}", flight.callsign)];
     if !released_tickets.is_empty() {

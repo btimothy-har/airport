@@ -14,7 +14,7 @@ type ErrBody = components["schemas"]["ErrorResponse"];
 type LabelList = components["schemas"]["LabelListResponse"];
 type ReleaseAllResp = components["schemas"]["ReleaseAllTicketsResponse"];
 type SessionList = components["schemas"]["SessionListResponse"];
-type SessionRecord = components["schemas"]["SessionRecord"];
+type SessionRecord = components["schemas"]["SessionView"];
 type Ticket = components["schemas"]["Ticket"];
 type TicketList = components["schemas"]["TicketListResponse"];
 type TicketPlaceList = components["schemas"]["TicketPlaceListResponse"];
@@ -103,7 +103,6 @@ async function mkTower(url: string, tok: string, placeKey = "/work/repo-t1"): Pr
 	expect(r.status).toBe(201);
 	return r.body.id;
 }
-
 async function setupWorld() {
 	const s = await startAt();
 	const t1 = await mkTower(s.url, s.humanToken, "/work/repo-t1");
@@ -144,8 +143,8 @@ const getInbox = (url: string, tok: string, tower: string) =>
 	api<ControllerInbox & ErrBody>(url, `/api/v1/towers/${tower}/inbox`, "GET", bearer(tok));
 const markRead = (url: string, tok: string, body: Record<string, unknown>, tower: string) =>
 	api<ErrBody>(url, `/api/v1/towers/${tower}/inbox/read`, "POST", bearer(tok), body);
-const regSession = (url: string, tok: string, tower: string, key: string, terminal: string) =>
-	api<SessionRecord>(url, `/api/v1/towers/${tower}/sessions`, "POST", bearer(tok), { key, terminal });
+const regSession = (url: string, tok: string, tower: string, key: string, terminal: string, runId?: string) =>
+	api<SessionRecord>(url, `/api/v1/towers/${tower}/sessions`, "POST", bearer(tok), { key, terminal, ...(runId ? { run_id: runId } : {}) });
 const patchSession = (url: string, tok: string, tower: string, key: string, body: Record<string, unknown>) =>
 	api<SessionRecord & ErrBody>(url, `/api/v1/towers/${tower}/sessions/${encodeURIComponent(key)}`, "PATCH", bearer(tok), body);
 
@@ -225,7 +224,7 @@ describe("durability and database open", () => {
 		const negRun = await runServeExpectFail(homeNeg);
 		expect(negRun.exitCode).not.toBe(0);
 		expect(negRun.stderr).toContain(
-			"this database was made by another build of the airport (schema version -1, this build uses 27)",
+			"this database was made by another build of the airport (schema version -1, this build uses 28)",
 		);
 		expect(fs.readFileSync(negPath).equals(negBytes)).toBe(true);
 		expect([`${negPath}-wal`, `${negPath}-shm`].map(f => fs.existsSync(f))).toEqual([false, false]);
@@ -244,7 +243,7 @@ describe("durability and database open", () => {
 		const walRun = await runServeExpectFail(s.home);
 		expect(walRun.exitCode).not.toBe(0);
 		expect(walRun.stderr).toContain(
-			"this database was made by another build of the airport (schema version 999, this build uses 27)",
+			"this database was made by another build of the airport (schema version 999, this build uses 28)",
 		);
 		expect(fs.readFileSync(walPath).equals(walBytes)).toBe(true);
 		expect([`${walPath}-wal`, `${walPath}-shm`].map(f => fs.existsSync(f))).toEqual([false, false]);
@@ -858,11 +857,15 @@ describe("controller news, state, and session rows", () => {
 
 	test("condition marks isolate across towers and survive a server restart", async () => {
 		const w = await setupWorld();
+		const f1T2 = (await mkFlight(w.url, w.humanToken, w.t2, "f1", "term1", "/work/repo")).id;
 		const db = new Database(path.join(w.home, "airport.db"));
 		try {
+			const fid = (t: string, cs: string) => db.query<{ id: string }, [string, string]>("SELECT id FROM flights WHERE tower_id = ? AND callsign = ?").get(t, cs)!.id;
+			const ctrl1Agent = db.query<{ id: string }, [string]>("SELECT id FROM agents WHERE tower_id = ? AND kind = 'controller'").get(w.t1)!.id;
+			const ctrl2Agent = db.query<{ id: string }, [string]>("SELECT id FROM agents WHERE tower_id = ? AND kind = 'controller'").get(w.t2)!.id;
 			db.run(
-				"INSERT INTO flight_conditions (tower_id, flight_terminal, condition) VALUES (?, 'f1@term1', 'blocked'), (?, 'f2@term2', 'ended'), (?, 'f1@term1', 'blocked')",
-				[w.t1, w.t1, w.t2],
+				"INSERT INTO controller_condition_acks (agent_id, flight_id, condition) VALUES (?, ?, 'blocked'), (?, ?, 'ended'), (?, ?, 'blocked')",
+				[ctrl1Agent, fid(w.t1, "f1"), ctrl1Agent, fid(w.t1, "f2"), ctrl2Agent, f1T2],
 			);
 		} finally {
 			db.close();
@@ -906,24 +909,29 @@ describe("controller news, state, and session rows", () => {
 		expect((await getInbox(w.url, w.ctrl1, w.t1)).body.updates).toEqual([]);
 	});
 
-	test("re-registering a session with a new terminal routes PATCH to the new terminal only and worktree-only PATCH preserves omp_session_id", async () => {
+	test("re-registering a session ends the prior session id and worktree-only PATCH preserves omp_session_id", async () => {
 		const w = await setupWorld();
-		expect((await regSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@a`, "term1")).status).toBe(201);
-		expect((await patchSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@a`, { terminal: "term1", omp_session_id: "omp-1" })).status).toBe(200);
+		const first = await regSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@term1`, "term1");
+		expect(first.status).toBe(201);
+		expect((await patchSession(w.url, w.ctrl1, w.t1, first.body.id, { omp_session_id: "omp-1" })).status).toBe(200);
 
-		const wtOnly = await patchSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@a`, { terminal: "term1", worktree: "/work/wt-1" });
+		const wtOnly = await patchSession(w.url, w.ctrl1, w.t1, first.body.id, { worktree: "/work/wt-1" });
 		expect(wtOnly.status).toBe(200);
-		expect(wtOnly.body).toMatchObject({ key: `${w.t1}/f1@a`, terminal: "term1", worktree: "/work/wt-1", omp_session_id: "omp-1" });
+		expect(wtOnly.body).toMatchObject({ key: `${w.t1}/f1@term1`, terminal: "term1", worktree: "/work/wt-1", omp_session_id: "omp-1" });
 
-		expect((await regSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@a`, "term2")).status).toBe(201);
-		expect((await patchSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@a`, { terminal: "term1", worktree: "/work/wt-old" })).status).toBe(404);
-		const patchedNew = await patchSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@a`, { terminal: "term2", worktree: "/work/wt-2" });
+		const second = await regSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@term2`, "term2", "run-2");
+		expect(second.status).toBe(201);
+		expect((await patchSession(w.url, w.ctrl1, w.t1, first.body.id, { worktree: "/work/wt-old" })).status).toBe(409);
+		const patchedNew = await patchSession(w.url, w.ctrl1, w.t1, second.body.id, { worktree: "/work/wt-2" });
 		expect(patchedNew.status).toBe(200);
-		expect(patchedNew.body).toMatchObject({ key: `${w.t1}/f1@a`, terminal: "term2", worktree: "/work/wt-2" });
+		expect(patchedNew.body).toMatchObject({ key: `${w.t1}/f1@term2`, terminal: "term2", worktree: "/work/wt-2" });
 	});
 
-	test("session PATCH ignores wrong terminal, missing key, case mismatches, and wildcards, and list and forget isolate by prefix and tower", async () => {
+	test("session PATCH ignores missing key, case mismatches, and wildcards, list isolates by prefix and tower, and DELETE sessions is 405", async () => {
 		const w = await setupWorld();
+		await mkFlight(w.url, w.humanToken, w.t1, "fix-build", "term1", "/work/repo");
+		await mkFlight(w.url, w.humanToken, w.t1, "fixxbuild", "term2", "/work/repo");
+		await mkFlight(w.url, w.humanToken, w.t2, "fix-build", "term9", "/work/repo");
 		const list = (tower: string, tok: string, prefix?: string) =>
 			api<SessionList>(
 				w.url,
@@ -932,32 +940,29 @@ describe("controller news, state, and session rows", () => {
 				bearer(tok),
 			);
 
-		expect((await regSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@a`, "term1")).status).toBe(201);
-		expect((await regSession(w.url, w.ctrl1, w.t1, "shared/fix_build@term1", "term1")).status).toBe(201);
-		expect((await regSession(w.url, w.ctrl1, w.t1, "shared/fixXbuild@term2", "term2")).status).toBe(201);
-		expect((await regSession(w.url, w.ctrl2, w.t2, "shared/fix_build@term9", "term9")).status).toBe(201);
+		expect((await regSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@term1`, "term1")).status).toBe(201);
+		expect((await regSession(w.url, w.ctrl1, w.t1, `${w.t1}/fix-build@term1`, "term1")).status).toBe(201);
+		expect((await regSession(w.url, w.ctrl1, w.t1, `${w.t1}/fixxbuild@term2`, "term2")).status).toBe(201);
+		expect((await regSession(w.url, w.ctrl2, w.t2, `${w.t2}/fix-build@term9`, "term9")).status).toBe(201);
 
 		for (const [key, body] of [
-			[`${w.t1}/f1@a`, { terminal: "term2", worktree: "/work/bad" }],
-			[`${w.t1}/f1@a`, { terminal: "term2", omp_session_id: "omp-bad" }],
-			[`${w.t1}/missing@a`, { terminal: "term1", worktree: "/work/bad" }],
-			[`${w.t1.toUpperCase()}/F1@A`, { terminal: "term1", worktree: "/work/bad" }],
-			[`${w.t1}/f1@a`, { terminal: "TERM1", worktree: "/work/bad" }],
-			[`${w.t1}/%`, { terminal: "term1", worktree: "/work/bad" }],
-			[`${w.t1}/_`, { terminal: "term1", worktree: "/work/bad" }],
+			[`${w.t1}/missing@term1`, { worktree: "/work/bad" }],
+			[`${w.t1.toUpperCase()}/F1@TERM1`, { worktree: "/work/bad" }],
+			[`${w.t1}/%`, { worktree: "/work/bad" }],
+			[`${w.t1}/_`, { worktree: "/work/bad" }],
 		] as const) {
 			expect((await patchSession(w.url, w.ctrl1, w.t1, key, { ...body })).status).toBe(404);
 		}
-		expect((await list(w.t1, w.ctrl1, `${w.t1}/f1@a`)).body.sessions).toMatchObject([
-			{ key: `${w.t1}/f1@a`, terminal: "term1", worktree: null, omp_session_id: null },
+		expect((await list(w.t1, w.ctrl1, `${w.t1}/f1@term1`)).body.sessions).toMatchObject([
+			{ key: `${w.t1}/f1@term1`, terminal: "term1", worktree: null, omp_session_id: null },
 		]);
 
 		expect((await list(w.t1, w.ctrl1, "")).body.sessions).toHaveLength(3);
+		expect((await list(w.t1, w.ctrl1, `${w.t1}/fix-build`)).body.sessions.map(s => s.key)).toEqual([`${w.t1}/fix-build@term1`]);
+		expect((await list(w.t1, w.ctrl1, `${w.t1}/fix_build`)).body.sessions).toEqual([]);
 		expect((await list(w.t1, w.ctrl1, "none/")).body.sessions).toEqual([]);
-		expect((await api<ErrBody>(w.url, `/api/v1/towers/${w.t1}/sessions?prefix=`, "DELETE", bearer(w.ctrl1))).status).toBe(400);
-
-		expect((await api(w.url, `/api/v1/towers/${w.t1}/sessions?prefix=shared/fix_build`, "DELETE", bearer(w.ctrl1))).status).toBe(204);
-		expect((await list(w.t1, w.ctrl1)).body.sessions.map(s => s.key)).toEqual(["shared/fixXbuild@term2", `${w.t1}/f1@a`]);
-		expect((await list(w.t2, w.ctrl2)).body.sessions.map(s => s.key)).toEqual(["shared/fix_build@term9"]);
+		expect((await api<ErrBody>(w.url, `/api/v1/towers/${w.t1}/sessions?prefix=`, "DELETE", bearer(w.ctrl1))).status).toBe(405);
+		expect((await api(w.url, `/api/v1/towers/${w.t1}/sessions?prefix=${encodeURIComponent(`${w.t1}/fix-build`)}`, "DELETE", bearer(w.ctrl1))).status).toBe(405);
+		expect((await list(w.t2, w.ctrl2)).body.sessions.map(s => s.key)).toEqual([`${w.t2}/fix-build@term9`]);
 	});
 });

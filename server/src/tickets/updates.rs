@@ -2,8 +2,8 @@ use crate::auth::TokenRole;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, internal, now_ms};
 use crate::tickets::actors::{
-    ActorRef, TICKET_FROM, TICKET_SELECT, UPDATE_FROM, UPDATE_SELECT, caller_holder_cols,
-    is_same_holder,
+    ActorRef, HOLDER_DISPLAY_SQL, TICKET_FROM, TICKET_SELECT, UPDATE_FROM, UPDATE_SELECT,
+    caller_holder_cols, is_same_holder,
 };
 use crate::tickets::contract::{
     CloseReason, PostTicketUpdateRequest, PostTicketUpdateResponse, ReleaseAllTicketsRequest,
@@ -598,19 +598,14 @@ pub(crate) fn release_tickets_for_holder_tx(
         .prepare(&format!(
             "SELECT {TICKET_SELECT} {TICKET_FROM}
              WHERE t.state IN ('claimed', 'blocked')
+               AND {HOLDER_DISPLAY_SQL} = ?1
              ORDER BY t.id ASC"
         ))
         .map_err(internal)?
-        .query_map([], row_to_stored_ticket)
+        .query_map(params![holder], row_to_stored_ticket)
         .map_err(internal)?
         .collect::<Result<Vec<_>, _>>()
-        .map_err(internal)?
-        .into_iter()
-        .filter(|s| {
-            s.ticket.holder.as_deref() == Some(holder)
-                || s.holding_flight_id.as_ref().map(FlightId::as_str) == Some(holder)
-        })
-        .collect();
+        .map_err(internal)?;
     release_stored_tickets_tx(tx, cfg, held, author, reason, event_tower_id, now)
 }
 
