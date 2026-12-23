@@ -397,6 +397,37 @@ describe("a real omp against the real Rust server", () => {
 		expect(turns.slice(turnsAfterRead).map(userTexts)).toEqual([]);
 	}, 120_000);
 
+	test("a pilot message arriving during the controller's reply after flight updates still delivers a count-only line once idle", async () => {
+		const world = await startWorld({ withFlight: false });
+		let turn = 0;
+		const provider = standInProvider(async () => {
+			turn++;
+			if (turn === 1) return { tool: "flight", input: { op: "updates" } };
+			if (turn === 2) {
+				// flight updates has returned and marked message 1 read; controller is still mid-turn replying.
+				await world.pilot.messageBoard.createTopic(world.towerId, { title: "Second", text: "secret-second-pilot-note" });
+				return "text";
+			}
+			return "text";
+		});
+		openProviders.push(provider);
+		const controller = await spawnInteractive(world.repo, world.controllerEnv(provider.url));
+		await until("controller SSE stream became live", async () => {
+			const row = (await world.human.agents.listSessions(world.towerId, `controller:${world.towerId}`)).find(r => r.key === `controller:${world.towerId}`);
+			return row?.presence === "live";
+		});
+
+		await world.pilot.messageBoard.createTopic(world.towerId, { title: "First", text: "secret-first-pilot-note" });
+		await until("controller received second unread count turn after reply", () => toolTurns(provider.requests).length >= 3);
+		await controller.stop();
+
+		const turns = toolTurns(provider.requests);
+		const secondTurnTexts = userTexts(turns[2]);
+		const countLines = secondTurnTexts.filter(t => t.startsWith("1 unread update from your flights."));
+		expect(countLines).toHaveLength(2);
+		expect(countLines.every(t => !t.includes("secret-second-pilot-note"))).toBe(true);
+	}, 120_000);
+
 	test("stopping and restarting the server under a live pilot reports the outage once in fixed words, reconnects, and delivers a post-restart message", async () => {
 		const world = await startWorld();
 		const provider = standInProvider(["text"]);
