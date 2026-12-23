@@ -1,4 +1,3 @@
-use airport_protocol::{Callsign, FlightId, FlightStatus};
 use crate::agents::flights::contract::{
     FlightEffort, FlightEventData, FlightRecord, PlaceRef, WorkingCopyRecord,
 };
@@ -8,6 +7,7 @@ use crate::deliveries::moves::move_plan_check_deliveries_tx;
 use crate::identifiers::validate_tower_identifier;
 use crate::plans::store::end_plan_of_closed_flight_tx;
 use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
+use airport_protocol::{Callsign, FlightId, FlightStatus};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use tokio::sync::broadcast;
 
@@ -101,10 +101,21 @@ pub(crate) fn list_flights_conn(
     conn: &rusqlite::Connection,
     tower_id: &str,
 ) -> Result<Vec<FlightRecord>, StoreError> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, title, charter, repo_json, effort, terminal, launched, copy_json
-             FROM flights WHERE tower_id = ?1 ORDER BY launched ASC, id ASC",
+    list_flights_conn_filtered(conn, tower_id, false)
+}
+
+pub(crate) fn list_flights_conn_filtered(
+    conn: &rusqlite::Connection,
+    tower_id: &str,
+    include_closed: bool,
+) -> Result<Vec<FlightRecord>, StoreError> {
+    let sql = if include_closed {
+        format!(
+            "{FLIGHT_SELECT} WHERE f.tower_id = ?1 ORDER BY fs.launched ASC, f.callsign ASC, f.id ASC"
+        )
+    } else {
+        format!(
+            "{FLIGHT_SELECT} WHERE f.tower_id = ?1 AND fs.status = 'open' ORDER BY fs.launched ASC, f.callsign ASC, f.id ASC"
         )
     };
     let mut stmt = conn.prepare(&sql).map_err(internal)?;

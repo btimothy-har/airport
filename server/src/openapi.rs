@@ -12,7 +12,9 @@ use crate::plans::*;
 use crate::scratchpad::*;
 use crate::tickets::*;
 use crate::workspace::*;
-use airport_protocol::{ConnectionListResponse, ConnectionRecord};
+use airport_protocol::{
+    Callsign, ConnectionListResponse, ConnectionRecord, FlightId, FlightStatus,
+};
 use utoipa::{
     Modify, OpenApi,
     openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme},

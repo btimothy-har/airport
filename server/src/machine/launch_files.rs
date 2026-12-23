@@ -287,17 +287,7 @@ mod tests {
 
         // Rollback when symlink rename fails (existing directory at link path): revokes token and removes id file.
         fs::create_dir_all(&link).unwrap();
-        assert!(
-            mint_flight_token(
-                &store,
-                &connections,
-                &ap_home,
-                "tw_1",
-                &cs,
-                "t_fail"
-            )
-            .is_err()
-        );
+        assert!(mint_flight_token(&store, &connections, &ap_home, "tw_1", &cs, "t_fail").is_err());
         assert!(!id_file.exists());
         let live_count: i64 = store
             .with_conn(|c| {

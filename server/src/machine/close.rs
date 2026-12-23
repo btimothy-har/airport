@@ -126,8 +126,11 @@ pub async fn close_flight(
         }
     }
     let space_dir = state.machine.airport_home.join("spaces").join(&tower.id);
-    let _ = std::fs::remove_file(space_dir.join(format!("flight-{}.token", flight.callsign.as_str())));
-    let _ = std::fs::remove_file(space_dir.join(format!("flight-{}.token-id", flight.callsign.as_str())));
+    let _ =
+        std::fs::remove_file(space_dir.join(format!("flight-{}.token", flight.callsign.as_str())));
+    let _ = std::fs::remove_file(
+        space_dir.join(format!("flight-{}.token-id", flight.callsign.as_str())),
+    );
     for (sess_key, run_id) in settled.ended_sessions {
         if !run_id.is_empty() {
             state

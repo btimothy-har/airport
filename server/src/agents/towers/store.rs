@@ -897,8 +897,8 @@ pub(crate) fn read_tower_status_conn(
             }
             None => (None, None, None, None, None, None, None),
         };
-        let can_see_plan =
-            pilot_flight_id.is_none_or(|pfid| pfid == fr.id.as_str() || pfid == fr.callsign.as_str());
+        let can_see_plan = pilot_flight_id
+            .is_none_or(|pfid| pfid == fr.id.as_str() || pfid == fr.callsign.as_str());
         let plan = if can_see_plan {
             let row = conn
                 .query_row(

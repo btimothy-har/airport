@@ -181,8 +181,10 @@ pub async fn handle_new_flight(
                     Err(err) => return map_err(err),
                 }
             }
-            let beside: HashSet<String> =
-                flights.iter().map(|f| bird_of(f.callsign.as_str()).to_string()).collect();
+            let beside: HashSet<String> = flights
+                .iter()
+                .map(|f| bird_of(f.callsign.as_str()).to_string())
+                .collect();
             match pick_callsign(&taken, &beside, random_unit()) {
                 Some(picked) => Callsign(picked),
                 None => return conflict("every callsign is taken: give the flight a name"),

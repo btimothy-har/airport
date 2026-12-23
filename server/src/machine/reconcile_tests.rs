@@ -252,8 +252,11 @@ fn settle_and_guard_cases() {
     let tk_ended = seed_ticket(&deps, "t1/f3@p3", Some("p3"));
     deps.store
         .with_conn(|c| {
-            c.execute("UPDATE tower_state SET ended_at = 1 WHERE tower_id = 't1'", [])
-                .map_err(internal)
+            c.execute(
+                "UPDATE tower_state SET ended_at = 1 WHERE tower_id = 't1'",
+                [],
+            )
+            .map_err(internal)
         })
         .unwrap();
     assert!(

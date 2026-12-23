@@ -40,7 +40,11 @@ pub(crate) fn session_state_of_terminal(
 }
 
 /// True iff `term`'s labels name flight `(tower_id, flight_id)` (`airport.tower`, `airport.flight`).
-pub(crate) fn is_flight_terminal(term: &Terminal, tower_id: &str, callsign: &airport_protocol::Callsign) -> bool {
+pub(crate) fn is_flight_terminal(
+    term: &Terminal,
+    tower_id: &str,
+    callsign: &airport_protocol::Callsign,
+) -> bool {
     term.labels.get("airport.tower").map(String::as_str) == Some(tower_id)
         && term.labels.get("airport.flight").map(String::as_str) == Some(callsign.as_str())
 }
@@ -57,7 +61,11 @@ pub(crate) fn is_session_terminal(term: &Terminal, tower_id: &str, session_key: 
     if session_key.strip_prefix("controller:") == Some(tower_id) {
         is_controller_terminal(term, tower_id)
     } else {
-        is_flight_terminal(term, tower_id, &airport_protocol::Callsign::from(flight_of_session(session_key)))
+        is_flight_terminal(
+            term,
+            tower_id,
+            &airport_protocol::Callsign::from(flight_of_session(session_key)),
+        )
     }
 }
 
@@ -117,13 +125,28 @@ pub(crate) fn flight_of<'a>(
     flights: &'a [FlightRecord],
     id: &str,
 ) -> Result<&'a FlightRecord, Response> {
-    flights.iter().find(|f| f.id.as_str() == id || f.callsign.as_str() == id).ok_or_else(|| {
-        api_error(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            format!("no flight {id}"),
-        )
-    })
+    if let Some(f) = flights
+        .iter()
+        .find(|f| f.id.as_str() == id || f.callsign.as_str() == id)
+    {
+        return Ok(f);
+    }
+    if crate::identifiers::is_flight_id_shape(id)
+        && let Ok(Some(closed)) =
+            crate::agents::flights::store::resolve_flight(&state.store, tower_id, id)
+        && closed.status == airport_protocol::FlightStatus::Closed
+    {
+        return Err(api_error(
+            StatusCode::CONFLICT,
+            "conflict",
+            format!("flight {id} is closed"),
+        ));
+    }
+    Err(api_error(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        format!("no flight {id}"),
+    ))
 }
 
 pub(crate) fn tower_label(tower: &Tower) -> &str {
@@ -166,7 +189,11 @@ pub(crate) fn others_in_worktree(
             } else if !reveal_other_towers {
                 "a flight of another tower".into()
             } else {
-                format!("{who} of the {} tower ({})", prompt_line(tower_label(t)), row.terminal)
+                format!(
+                    "{who} of the {} tower ({})",
+                    prompt_line(tower_label(t)),
+                    row.terminal
+                )
             });
         }
     }
