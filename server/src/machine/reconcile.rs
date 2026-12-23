@@ -242,13 +242,14 @@ pub(crate) fn end_session_and_release(
             return Ok(None);
         };
         let mut events = vec![insert_presence_event(&tx, cfg, tower_id, &updated, now)?];
-        let released_ids = if session_owns_holder(tower_id, session_key, terminal) {
-            let (ids, ticket_evs) = release_tx(&tx, cfg, session_key, tower_id, now)?;
-            events.extend(ticket_evs);
-            ids
-        } else {
-            Vec::new()
-        };
+        let released_ids =
+            if let Some(target) = release_target_for_agent_tx(&tx, &updated.agent_id)? {
+                let (ids, ticket_evs) = release_tx(&tx, cfg, &target, tower_id, now)?;
+                events.extend(ticket_evs);
+                ids
+            } else {
+                Vec::new()
+            };
         tx.commit().map_err(internal)?;
         Ok(Some((released_ids, events)))
     })?;

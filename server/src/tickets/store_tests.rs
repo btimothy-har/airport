@@ -194,40 +194,21 @@ struct DbSnapshot {
 }
 
 fn db_snapshot(store: &Store) -> DbSnapshot {
-    const QUERIES: [(&str, &str); 8] = [
-        ("tickets", "SELECT * FROM tickets ORDER BY id"),
-        ("ticket_updates", "SELECT * FROM ticket_updates ORDER BY id"),
-        ("ticket_links", "SELECT * FROM ticket_links ORDER BY id"),
-        (
-            "ticket_waits",
-            "SELECT * FROM ticket_waits ORDER BY ticket_id, waits_for",
-        ),
-        ("labels", "SELECT * FROM labels ORDER BY name"),
-        (
-            "ticket_labels",
-            "SELECT * FROM ticket_labels ORDER BY ticket_id, label",
-        ),
-        (
-            "ticket_withdrawals",
-            "SELECT * FROM ticket_withdrawals ORDER BY ticket_id, flight_id",
-        ),
-        ("events", "SELECT * FROM events ORDER BY id"),
-    ];
-    store
-        .with_conn(|conn| {
-            QUERIES
-                .into_iter()
-                .map(|(name, sql)| {
-                    let mut stmt = conn.prepare(sql).map_err(internal)?;
-                    let cols = stmt.column_count();
-                    let rows = stmt
-                        .query_map([], |r| (0..cols).map(|i| r.get::<_, Value>(i)).collect())
-                        .map_err(internal)?
-                        .collect::<Result<Vec<Vec<Value>>, _>>()
-                        .map_err(internal)?;
-                    Ok((name, rows))
-                })
-                .collect()
+    let h = CallerScope {
+        role: TokenRole::Human,
+        actor: "human".into(),
+        agent_id: None,
+        flight_id: None,
+        tower_id: None,
+        place_key: None,
+        terminal_key: None,
+    };
+    let listed = list_tickets(store, &h, ListTicketsFilter::default()).expect("list tickets");
+    let views = listed
+        .iter()
+        .map(|l| {
+            serde_json::to_value(get_ticket(store, l.ticket.id).expect("get ticket"))
+                .expect("serialize ticket view")
         })
         .collect();
     let places = list_ticket_places(store, &h, None)

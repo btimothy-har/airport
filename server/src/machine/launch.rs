@@ -105,6 +105,21 @@ fn release_tickets_after_failed_launch(
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
+        use rusqlite::OptionalExtension;
+        let Some(fid) = tx
+            .query_row(
+                "SELECT f.id FROM flights f
+                 JOIN flight_state fs ON fs.flight_id = f.id AND fs.status = 'open'
+                 WHERE f.tower_id = ?1 AND f.callsign = ?2 LIMIT 1",
+                rusqlite::params![tower_id, callsign],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(internal)?
+            .map(airport_protocol::FlightId::new)
+        else {
+            return Ok(Vec::new());
+        };
         let author = format!("controller:{tower_id}");
         let (_, evs) = release_tickets_for_target_tx(
             &tx,
