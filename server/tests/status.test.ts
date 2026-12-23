@@ -302,10 +302,6 @@ describe("read-only tower status endpoint", () => {
 			method: "POST",
 			body: JSON.stringify({ state: "done", text: "controller review note" }),
 		});
-		await req(`${url}/api/v1/tickets/${tDone.body.id}/updates`, ctrl, {
-			method: "POST",
-			body: JSON.stringify({ text: "omitted-state controller note" }),
-		});
 
 		// Verify zero SQLite writes during GET /status.
 		const db = new Database(path.join(home, "airport.db"), { readonly: true });

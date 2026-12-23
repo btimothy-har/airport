@@ -842,17 +842,14 @@ pub(crate) fn read_tower_status_conn(
 
     let mut ticket_stmt = conn
         .prepare(
-            "SELECT t.id, t.title, t.state, t.holder, t.assigned_to, t.place_key,
-                    (SELECT u.author FROM ticket_updates u
-                     WHERE u.ticket_id = t.id AND u.kind = 'done'
-                     ORDER BY u.id DESC LIMIT 1) AS done_by
+            "SELECT t.id, t.title, t.state, t.holder, t.assigned_to, t.place_key
              FROM tickets t
              WHERE t.state != 'closed'
               AND (t.place_key = ?1 OR substr(t.holder, 1, length(?2) + 1) = (?2 || '/'))
              ORDER BY t.id ASC",
         )
         .map_err(internal)?;
-    let ticket_rows: Vec<StatusTicketRow> = ticket_stmt
+    let mut ticket_rows: Vec<StatusTicketRow> = ticket_stmt
         .query_map(params![tower.place_key, tower_id], |r| {
             Ok(StatusTicketRow {
                 id: r.get(0)?,
@@ -861,13 +858,18 @@ pub(crate) fn read_tower_status_conn(
                 holder: r.get(3)?,
                 assigned_to: r.get(4)?,
                 place_key: r.get(5)?,
-                done_by: r.get(6)?,
+                done_by: None,
             })
         })
         .map_err(internal)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(internal)?;
     drop(ticket_stmt);
+    for row in &mut ticket_rows {
+        if row.state == "done" {
+            row.done_by = crate::tickets::reserved::latest_done_author(conn, row.id)?;
+        }
+    }
 
     let flight_records = list_flights_conn(conn, tower_id)?;
     let mut flights = Vec::with_capacity(flight_records.len());

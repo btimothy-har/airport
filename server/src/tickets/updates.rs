@@ -100,7 +100,7 @@ fn plan_transition(
 ) -> Result<TransitionAction, StoreError> {
     let ticket_id = stored.ticket.id;
     let cur = stored.ticket.state;
-    let next = req.state.unwrap_or(cur);
+    let next = req.state;
     if cur == TicketState::Closed {
         return Err(StoreError::Conflict(format!(
             "ticket #{ticket_id} is closed"
@@ -153,8 +153,7 @@ fn plan_transition(
             })
         }
         (TicketState::Claimed, TicketState::Claimed) => {
-            if req.state == Some(TicketState::Claimed)
-                && is_exact_holder
+            if is_exact_holder
                 && req.text.trim().is_empty()
                 && req.branch.is_none()
                 && req.pull.is_none()
@@ -343,12 +342,12 @@ pub fn post_ticket_update(
         MAX_PULL_LEN,
         &format!("the pull request must be one line of at most {MAX_PULL_LEN} characters"),
     )?;
-    if req.state == Some(TicketState::Closed) && req.closed_as.is_none() {
+    if req.state == TicketState::Closed && req.closed_as.is_none() {
         return Err(StoreError::BadRequest(
             "closed_as is required when closing a ticket".into(),
         ));
     }
-    if req.state != Some(TicketState::Closed) && req.closed_as.is_some() {
+    if req.state != TicketState::Closed && req.closed_as.is_some() {
         return Err(StoreError::BadRequest(
             "closed_as is only valid when closing a ticket".into(),
         ));
@@ -357,7 +356,7 @@ pub fn post_ticket_update(
         if r < 1 {
             return Err(StoreError::BadRequest("rank must be >= 1".into()));
         }
-        if req.state != Some(TicketState::Ready) {
+        if req.state != TicketState::Ready {
             return Err(StoreError::BadRequest(
                 "rank is only valid when state is ready".into(),
             ));
@@ -415,7 +414,6 @@ pub fn post_ticket_update(
             TransitionAction::Release { from_done: false } => TicketUpdateKind::Release,
             TransitionAction::Close(_) => TicketUpdateKind::Close,
         };
-        let target_state = req.state.unwrap_or(stored.ticket.state);
         match action {
             TransitionAction::SameState { rerank } => {
                 if rerank {
@@ -464,7 +462,7 @@ pub fn post_ticket_update(
                     "UPDATE tickets SET state = ?1, holder = ?2, holder_flight = ?3, updated_at = ?4
                      WHERE id = ?5",
                     params![
-                        state_to_str(target_state),
+                        state_to_str(req.state),
                         caller.actor,
                         caller.flight_key,
                         now,
@@ -507,7 +505,7 @@ pub fn post_ticket_update(
             }
         }
 
-        let update_state = (update_kind != TicketUpdateKind::Note).then_some(target_state);
+        let update_state = (update_kind != TicketUpdateKind::Note).then_some(req.state);
         let update = insert_update_tx(
             &tx,
             NewUpdate {

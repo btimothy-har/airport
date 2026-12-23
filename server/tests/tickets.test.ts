@@ -1019,7 +1019,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		const t = await mkTicket(w.url, w.ctrl1, { title: "Multi-link ticket" });
 		await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "" });
 		const claim1 = await postUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "start", branch: "feat/a" });
-		const note1 = await postUpdate(w.url, w.pilot1a, t.id, { text: "switching", branch: "feat/b" });
+		const note1 = await postUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "switching", branch: "feat/b" });
 		const done1 = await postUpdate(w.url, w.pilot1a, t.id, {
 			state: "done",
 			text: "first pr",
@@ -1078,49 +1078,23 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(afterRel.body.updates.at(-1)!.state).toBe("ready");
 	});
 
-	test("notes with omitted, null, or same state store kind='note' and state=null, and validate optional-state edge cases", async () => {
+	test("same-state notes store kind='note' and state=null, and validate link values", async () => {
 		const w = await setupWorld();
 		const t = await mkTicket(w.url, w.ctrl1, { title: "Note state separation" });
 		await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "" });
-
-		// Pilot cannot note on a ready ticket with omitted state (403); rank requires explicit state='ready' (400).
-		expect((await postUpdate(w.url, w.pilot1a, t.id, { text: "pilot note" })).status).toBe(403);
-		expect((await postUpdate(w.url, w.ctrl1, t.id, { text: "bad rank", rank: 1 })).status).toBe(400);
-		expect((await postUpdate(w.url, w.ctrl1, t.id, { text: "bad close", closed_as: "dropped" })).status).toBe(400);
-
 		await postUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "" });
 
-		// Omitted state with empty text on claimed returns 400 (not ClaimNoOp).
-		expect((await postUpdate(w.url, w.pilot1a, t.id, { text: "" })).status).toBe(400);
-		// Invalid branch/pull return 400; whitespace-only branch/pull are ignored (0 links).
-		expect((await postUpdate(w.url, w.pilot1a, t.id, { text: "long branch", branch: "a".repeat(301) })).status).toBe(400);
-		expect((await postUpdate(w.url, w.pilot1a, t.id, { text: "multiline pull", pull: "https://example.test/pull/1\nline2" })).status).toBe(400);
+		// Missing state is rejected with 400; invalid branch/pull return 400; whitespace-only branch/pull insert 0 links.
+		expect((await postUpdate(w.url, w.pilot1a, t.id, { text: "missing state" })).status).toBe(400);
+		expect((await postUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "long branch", branch: "a".repeat(301) })).status).toBe(400);
+		expect((await postUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "multiline pull", pull: "https://example.test/pull/1\nline2" })).status).toBe(400);
 
-		const omitted = await postUpdate(w.url, w.pilot1a, t.id, { text: "omitted state", branch: "   ", pull: "" });
-		expect(omitted.status).toBe(201);
-		expect(omitted.body.update.kind).toBe("note");
-		expect(omitted.body.update.state).toBeNull();
-
-		const explicitNull = await postUpdate(w.url, w.pilot1a, t.id, { state: null, text: "null state" });
-		expect(explicitNull.status).toBe(201);
-		expect(explicitNull.body.update.kind).toBe("note");
-		expect(explicitNull.body.update.state).toBeNull();
-
-		const sameState = await postUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "same state" });
+		const sameState = await postUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "same state", branch: "   ", pull: "" });
 		expect(sameState.status).toBe(201);
 		expect(sameState.body.update.kind).toBe("note");
 		expect(sameState.body.update.state).toBeNull();
 
-		const viewBeforeTakeover = await api<TicketView>(w.url, `/api/v1/tickets/${t.id}`, "GET", bearer(w.ctrl1));
-		expect(viewBeforeTakeover.body.links).toEqual([]);
-
-		// Same-flight second session noting with omitted state keeps existing takeover behaviour.
-		const takeover = await postUpdate(w.url, w.pilot1a2, t.id, { text: "second terminal" });
-		expect(takeover.status).toBe(201);
-		expect(takeover.body.update.kind).toBe("takeover");
-		expect(takeover.body.update.state).toBe("claimed");
-
-		await postUpdate(w.url, w.ctrl1, t.id, { state: "closed", closed_as: "dropped", text: "" });
-		expect((await postUpdate(w.url, w.ctrl1, t.id, { text: "after close" })).status).toBe(409);
+		const view = await api<TicketView>(w.url, `/api/v1/tickets/${t.id}`, "GET", bearer(w.ctrl1));
+		expect(view.body.links).toEqual([]);
 	});
 });

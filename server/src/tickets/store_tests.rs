@@ -163,7 +163,7 @@ fn create_req(place: &str, title: &str) -> CreateTicketRequest {
 
 fn update_req(state: TicketState, text: &str) -> PostTicketUpdateRequest {
     PostTicketUpdateRequest {
-        state: Some(state),
+        state,
         text: text.into(),
         rank: None,
         branch: None,
@@ -908,18 +908,7 @@ fn seeded_randomized_ticket_operations_preserve_all_invariants() {
                         3 => {
                             let pref = holder.unwrap_or_else(|| ctrl_for(place));
                             let caller = pick_caller(&mut rng, pref, &all);
-                            let mut req = if rng.chance(1, 2) {
-                                PostTicketUpdateRequest {
-                                    state: None,
-                                    text: format!("note {step}"),
-                                    rank: None,
-                                    branch: None,
-                                    pull: None,
-                                    closed_as: None,
-                                }
-                            } else {
-                                update_req(view.ticket.state, &format!("note {step}"))
-                            };
+                            let mut req = update_req(view.ticket.state, &format!("note {step}"));
                             if rng.chance(1, 3) {
                                 req.branch = Some(format!("b-{step}"));
                             }

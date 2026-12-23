@@ -473,8 +473,8 @@ describe("ticket: reading", () => {
 		const pull1 = "https://github.com/example/repo/pull/1";
 		const pull2 = "https://github.com/example/repo/pull/2";
 
-		await pilotA.tickets.postUpdate(id, { text: "first branch", branch: "feat/a" });
-		await pilotA.tickets.postUpdate(id, { text: "second branch", branch: "feat/b" });
+		await pilotA.tickets.postUpdate(id, { state: "claimed", text: "first branch", branch: "feat/a" });
+		await pilotA.tickets.postUpdate(id, { state: "claimed", text: "second branch", branch: "feat/b" });
 		await pilotA.tickets.postUpdate(id, { state: "done", text: "first pr", branch: "feat/a", pull: pull1 });
 		await ctrl.tickets.postUpdate(id, { state: "ready", text: "reopen" });
 		await pilotA.tickets.postUpdate(id, { state: "claimed", text: "second pass", branch: "feat/a" });

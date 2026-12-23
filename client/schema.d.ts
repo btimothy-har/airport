@@ -1872,7 +1872,7 @@ export interface components {
             pull?: string | null;
             /** Format: int64 */
             rank?: number | null;
-            state?: null | components["schemas"]["TicketState"];
+            state: components["schemas"]["TicketState"];
             text: string;
         };
         PostTicketUpdateResponse: {

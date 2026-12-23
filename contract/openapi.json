@@ -9020,6 +9020,7 @@
       "PostTicketUpdateRequest": {
         "type": "object",
         "required": [
+          "state",
           "text"
         ],
         "properties": {
@@ -9054,14 +9055,7 @@
             "format": "int64"
           },
           "state": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/TicketState"
-              }
-            ]
+            "$ref": "#/components/schemas/TicketState"
           },
           "text": {
             "type": "string",

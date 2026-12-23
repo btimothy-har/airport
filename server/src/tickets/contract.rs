@@ -47,8 +47,7 @@ pub struct CreateTicketRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PostTicketUpdateRequest {
-    #[serde(default)]
-    pub state: Option<TicketState>,
+    pub state: TicketState,
     #[schema(max_length = 8000)]
     pub text: String,
     #[serde(default)]
