@@ -60,7 +60,7 @@ mod paths {
     #[utoipa::path(delete, path = "/api/v1/tokens/{token_id}", params(("token_id" = String, Path)), responses((status = 204), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn revoke_token() {}
 
-    #[utoipa::path(get, path = "/api/v1/deliveries", params(("terminal_key" = String, Query), ("state" = Option<DeliveryState>, Query)), responses((status = 200, body = DeliveryListResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/deliveries", params(("recipient_agent_id" = AgentId, Query), ("state" = Option<DeliveryState>, Query)), responses((status = 200, body = DeliveryListResponse), (status = 501, body = ErrorResponse)))]
     pub async fn list_deliveries() {}
 
     #[utoipa::path(post, path = "/api/v1/deliveries", params(("wait" = Option<bool>, Query)), request_body = CreateDeliveryRequest, responses((status = 201, body = CreateDeliveryResponse), (status = 200, body = CreateDeliveryResponse), (status = 501, body = ErrorResponse)))]
@@ -346,7 +346,7 @@ impl Modify for SecurityAddon {
         TicketAssignedEventData, MessageEventData,
         ScratchpadEventData, FlightEventData, PlanEventData, SessionPresenceEventData, InboxUnreadEventData,
         ServerEventData, ServerEvent, TokenRole, AuthIdentity, TokenRecord, TokenListResponse,
-        MintTokenRequest, MintTokenResponse, DeliveryKind, DeliveryState, AckMode, WaitOutcome,
+        MintTokenRequest, MintTokenResponse, DeliveryKind, DeliverySenderKind, DeliveryState, AckMode, WaitOutcome,
         Delivery, CreateDeliveryRequest, CreateDeliveryResponse, DeliveryListResponse,
         AckDeliveryRequest, WorkspaceAuthor, WorkspaceShowFilter,
         WorkspaceMovedFrom, WorkspaceMovedOut, WorkspaceMessage, WorkspaceLastMessage,

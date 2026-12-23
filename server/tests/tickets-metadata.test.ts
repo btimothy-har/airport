@@ -200,9 +200,24 @@ async function setupWorld() {
 		terminal_key: "term2",
 	});
 	const ctrl2 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t2, terminal_key: "ctrl2" });
-	await mkFlight(s.url, ctrl2, t2, "f9", "term9", "/work/repo-t2");
+	const f9 = await mkFlight(s.url, ctrl2, t2, "f9", "term9", "/work/repo-t2");
 	const pilot2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t2, flight_id: "f9", terminal_key: "term9" });
-	return { ...s, t1, t2, f1Id: f1.id, f2Id: f2.id, ctrl1, pilot1a, pilot1a2, pilot1b, ctrl2, pilot2 };
+	return {
+		...s,
+		t1,
+		t2,
+		f1Id: f1.id,
+		f2Id: f2.id,
+		f1AgentId: f1.pilot_agent_id,
+		f2AgentId: f2.pilot_agent_id,
+		f9AgentId: f9.pilot_agent_id,
+		ctrl1,
+		pilot1a,
+		pilot1a2,
+		pilot1b,
+		ctrl2,
+		pilot2,
+	};
 }
 
 describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () => {
@@ -684,7 +699,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		expect((await api<TicketView>(w.url, `/api/v1/tickets/${tNew.id}`, "GET", bearer(w.ctrl1))).body.ticket.assigned_to).toBeNull();
 		const delivsAfterRefusal = await api<{ deliveries: Array<{ kind: string }> }>(
 			w.url,
-			`/api/v1/deliveries?tower_id=${w.t1}&terminal_key=term1`,
+			`/api/v1/deliveries?recipient_agent_id=${w.f1AgentId}`,
 			"GET",
 			bearer(w.ctrl1),
 		);

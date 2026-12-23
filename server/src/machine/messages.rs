@@ -1,4 +1,5 @@
 use crate::agents::flights::store as flights_store;
+use crate::agents::identities::store::controller_agent_id_conn;
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
 use crate::deliveries::with_message::{DirectMessageRecord, create_delivery_with_message_op};
@@ -10,7 +11,8 @@ use crate::routes::{AppState, map_err};
 use airport_machine::flight_state::{DELIVERY_MS, wait_outcome_error};
 use airport_machine::text::{CONTROLLER_SENDER, check_text, trim_js};
 use airport_protocol::{
-    CreateDeliveryRequest, DeliveryKind, SendMessageRequest, SendMessageResponse,
+    CreateDeliveryRequest, DeliveryKind, DeliverySenderKind, SendMessageRequest,
+    SendMessageResponse,
 };
 use axum::Json;
 use axum::extract::{Path, State, rejection::JsonRejection};
@@ -20,6 +22,24 @@ use serde_json::Value;
 
 fn bad_request(msg: impl Into<String>) -> Response {
     api_error(StatusCode::BAD_REQUEST, "bad_request", msg)
+}
+
+fn resolve_controller_agent(
+    state: &AppState,
+    tower_id: &str,
+) -> Result<airport_protocol::AgentId, Response> {
+    match state
+        .store
+        .with_conn(|conn| controller_agent_id_conn(conn, tower_id))
+    {
+        Ok(Some(id)) => Ok(id),
+        Ok(None) => Err(api_error(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "controller agent not found for tower",
+        )),
+        Err(e) => Err(map_err(e)),
+    }
 }
 
 pub async fn send_message(
@@ -44,7 +64,7 @@ pub async fn send_message(
         Err(e) => return map_err(e),
     };
     let from_flight = auth.identity.role == TokenRole::Pilot;
-    let (sender, text) = if from_flight {
+    let (sender_agent_id, text) = if from_flight {
         let sender = auth.identity.callsign().unwrap_or("");
         let own_flight = flights.iter().find(|f| f.callsign.as_str() == sender);
         if sender == CONTROLLER_SENDER || own_flight.is_none() {
@@ -55,10 +75,18 @@ pub async fn send_message(
             };
             return api_error(StatusCode::FORBIDDEN, "forbidden", msg);
         }
+        let own = own_flight.expect("checked above");
+        if auth.identity.agent_id.as_ref() != Some(&own.pilot_agent_id) {
+            return api_error(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "pilot token does not match the live flight for this callsign",
+            );
+        }
         if req.to.is_empty() || req.text.is_empty() {
             return bad_request("send needs flight, text");
         }
-        if req.to == sender || own_flight.is_some_and(|f| f.id.as_str() == req.to) {
+        if req.to == sender || own.id.as_str() == req.to {
             return bad_request("a flight does not send to itself");
         }
         let trimmed = trim_js(&req.text).to_string();
@@ -66,13 +94,17 @@ pub async fn send_message(
             return bad_request(msg);
         }
         if req.to == CONTROLLER_SENDER {
+            let ctrl_agent = match resolve_controller_agent(&state, &tower_id) {
+                Ok(id) => id,
+                Err(resp) => return resp,
+            };
             if let Err(e) = messages_store::insert_message(
                 &state.store,
                 &state.events_tx,
                 &tower_id,
                 MessageSenderKind::Pilot,
-                Some(sender),
-                CONTROLLER_SENDER,
+                Some(&own.pilot_agent_id),
+                &ctrl_agent,
                 &trimmed,
             ) {
                 return map_err(e);
@@ -87,7 +119,7 @@ pub async fn send_message(
             )
                 .into_response();
         }
-        (sender.to_string(), trimmed)
+        (own.pilot_agent_id.clone(), trimmed)
     } else {
         if req.to.is_empty() || req.text.is_empty() {
             return bad_request("send needs flight, text");
@@ -95,35 +127,42 @@ pub async fn send_message(
         if let Err(msg) = check_text("send", &req.text, false, false) {
             return bad_request(msg);
         }
-        (CONTROLLER_SENDER.to_string(), req.text)
+        let ctrl_agent = match resolve_controller_agent(&state, &tower_id) {
+            Ok(id) => id,
+            Err(resp) => return resp,
+        };
+        (ctrl_agent, req.text)
     };
     let (flight, _live) = match live_flight(&state, &tower, &flights, &req.to, from_flight, false) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
+    let (delivery_sender_kind, msg_sender_kind) = if from_flight {
+        (DeliverySenderKind::Pilot, MessageSenderKind::Pilot)
+    } else {
+        (
+            DeliverySenderKind::Controller,
+            MessageSenderKind::Controller,
+        )
+    };
     let deliv_req = CreateDeliveryRequest {
         tower_id: tower_id.clone(),
-        terminal_key: flight.terminal.clone(),
+        recipient_agent_id: flight.pilot_agent_id.clone(),
         kind: DeliveryKind::Direct,
-        sender: sender.clone(),
+        sender_kind: delivery_sender_kind,
+        sender_agent_id: Some(sender_agent_id.clone()),
         payload: Value::String(text.clone()),
         ttl_ms: Some(DELIVERY_MS),
         expect_report: None,
     };
-    let sender_kind = if from_flight {
-        MessageSenderKind::Pilot
-    } else {
-        MessageSenderKind::Controller
-    };
     let deliv = match create_delivery_with_message_op(
         &state,
-        Some(&auth.token_id),
         deliv_req,
         true,
         Some(DirectMessageRecord {
-            sender_kind,
-            sender: Some(&sender),
-            recipient: flight.callsign.as_str(),
+            sender_kind: msg_sender_kind,
+            sender_agent_id: Some(&sender_agent_id),
+            recipient_agent_id: &flight.pilot_agent_id,
             text: &text,
         }),
     )

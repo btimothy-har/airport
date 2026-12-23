@@ -79,7 +79,7 @@ async fn recover_disk_result_applies_valid_report_and_enqueues_plan_check_withou
             &events_tx,
         )
         .unwrap();
-    flights_store::upsert_flight(
+    let flight = flights_store::upsert_flight(
         &store,
         &events_tx,
         &tower.id,
@@ -159,7 +159,7 @@ async fn recover_disk_result_applies_valid_report_and_enqueues_plan_check_withou
     let after = get_plan(&store, created.id).unwrap().unwrap().plan;
     assert_eq!(after.state, PlanState::Complete);
     assert!(!run_dir.exists(), "run_dir must be removed after commit");
-    let delivs = list_deliveries(&store, "term-1", Some(&tower.id), None).unwrap();
+    let delivs = list_deliveries(&store, &flight.pilot_agent_id, Some(&tower.id), None).unwrap();
     assert_eq!(delivs.len(), 1);
     assert_eq!(delivs[0].kind, DeliveryKind::PlanCheck);
     assert_eq!(delivs[0].payload["outcome"], "completed");
@@ -423,19 +423,35 @@ async fn external_post_deliveries_refuses_plan_check_for_all_roles() {
         .trim()
         .to_string();
 
+    let ctrl_agent = state
+        .store
+        .with_conn(|conn| {
+            crate::agents::identities::store::controller_agent_id_conn(conn, &tower.id)
+        })
+        .unwrap()
+        .unwrap();
+    let pilot_agent_id = seeded.pilot_agent_id;
     let app = build_router(state);
-    for (role, token, sender) in [
-        ("human", human_token, "human"),
-        ("controller", ctrl_token, "controller"),
-        ("pilot", pilot_token, "bird-1"),
+    for (role, token, sender_kind, sender_agent_id) in [
+        ("human", human_token, "human", None),
+        (
+            "controller",
+            ctrl_token,
+            "controller",
+            Some(ctrl_agent.as_str()),
+        ),
+        ("pilot", pilot_token, "pilot", Some(pilot_agent_id.as_str())),
     ] {
-        let body = json!({
+        let mut body = json!({
             "tower_id": tower.id,
-            "terminal_key": "term-1",
+            "recipient_agent_id": pilot_agent_id.as_str(),
             "kind": "plan_check",
-            "sender": sender,
+            "sender_kind": sender_kind,
             "payload": {"step_id": "build"}
         });
+        if let Some(sid) = sender_agent_id {
+            body["sender_agent_id"] = json!(sid);
+        }
         let req = Request::builder()
             .method("POST")
             .uri("/api/v1/deliveries")

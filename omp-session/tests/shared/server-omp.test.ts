@@ -79,6 +79,8 @@ const toolTurns = (requests: ProviderRequest[]): ProviderRequest[] =>
 
 interface TestWorld {
 	towerId: string;
+	controllerAgentId: string;
+	pilotAgentId?: string;
 	repo: string;
 	placeKey: string;
 	worktree: string;
@@ -138,6 +140,12 @@ async function startWorld(): Promise<TestWorld> {
 	await human.agents.updateTower(towerId, {
 		repo: { key: placeKey, label: TOWER_LABEL, main: repo },
 	});
+	const ctrlAgentsRes = await fetch(`${server.url}/api/v1/towers/${encodeURIComponent(towerId)}/agents?kind=controller`, {
+		headers: { authorization: `Bearer ${server.humanToken}` },
+	});
+	if (!ctrlAgentsRes.ok) throw new Error(`list controller agent failed: ${ctrlAgentsRes.status}`);
+	const { agents: ctrlAgents } = (await ctrlAgentsRes.json()) as { agents: Array<{ id: string }> };
+	const controllerAgentId = ctrlAgents[0]!.id;
 	const flight = await human.agents.upsertFlight(towerId, FLIGHT_ID, {
 		callsign: FLIGHT_ID,
 		title: "Test flight",
@@ -147,6 +155,7 @@ async function startWorld(): Promise<TestWorld> {
 		launched: Date.now(),
 		copy: { path: worktree, branch: "wt/a", base: "main" },
 	});
+	const pilotAgentId = flight.pilot_agent_id;
 	const controllerMint = await mintTokenFile(server, { role: "controller", tower_id: towerId });
 	const pilotMint = await mintTokenFile(server, { role: "pilot", tower_id: towerId, flight_id: flight.id });
 	const controller = createClient({ baseUrl: readUrlFile(server.urlFile), tokenFile: controllerMint.tokenFile });
@@ -154,6 +163,8 @@ async function startWorld(): Promise<TestWorld> {
 
 	return {
 		towerId,
+		controllerAgentId,
+		pilotAgentId,
 		repo,
 		placeKey,
 		worktree,
@@ -279,9 +290,10 @@ describe("a real omp against the real Rust server", () => {
 				// Pilot is mid-turn while waiting for this provider reply; send a direct delivery now.
 				const created = await world.controller.deliveries.create({
 					tower_id: world.towerId,
-					terminal_key: TERMINAL,
+					recipient_agent_id: world.pilotAgentId!,
 					kind: "direct",
-					sender: "controller",
+					sender_kind: "controller",
+					sender_agent_id: world.controllerAgentId,
 					payload: "Mid-turn steering note.",
 				});
 				deliveryId = created.delivery.id;
@@ -298,9 +310,10 @@ describe("a real omp against the real Rust server", () => {
 
 		await world.controller.deliveries.create({
 			tower_id: world.towerId,
-			terminal_key: TERMINAL,
+			recipient_agent_id: world.pilotAgentId!,
 			kind: "direct",
-			sender: "controller",
+			sender_kind: "controller",
+			sender_agent_id: world.controllerAgentId,
 			payload: "Begin work.",
 		});
 		await until("second provider turn with aside", () => toolTurns(provider.requests).length >= 2);
@@ -444,9 +457,10 @@ describe("a real omp against the real Rust server", () => {
 		expect(world.server.url).not.toBe(beforeUrl);
 		const afterRestart = await world.controller.deliveries.create({
 			tower_id: world.towerId,
-			terminal_key: TERMINAL,
+			recipient_agent_id: world.pilotAgentId!,
 			kind: "direct",
-			sender: "controller",
+			sender_kind: "controller",
+			sender_agent_id: world.controllerAgentId,
 			payload: "Back online after restart.",
 		});
 		await until("post-restart delivery delivered", async () => (await world.human.deliveries.get(afterRestart.delivery.id)).state === "delivered");

@@ -243,19 +243,6 @@ pub(crate) async fn assign_ticket_op(
         });
     };
 
-    let deliv_req = CreateDeliveryRequest {
-        tower_id,
-        terminal_key: rec.terminal_key.clone(),
-        kind: DeliveryKind::Assignment,
-        sender: caller.actor.clone(),
-        payload: json!({
-            "ticket_id": ticket_id,
-            "sent_back": rec.sent_back,
-            "text": rec.text,
-        }),
-        ttl_ms: None,
-        expect_report: Some(true),
-    };
     struct RollbackAssignmentOnDrop<'a> {
         state: &'a AppState,
         caller: &'a CallerScope,
@@ -286,7 +273,29 @@ pub(crate) async fn assign_ticket_op(
         armed: true,
     });
 
-    let deliv_resp = create_delivery_op(state, Some(&auth.token_id), deliv_req, wait).await?;
+    let (recipient_agent_id, sender_kind, sender_agent_id) =
+        crate::deliveries::store::resolve_assignment_delivery_actors(
+            &state.store,
+            &tower_id,
+            ticket_id,
+            caller.role,
+        )
+        .map_err(map_err)?;
+    let deliv_req = CreateDeliveryRequest {
+        tower_id,
+        recipient_agent_id,
+        kind: DeliveryKind::Assignment,
+        sender_kind,
+        sender_agent_id,
+        payload: json!({
+            "ticket_id": ticket_id,
+            "sent_back": rec.sent_back,
+            "text": rec.text,
+        }),
+        ttl_ms: None,
+        expect_report: Some(true),
+    };
+    let deliv_resp = create_delivery_op(state, deliv_req, wait).await?;
 
     if wait
         && matches!(

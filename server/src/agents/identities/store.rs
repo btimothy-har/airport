@@ -310,7 +310,6 @@ pub(crate) fn agent_by_flight_conn(
 }
 
 /// Looks up the `AgentId` associated with a token ID (`None` for human tokens or missing tokens).
-#[allow(dead_code)]
 pub(crate) fn agent_by_token_id_conn(
     conn: &rusqlite::Connection,
     token_id: &str,
@@ -323,4 +322,42 @@ pub(crate) fn agent_by_token_id_conn(
     .optional()
     .map(|opt| opt.flatten().map(AgentId::new))
     .map_err(internal)
+}
+
+/// Loads an agent's kind and (for pilots) flight callsign, verifying it belongs to `tower_id`.
+pub(crate) fn load_agent_in_tower_conn(
+    conn: &rusqlite::Connection,
+    tower_id: &str,
+    agent_id: &AgentId,
+    label: &str,
+) -> Result<(AgentKind, Option<String>), StoreError> {
+    let row: Option<(String, Option<String>)> = conn
+        .query_row(
+            "SELECT a.kind, f.callsign
+             FROM agents a
+             LEFT JOIN flights f ON f.id = a.flight_id
+             WHERE a.id = ?1 AND a.tower_id = ?2",
+            params![agent_id.as_str(), tower_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(internal)?;
+    let Some((kind_s, callsign)) = row else {
+        return Err(StoreError::NotFound(format!(
+            "{label} agent '{}' not found in tower '{tower_id}'",
+            agent_id.as_str()
+        )));
+    };
+    let kind = AgentKind::parse(&kind_s)
+        .ok_or_else(|| StoreError::Internal(format!("unknown agent kind '{kind_s}'")))?;
+    Ok((kind, callsign))
+}
+
+/// Projects the wire display sender label for an agent kind and optional flight callsign.
+pub(crate) fn project_agent_sender(kind: AgentKind, callsign: Option<String>) -> Option<String> {
+    match kind {
+        AgentKind::Controller => Some("controller".to_string()),
+        AgentKind::Pilot => callsign,
+        AgentKind::Checker => None,
+    }
 }

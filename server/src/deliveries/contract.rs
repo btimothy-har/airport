@@ -1,6 +1,6 @@
 pub use airport_protocol::{
-    AckMode, CreateDeliveryRequest, CreateDeliveryResponse, Delivery, DeliveryKind,
-    DeliveryListResponse, DeliveryState, WaitOutcome,
+    AckMode, AgentId, CreateDeliveryRequest, CreateDeliveryResponse, Delivery, DeliveryKind,
+    DeliveryListResponse, DeliverySenderKind, DeliveryState, WaitOutcome,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -13,7 +13,9 @@ pub struct AckDeliveryRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct DeliveryCreatedData {
     pub delivery_id: i64,
-    pub terminal_key: String,
+    pub recipient_agent_id: AgentId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_agent_id: Option<AgentId>,
     pub kind: DeliveryKind,
 }
 

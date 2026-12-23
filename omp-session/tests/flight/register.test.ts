@@ -17,18 +17,34 @@ afterAll(closeRigs);
 
 const sessionKeyOf = (rig: Rig, flight = "a", terminal = "t7") => `${rig.space}/${flight}@${terminal}`;
 const controllerKeyOf = (rig: Rig) => `controller:${rig.space}`;
-const sessionRowOf = async (rig: Rig, space = rig.space, key = sessionKeyOf(rig)) =>
-	(await rig.server!.admin.agents.listSessions(space, key)).findLast(row => row.key === key);
-const upsertAlphaFlight = (rig: Rig) =>
-	rig.server!.admin.agents.upsertFlight(rig.space, "a", {
-		callsign: "a",
-		title: "Alpha flight",
+const sessionRowOf = async (rig: Rig, space = rig.space, key = sessionKeyOf(rig)) => {
+	const rows = (await rig.server!.admin.agents.listSessions(space, key)).filter(row => row.key === key);
+	return rows.find(row => row.ended_at == null) ?? rows.at(-1);
+};
+const controllerAgentIdOf = async (rig: Rig): Promise<string> => {
+	const srv = rig.server!.running;
+	const res = await fetch(`${srv.url}/api/v1/towers/${encodeURIComponent(rig.space)}/agents?kind=controller`, {
+		headers: { authorization: `Bearer ${srv.humanToken}` },
+	});
+	if (!res.ok) throw new Error(`list controller agent failed: ${res.status}`);
+	const { agents } = (await res.json()) as { agents: Array<{ id: string }> };
+	return agents[0]!.id;
+};
+const upsertAlphaFlight = async (rig: Rig, callsign = "a", terminal = "t7") => {
+	const existing = (await rig.server!.admin.agents.listFlights(rig.space)).find(
+		f => f.callsign === callsign && f.status === "open",
+	);
+	if (existing) return existing;
+	return rig.server!.admin.agents.upsertFlight(rig.space, callsign, {
+		callsign,
+		title: callsign === "a" ? "Alpha flight" : `Flight ${callsign}`,
 		charter: "work",
 		repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
-		terminal: "t7",
+		terminal,
 		launched: 1_000,
-		copy: { path: rig.dir, branch: "wt/a", base: "main" },
+		copy: { path: rig.dir, branch: `wt/${callsign}`, base: "main" },
 	});
+};
 
 describe("the flight's session", () => {
 	test("a flight registers itself by its name and terminal when its session starts, and records where it is and its omp session id then", async () => {
@@ -38,6 +54,7 @@ describe("the flight's session", () => {
 		] as const;
 		for (const [env, name, terminal] of cases) {
 			const flight = await boot({ ...FLIGHT_ENV, ...env });
+			await upsertAlphaFlight(flight, name, terminal);
 			const key = sessionKeyOf(flight, name, terminal);
 			await flight.fire("session_start");
 			expect(await sessionRowOf(flight, flight.space, key)).toMatchObject({ key, terminal, worktree: flight.dir, omp_session_id: "omp-1" });
@@ -45,6 +62,7 @@ describe("the flight's session", () => {
 		const second = await boot(FLIGHT_ENV);
 		const otherTower = (await second.server!.admin.agents.createTower({ place_key: `${ALPHA.main}-2`, folder: ALPHA.main, label: ALPHA.label })).id;
 		const otherFlight = await boot({ ...FLIGHT_ENV, AIRPORT_SPACE: otherTower }, { server: { running: second.server!.running } });
+		await upsertAlphaFlight(otherFlight);
 		const otherKey = sessionKeyOf(otherFlight);
 		await otherFlight.fire("session_start");
 		expect(await sessionRowOf(otherFlight, otherTower, otherKey)).toMatchObject({ key: otherKey, terminal: "t7", worktree: otherFlight.dir, omp_session_id: "omp-1" });
@@ -59,22 +77,11 @@ describe("the flight's session", () => {
 		});
 		const link = path.join(flight.dir, "link");
 		fs.symlinkSync(first, link);
-		await flight.server!.admin.agents.registerSession(flight.space, { key: sessionKeyOf(flight, "a", "t9"), terminal: "t9" });
-		const [a] = await flight.server!.admin.agents.listFlights(flight.space);
-		await flight.server!.admin.agents.upsertFlight(flight.space, a.id, {
-			callsign: a.callsign, title: a.title, charter: a.charter, repo: a.repo,
-			effort: a.effort, terminal: "t7", launched: a.launched, copy: a.copy,
-		});
+		await upsertAlphaFlight(flight, "a", "t7");
+		await upsertAlphaFlight(flight, "b", "t7");
+		await upsertAlphaFlight(flight, "c", "t9");
 		await flight.fire("session_start");
-		await flight.server!.admin.agents.upsertFlight(flight.space, "b", {
-			callsign: "b",
-			title: "Flight b",
-			charter: "work",
-			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
-			terminal: "t7",
-			launched: 1_000,
-			copy: { path: path.join(flight.dir, "wt-b"), branch: "wt/b", base: "main" },
-		});
+		await flight.server!.admin.agents.registerSession(flight.space, { key: sessionKeyOf(flight, "c", "t9"), terminal: "t9" });
 		await flight.server!.admin.agents.registerSession(flight.space, { key: sessionKeyOf(flight, "b", "t7"), terminal: "t7" });
 		const placed = async (): Promise<unknown> => (await sessionRowOf(flight))?.worktree;
 		const turn = (cwd: string) => flight.fire("before_agent_start", { systemPrompt: ["omp's prompt", `tail ${CRITICAL}`] }, flight.ctx({ cwd }));
@@ -94,12 +101,14 @@ describe("the flight's session", () => {
 		await turn("/nonexistent//flight/../flight/worktree/");
 		expect(await placed()).toBe("/nonexistent//flight/../flight/worktree/");
 		expect(await turn("/nonexistent//flight/../flight/worktree/")).toBeUndefined();
-		// The row of another flight in this terminal is not touched.
+		// The rows of another flight in another terminal, and of another flight in this one, are not touched.
+		expect((await sessionRowOf(flight, flight.space, sessionKeyOf(flight, "c", "t9")))?.worktree).toBeNull();
 		expect((await sessionRowOf(flight, flight.space, sessionKeyOf(flight, "b", "t7")))?.worktree).toBeNull();
 	});
 
 	test("a worktree whose recording failed is recorded again at the next turn with its run_id and omp session id", async () => {
 		const flight = await boot(FLIGHT_ENV);
+		await upsertAlphaFlight(flight);
 		const realFetch = globalThis.fetch;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -123,6 +132,7 @@ describe("the flight's session", () => {
 	test("a flight in its main checkout records its omp session id at start and its main worktree only at a turn", async () => {
 		const main = fs.realpathSync(os.tmpdir());
 		const flight = await boot({ ...FLIGHT_ENV, AIRPORT_MAIN: main });
+		await upsertAlphaFlight(flight);
 		await flight.fire("session_start", {}, flight.ctx({ cwd: main }));
 		expect(await sessionRowOf(flight)).toMatchObject({ key: sessionKeyOf(flight), terminal: "t7", worktree: null, omp_session_id: "omp-1" });
 		await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: main }));
@@ -131,6 +141,7 @@ describe("the flight's session", () => {
 
 	test("a flight is not registered again, nor its worktree forgotten, when its session is switched", async () => {
 		const flight = await boot(FLIGHT_ENV);
+		await upsertAlphaFlight(flight);
 		await flight.fire("session_start");
 		await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
 		await flight.fire("session_switch");
@@ -139,6 +150,7 @@ describe("the flight's session", () => {
 
 	test("a flight's turn records the omp session id it runs in, and records it again only when the id has changed", async () => {
 		const flight = await boot(FLIGHT_ENV);
+		await upsertAlphaFlight(flight);
 		await flight.fire("session_start");
 		const turn = () => flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
 		expect((await sessionRowOf(flight))?.omp_session_id).toBe("omp-1");
@@ -154,6 +166,7 @@ describe("the flight's session", () => {
 
 	test("a flight's switch to a new omp session records its id at once, without a turn", async () => {
 		const flight = await boot(FLIGHT_ENV);
+		await upsertAlphaFlight(flight);
 		await flight.fire("session_start");
 		flight.sessionId = "omp-2";
 		await flight.fire("session_switch");
@@ -162,6 +175,7 @@ describe("the flight's session", () => {
 
 	test("a flight records its omp session id before its worktree even when worktree placement fails", async () => {
 		const flight = await boot(FLIGHT_ENV);
+		await upsertAlphaFlight(flight);
 		const realFetch = globalThis.fetch;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -180,6 +194,7 @@ describe("the flight's session", () => {
 
 	test("a flight registers a process run_id, binds its SSE stream to run_id, and stays live across session_switch", async () => {
 		const flight = await boot(FLIGHT_ENV);
+		await upsertAlphaFlight(flight);
 		const sseCalls: Array<{ url: string; status: number }> = [];
 		const realFetch = globalThis.fetch;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -221,6 +236,7 @@ describe("the flight's session", () => {
 		}) as typeof fetch;
 		try {
 			const flight = await boot(FLIGHT_ENV);
+			await upsertAlphaFlight(flight);
 			await flight.fire("session_start");
 			const waitFor = async (pred: (row: { run_id: string; presence: string } | undefined) => boolean) => {
 				for (let i = 0; i < 80; i++) {
@@ -241,7 +257,15 @@ describe("the flight's session", () => {
 
 			const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space });
 			const ctrl = createClient({ baseUrl: flight.server!.running.url, token: ctrlMint.token });
-			await ctrl.deliveries.create({ tower_id: flight.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "after recovery" });
+			const controllerAgentId = await controllerAgentIdOf(flight);
+			await ctrl.deliveries.create({
+				tower_id: flight.space,
+				recipient_agent_id: afterRecover!.agent_id,
+				kind: "direct",
+				sender_kind: "controller",
+				sender_agent_id: controllerAgentId,
+				payload: "after recovery",
+			});
 			for (let i = 0; i < 80 && flight.sent.length === 0; i++) await Bun.sleep(25); // Poll real server delivery drain.
 			expect(flight.sent).toHaveLength(1);
 
@@ -258,9 +282,20 @@ describe("the flight's session", () => {
 
 	test("a 409 worktree conflict at session_start keeps omp_session_id, blocks deliveries, tells the model each turn without blocking tools, and recovers once cleared", async () => {
 		const flight = await boot(FLIGHT_ENV);
+		const alpha = await upsertAlphaFlight(flight);
+		const controllerAgentId = await controllerAgentIdOf(flight);
 		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space });
 		const ctrl = createClient({ baseUrl: flight.server!.running.url, token: ctrlMint.token });
-		const pending = (await ctrl.deliveries.create({ tower_id: flight.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "hold while refused" })).delivery;
+		const pending = (
+			await ctrl.deliveries.create({
+				tower_id: flight.space,
+				recipient_agent_id: alpha.pilot_agent_id,
+				kind: "direct",
+				sender_kind: "controller",
+				sender_agent_id: controllerAgentId,
+				payload: "hold while refused",
+			})
+		).delivery;
 
 		let rejectWorktree = true;
 		const realFetch = globalThis.fetch;
@@ -318,6 +353,7 @@ describe("the flight's session", () => {
 		const realFetch = globalThis.fetch;
 
 		// Start cleanly, then hit a 409 with tag/control chars on session_switch -> mailbox closes immediately.
+		await upsertAlphaFlight(flight);
 		await flight.fire("session_start");
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -332,7 +368,18 @@ describe("the flight's session", () => {
 		try {
 			flight.sessionId = "omp-2";
 			await flight.fire("session_switch");
-			const afterConflict = (await ctrl.deliveries.create({ tower_id: flight.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "must not arrive" })).delivery;
+			const pilotAgentId = (await sessionRowOf(flight))!.agent_id;
+			const controllerAgentId = await controllerAgentIdOf(flight);
+			const afterConflict = (
+				await ctrl.deliveries.create({
+					tower_id: flight.space,
+					recipient_agent_id: pilotAgentId,
+					kind: "direct",
+					sender_kind: "controller",
+					sender_agent_id: controllerAgentId,
+					payload: "must not arrive",
+				})
+			).delivery;
 			await Bun.sleep(100); // Confirm closed mailbox takes no delivery.
 			expect(flight.sent).toEqual([]);
 			expect((await ctrl.deliveries.get(afterConflict.id)).state).toBe("pending");
@@ -349,9 +396,20 @@ describe("the flight's session", () => {
 
 		// 409 on POST /sessions itself: zero deliveries, shutdown does not fail or create a row.
 		const refusedAtPost = await boot(FLIGHT_ENV);
+		const alpha2 = await upsertAlphaFlight(refusedAtPost);
+		const controller2AgentId = await controllerAgentIdOf(refusedAtPost);
 		const ctrl2Mint = await mintTokenFile(refusedAtPost.server!.running, { role: "controller", tower_id: refusedAtPost.space });
 		const ctrl2 = createClient({ baseUrl: refusedAtPost.server!.running.url, token: ctrl2Mint.token });
-		const waiting2 = (await ctrl2.deliveries.create({ tower_id: refusedAtPost.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "blocked at post" })).delivery;
+		const waiting2 = (
+			await ctrl2.deliveries.create({
+				tower_id: refusedAtPost.space,
+				recipient_agent_id: alpha2.pilot_agent_id,
+				kind: "direct",
+				sender_kind: "controller",
+				sender_agent_id: controller2AgentId,
+				payload: "blocked at post",
+			})
+		).delivery;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
 			if (init?.method === "POST" && url.endsWith(`/towers/${refusedAtPost.space}/sessions`)) {
@@ -381,9 +439,20 @@ describe("the flight's session", () => {
 
 	test("a non-409 transient placement error does not inject the refusal block or lock out deliveries", async () => {
 		const flight = await boot(FLIGHT_ENV);
+		const alpha = await upsertAlphaFlight(flight);
+		const controllerAgentId = await controllerAgentIdOf(flight);
 		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space });
 		const ctrl = createClient({ baseUrl: flight.server!.running.url, token: ctrlMint.token });
-		const waiting = (await ctrl.deliveries.create({ tower_id: flight.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "ok on 500" })).delivery;
+		const waiting = (
+			await ctrl.deliveries.create({
+				tower_id: flight.space,
+				recipient_agent_id: alpha.pilot_agent_id,
+				kind: "direct",
+				sender_kind: "controller",
+				sender_agent_id: controllerAgentId,
+				payload: "ok on 500",
+			})
+		).delivery;
 		const realFetch = globalThis.fetch;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -411,6 +480,7 @@ describe("the flight's session", () => {
 		const otherDir = path.join(flight.dir, "other");
 		fs.mkdirSync(otherDir);
 
+		await upsertAlphaFlight(flight);
 		await flight.fire("session_start");
 		let mode: "ok" | "conflict" | "error" = "conflict";
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -426,7 +496,18 @@ describe("the flight's session", () => {
 			// Mid-session 409 on before_agent_start closes the open mailbox immediately.
 			const out = (await flight.fire("before_agent_start", { systemPrompt: ["flight prompt"] }, flight.ctx({ cwd: otherDir }))) as { systemPrompt: string[] };
 			expect(out.systemPrompt[1]).toContain("flight falcon-10 already holds");
-			const blocked = (await ctrl.deliveries.create({ tower_id: flight.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "blocked mid-session" })).delivery;
+			const pilotAgentId = (await sessionRowOf(flight))!.agent_id;
+			const controllerAgentId = await controllerAgentIdOf(flight);
+			const blocked = (
+				await ctrl.deliveries.create({
+					tower_id: flight.space,
+					recipient_agent_id: pilotAgentId,
+					kind: "direct",
+					sender_kind: "controller",
+					sender_agent_id: controllerAgentId,
+					payload: "blocked mid-session",
+				})
+			).delivery;
 			await Bun.sleep(100); // Confirm mailbox closed by tryRecord takes no delivery.
 			expect(flight.sent).toEqual([]);
 			expect((await ctrl.deliveries.get(blocked.id)).state).toBe("pending");
@@ -454,6 +535,7 @@ describe("the flight's session", () => {
 	test("a registerSession 409 'session run has ended' rotates to a fresh run_id instead of entering permanent refusal", async () => {
 		const endedRun = "run_00000000000000aa";
 		const flight = await boot({ ...FLIGHT_ENV, AIRPORT_RUN_ID: endedRun });
+		await upsertAlphaFlight(flight);
 		const realFetch = globalThis.fetch;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -479,6 +561,7 @@ describe("the flight's session", () => {
 
 	test("a non-tui flight registers without opening an event stream, and shutdown never throws when the server is unreachable", async () => {
 		const flight = await boot(FLIGHT_ENV);
+		await upsertAlphaFlight(flight);
 		await flight.fire("session_start", {}, flight.ctx({ mode: "print" }));
 		const row = await sessionRowOf(flight);
 		expect(row).toMatchObject({ key: sessionKeyOf(flight), omp_session_id: "omp-1", presence: "live" });
@@ -486,6 +569,7 @@ describe("the flight's session", () => {
 		await flight.fire("session_shutdown", {}, flight.ctx({ mode: "print" }));
 
 		const offline = await boot(FLIGHT_ENV);
+		await upsertAlphaFlight(offline);
 		await offline.fire("session_start");
 		await offline.server!.running.stop("SIGKILL");
 		await expect(offline.fire("session_shutdown")).resolves.toBeUndefined();
@@ -553,12 +637,14 @@ describe("the flight's session", () => {
 
 		for (const [cwd, expectedRoot] of [[extSub, extWt], [nestedSub, nestedWt]] as const) {
 			const flight = await boot({ ...FLIGHT_ENV, AIRPORT_MAIN: main });
+			await upsertAlphaFlight(flight);
 			await flight.fire("session_start", {}, flight.ctx({ cwd }));
 			expect((await sessionRowOf(flight))?.worktree).toBe(fs.realpathSync(expectedRoot));
 			expect(await flight.fire("tool_call", { toolName: "bash", input: {} }, flight.ctx({ cwd }))).toBeUndefined();
 		}
 
 		const inMainSub = await boot({ ...FLIGHT_ENV, AIRPORT_MAIN: main });
+		await upsertAlphaFlight(inMainSub);
 		await inMainSub.fire("session_start", {}, inMainSub.ctx({ cwd: mainSub }));
 		expect((await sessionRowOf(inMainSub))?.worktree).toBeNull();
 		expect(await inMainSub.fire("tool_call", { toolName: "bash", input: {} }, inMainSub.ctx({ cwd: mainSub }))).toEqual({ block: true, reason });
@@ -572,6 +658,7 @@ describe("the flight's session", () => {
 		const sub = path.join(ancestor, "nested", "work");
 		for (const dir of [path.join(ancestor, ".git"), sub]) fs.mkdirSync(dir, { recursive: true });
 		const flight = await boot({ ...FLIGHT_ENV, AIRPORT_REPO: `folder:${sub}`, AIRPORT_MAIN: ancestor });
+		await upsertAlphaFlight(flight);
 		await flight.fire("session_start", {}, flight.ctx({ cwd: sub }));
 		expect((await sessionRowOf(flight))?.worktree).toBe(fs.realpathSync(sub));
 		expect(await flight.fire("tool_call", { toolName: "bash", input: {} }, flight.ctx({ cwd: sub }))).toBeUndefined();
@@ -669,6 +756,7 @@ describe("the flight tool of a flight", () => {
 
 	test("a flight's send to the controller surfaces 403 refusals, honours abort, and posts to the real server without running the CLI", async () => {
 		const flight = await boot(FLIGHT_ENV, { server: { flightTitle: "Alpha flight" } });
+		const alpha = await upsertAlphaFlight(flight);
 		const tool = flight.tools.find(found => found.name === "flight")!;
 		const stopped = await tool.execute("call", { op: "send", flight: "controller", text: "never sent" }, AbortSignal.abort(), undefined, flight.ctx());
 		expect(stopped.isError).toBe(true);
@@ -677,7 +765,7 @@ describe("the flight tool of a flight", () => {
 		expect((await flight.server!.admin.agents.getControllerInbox(flight.space)).messages).toEqual([]);
 		expect(await flight.run("flight", { op: "send", flight: "controller", text: "Which name should it have?" })).toEqual({ text: "sent to the controller: it reads it with its updates" });
 		expect((await flight.server!.admin.agents.getControllerInbox(flight.space)).messages).toMatchObject([
-			{ tower_id: flight.space, sender_kind: "pilot", sender: "a", recipient: "controller", text: "Which name should it have?" },
+			{ tower_id: flight.space, sender_kind: "pilot", sender_agent_id: alpha.pilot_agent_id, sender: "a", recipient_agent_id: await controllerAgentIdOf(flight), text: "Which name should it have?" },
 		]);
 		const otherTower = (await flight.server!.admin.agents.createTower({
 			place_key: `${ALPHA.main}/other`,

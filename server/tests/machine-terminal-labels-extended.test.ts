@@ -164,11 +164,15 @@ describe("label checks on stored terminal addresses outside flight operations", 
 			await fetch(`${srv.url}/api/v1/tickets/${tkHeld.id}`, { headers: hdrs(human) }),
 		);
 		expect(tkHeldBefore.ticket.state).toBe("claimed");
+		const agents = await readJson<components["schemas"]["AgentListResponse"]>(
+			await fetch(`${srv.url}/api/v1/towers/${tw1}/agents?kind=pilot`, { headers: hdrs(human) }),
+		);
+		const targetAgentId = agents.agents.find(a => a.terminal === "t-target")!.id;
 		const ackNext = async () => {
 			const list = await waitFor(
 				async () =>
 					(await readJson<{ deliveries: Array<{ id: number }> }>(
-						await fetch(`${srv.url}/api/v1/deliveries?terminal_key=t-target&state=pending`, { headers: hdrs(pTarget) }),
+						await fetch(`${srv.url}/api/v1/deliveries?recipient_agent_id=${targetAgentId}&state=pending`, { headers: hdrs(pTarget) }),
 					)).deliveries,
 				ds => ds.length > 0,
 			);

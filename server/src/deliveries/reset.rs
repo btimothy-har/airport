@@ -1,35 +1,35 @@
-//! Moving a flight's undelivered check results when it is started again on another terminal.
+//! Resetting undelivered `plan_check` rows when an agent starts a new session.
 
 use crate::contract::{EventType, ServerEvent, ServerEventData};
+use crate::deliveries::codec::kind_to_str;
 use crate::deliveries::contract::{DeliveryCreatedData, DeliveryKind};
-use crate::deliveries::store::kind_to_str;
 use crate::events::insert_event_tx;
 use crate::store::{StoreConfig, StoreError, internal};
+use airport_protocol::AgentId;
 use rusqlite::{Transaction, params};
 
-/// Hands a flight's undelivered `plan_check` rows to its new terminal. A row the old terminal
-/// claimed and never acknowledged goes back to `pending`.
-pub(crate) fn move_plan_check_deliveries_tx(
+/// Resets an agent's unexpired `plan_check` rows that were `claimed` by an earlier session and never
+/// acknowledged back to `pending`, and emits a fresh `delivery_created` event for each so the new
+/// session's mailbox drains them.
+pub(crate) fn reset_claimed_plan_check_deliveries_tx(
     tx: &Transaction<'_>,
     cfg: StoreConfig,
     tower_id: &str,
-    old_terminal: &str,
-    new_terminal: &str,
+    recipient_agent_id: &AgentId,
     at: i64,
 ) -> Result<Vec<ServerEvent>, StoreError> {
     let mut ids = tx
         .prepare(
-            "UPDATE deliveries SET terminal_key = ?3, state = 'pending', claimed_at = NULL
-             WHERE tower_id = ?1 AND terminal_key = ?2 AND kind = ?5
-               AND state IN ('pending', 'claimed') AND expires_at > ?4
+            "UPDATE deliveries SET state = 'pending', claimed_at = NULL
+             WHERE tower_id = ?1 AND recipient_agent_id = ?2 AND kind = ?4
+               AND state = 'claimed' AND expires_at > ?3
              RETURNING id",
         )
         .map_err(internal)?
         .query_map(
             params![
                 tower_id,
-                old_terminal,
-                new_terminal,
+                recipient_agent_id.as_str(),
                 at,
                 kind_to_str(DeliveryKind::PlanCheck)
             ],
@@ -49,7 +49,8 @@ pub(crate) fn move_plan_check_deliveries_tx(
                 at,
                 ServerEventData::DeliveryCreated(DeliveryCreatedData {
                     delivery_id,
-                    terminal_key: new_terminal.to_string(),
+                    recipient_agent_id: recipient_agent_id.clone(),
+                    sender_agent_id: None,
                     kind: DeliveryKind::PlanCheck,
                 }),
             )

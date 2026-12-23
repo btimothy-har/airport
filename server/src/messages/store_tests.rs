@@ -1,16 +1,25 @@
 use super::*;
+use crate::agents::flights::contract::{
+    FlightEffort, PlaceRef, UpsertFlightRequest, WorkingCopyKind, WorkingCopyRecord,
+};
+use crate::agents::flights::store::upsert_flight;
+use crate::agents::identities::store::controller_agent_id_conn;
 use crate::agents::towers::contract::CreateTowerRequest;
 use crate::store::StoreConfig;
+use airport_protocol::Callsign;
 use std::fs;
 
-fn test_store(
-    label: &str,
-) -> (
-    std::path::PathBuf,
-    Store,
-    broadcast::Sender<ServerEvent>,
-    String,
-) {
+struct TestWorld {
+    home: std::path::PathBuf,
+    store: Store,
+    events_tx: broadcast::Sender<ServerEvent>,
+    tower_id: String,
+    ctrl_agent: AgentId,
+    owl_agent: AgentId,
+    hawk_agent: AgentId,
+}
+
+fn test_store(label: &str) -> TestWorld {
     let home = std::env::temp_dir().join(format!(
         "airport-messages-{label}-{}-{}",
         std::process::id(),
@@ -36,183 +45,228 @@ fn test_store(
             &events_tx,
         )
         .unwrap();
-    (home, store, events_tx, tower.id)
+    let ctrl_agent = store
+        .with_conn(|conn| controller_agent_id_conn(conn, &tower.id))
+        .unwrap()
+        .expect("ctrl");
+    let seed_pilot = |cs: &str, term: &str| {
+        upsert_flight(
+            &store,
+            &events_tx,
+            &tower.id,
+            cs,
+            UpsertFlightRequest {
+                callsign: Callsign::new(cs),
+                title: "t".into(),
+                charter: "c".into(),
+                repo: PlaceRef {
+                    key: "/tmp/repo".into(),
+                    label: "repo".into(),
+                    main: "/tmp/repo".into(),
+                    folder: None,
+                },
+                effort: Some(FlightEffort::Med),
+                terminal: term.into(),
+                launched: 1,
+                copy: WorkingCopyRecord {
+                    kind: WorkingCopyKind::Full,
+                    path: format!("/tmp/wt-{cs}"),
+                    branch: format!("feat/{cs}"),
+                    base: "main".into(),
+                    subfolder: None,
+                },
+            },
+            None,
+        )
+        .unwrap()
+        .pilot_agent_id
+    };
+    let owl_agent = seed_pilot("owl-1", "t1");
+    let hawk_agent = seed_pilot("hawk-2", "t2");
+    TestWorld {
+        home,
+        store,
+        events_tx,
+        tower_id: tower.id,
+        ctrl_agent,
+        owl_agent,
+        hawk_agent,
+    }
 }
 
 #[test]
 fn schema_enforces_sender_kind_and_sender_nullability() {
-    let (home, store, _tx, tower_id) = test_store("schema");
-    store
+    let w = test_store("schema");
+    w.store
         .with_conn(|conn| {
             assert!(
                 conn.execute(
-                    "INSERT INTO messages (tower_id, sender_kind, sender, recipient, text, at)
-                     VALUES (?1, 'program', 'airport', 'controller', 'hi', 1)",
-                    params![tower_id],
+                    "INSERT INTO messages (tower_id, sender_kind, sender_agent_id, recipient_agent_id, text, at)
+                     VALUES (?1, 'program', ?2, ?3, 'hi', 1)",
+                    params![w.tower_id, w.owl_agent.as_str(), w.ctrl_agent.as_str()],
                 )
                 .is_err()
             );
             assert!(
                 conn.execute(
-                    "INSERT INTO messages (tower_id, sender_kind, sender, recipient, text, at)
-                     VALUES (?1, 'pilot', NULL, 'controller', 'hi', 1)",
-                    params![tower_id],
+                    "INSERT INTO messages (tower_id, sender_kind, sender_agent_id, recipient_agent_id, text, at)
+                     VALUES (?1, 'pilot', NULL, ?2, 'hi', 1)",
+                    params![w.tower_id, w.ctrl_agent.as_str()],
                 )
                 .is_err()
             );
             assert!(
                 conn.execute(
-                    "INSERT INTO messages (tower_id, sender_kind, sender, recipient, text, at)
-                     VALUES (?1, 'unknown', 'x', 'controller', 'hi', 1)",
-                    params![tower_id],
+                    "INSERT INTO messages (tower_id, sender_kind, sender_agent_id, recipient_agent_id, text, at)
+                     VALUES (?1, 'unknown', ?2, ?3, 'hi', 1)",
+                    params![w.tower_id, w.owl_agent.as_str(), w.ctrl_agent.as_str()],
                 )
                 .is_err()
             );
             Ok(())
         })
         .unwrap();
-    let _ = fs::remove_dir_all(&home);
+    let _ = fs::remove_dir_all(&w.home);
 }
 
 #[test]
 fn insert_unread_filtering_and_newest_message_id() {
-    let (home, store, events_tx, tower_id) = test_store("crud");
-    let mut rx = events_tx.subscribe();
+    let w = test_store("crud");
+    let mut rx = w.events_tx.subscribe();
 
     assert_eq!(
-        store
-            .with_conn(|conn| newest_message_id(conn, &tower_id))
+        w.store
+            .with_conn(|conn| newest_message_id(conn, &w.tower_id))
             .unwrap(),
         0
     );
 
-    // Validation guards
     assert!(matches!(
         insert_message(
-            &store,
-            &events_tx,
-            &tower_id,
+            &w.store,
+            &w.events_tx,
+            &w.tower_id,
             MessageSenderKind::Pilot,
-            Some("owl-1"),
-            "controller",
+            Some(&w.owl_agent),
+            &w.ctrl_agent,
             "",
         ),
         Err(StoreError::BadRequest(_))
     ));
     assert!(matches!(
         insert_message(
-            &store,
-            &events_tx,
-            &tower_id,
+            &w.store,
+            &w.events_tx,
+            &w.tower_id,
             MessageSenderKind::Controller,
-            Some("controller"),
-            "owl-1",
+            Some(&w.ctrl_agent),
+            &w.owl_agent,
             "",
         ),
         Err(StoreError::BadRequest(_))
     ));
     assert!(matches!(
         insert_message(
-            &store,
-            &events_tx,
-            &tower_id,
+            &w.store,
+            &w.events_tx,
+            &w.tower_id,
             MessageSenderKind::Pilot,
-            Some("owl-1"),
-            "controller",
+            Some(&w.owl_agent),
+            &w.ctrl_agent,
             &"a".repeat(MAX_TEXT + 1),
         ),
         Err(StoreError::BadRequest(_))
     ));
     assert!(matches!(
         insert_message(
-            &store,
-            &events_tx,
-            &tower_id,
+            &w.store,
+            &w.events_tx,
+            &w.tower_id,
             MessageSenderKind::Program,
             None,
-            "controller",
+            &w.ctrl_agent,
             &"a".repeat(MAX_TEXT + 1),
         ),
         Err(StoreError::BadRequest(_))
     ));
     assert!(matches!(
         insert_message(
-            &store,
-            &events_tx,
-            &tower_id,
+            &w.store,
+            &w.events_tx,
+            &w.tower_id,
             MessageSenderKind::Program,
-            Some("airport"),
-            "controller",
+            Some(&w.owl_agent),
+            &w.ctrl_agent,
             "notice",
         ),
         Err(StoreError::BadRequest(_))
     ));
     assert!(matches!(
         insert_message(
-            &store,
-            &events_tx,
-            &tower_id,
+            &w.store,
+            &w.events_tx,
+            &w.tower_id,
             MessageSenderKind::Pilot,
             None,
-            "controller",
+            &w.ctrl_agent,
             "hi",
         ),
         Err(StoreError::BadRequest(_))
     ));
 
-    // 1. Pilot -> controller (appears in inbox)
     let m1 = insert_message(
-        &store,
-        &events_tx,
-        &tower_id,
+        &w.store,
+        &w.events_tx,
+        &w.tower_id,
         MessageSenderKind::Pilot,
-        Some("owl-1"),
-        "controller",
+        Some(&w.owl_agent),
+        &w.ctrl_agent,
         "build\u{202E}ready",
     )
     .unwrap();
     assert_eq!(m1.text, "build\u{FFFD}ready");
+    assert_eq!(m1.sender_agent_id.as_ref(), Some(&w.owl_agent));
+    assert_eq!(m1.sender.as_deref(), Some("owl-1"));
+    assert_eq!(m1.recipient_agent_id, w.ctrl_agent);
 
-    // 2. Controller -> pilot with leading/trailing spaces preserved verbatim in DB (excluded from inbox)
     let m2 = insert_message(
-        &store,
-        &events_tx,
-        &tower_id,
+        &w.store,
+        &w.events_tx,
+        &w.tower_id,
         MessageSenderKind::Controller,
-        Some("controller"),
-        "owl-1",
+        Some(&w.ctrl_agent),
+        &w.owl_agent,
         "  ship it  ",
     )
     .unwrap();
     assert_eq!(m2.text, "  ship it  ");
 
-    // 3. Pilot -> pilot (excluded from inbox)
     let m3 = insert_message(
-        &store,
-        &events_tx,
-        &tower_id,
+        &w.store,
+        &w.events_tx,
+        &w.tower_id,
         MessageSenderKind::Pilot,
-        Some("owl-1"),
-        "hawk-2",
+        Some(&w.owl_agent),
+        &w.hawk_agent,
         "contract ready",
     )
     .unwrap();
 
-    // 4. Program -> controller (appears in inbox with sender == None)
     let m4 = insert_message(
-        &store,
-        &events_tx,
-        &tower_id,
+        &w.store,
+        &w.events_tx,
+        &w.tower_id,
         MessageSenderKind::Program,
         None,
-        "controller",
+        &w.ctrl_agent,
         "Flight owl-1: size notice",
     )
     .unwrap();
     assert_eq!(m4.sender, None);
+    assert_eq!(m4.sender_agent_id, None);
 
-    // Verify stored raw text for m2 is untrimmed
-    let raw_m2: String = store
+    let raw_m2: String = w
+        .store
         .with_conn(|conn| {
             conn.query_row("SELECT text FROM messages WHERE id = ?1", [m2.id], |r| {
                 r.get(0)
@@ -222,34 +276,34 @@ fn insert_unread_filtering_and_newest_message_id() {
         .unwrap();
     assert_eq!(raw_m2, "  ship it  ");
 
-    // Verify newest_message_id includes all tower messages
     assert_eq!(
-        store
-            .with_conn(|conn| newest_message_id(conn, &tower_id))
+        w.store
+            .with_conn(|conn| newest_message_id(conn, &w.tower_id))
             .unwrap(),
         m4.id
     );
 
-    // Verify unread_controller_messages filters and orders properly
-    let unread_all = store
-        .with_conn(|conn| unread_controller_messages(conn, &tower_id, 0))
+    let unread_all = w
+        .store
+        .with_conn(|conn| unread_controller_messages(conn, &w.tower_id, &w.ctrl_agent, 0))
         .unwrap();
     assert_eq!(unread_all.len(), 2);
     assert_eq!(unread_all[0].id, m1.id);
     assert_eq!(unread_all[0].sender_kind, MessageSenderKind::Pilot);
+    assert_eq!(unread_all[0].sender_agent_id.as_ref(), Some(&w.owl_agent));
     assert_eq!(unread_all[0].sender.as_deref(), Some("owl-1"));
     assert_eq!(unread_all[0].text, "build\u{FFFD}ready");
     assert_eq!(unread_all[1].id, m4.id);
     assert_eq!(unread_all[1].sender_kind, MessageSenderKind::Program);
     assert_eq!(unread_all[1].sender, None);
 
-    let unread_after_m1 = store
-        .with_conn(|conn| unread_controller_messages(conn, &tower_id, m1.id))
+    let unread_after_m1 = w
+        .store
+        .with_conn(|conn| unread_controller_messages(conn, &w.tower_id, &w.ctrl_agent, m1.id))
         .unwrap();
     assert_eq!(unread_after_m1.len(), 1);
     assert_eq!(unread_after_m1[0].id, m4.id);
 
-    // Verify broadcast events
     let mut received = Vec::new();
     while let Ok(ev) = rx.try_recv() {
         if ev.event_type == EventType::MessageCreated {
@@ -274,25 +328,26 @@ fn insert_unread_filtering_and_newest_message_id() {
         ServerEventData::MessageCreated(d) if d.message_id == m4.id && d.sender_kind == MessageSenderKind::Program
     ));
 
-    let _ = fs::remove_dir_all(&home);
+    let _ = fs::remove_dir_all(&w.home);
 }
 
 #[test]
 fn controller_messages_have_no_length_limit() {
-    let (home, store, events_tx, tower_id) = test_store("controller-long");
+    let w = test_store("controller-long");
     let long_text = "a".repeat(MAX_TEXT + 2_000);
     let msg = insert_message(
-        &store,
-        &events_tx,
-        &tower_id,
+        &w.store,
+        &w.events_tx,
+        &w.tower_id,
         MessageSenderKind::Controller,
-        Some("controller"),
-        "owl-1",
+        Some(&w.ctrl_agent),
+        &w.owl_agent,
         &long_text,
     )
     .unwrap();
     assert_eq!(msg.text, long_text);
-    let stored: String = store
+    let stored: String = w
+        .store
         .with_conn(|conn| {
             conn.query_row("SELECT text FROM messages WHERE id = ?1", [msg.id], |r| {
                 r.get(0)
@@ -301,5 +356,5 @@ fn controller_messages_have_no_length_limit() {
         })
         .unwrap();
     assert_eq!(stored, long_text);
-    let _ = fs::remove_dir_all(&home);
+    let _ = fs::remove_dir_all(&w.home);
 }

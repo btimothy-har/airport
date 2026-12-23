@@ -50,15 +50,13 @@ describe("flight-keyed plan broken waits, live terminal delivery, and restart re
 		})).token;
 
 		releaseChecker();
-		const deliv = await waitPendingDelivery(ctx.srv, pilot2, "t2", "plan_check");
-		expect(deliv.sender).toBe("airport");
+		const deliv = await waitPendingDelivery(ctx.srv, pilot2, ctx.pilotAgentId, "plan_check");
+		expect(deliv.sender_kind).toBe("program");
 		expect((deliv.payload as Record<string, unknown>).step_id).toBe("a");
 		expect((deliv.payload as Record<string, unknown>).outcome).toBe("completed");
 
-		const t1List = (await api<Deliveries>(ctx.srv, ctx.ctrl, "GET", "/api/v1/deliveries?terminal_key=t1&state=pending")).body.deliveries ?? [];
-		expect(t1List.some(d => d.kind === "plan_check")).toBe(false);
-		const t2List = (await api<Deliveries>(ctx.srv, pilot2, "GET", "/api/v1/deliveries?terminal_key=t2&state=pending")).body.deliveries ?? [];
-		expect(t2List.filter(d => d.kind === "plan_check").length).toBe(1);
+		const list = (await api<Deliveries>(ctx.srv, pilot2, "GET", `/api/v1/deliveries?recipient_agent_id=${ctx.pilotAgentId}&state=pending`)).body.deliveries ?? [];
+		expect(list.filter(d => d.kind === "plan_check").length).toBe(1);
 	});
 
 	test("overlapping duplicate end calls start one checker and refuse the second with 409", async () => {
@@ -129,10 +127,10 @@ describe("flight-keyed plan broken waits, live terminal delivery, and restart re
 		fs.writeFileSync(pendingResultFile, JSON.stringify({ summary: "Finished after restart", items: [] }));
 		finishPending(0);
 
-		const deliv = await waitPendingDelivery(srv2, ctx.pilot, "t1", "plan_check");
+		const deliv = await waitPendingDelivery(srv2, ctx.pilot, ctx.pilotAgentId, "plan_check");
 		expect((deliv.payload as Record<string, unknown>).outcome).toBe("completed");
 		expect(ctx.herdr.runs.length).toBe(1);
-		const delivs = (await api<Deliveries>(srv2, ctx.pilot, "GET", "/api/v1/deliveries?terminal_key=t1&state=pending")).body.deliveries ?? [];
+		const delivs = (await api<Deliveries>(srv2, ctx.pilot, "GET", `/api/v1/deliveries?recipient_agent_id=${ctx.pilotAgentId}&state=pending`)).body.deliveries ?? [];
 		expect(delivs.filter(d => d.kind === "plan_check").length).toBe(1);
 		expect((await api<Plan>(srv2, ctx.pilot, "GET", "/api/v1/plans/by-flight/owl-1")).body.state).toBe("complete");
 	});

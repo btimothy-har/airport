@@ -75,7 +75,7 @@ describe("flight-keyed plan filing, routes, and step kinds", () => {
 		expect(step.status).toBe(200);
 		expect(step.body.items?.find(i => i.id === "S1")?.evidence).toBe("secret suggestion evidence");
 
-		const pending = (await api<Deliveries>(ctx.srv, ctx.pilot, "GET", "/api/v1/deliveries?terminal_key=t1&state=pending")).body.deliveries ?? [];
+		const pending = (await api<Deliveries>(ctx.srv, ctx.pilot, "GET", `/api/v1/deliveries?recipient_agent_id=${ctx.pilotAgentId}&state=pending`)).body.deliveries ?? [];
 		expect(pending.some(d => d.kind === "plan_check")).toBe(false);
 	});
 

@@ -243,7 +243,8 @@ mod tests {
                 EventType::DeliveryCreated,
                 ServerEventData::DeliveryCreated(DeliveryCreatedData {
                     delivery_id: 1,
-                    terminal_key: "pilot:falcon-1".into(),
+                    recipient_agent_id: airport_protocol::AgentId::new("ag_0000000000000001"),
+                    sender_agent_id: Some(airport_protocol::AgentId::new("ag_0000000000000002")),
                     kind: DeliveryKind::Direct,
                 }),
             ),

@@ -5,7 +5,6 @@ use crate::agents::identities::store::ensure_pilot_agent_tx;
 use crate::agents::sessions::store::{end_sessions_for_agents_tx, insert_presence_event};
 use crate::agents::towers::store::{require_active_tower, require_tower};
 use crate::contract::{EventType, ServerEvent, ServerEventData};
-use crate::deliveries::moves::move_plan_check_deliveries_tx;
 use crate::events::insert_event_tx;
 use crate::identifiers::validate_tower_identifier;
 use crate::plans::store::end_plan_of_closed_flight_tx;
@@ -407,17 +406,8 @@ pub fn upsert_flight(
                 removed: false,
             }),
         )?;
-        let moved = match current_terminal.as_deref() {
-            Some(old) if old != saved.terminal => {
-                move_plan_check_deliveries_tx(&tx, cfg, tower_id, old, &saved.terminal, at)?
-            }
-            _ => Vec::new(),
-        };
         tx.commit().map_err(internal)?;
         let _ = events_tx.send(event);
-        for event in moved {
-            let _ = events_tx.send(event);
-        }
         Ok(saved)
     })
 }

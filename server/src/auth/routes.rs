@@ -109,7 +109,11 @@ impl FromRequestParts<AppState> for AuthUser {
     }
 }
 
-pub fn event_visible_to(ev: &ServerEvent, id: &AuthIdentity) -> bool {
+pub fn event_visible_to(
+    ev: &ServerEvent,
+    id: &AuthIdentity,
+    caller_agent_id: Option<&airport_protocol::AgentId>,
+) -> bool {
     if ev.event_type == EventType::Resync {
         return true;
     }
@@ -127,7 +131,7 @@ pub fn event_visible_to(ev: &ServerEvent, id: &AuthIdentity) -> bool {
             &ev.data,
             ServerEventData::DeliveryCreated(d)
                 if ev.tower_id.as_deref() == id.tower_id.as_deref()
-                    && Some(d.terminal_key.as_str()) == id.terminal_key.as_deref()
+                    && Some(&d.recipient_agent_id) == caller_agent_id
         ),
     }
 }

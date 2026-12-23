@@ -1,5 +1,6 @@
+mod codec;
 pub mod contract;
-pub(crate) mod moves;
+pub(crate) mod reset;
 pub mod routes;
 pub mod store;
 pub mod with_message;

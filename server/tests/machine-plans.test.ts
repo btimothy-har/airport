@@ -27,12 +27,12 @@ async function api<T>(srv: RunningServer, token: string | null, method: string, 
 async function ackNext(
 	srv: RunningServer,
 	token: string,
-	term: string,
+	recipientAgentId: string,
 	mode: "idle_started" | "failed",
 ): Promise<{ id: number; sender: string; payload: unknown }> {
 	const deadline = Date.now() + 4000;
 	while (Date.now() < deadline) {
-		const rows = (await api<Deliveries>(srv, token, "GET", `/api/v1/deliveries?terminal_key=${term}&state=pending`)).body.deliveries ?? [];
+		const rows = (await api<Deliveries>(srv, token, "GET", `/api/v1/deliveries?recipient_agent_id=${recipientAgentId}&state=pending`)).body.deliveries ?? [];
 		if (rows.length > 0) {
 			const row = rows[0]!;
 			await api(srv, token, "POST", `/api/v1/deliveries/${row.id}/claim`);
@@ -56,12 +56,13 @@ async function setupWithHeldPlan(holdKind: "request" | "failed") {
 	const ctrl = await mint("controller", towerId, null);
 	const wt = path.join(place, "wt-owl-1");
 	fs.mkdirSync(wt, { recursive: true });
-	const putFl = await api<{ id: string }>(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/owl-1`, {
+	const putFl = await api<{ id: string; pilot_agent_id: string }>(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/owl-1`, {
 		callsign: "owl-1", title: "owl-1", charter: "work", repo: { key: place, label: "repo", main: place, folder: null },
 		effort: "med", terminal: "t1", launched: Date.now(),
 		copy: { kind: "full", path: wt, branch: "wt/owl-1", base: "origin/main" },
 	});
 	expect(putFl.status).toBe(200);
+	const pilotAgentId = putFl.body.pilot_agent_id;
 	const pilot = await mint("pilot", towerId, putFl.body.id);
 	expect((await api(srv, pilot, "POST", `/api/v1/towers/${towerId}/sessions`, {
 		key: `${towerId}/owl-1@t1`, terminal: "t1", worktree: wt, omp_session_id: "omp-owl-1",
@@ -95,13 +96,13 @@ async function setupWithHeldPlan(holdKind: "request" | "failed") {
 			db.close();
 		}
 	}
-	return { srv, towerId, place, ctrl, pilot, mint, planId };
+	return { srv, towerId, place, ctrl, pilot, pilotAgentId, mint, planId };
 }
 
 describe("POST /api/v1/machine/towers/{tower_id}/plans/{plan_id}/answer", () => {
 	test("approve, refuse, and continue work while Herdr is disconnected and handle failed delivery as 200 delivered:false", async () => {
-		const { srv, towerId, ctrl, pilot, planId } = await setupWithHeldPlan("request");
-		const p1 = ackNext(srv, pilot, "t1", "idle_started");
+		const { srv, towerId, ctrl, pilot, pilotAgentId, planId } = await setupWithHeldPlan("request");
+		const p1 = ackNext(srv, pilot, pilotAgentId, "idle_started");
 		const r1 = await api<AnswerRes>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/plans/${planId}/answer`, {
 			action: "approve",
 			hold: 1,
@@ -117,7 +118,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/plans/{plan_id}/answer", () => 
 
 		// Human token answering refuse (PlanActor::Person) delivers as "human" / "The person …"
 		const refused = await setupWithHeldPlan("request");
-		const pRef = ackNext(refused.srv, refused.pilot, "t1", "idle_started");
+		const pRef = ackNext(refused.srv, refused.pilot, refused.pilotAgentId, "idle_started");
 		const rRef = await api<AnswerRes>(refused.srv, refused.srv.humanToken, "POST", `/api/v1/machine/towers/${refused.towerId}/plans/${refused.planId}/answer`, {
 			action: "refuse",
 			hold: 1,
@@ -133,7 +134,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/plans/{plan_id}/answer", () => 
 
 		// Failed delivery on continue still returns 200 with delivered:false and continue guidance
 		const failed = await setupWithHeldPlan("failed");
-		const p2 = ackNext(failed.srv, failed.pilot, "t1", "failed");
+		const p2 = ackNext(failed.srv, failed.pilot, failed.pilotAgentId, "failed");
 		const r2 = await api<AnswerRes>(failed.srv, failed.ctrl, "POST", `/api/v1/machine/towers/${failed.towerId}/plans/${failed.planId}/answer`, {
 			action: "continue",
 			hold: 1,

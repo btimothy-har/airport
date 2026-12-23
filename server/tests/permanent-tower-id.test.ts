@@ -319,7 +319,7 @@ test("ending a tower enforces auth and flights, cleans state atomically, is idem
 	expect((await request(`/towers/${t1}/sessions`, "POST", { key: `controller:${t1}`, terminal: "p1" })).status).toBe(409);
 	expect((await request("/tokens", "POST", { role: "controller", tower_id: t1 })).status).toBe(409);
 	const delivery = await request("/deliveries", "POST", {
-		tower_id: t1, terminal_key: `controller:${t1}`, kind: "workspace_send_now", sender: "human",
+		tower_id: t1, recipient_agent_id: "ag_0000000000000001", kind: "workspace_send_now", sender_kind: "human",
 		payload: { channel_id: 1, message_ids: [10] },
 	});
 	expect(delivery.status).toBe(409);

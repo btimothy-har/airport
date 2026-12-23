@@ -143,7 +143,7 @@ pub fn register_session(
     let cfg = store.cfg();
     let now = now_ms();
 
-    let (view, replaced_run, event) = store.with_conn(|conn| {
+    let (view, replaced_run, events) = store.with_conn(|conn| {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
@@ -205,7 +205,7 @@ pub fn register_session(
             .optional()
             .map_err(internal)?;
 
-        let (view, replaced_run, ev) = match live {
+        let (view, replaced_run, evs) = match live {
             // Transition 2: live session & (req.run_id is None OR matches live.run_id) -> update in place.
             Some((live_id, live_run))
                 if req_run_id.is_none() || req_run_id.as_deref() == Some(live_run.as_str()) =>
@@ -223,7 +223,7 @@ pub fn register_session(
                     ],
                 )
                 .map_err(map_session_write_err)?;
-                (load_session_view_conn(&tx, &live_id)?, None, None)
+                (load_session_view_conn(&tx, &live_id)?, None, Vec::new())
             }
             // Transition 3 & 4: replace live session (if any) and insert a fresh session row.
             live_opt => {
@@ -269,16 +269,21 @@ pub fn register_session(
                     .map_err(internal)?;
                 }
                 let view = load_session_view_conn(&tx, &new_id)?;
-                let ev = insert_presence_event(&tx, cfg, tower_id, &view, now)?;
-                (view, replaced, Some(ev))
+                let mut evs = vec![insert_presence_event(&tx, cfg, tower_id, &view, now)?];
+                evs.extend(
+                    crate::deliveries::reset::reset_claimed_plan_check_deliveries_tx(
+                        &tx, cfg, tower_id, &agent.id, now,
+                    )?,
+                );
+                (view, replaced, evs)
             }
         };
         tx.commit().map_err(internal)?;
-        Ok((view, replaced_run, ev))
+        Ok((view, replaced_run, evs))
     })?;
 
-    let started_run = event.is_some();
-    if let Some(ev) = event {
+    let started_run = !events.is_empty();
+    for ev in events {
         let _ = events_tx.send(ev);
     }
     Ok((view, replaced_run, started_run))

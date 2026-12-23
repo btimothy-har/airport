@@ -157,17 +157,16 @@ pub fn update_flight_plan_with_delivery<R>(
         };
         authorize(&record.owner)?;
         let (maybe_next, extra, pending_deliv) = mutate(&record.plan, at)?;
-        let open_flight: Option<(String, Option<String>)> = match (
+        let open_flight: Option<(String, String)> = match (
             record.owner.tower_id.as_deref(),
             record.owner.flight_id.as_deref(),
         ) {
             (Some(tid), Some(fid)) => tx
                 .query_row(
-                    "SELECT f.id, past.terminal
+                    "SELECT f.id, pa.id
                      FROM flights f
                      JOIN flight_state fs ON fs.flight_id = f.id
                      JOIN agents pa ON pa.flight_id = f.id AND pa.kind = 'pilot'
-                     JOIN agent_state past ON past.agent_id = pa.id
                      WHERE f.tower_id = ?1 AND f.callsign = ?2 AND fs.status = 'open'",
                     params![tid, fid],
                     |r| Ok((r.get(0)?, r.get(1)?)),
@@ -176,10 +175,9 @@ pub fn update_flight_plan_with_delivery<R>(
                 .map_err(internal)?,
             _ => None,
         };
-        let live_terminal = open_flight
+        let live_pilot_agent_id = open_flight
             .as_ref()
-            .and_then(|(_, term)| term.clone())
-            .or_else(|| record.owner.terminal_key.clone());
+            .map(|(_, aid)| airport_protocol::AgentId::new(aid.clone()));
         let mut events = Vec::new();
         if let Some(next_plan) = &maybe_next {
             save_plan_tx(&tx, &record.plan, next_plan)?;
@@ -202,20 +200,20 @@ pub fn update_flight_plan_with_delivery<R>(
                 ServerEventData::PlanUpdated(plan_event_data(next_plan)),
             )?);
         }
-        if let (Some(pd), Some(tid), Some(term)) = (
+        if let (Some(pd), Some(tid), Some(recipient_agent_id)) = (
             pending_deliv,
             record.owner.tower_id.as_deref(),
-            live_terminal.as_deref(),
+            live_pilot_agent_id,
         ) {
             let (_, created) = crate::deliveries::store::create_delivery_tx(
                 &tx,
                 cfg,
                 crate::deliveries::store::CreateDeliveryInput {
                     tower_id: tid.to_string(),
-                    terminal_key: term.to_string(),
+                    recipient_agent_id,
                     kind: airport_protocol::DeliveryKind::PlanCheck,
-                    sender: "airport".into(),
-                    sender_token_id: None,
+                    sender_kind: airport_protocol::DeliverySenderKind::Program,
+                    sender_agent_id: None,
                     payload: pd.payload,
                     expect_report: false,
                     now: at,

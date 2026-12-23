@@ -3,6 +3,7 @@
 use serde_json::{Map, Value};
 use tokio::sync::broadcast;
 
+use crate::agents::identities::store::controller_agent_id_conn;
 use crate::contract::ServerEvent;
 use crate::messages::MessageSenderKind;
 use crate::messages::store::insert_message;
@@ -101,6 +102,10 @@ pub fn post_size_notice(
     else {
         return;
     };
+    let Ok(Some(ctrl_agent)) = store.with_conn(|conn| controller_agent_id_conn(conn, tower_id))
+    else {
+        return;
+    };
     let text = format!("Flight {flight_id}: {}", format_size_notice(notice));
     let _ = insert_message(
         store,
@@ -108,7 +113,7 @@ pub fn post_size_notice(
         tower_id,
         MessageSenderKind::Program,
         None,
-        "controller",
+        &ctrl_agent,
         &text,
     );
 }
@@ -221,13 +226,18 @@ mod tests {
             actual_lines: 220,
         };
         post_size_notice(&store, &events_tx, &owner, &notice);
+        let ctrl_agent = store
+            .with_conn(|conn| controller_agent_id_conn(conn, &tower.id))
+            .unwrap()
+            .expect("controller agent");
         let messages = store
-            .with_conn(|conn| unread_controller_messages(conn, &tower.id, 0))
+            .with_conn(|conn| unread_controller_messages(conn, &tower.id, &ctrl_agent, 0))
             .unwrap();
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].sender_kind, MessageSenderKind::Program);
+        assert_eq!(messages[0].sender_agent_id, None);
         assert_eq!(messages[0].sender, None);
-        assert_eq!(messages[0].recipient, "controller");
+        assert_eq!(messages[0].recipient_agent_id, ctrl_agent);
         assert!(messages[0].text.contains(&format_size_notice(&notice)));
         let _ = fs::remove_dir_all(&home);
     }

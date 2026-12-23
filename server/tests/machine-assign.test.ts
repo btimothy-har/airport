@@ -101,16 +101,18 @@ async function setupTower(herdr?: FakeTerm[]) {
 	const mint = (role: "controller" | "pilot", tower_id: string, flight_id: string | null, _terminal_key?: string) =>
 		mintTokenFile(srv, { role, tower_id, flight_id: flight_id ? (flightIds.get(flight_id) ?? flight_id) : null }).then(r => r.token);
 	const ctrl = await mint("controller", towerId, null);
+	const agentIds: Record<string, string> = {};
 	const putFlight = async (id: string, terminal: string, launched = Date.now(), worktree?: string) => {
 		const wt = worktree ?? path.join(place, `wt-${id}`);
 		fs.mkdirSync(wt, { recursive: true });
 		setLabels?.(terminal, { "airport.tower": towerId, "airport.flight": id });
-		const r = await api<{ id: string }>(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/${id}`, {
+		const r = await api<{ id: string; pilot_agent_id: string }>(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/${id}`, {
 			callsign: id, title: id, charter: "work", repo: { key: place, label: "repo", main: place, folder: null },
 			effort: "med", terminal, launched, copy: { kind: "full", path: wt, branch: `wt/${id}`, base: "origin/main" },
 		});
 		expect(r.status).toBe(200);
 		flightIds.set(id, r.body.id);
+		agentIds[id] = r.body.pilot_agent_id;
 		return wt;
 	};
 	await Promise.all([putFlight("owl-1", "t1"), putFlight("wren-2", "t2")]);
@@ -124,13 +126,13 @@ async function setupTower(herdr?: FakeTerm[]) {
 		if (state === "ready") expect((await api(srv, ctrl, "POST", `/api/v1/tickets/${t.body.id}/updates`, { state: "ready", text: "go" })).status).toBe(201);
 		return t.body.id;
 	};
-	return { srv, towerId, place, ctrl, pilotA, pilotB, mint, putFlight, mkTicket };
+	return { srv, towerId, place, ctrl, pilotA, pilotB, mint, putFlight, mkTicket, agentIds };
 }
 
-async function ackNext(srv: RunningServer, token: string, term: string, mode: "idle_started" | "failed"): Promise<number> {
+async function ackNext(srv: RunningServer, token: string, recipientAgentId: string, mode: "idle_started" | "failed"): Promise<number> {
 	const deadline = Date.now() + 4000;
 	while (Date.now() < deadline) {
-		const rows = (await api<Deliveries>(srv, token, "GET", `/api/v1/deliveries?terminal_key=${term}&state=pending`)).body.deliveries ?? [];
+		const rows = (await api<Deliveries>(srv, token, "GET", `/api/v1/deliveries?recipient_agent_id=${recipientAgentId}&state=pending`)).body.deliveries ?? [];
 		if (rows.length > 0) {
 			const id = rows[0]!.id;
 			await api(srv, token, "POST", `/api/v1/deliveries/${id}/claim`);
@@ -144,7 +146,7 @@ async function ackNext(srv: RunningServer, token: string, term: string, mode: "i
 
 describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/assign", () => {
 	test("assigns ready ticket, warns on rival assignee, rolls back on failed delivery, and supports sent_back", async () => {
-		const { srv, towerId, ctrl, pilotA, pilotB, putFlight, mkTicket } = await setupTower([
+		const { srv, towerId, ctrl, pilotA, pilotB, putFlight, mkTicket, agentIds } = await setupTower([
 			{ address: "t1", state: "live", status: { app: "omp", state: "idle" } },
 			{ address: "t2", state: "live", status: { app: "omp", state: "idle" } },
 		]);
@@ -154,19 +156,19 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/assign", ()
 		const tid = await mkTicket("ready");
 
 		// Assign to owl-1
-		const p1 = ackNext(srv, pilotA, "t1", "idle_started");
+		const p1 = ackNext(srv, pilotA, agentIds["owl-1"]!, "idle_started");
 		const r1 = await api<AssignRes>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/flights/owl-1/assign`, { ticket: tid, text: "start" });
 		expect(r1).toEqual({ status: 200, body: { recorded: true, sent_back: false, delivery_id: await p1, outcome: "idle_started", text: `assigned #${tid} to owl-1` } });
 
 		// Re-assign to wren-2 warns about rival owl-1
-		const p2 = ackNext(srv, pilotB, "t2", "idle_started");
+		const p2 = ackNext(srv, pilotB, agentIds["wren-2"]!, "idle_started");
 		const r2 = await api<AssignRes>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/flights/wren-2/assign`, { ticket: tid });
 		await p2;
 		expect(r2.status).toBe(200);
 		expect(r2.body.text).toBe(`assigned #${tid} to wren-2; it was assigned to owl-1 too, which has not claimed it: tell its pilot with \`flight send\``);
 
 		// Failed delivery rolls back assigned_to to previous assignee (t2)
-		const p3 = ackNext(srv, pilotA, "t1", "failed");
+		const p3 = ackNext(srv, pilotA, agentIds["owl-1"]!, "failed");
 		const r3 = await api<Err>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/flights/owl-1/assign`, { ticket: tid });
 		await p3;
 		expect(r3.status).toBe(409);
@@ -176,7 +178,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/assign", ()
 		// Done ticket sent back to wren-2
 		expect((await api(srv, pilotB, "POST", `/api/v1/tickets/${tid}/updates`, { state: "claimed", text: "taking" })).status).toBe(201);
 		expect((await api(srv, pilotB, "POST", `/api/v1/tickets/${tid}/updates`, { state: "done", text: "finished" })).status).toBe(201);
-		const p4 = ackNext(srv, pilotB, "t2", "idle_started");
+		const p4 = ackNext(srv, pilotB, agentIds["wren-2"]!, "idle_started");
 		const r4 = await api<AssignRes>(srv, srv.humanToken, "POST", `/api/v1/machine/towers/${towerId}/flights/wren-2/assign`, { ticket: tid, text: "fix nit" });
 		await p4;
 		expect(r4.status).toBe(200);

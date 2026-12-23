@@ -78,8 +78,8 @@ export async function mkFlight(
 	callsign: string,
 	terminal: string,
 	repoKey = "/work/repo-t1",
-): Promise<{ id: string; callsign: string }> {
-	const r = await api<{ id: string; callsign: string }>(
+): Promise<{ id: string; callsign: string; pilot_agent_id: string }> {
+	const r = await api<{ id: string; callsign: string; pilot_agent_id: string }>(
 		url,
 		`/api/v1/towers/${towerId}/flights/${callsign}`,
 		"PUT",
