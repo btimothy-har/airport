@@ -42,3 +42,4 @@ export class MessageBoardError extends ClientError {}
 export class ScratchpadError extends ClientError {}
 export class PlanError extends ClientError {}
 export class DeliveryError extends ClientError {}
+export class CheckpointError extends ClientError {}

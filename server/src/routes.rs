@@ -1,5 +1,6 @@
 use crate::agents;
 use crate::auth::{self, AuthUser, TokenRole};
+use crate::checkpoints;
 use crate::connections::ConnectionRegistry;
 use crate::contract::{
     EventType, HealthResponse, ResyncData, ResyncReason, ServerEvent, ServerEventData, api_error,
@@ -152,6 +153,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(tickets::routes::routes())
         .merge(message_board::routes::routes())
         .merge(scratchpad::routes::routes())
+        .merge(checkpoints::routes::routes())
         .merge(plans::routes::routes())
         .merge(places::routes::routes())
         .merge(workspace::routes::router())
