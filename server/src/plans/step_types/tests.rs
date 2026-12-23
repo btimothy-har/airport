@@ -128,6 +128,13 @@ fn checked_step_types_table_enforces_start_prompt_first_look_and_later_look_ruli
                 && above2.contains("do not re-raise anything already on the list"),
             "{id}: missing later-look ruling"
         );
+        for (look, above) in [(1, above1), (2, above2)] {
+            assert!(
+                above.contains("`timeout` (up to 3600 seconds)")
+                    && above.contains("while a command of yours still runs"),
+                "{id}#{look}: missing the rules for a long command"
+            );
+        }
         if kind == PlanStepKind::Design {
             assert!(!above2.contains("estimates"));
         }
