@@ -321,7 +321,6 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
             r#"{"value":{"checker":"a","validator":"b","default":"c"}}"#,
             "",
             "read,bash",
-            true,
             Some("--model=@checker"),
             Some("--tools=read,bash"),
         ),
@@ -331,7 +330,6 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
             r#"{"value":{"validator":"b","default":"c"}}"#,
             "",
             "read",
-            true,
             Some("--model=@validator"),
             Some("--tools=read"),
         ),
@@ -341,7 +339,6 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
             r#"{"value":{"default":"c"}}"#,
             "",
             "",
-            false,
             Some("--model=@default"),
             None,
         ),
@@ -351,7 +348,6 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
             r#"{"value":{}}"#,
             "",
             "",
-            false,
             None,
             None,
         ),
@@ -361,7 +357,6 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
             r#"{"value":{"checker":"a"}}"#,
             "stub/m",
             "read",
-            true,
             Some("--model=stub/m"),
             Some("--tools=read"),
         ),
@@ -371,24 +366,20 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
             r#"{"value":{}}"#,
             "",
             "read",
-            true,
             None,
             Some("--tools=read"),
         ),
     ];
 
-    for (label, base_dir, roles, explicit, tools, with_cfg, exp_model, exp_tools) in cases {
-        let (schema, prompt, out, cfg) = (
+    for (label, base_dir, roles, explicit, tools, exp_model, exp_tools) in cases {
+        let (schema, prompt, out) = (
             base_dir.join("s.json"),
             base_dir.join("p.txt"),
             base_dir.join("r.json"),
-            base_dir.join("c.yml"),
         );
         fs::write(&schema, "{}").unwrap();
         fs::write(&prompt, "check now").unwrap();
-        fs::write(&cfg, "bash:\n  enabled: true\n").unwrap();
         let _ = fs::remove_file(&out);
-        let cfg_arg = if with_cfg { cfg.to_str().unwrap() } else { "" };
         let status = Command::new("sh")
             .args([
                 "-c",
@@ -400,7 +391,6 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
                 explicit,
                 tools,
                 bin.to_str().unwrap(),
-                cfg_arg,
             ])
             .env_clear()
             .env("PATH", &path_env)
@@ -449,14 +439,6 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
                 .find(|a| a.starts_with("--tools="))
                 .map(String::as_str),
             exp_tools,
-            "{label}"
-        );
-        let exp_cfg = with_cfg.then(|| format!("--config={}", cfg.display()));
-        assert_eq!(
-            args.iter()
-                .find(|a| a.starts_with("--config="))
-                .map(String::as_str),
-            exp_cfg.as_deref(),
             "{label}"
         );
     }

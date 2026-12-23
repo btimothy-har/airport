@@ -110,4 +110,64 @@ mod tests {
         ));
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn checker_shell_script_passes_config_when_given_and_omits_when_empty() {
+        let dir = unique_temp_dir("checker-cfg-script");
+        let bin = dir.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let omp = bin.join("omp");
+        fs::write(&omp, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&omp, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let (schema, prompt, out, cfg) = (
+            dir.join("s.json"),
+            dir.join("p.txt"),
+            dir.join("r.json"),
+            dir.join("c.yml"),
+        );
+        fs::write(&schema, "{}").unwrap();
+        fs::write(&prompt, "check").unwrap();
+        fs::write(&cfg, "bash:\n  enabled: true\n").unwrap();
+        for (cfg_arg, expected) in [
+            (
+                cfg.to_str().unwrap(),
+                Some(format!("--config={}", cfg.display())),
+            ),
+            ("", None),
+        ] {
+            let _ = fs::remove_file(&out);
+            let status = std::process::Command::new("sh")
+                .args([
+                    "-c",
+                    CHECKER_SHELL_SCRIPT,
+                    "checker",
+                    schema.to_str().unwrap(),
+                    prompt.to_str().unwrap(),
+                    out.to_str().unwrap(),
+                    "",
+                    "read",
+                    bin.to_str().unwrap(),
+                    cfg_arg,
+                ])
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            let args: Vec<String> = fs::read_to_string(&out)
+                .unwrap()
+                .lines()
+                .map(String::from)
+                .collect();
+            assert_eq!(
+                args.iter().find(|a| a.starts_with("--config=")).cloned(),
+                expected
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
