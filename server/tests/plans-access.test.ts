@@ -124,7 +124,7 @@ describe("plan access, session ownership, and SSE isolation", () => {
 				body: JSON.stringify({ terminal, omp_session_id: "sess-f1" }),
 			});
 			expect(patch.status, `PATCH: ${label}`).toBe(409);
-			expect(((await patch.json()) as ErrorResponse).message).toContain("flight f1");
+			expect(((await patch.json()) as ErrorResponse).message).toBe("omp_session_id is already registered to another live session");
 		}
 
 		const rereg = await fetch(`${url}/api/v1/towers/${t1}/sessions`, {
@@ -138,12 +138,17 @@ describe("plan access, session ownership, and SSE isolation", () => {
 		});
 
 		const pilot1Restarted = await mint({ role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term-f1b" });
-		await regSess(pilot1Restarted, t1, `${t1}/f1@term-f1b`, "term-f1b", "sess-f1", "/wt/f1");
+		const restarted = await fetch(`${url}/api/v1/towers/${t1}/sessions`, {
+			method: "POST",
+			headers: { ...bearer(pilot1Restarted), "content-type": "application/json" },
+			body: JSON.stringify({ key: `${t1}/f1@term-f1b`, terminal: "term-f1b", run_id: "r-restarted", omp_session_id: "sess-f1", worktree: "/wt/f1" }),
+		});
+		expect(restarted.status).toBe(201);
 		const listed = (await (await fetch(`${url}/api/v1/towers/${t1}/sessions?prefix=${encodeURIComponent(`${t1}/f1@`)}`, { headers: bearer(human) })).json()) as {
-			sessions: { key: string; omp_session_id: string | null }[];
+			sessions: { key: string; presence: string; ended_reason: string | null; omp_session_id: string | null }[];
 		};
-		expect(listed.sessions.find(s => s.key === `${t1}/f1@term-f1`)?.omp_session_id).toBeNull();
-		expect(listed.sessions.find(s => s.key === `${t1}/f1@term-f1b`)?.omp_session_id).toBe("sess-f1");
+		expect(listed.sessions.find(s => s.key === `${t1}/f1@term-f1`)).toMatchObject({ presence: "ended", ended_reason: "replaced" });
+		expect(listed.sessions.find(s => s.key === `${t1}/f1@term-f1b`)).toMatchObject({ presence: "live", omp_session_id: "sess-f1" });
 	});
 
 	test("plan_updated SSE events reach human and same-tower controller, never another tower", async () => {

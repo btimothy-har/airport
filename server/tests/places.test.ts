@@ -261,8 +261,16 @@ describe("server place settings", () => {
 			["fl_0000000000000012", sp1, "heron-12", "Second", "Second", JSON.stringify(baseFlight.repo), 1002],
 		);
 		db.run(
-			"INSERT INTO flight_state (flight_id, status, copy_json, terminal, launched, closed_at) VALUES (?, 'open', ?, ?, ?, NULL)",
-			["fl_0000000000000012", JSON.stringify({ path: "/wt/second", branch: "wt/second", base: "refs/heads/main" }), "t3", 1002],
+			"INSERT INTO flight_state (flight_id, status, copy_json, launched, closed_at) VALUES (?, 'open', ?, ?, NULL)",
+			["fl_0000000000000012", JSON.stringify({ path: "/wt/second", branch: "wt/second", base: "refs/heads/main" }), 1002],
+		);
+		db.run(
+			"INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES (?, ?, ?, 'pilot', ?)",
+			["ag_0000000000000012", sp1, "fl_0000000000000012", 1002],
+		);
+		db.run(
+			"INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab) VALUES (?, 0, ?, NULL, ?, NULL)",
+			["ag_0000000000000012", 1002, "t3"],
 		);
 		db.close();
 

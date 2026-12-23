@@ -253,7 +253,13 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 			`flight hawk-1: its worktree ${wt} is the worktree of owl-2 (t2): bring it to the user`,
 		);
 
-		expect((await fetch(`${srv.url}/api/v1/towers/${tw1}/sessions?prefix=${tw1}/owl-2@t2`, { method: "DELETE", headers: hdrs(human) })).status).toBe(204);
+		expect((await fetch(`${srv.url}/api/v1/towers/${tw1}/flights/owl-2`, { method: "DELETE", headers: hdrs(human) })).status).toBe(204);
+		standIn.standIn.setNextSnapshot([
+			{ address: "t1", state: "finished", labels: { "airport.tower": tw1, "airport.flight": "hawk-1" } },
+			{ address: "t3", state: "live", labels: { "airport.tower": tw2, "airport.flight": "jay-3" }, status: { app: "omp", state: "idle" } },
+		]);
+		standIn.standIn.dropClient();
+		await standIn.standIn.waitConnected(3);
 		await post(`${srv.url}/api/v1/towers/${tw2}/sessions`, human, { key: `${tw2}/jay-3@t3`, terminal: "t3", run_id: "r3", worktree: wt });
 
 		const ctrlRes = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/hawk-1/start`, ctrl);

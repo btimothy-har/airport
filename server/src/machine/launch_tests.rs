@@ -184,7 +184,7 @@ async fn continued_restart_rejects_sibling_worktree() {
         None,
     )
     .unwrap();
-    register_session(
+    let (sib_sess, _, _) = register_session(
         &h.state.store,
         &h.state.events_tx,
         "tw_1",
@@ -199,6 +199,19 @@ async fn continued_restart_rejects_sibling_worktree() {
         },
     )
     .unwrap();
+    let mut falcon = h.flight("falcon-10", None);
+    falcon.terminal = "t_old".into();
+    falcon.launched = 1000;
+    upsert_flight(
+        &h.state.store,
+        &h.state.events_tx,
+        "tw_1",
+        "falcon-10",
+        falcon.to_upsert(),
+        None,
+    )
+    .unwrap();
+    let flight = h.flight("falcon-10", None).to_upsert();
     h.state
         .herdr
         .apply_for_test(StreamEvent::Connected(Snapshot {
@@ -232,20 +245,26 @@ async fn continued_restart_rejects_sibling_worktree() {
         }));
 
     let store_cb = Arc::clone(&h.state.store);
+    let events_cb = h.state.events_tx.clone();
     let wt_cb = shared_wt_s.clone();
     let (client, _) = spawn_herdr(&h.dir, move |m, _| match m {
         "terminal.run" => json!({ "result": wire_terminal("t_cont") }),
         "terminal.wait" => {
-            store_cb
-                .with_conn(|c| {
-                    c.execute(
-                        "INSERT OR IGNORE INTO sessions (tower_id, key, terminal, worktree)
-                         VALUES ('tw_1', 'tw_1/falcon-10@t_cont', 't_cont', ?1)",
-                        [&wt_cb],
-                    )
-                    .map_err(internal)
-                })
-                .unwrap();
+            register_session(
+                &store_cb,
+                &events_cb,
+                "tw_1",
+                RegisterSessionRequest {
+                    agent_id: None,
+                    key: Some("tw_1/falcon-10@t_cont".into()),
+                    terminal: Some("t_cont".into()),
+                    worktree: Some(wt_cb.clone()),
+                    omp_session_id: None,
+                    transcript_path: None,
+                    run_id: None,
+                },
+            )
+            .unwrap();
             json!({ "result": { "terminal": "t_cont", "ended": false, "reason": "timeout", "turn": 1 } })
         }
         "terminal.kill" => json!({ "result": wire_terminal("t_cont") }),
@@ -254,8 +273,6 @@ async fn continued_restart_rejects_sibling_worktree() {
     })
     .await;
 
-    h.seed_flight("tw_1", "falcon-10", "t_prev");
-    let flight = h.flight("falcon-10", None).to_upsert();
     let mut spec = h.spec();
     spec.restart = Some(&LaunchRestart::Continued);
     let err = launch_flight(&h.state, &client, &h.tower, &flight, spec, |_| Ok(()))
@@ -270,26 +287,32 @@ async fn continued_restart_rejects_sibling_worktree() {
         .store
         .with_conn(|c| {
             c.execute(
-                "UPDATE sessions SET worktree = ?1 WHERE key = 'tw_1/osprey-2@t_sib'",
-                [crafted_wt],
+                "UPDATE sessions SET worktree = ?1 WHERE id = ?2",
+                [crafted_wt, sib_sess.id.as_str()],
             )
             .map_err(internal)
         })
         .unwrap();
     let store_cb2 = Arc::clone(&h.state.store);
+    let events_cb2 = h.state.events_tx.clone();
     let (client2, _) = spawn_herdr(&h.dir, move |m, _| match m {
         "terminal.run" => json!({ "result": wire_terminal("t_cont2") }),
         "terminal.wait" => {
-            store_cb2
-                .with_conn(|c| {
-                    c.execute(
-                        "INSERT OR IGNORE INTO sessions (tower_id, key, terminal, worktree)
-                         VALUES ('tw_1', 'tw_1/falcon-10@t_cont2', 't_cont2', ?1)",
-                        [crafted_wt],
-                    )
-                    .map_err(internal)
-                })
-                .unwrap();
+            register_session(
+                &store_cb2,
+                &events_cb2,
+                "tw_1",
+                RegisterSessionRequest {
+                    agent_id: None,
+                    key: Some("tw_1/falcon-10@t_cont2".into()),
+                    terminal: Some("t_cont2".into()),
+                    worktree: Some(crafted_wt.into()),
+                    omp_session_id: None,
+                    transcript_path: None,
+                    run_id: None,
+                },
+            )
+            .unwrap();
             json!({ "result": { "terminal": "t_cont2", "ended": false, "reason": "timeout", "turn": 1 } })
         }
         "terminal.kill" => json!({ "result": wire_terminal("t_cont2") }),

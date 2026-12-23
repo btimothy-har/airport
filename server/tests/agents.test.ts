@@ -10,7 +10,7 @@ import { putTestFlight, sendDirectMessage } from "./messages-fixture.ts";
 type Tower = components["schemas"]["Tower"];
 type FlightRecord = components["schemas"]["FlightRecord"];
 type FlightListResponse = components["schemas"]["FlightListResponse"];
-type SessionRecord = components["schemas"]["SessionRecord"];
+type SessionRecord = components["schemas"]["SessionView"];
 type SessionListResponse = components["schemas"]["SessionListResponse"];
 type ControllerState = components["schemas"]["ControllerState"];
 type ControllerInboxResponse = components["schemas"]["ControllerInboxResponse"];
@@ -378,23 +378,24 @@ describe("agents sessions endpoints", () => {
 		const { url, auth } = first;
 		const { id: towerId } = await createTower(url, auth);
 
-		const register = async (key: string, terminal: string) => {
+		const register = async (key: string, terminal: string, run_id?: string) => {
 			const res = await fetch(`${url}/api/v1/towers/${towerId}/sessions`, {
 				method: "POST",
 				headers: { ...auth, "content-type": "application/json" },
-				body: JSON.stringify({ key, terminal }),
+				body: JSON.stringify({ key, terminal, ...(run_id ? { run_id } : {}) }),
 			});
 			expect(res.status).toBe(201);
 			return (await res.json()) as SessionRecord;
 		};
 
-		await register(`${towerId}/fix_build@s1`, "s1");
-		await register(`${towerId}/fixXbuild@s5`, "s5");
-		await register(`${towerId}/fix_build@s2`, "s2");
-		await register(`${towerId}/fix_build@s3`, "s3");
+		await putTestFlight(url, auth, towerId, "fix-build", { terminal: "s1" });
+		await putTestFlight(url, auth, towerId, "fixxbuild", { terminal: "s5" });
+		const s1 = await register(`${towerId}/fix-build@s1`, "s1", "r1");
+		await register(`${towerId}/fixxbuild@s5`, "s5", "r5");
+		await register(`${towerId}/fix-build@s2`, "s2", "r2");
 
-		// PATCH updates worktree and omp_session_id independently when terminal matches.
-		const encKey2 = encodeURIComponent(`${towerId}/fix_build@s2`);
+		// PATCH updates worktree and omp_session_id independently on the live session.
+		const encKey2 = encodeURIComponent(`${towerId}/fix-build@s2`);
 		const p1 = await fetch(`${url}/api/v1/towers/${towerId}/sessions/${encKey2}`, {
 			method: "PATCH",
 			headers: { ...auth, "content-type": "application/json" },
@@ -402,7 +403,7 @@ describe("agents sessions endpoints", () => {
 		});
 		expect(p1.status).toBe(200);
 		expect((await p1.json()) as SessionRecord).toMatchObject({
-			key: `${towerId}/fix_build@s2`,
+			key: `${towerId}/fix-build@s2`,
 			terminal: "s2",
 			worktree: "/tmp/wt-s2",
 			omp_session_id: null,
@@ -415,60 +416,42 @@ describe("agents sessions endpoints", () => {
 		});
 		expect(p2.status).toBe(200);
 		expect((await p2.json()) as SessionRecord).toMatchObject({
-			key: `${towerId}/fix_build@s2`,
+			key: `${towerId}/fix-build@s2`,
 			terminal: "s2",
 			worktree: "/tmp/wt-s2",
 			omp_session_id: "omp-2",
 		});
 
-		// Wrong terminal returns 404 and does not overwrite.
-		const wrongTerm = await fetch(`${url}/api/v1/towers/${towerId}/sessions/${encKey2}`, {
+		// PATCH on an ended session ID returns 409 and does not overwrite.
+		const endedPatch = await fetch(`${url}/api/v1/towers/${towerId}/sessions/${encodeURIComponent(s1.id!)}`, {
 			method: "PATCH",
 			headers: { ...auth, "content-type": "application/json" },
-			body: JSON.stringify({ terminal: "other", worktree: "/tmp/bad" }),
+			body: JSON.stringify({ worktree: "/tmp/bad" }),
 		});
-		expect(wrongTerm.status).toBe(404);
+		expect(endedPatch.status).toBe(409);
 
-		// Set fields on s1, then re-register s1 to verify fields are preserved rather than cleared.
-		const encKey1 = encodeURIComponent(`${towerId}/fix_build@s1`);
-		const setS1 = await fetch(`${url}/api/v1/towers/${towerId}/sessions/${encKey1}`, {
-			method: "PATCH",
-			headers: { ...auth, "content-type": "application/json" },
-			body: JSON.stringify({ terminal: "s1", worktree: "/tmp/wt-s1", omp_session_id: "omp-1" }),
-		});
-		expect(setS1.status).toBe(200);
-		const rereg = await register(`${towerId}/fix_build@s1`, "s1");
-		expect(rereg).toMatchObject({ key: `${towerId}/fix_build@s1`, terminal: "s1", worktree: "/tmp/wt-s1", omp_session_id: "omp-1" });
+		// Re-registering the live session preserves existing fields rather than clearing them.
+		const rereg = await register(`${towerId}/fix-build@s2`, "s2");
+		expect(rereg).toMatchObject({ key: `${towerId}/fix-build@s2`, terminal: "s2", worktree: "/tmp/wt-s2", omp_session_id: "omp-2" });
+		await register(`${towerId}/fix-build@s3`, "s3", "r3");
 
-		// Literal `_` prefix does not match `fixXbuild`.
+		// Prefix filter returns matching sessions in append-only (started_at ASC, id ASC) order.
 		const filtered = await fetch(
-			`${url}/api/v1/towers/${towerId}/sessions?prefix=${encodeURIComponent(`${towerId}/fix_build@`)}`,
+			`${url}/api/v1/towers/${towerId}/sessions?prefix=${encodeURIComponent(`${towerId}/fix-build@`)}`,
 			{ headers: auth },
 		);
 		expect(filtered.status).toBe(200);
 		const filteredRows = ((await filtered.json()) as SessionListResponse).sessions;
 		expect(filteredRows.map((s) => s.key)).toEqual([
-			`${towerId}/fix_build@s3`,
-			`${towerId}/fix_build@s2`,
-			`${towerId}/fix_build@s1`,
+			`${towerId}/fix-build@s1`,
+			`${towerId}/fix-build@s2`,
+			`${towerId}/fix-build@s3`,
 		]);
-		expect(filteredRows[2]).toMatchObject({ key: `${towerId}/fix_build@s1`, terminal: "s1", worktree: "/tmp/wt-s1", omp_session_id: "omp-1" });
+		expect(filteredRows[1]).toMatchObject({ key: `${towerId}/fix-build@s2`, terminal: "s2", worktree: "/tmp/wt-s2", omp_session_id: "omp-2" });
 
-		// Forget removes only matching literal prefix.
-		const forgot = await fetch(
-			`${url}/api/v1/towers/${towerId}/sessions?prefix=${encodeURIComponent(`${towerId}/fix_build@`)}`,
-			{ method: "DELETE", headers: auth },
-		);
-		expect(forgot.status).toBe(204);
-
-		const remaining = await fetch(`${url}/api/v1/towers/${towerId}/sessions`, { headers: auth });
-		expect(remaining.status).toBe(200);
-		expect(((await remaining.json()) as SessionListResponse).sessions.map((s) => s.key)).toEqual([
-			`${towerId}/fixXbuild@s5`,
-		]);
-
-		// Validation and not-found guards: missing prefix, blank register/update fields, missing tower.
-		expect((await fetch(`${url}/api/v1/towers/${towerId}/sessions`, { method: "DELETE", headers: auth })).status).toBe(400);
+		// DELETE /sessions is removed (405 Method Not Allowed).
+		expect((await fetch(`${url}/api/v1/towers/${towerId}/sessions?prefix=${encodeURIComponent(`${towerId}/fix-build@`)}`, { method: "DELETE", headers: auth })).status).toBe(405);
+		expect((await fetch(`${url}/api/v1/towers/${towerId}/sessions`, { method: "DELETE", headers: auth })).status).toBe(405);
 		expect(
 			(
 				await fetch(`${url}/api/v1/towers/${towerId}/sessions`, {
@@ -489,7 +472,7 @@ describe("agents sessions endpoints", () => {
 		).toBe(400);
 		expect(
 			(
-				await fetch(`${url}/api/v1/towers/${towerId}/sessions/${encodeURIComponent(`${towerId}/fixXbuild@s5`)}`, {
+				await fetch(`${url}/api/v1/towers/${towerId}/sessions/${encodeURIComponent(`${towerId}/fixxbuild@s5`)}`, {
 					method: "PATCH",
 					headers: { ...auth, "content-type": "application/json" },
 					body: JSON.stringify({ terminal: "s5", worktree: "   " }),
@@ -498,7 +481,7 @@ describe("agents sessions endpoints", () => {
 		).toBe(400);
 		expect(
 			(
-				await fetch(`${url}/api/v1/towers/${towerId}/sessions/${encodeURIComponent(`${towerId}/fixXbuild@s5`)}`, {
+				await fetch(`${url}/api/v1/towers/${towerId}/sessions/${encodeURIComponent(`${towerId}/fixxbuild@s5`)}`, {
 					method: "PATCH",
 					headers: { ...auth, "content-type": "application/json" },
 					body: JSON.stringify({ terminal: "s5", omp_session_id: "   " }),
@@ -514,7 +497,7 @@ describe("agents sessions endpoints", () => {
 		const after = await fetch(`${second.url}/api/v1/towers/${towerId}/sessions`, { headers: second.auth });
 		expect(after.status).toBe(200);
 		expect(((await after.json()) as SessionListResponse).sessions.map((s) => s.key)).toEqual([
-			`${towerId}/fixXbuild@s5`,
+			`${towerId}/fix-build@s1`, `${towerId}/fixxbuild@s5`, `${towerId}/fix-build@s2`, `${towerId}/fix-build@s3`,
 		]);
 	});
 });
@@ -648,17 +631,6 @@ describe("agents flights and sessions role matrix", () => {
 				200,
 				403,
 			],
-			[
-				"DELETE sessions",
-				"DELETE",
-				`/api/v1/towers/${towerId}/sessions?prefix=none`,
-				undefined,
-				401,
-				204,
-				204,
-				403,
-				403,
-			],
 		];
 
 		await assertRoleMatrix(url, roles, matrix);
@@ -772,7 +744,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		const tower = (await got.json()) as Tower;
 		expect(tower.reports_enabled).toBe(true);
 		expect(tower.controller_terminal_key).toBe("t1m0");
-		expect(tower.controller).toEqual(ctrlRec);
+		expect(tower.controller).toMatchObject({ terminal: "t1m0", tab: "tab-1", since: 1001, launched: 1001 });
 		expect(tower.space_folder).toBe("/tmp/space-t1");
 		expect(tower.repo).toEqual(repoRef);
 		// place_key and folder stay immutable from creation.
@@ -875,12 +847,16 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			message_cursor: messageId,
 		});
 
-		// Seed flight_conditions rows and verify cleared_conditions deletes only exact (flight_terminal, condition, hold_number) matches.
+		// Seed controller_condition_acks rows and verify cleared_conditions deletes only exact (flight_terminal, condition, hold_number) matches.
+		await putTestFlight(url, auth, towerId, "f2", { terminal: "t2" });
+		await putTestFlight(url, auth, towerId, "f3", { terminal: "t3" });
 		const seedDb = new Database(path.join(home, "airport.db"));
 		try {
+			const ctrlId = seedDb.query<{ id: string }, [string]>("SELECT id FROM agents WHERE tower_id = ? AND kind = 'controller'").get(towerId)!.id;
+			const fid = (c: string) => seedDb.query<{ id: string }, [string, string]>("SELECT id FROM flights WHERE tower_id = ? AND callsign = ?").get(towerId, c)!.id;
 			seedDb.run(
-				"INSERT INTO flight_conditions (tower_id, flight_terminal, condition, hold_number) VALUES (?, 'f1@t1', 'error', NULL), (?, 'f2@t2', 'ended', NULL), (?, 'f3@t3', 'held', 1)",
-				[towerId, towerId, towerId],
+				"INSERT INTO controller_condition_acks (agent_id, flight_id, condition, hold_number) VALUES (?, ?, 'error', NULL), (?, ?, 'ended', NULL), (?, ?, 'held', 1)",
+				[ctrlId, fid("f1"), ctrlId, fid("f2"), ctrlId, fid("f3")],
 			);
 		} finally {
 			seedDb.close();

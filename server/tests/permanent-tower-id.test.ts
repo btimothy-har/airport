@@ -228,7 +228,7 @@ test("serve refuses a database of another schema version without changing its by
 
 	expect(result.exitCode).toBe(1);
 	expect(result.stderr.toString()).toBe(
-		"airport-server serve: this database was made by another build of the airport (schema version 18, this build uses 27): move it and its person token aside to start fresh\n",
+		"airport-server serve: this database was made by another build of the airport (schema version 18, this build uses 28): move it and its person token aside to start fresh\n",
 	);
 	expect(readFileSync(dbPath)).toEqual(before);
 });
@@ -298,7 +298,7 @@ test("ending a tower enforces auth and flights, cleans state atomically, is idem
 	expect(existsSync(ctrl.tokenFile)).toBe(false);
 	expect(existsSync(pilot.tokenFile)).toBe(false);
 	expect(await (await request("/folder-claims?place_key=%2Fwork%2Frepo")).json()).toEqual({ claims: [] });
-	expect(await (await request(`/towers/${t1}/sessions`)).json()).toMatchObject({ sessions: [{ presence: "ended", ended_reason: "process_gone" }] });
+	expect(await (await request(`/towers/${t1}/sessions`)).json()).toMatchObject({ sessions: [{ presence: "ended", ended_reason: "tower_ended" }] });
 	expect(await (await request(`/tickets/${orphanId}`)).json()).toMatchObject({ ticket: { state: "ready", holder: null }, updates: expect.arrayContaining([expect.objectContaining({ kind: "release_session_end", author: "human", text: "tower ended" })]) });
 	for (const id of [controllerHeldId, blockedId]) {
 		expect(await (await request(`/tickets/${id}`)).json()).toMatchObject({ ticket: { state: "ready", holder: null } });

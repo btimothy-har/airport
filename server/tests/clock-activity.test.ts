@@ -449,15 +449,8 @@ describe("Herdr activity and server clock", () => {
 			).status,
 		).toBe(201);
 		expect(
-			(
-				await req(
-					`${url}/api/v1/towers/${t1}/sessions?prefix=${encodeURIComponent(`${t1}/f-unreg@`)}`,
-					humanToken,
-					{ method: "DELETE" },
-				)
-			).status,
-		).toBe(204);
-		await waitCond(url, t1, ctrl, "f-unreg@p9", "unregistered");
+			(await req<{ conditions: Array<{ flight_terminal: string; condition: string }> }>(`${url}/api/v1/towers/${t1}/controller`, ctrl)).body.conditions,
+		).not.toContainEqual({ flight_terminal: "f-unreg@p9", condition: "unregistered" });
 	});
 
 	test("recovery clears marks on new run, plan resume, and delete_flight while preserving unplaced and shared marks", async () => {
@@ -594,24 +587,22 @@ describe("Herdr activity and server clock", () => {
 		standIn.sendFinished("p1");
 		await waitCond(url, t1, ctrl, "f1@p1", "ended");
 
-		// delete_flight removes server-owned ended mark on f1@p1 while preserving machine-only shared mark on f-wait@p9.
+		// delete_flight removes server-owned ended mark on f1@p1; removed conditions (unplaced, shared) return 400.
 		await req(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
 			method: "POST",
 			body: JSON.stringify({ conditions: [{ flight_terminal: "f1@p1", condition: "ended" }] }),
 		});
-		const seedShared = new Database(path.join(home, "airport.db"));
-		seedShared.run("INSERT INTO flight_conditions (tower_id, flight_terminal, condition) VALUES (?, 'f-wait@p9', 'shared')", [t1]);
-		seedShared.close();
+		expect((await req(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
+			method: "POST",
+			body: JSON.stringify({ conditions: [{ flight_terminal: "f-wait@p9", condition: "shared" }] }),
+		})).status).toBe(400);
 		expect((await req(`${url}/api/v1/towers/${t1}/flights/f1?terminal=p1`, humanToken, { method: "DELETE" })).status).toBe(204);
-		expect((await req(`${url}/api/v1/towers/${t1}/flights/f-wait?terminal=p9`, humanToken, { method: "DELETE" })).status).toBe(
-			204,
-		);
+		expect((await req(`${url}/api/v1/towers/${t1}/flights/f-wait?terminal=p9`, humanToken, { method: "DELETE" })).status).toBe(204);
 		const stateAfterDel = await req<{ conditions: Array<{ flight_terminal: string; condition: string }> }>(
 			`${url}/api/v1/towers/${t1}/controller`,
 			ctrl,
 		);
 		expect(stateAfterDel.body.conditions.some((c) => c.flight_terminal === "f1@p1")).toBe(false);
-		expect(stateAfterDel.body.conditions).toContainEqual({ flight_terminal: "f-wait@p9", condition: "shared" });
 	});
 
 	test("second spells announce again for held with a new hold number and error->idle->error while preserving unplaced", async () => {
@@ -632,24 +623,13 @@ describe("Herdr activity and server clock", () => {
 			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" }),
 		});
 
-		// Seed a pre-existing machine-only unplaced mark on f1@p1 in flight_conditions.
-		const seedUnplaced = new Database(path.join(home, "airport.db"));
-		seedUnplaced.run("INSERT INTO flight_conditions (tower_id, flight_terminal, condition) VALUES (?, 'f1@p1', 'unplaced')", [t1]);
-		seedUnplaced.close();
-
-		// Activity spell 1: error -> ack -> unplaced mark survives alongside error mark.
+		// Activity spell 1: error -> ack.
 		standIn.sendStatus("p1", { state: "error" }, Date.now());
 		await waitCond(url, t1, ctrl, "f1@p1", "error");
 		await req(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
 			method: "POST",
 			body: JSON.stringify({ conditions: [{ flight_terminal: "f1@p1", condition: "error" }] }),
 		});
-		const ctrlState = await req<{ conditions: Array<{ flight_terminal: string; condition: string }> }>(
-			`${url}/api/v1/towers/${t1}/controller`,
-			ctrl,
-		);
-		expect(ctrlState.body.conditions).toContainEqual({ flight_terminal: "f1@p1", condition: "unplaced" });
-
 		// Transition error -> idle -> error (without working): second error spell MUST be announced.
 		standIn.sendStatus("p1", { state: "idle" }, Date.now());
 		await waitCond(url, t1, ctrl, "f1@p1", "error", false);
