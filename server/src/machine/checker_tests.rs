@@ -34,6 +34,7 @@ pub(super) fn sample_request(worktree: PathBuf, run_dir: PathBuf) -> CheckReques
         schema: sample_schema(),
         tools: vec!["read".into(), "bash".into()],
         model: None,
+        config: None,
         labels: BTreeMap::new(),
         env: BTreeMap::new(),
     }
@@ -169,8 +170,11 @@ async fn start_check_launches_login_shell_with_ownership_labels_mode_0700_and_fi
         ("PATH", fake_omp.parent().unwrap().to_str().unwrap()),
         ("SHELL", &shell),
     ]);
+    let cfg = dir.join("checker.yml");
+    fs::write(&cfg, "bash:\n  enabled: true\n").unwrap();
     let mut req = sample_request(wt.clone(), runs.clone());
     req.model = Some(" stub/m ".into());
+    req.config = Some(cfg.clone());
     req.labels.insert("airport.role".into(), "flight".into());
     req.labels.insert("airport.check".into(), "forged".into());
     req.labels.insert("custom".into(), "ok".into());
@@ -224,6 +228,10 @@ async fn start_check_launches_login_shell_with_ownership_labels_mode_0700_and_fi
     assert_eq!(
         argv[9],
         fake_omp.parent().unwrap().to_string_lossy().as_ref()
+    );
+    assert_eq!(
+        PathBuf::from(argv[10].as_str().unwrap()),
+        fs::canonicalize(&cfg).unwrap()
     );
     assert_eq!(
         serde_json::from_str::<Value>(&fs::read_to_string(argv[4].as_str().unwrap()).unwrap())
@@ -313,6 +321,7 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
             r#"{"value":{"checker":"a","validator":"b","default":"c"}}"#,
             "",
             "read,bash",
+            true,
             Some("--model=@checker"),
             Some("--tools=read,bash"),
         ),
@@ -322,6 +331,7 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
             r#"{"value":{"validator":"b","default":"c"}}"#,
             "",
             "read",
+            true,
             Some("--model=@validator"),
             Some("--tools=read"),
         ),
@@ -331,6 +341,7 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
             r#"{"value":{"default":"c"}}"#,
             "",
             "",
+            false,
             Some("--model=@default"),
             None,
         ),
@@ -340,6 +351,7 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
             r#"{"value":{}}"#,
             "",
             "",
+            false,
             None,
             None,
         ),
@@ -349,6 +361,7 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
             r#"{"value":{"checker":"a"}}"#,
             "stub/m",
             "read",
+            true,
             Some("--model=stub/m"),
             Some("--tools=read"),
         ),
@@ -358,20 +371,24 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
             r#"{"value":{}}"#,
             "",
             "read",
+            true,
             None,
             Some("--tools=read"),
         ),
     ];
 
-    for (label, base_dir, roles, explicit, tools, exp_model, exp_tools) in cases {
-        let (schema, prompt, out) = (
+    for (label, base_dir, roles, explicit, tools, with_cfg, exp_model, exp_tools) in cases {
+        let (schema, prompt, out, cfg) = (
             base_dir.join("s.json"),
             base_dir.join("p.txt"),
             base_dir.join("r.json"),
+            base_dir.join("c.yml"),
         );
         fs::write(&schema, "{}").unwrap();
         fs::write(&prompt, "check now").unwrap();
+        fs::write(&cfg, "bash:\n  enabled: true\n").unwrap();
         let _ = fs::remove_file(&out);
+        let cfg_arg = if with_cfg { cfg.to_str().unwrap() } else { "" };
         let status = Command::new("sh")
             .args([
                 "-c",
@@ -383,6 +400,7 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
                 explicit,
                 tools,
                 bin.to_str().unwrap(),
+                cfg_arg,
             ])
             .env_clear()
             .env("PATH", &path_env)
@@ -433,6 +451,14 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
             exp_tools,
             "{label}"
         );
+        let exp_cfg = with_cfg.then(|| format!("--config={}", cfg.display()));
+        assert_eq!(
+            args.iter()
+                .find(|a| a.starts_with("--config="))
+                .map(String::as_str),
+            exp_cfg.as_deref(),
+            "{label}"
+        );
     }
 
     // Behavioural proof: every airport identity/server var and Herdr socket var is stripped.
@@ -441,7 +467,7 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
         AIRPORT_SERVER_URL_FILE AIRPORT_ROLE AIRPORT_RUN_ID AIRPORT_HOME AIRPORT_SPACE \
         AIRPORT_FLIGHT AIRPORT_REPO AIRPORT_REPO_LABEL AIRPORT_MAIN AIRPORT_FLIGHT_TITLE \
         AIRPORT_PID AIRPORT_FUTURE_FLAG HC_SOCKET HC_SESSION HC_TERMINAL_ID HC_TERMINAL_SOCKET \
-        HC_SCOPE HC_FUTURE_FLAG HERDR_APP_HOME HERDR_SOCKET HERDR_FUTURE_FLAG"
+        HC_SCOPE HC_FUTURE_FLAG HERDR_APP_HOME HERDR_SOCKET HERDR_FUTURE_FLAG PI_AUTO_QA"
         .split_whitespace()
         .collect();
     let env_out = dir.join("env.txt");

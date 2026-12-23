@@ -275,6 +275,7 @@ mod tests {
             schema: json!({"type": "object"}),
             tools: vec!["read".into()],
             model: None,
+            config: None,
             labels: BTreeMap::new(),
             env: BTreeMap::new(),
         };

@@ -1,7 +1,6 @@
 //! Startup recovery, Herdr label lookup, disk-result recovery, checker startup (with StartUncertain
 //! grace re-start), and resilient terminal cleanup.
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,13 +14,13 @@ use airport_machine::patch::base_commit;
 use airport_machine::run::SystemRunner;
 
 use crate::machine::checker::{
-    self, CHECKER_ID_KEY, CHECKER_ROLE_KEY, CHECKER_ROLE_VAL, CheckHandle, CheckRequest,
-    CheckerError,
+    self, CHECKER_ID_KEY, CHECKER_ROLE_KEY, CHECKER_ROLE_VAL, CheckHandle, CheckerError,
 };
 use crate::machine::checker_checkout;
 pub(super) use crate::machine::checker_checkout::{entries, find_disk_result};
+use crate::machine::checker_config;
 use crate::machine::plan_checks::{
-    CHECKER_TOOLS, CheckKey, LABEL_PLAN_ATTEMPT, LABEL_PLAN_ID, LABEL_PLAN_LOOK, LABEL_PLAN_STEP,
+    CheckKey, LABEL_PLAN_ATTEMPT, LABEL_PLAN_ID, LABEL_PLAN_LOOK, LABEL_PLAN_STEP,
     PlanCheckCoordinator,
 };
 use crate::machine::plan_checks_apply::{check_current_key, clean_detail};
@@ -310,12 +309,6 @@ impl PlanCheckCoordinator {
         let spec = BuiltinStepTypes
             .check_spec(plan, step, key.look, cs.whole_change, &patches)
             .map_err(|e| StartError::Failed(e.message().to_string()))?;
-        let labels = BTreeMap::from([
-            (LABEL_PLAN_ID.into(), plan.id.to_string()),
-            (LABEL_PLAN_STEP.into(), key.step_id.clone()),
-            (LABEL_PLAN_LOOK.into(), key.look.to_string()),
-            (LABEL_PLAN_ATTEMPT.into(), key.attempt.to_string()),
-        ]);
         let (mut check_id, checkout_dir) = checker_checkout::allocate_checkout(
             &self.machine.server_home,
             plan.id,
@@ -324,17 +317,14 @@ impl PlanCheckCoordinator {
         )
         .await
         .map_err(StartError::Failed)?;
-        let mut req = CheckRequest {
-            worktree: checkout_dir,
-            run_dir: run_dir.to_path_buf(),
-            check_id: Some(check_id.clone()),
-            instructions: spec.instructions,
-            schema: spec.output_schema,
-            model: None,
-            tools: CHECKER_TOOLS.iter().map(|s| (*s).to_string()).collect(),
-            labels,
-            env: BTreeMap::new(),
-        };
+        let mut req = checker_config::plan_check_request(
+            &self.machine.install_dir,
+            checkout_dir,
+            run_dir,
+            check_id.clone(),
+            spec,
+            key,
+        );
 
         let mut shutdown_rx = self.shutdown_tx.subscribe();
         let grace_ms = start_uncertain_grace_ms();

@@ -1,7 +1,27 @@
-# Read by each flight's omp through --config: the airport makes the flight's working copy and starts omp in it, so omp makes no worktree of its own,
-# whatever the person's own `worktree.onStart` says (a second one would sit inside the copy). No worktree is omp's, so `worktree.onExit` never applies.
+# Read by each flight's omp through --config, which wins over the user's config.yml.
+# Sets only the host settings the airport's flight rules depend on; model roles, appearance and approval stay the person's.
 worktree:
+  # The airport makes the flight's working copy and starts omp in it, so omp makes no worktree of its own.
   onStart: "off"
 terminal:
   # herdr-core shows an agent in a flight's terminal only while omp reports its status; the airport reads that to tell a live session from an ended one.
   programStatus: true
+task:
+  isolation:
+    # Flights may isolate subagent work in temporary worktrees.
+    enabled: true
+    # Successful isolated subagent changes apply back to the flight's working copy.
+    apply: true
+  # Allow per-task effort overrides on subagent spawns.
+  enableEffort: true
+  # Airport's own delivery is the only channel between sessions; disable omp's cross-instance peer messaging.
+  crossInstance: false
+skills:
+  # Pilot workflow and flight-plan rules live in airport skills.
+  enabled: true
+bash:
+  # Flights need shell access to build, test and run git.
+  enabled: true
+plan:
+  # Never start a flight session in omp's built-in plan mode; flights use airport flight plans.
+  defaultOnStartup: false

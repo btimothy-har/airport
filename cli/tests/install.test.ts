@@ -198,6 +198,7 @@ describeCli("airport install", target => {
 			"omp-session/shared/extension.ts",
 			"omp-session/flight/index.ts",
 			"omp-session/flight/flight.yml",
+			"omp-session/checker/checker.yml",
 			"omp-session/controller/controller.sh",
 			"prompts/skills/flightplan/SKILL.md",
 		]) {

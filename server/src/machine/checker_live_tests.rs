@@ -242,6 +242,10 @@ impl LiveRig {
             schema: sample_schema(),
             tools: CHECKER_TOOLS.map(String::from).to_vec(),
             model: None,
+            config: Some(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../omp-session/checker/checker.yml"),
+            ),
             labels: BTreeMap::new(),
             env: BTreeMap::from([("ANTHROPIC_BASE_URL".into(), provider_url.to_string())]),
         }

@@ -50,6 +50,7 @@ describe("a flight plan when its flight is closed or started again", () => {
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
 		const end = api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a" });
 		while (ctx.herdr.runs.length === 0) await Bun.sleep(15); // polling the live server until its checker runs
+		expect(ctx.herdr.runs[0]!.config).toEndWith(path.join("omp-session", "checker", "checker.yml"));
 		const checksDir = path.join(ctx.home, "plan-checks");
 		expect(fs.readdirSync(checksDir)).toContain(`p${planId}-a-l1.patch`);
 

@@ -139,6 +139,9 @@ export const isolatedEnv = (home: string, extra: Record<string, string> = {}) =>
 	const tplDir = path.join(installDir, "prompts", "templates");
 	fs.mkdirSync(tplDir, { recursive: true });
 	fs.writeFileSync(path.join(tplDir, "FLIGHT_TEMPLATE.md"), "# Role\nFlight {{flight}} of {{tower}}\n");
+	const checkerDir = path.join(installDir, "omp-session", "checker");
+	fs.mkdirSync(checkerDir, { recursive: true });
+	fs.copyFileSync(path.resolve(import.meta.dir, "..", "..", "omp-session", "checker", "checker.yml"), path.join(checkerDir, "checker.yml"));
 	return {
 		AIRPORT_HOME: path.join(home, "airport"),
 		AIRPORT_INSTALL_DIR: installDir,

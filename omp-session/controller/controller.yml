@@ -1,3 +1,24 @@
-# Read by each controller's omp through --config, which wins over the user's config.yml: the controller stays in the tower's folder, never in a session worktree.
+# Read by each controller's omp through --config, which wins over the user's config.yml.
+# Sets only the host settings the airport's controller rules depend on; model roles, appearance and approval stay the person's.
 worktree:
+  # The controller stays in the tower's folder, never in a session worktree.
   onStart: "off"
+task:
+  isolation:
+    # Isolated subagents must be available when the controller spawns read-only or review work.
+    enabled: true
+    # A controller never writes to the tower's checkout, so isolated subagent changes are never auto-applied.
+    apply: false
+  # Allow per-task effort overrides on subagent spawns.
+  enableEffort: true
+  # Airport's own delivery is the only channel between sessions; disable omp's cross-instance peer messaging.
+  crossInstance: false
+skills:
+  # Controller workflow rules live in airport skills.
+  enabled: true
+bash:
+  # Controller needs shell access for read-only git and gh commands.
+  enabled: true
+plan:
+  # Never start a controller session in omp's built-in plan mode.
+  defaultOnStartup: false
