@@ -1,7 +1,5 @@
 use crate::agents::towers::{CreateTowerRequest, Tower};
 use crate::contract::ServerEvent;
-pub use crate::events::ReplayPlan;
-pub(crate) use crate::events::insert_event_tx;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::ErrorKind;

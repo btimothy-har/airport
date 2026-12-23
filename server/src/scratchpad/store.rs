@@ -2,7 +2,7 @@ use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::scratchpad::contract::{
     CreateScratchpadEntryRequest, ScratchpadEntry, ScratchpadEventData, ScratchpadListResponse,
 };
-use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
+use crate::store::{Store, StoreError, internal, now_ms};
 use regex::Regex;
 use rusqlite::{ErrorCode, OptionalExtension, params, types::Value};
 use std::collections::{HashMap, HashSet};

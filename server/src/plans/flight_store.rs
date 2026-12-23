@@ -6,7 +6,7 @@ use crate::plans::rules::new_flight_plan;
 use crate::plans::store::{
     PlanOwner, PlanRecord, SELECT_COLS, plan_event_data, row_to_record, state_to_str,
 };
-use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
+use crate::store::{Store, StoreError, internal, now_ms};
 use rusqlite::{ErrorCode, OptionalExtension, TransactionBehavior, params};
 use tokio::sync::broadcast;
 

@@ -7,9 +7,10 @@ use crate::agents::towers::contract::{
     TowerStatusResponse, TowerStatusTicketRef, UpdateTowerRequest,
 };
 use crate::contract::{EventType, ServerEvent, ServerEventData};
+use crate::events::insert_event_tx;
 use crate::store::{
-    Store, StoreError, TOWER_SELECT, insert_event_tx, internal, now_ms, row_to_tower,
-    validate_workspace_id, workspace_conflict,
+    Store, StoreError, TOWER_SELECT, internal, now_ms, row_to_tower, validate_workspace_id,
+    workspace_conflict,
 };
 use crate::tickets::news::open_ticket_titles;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};

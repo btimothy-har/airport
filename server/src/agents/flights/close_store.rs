@@ -9,7 +9,8 @@ use crate::agents::sessions::store::{end_sessions_for_agents_tx, insert_presence
 use crate::auth::store as auth_store;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::plans::store::end_plan_of_closed_flight_tx;
-use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
+use crate::events::insert_event_tx;
+use crate::store::{Store, StoreError, internal, now_ms};
 use crate::tickets::updates::release_tickets_for_holder_tx;
 
 pub(crate) struct CloseSettlement {

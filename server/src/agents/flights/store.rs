@@ -8,7 +8,7 @@ use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::deliveries::moves::move_plan_check_deliveries_tx;
 use crate::identifiers::validate_tower_identifier;
 use crate::plans::store::end_plan_of_closed_flight_tx;
-use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
+use crate::store::{Store, StoreError, internal, now_ms};
 use airport_protocol::{AgentId, Callsign, FlightId, FlightStatus, SessionEndedReason};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use tokio::sync::broadcast;

@@ -3,7 +3,8 @@ use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::deliveries::contract::{
     AckMode, Delivery, DeliveryCreatedData, DeliveryKind, DeliveryState, DeliveryUpdatedData,
 };
-use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, now_ms};
+use crate::events::insert_event_tx;
+use crate::store::{Store, StoreConfig, StoreError, now_ms};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::Value;
 use tokio::sync::broadcast;

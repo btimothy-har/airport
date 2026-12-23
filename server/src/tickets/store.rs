@@ -1,6 +1,7 @@
 use crate::auth::{AuthIdentity, TokenRole};
 use crate::contract::{EventType, ServerEvent, ServerEventData};
-use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
+use crate::events::insert_event_tx;
+use crate::store::{Store, StoreError, internal, now_ms};
 use crate::tickets::contract::{
     CloseReason, CreateTicketRequest, LabelColour, LabelName, ListedTicket, Ticket,
     TicketCreatedEventData, TicketLabel, TicketPlace, TicketRef, TicketState, TicketUnderCount,

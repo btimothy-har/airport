@@ -8,7 +8,8 @@ use crate::agents::sessions::contract::{
 use crate::agents::sessions::log_store;
 use crate::agents::towers::TowerView;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
-use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, internal};
+use crate::events::insert_event_tx;
+use crate::store::{Store, StoreConfig, StoreError, internal};
 use airport_protocol::{AgentKind, Tower};
 use rusqlite::{OptionalExtension, Transaction, params};
 use std::collections::HashMap;
