@@ -37,8 +37,11 @@ async function startBuild(ctx: FlightCtx, step: object = {}): Promise<number> {
 	return planId;
 }
 
-const endBuild = (ctx: FlightCtx, planId: number, item_answers: object[] = []) =>
-	api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "built", item_answers });
+const answerBuild = (ctx: FlightCtx, planId: number, answers: object[]) =>
+	api<Plan>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/answers`, { answers });
+
+const endBuild = (ctx: FlightCtx, planId: number) =>
+	api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "built" });
 
 const topics = async (ctx: FlightCtx) =>
 	((await api<TopicList>(ctx.srv, ctx.ctrl, "GET", `/api/v1/towers/${ctx.towerId}/message-board/topics`)).body.topics ?? []).map(t => t.title);
@@ -215,29 +218,32 @@ describe("results of program-run checks", () => {
 				: { summary: "Still", statuses: [{ id: "B1", status: "still_standing", evidence: "seen" }], new_blocking: [] })(run));
 		const planId = await startBuild(ctx, { estimate_lines: 100 });
 		const lines = (n: number) => fs.writeFileSync(path.join(ctx.wt, "app.txt"), "line\n".repeat(n));
-		const fixed = [{ id: "B1", disposition: "fixed" }];
+		const fixed = [{ item: "B1", disposition: "fixed", places: ["app.txt:1"] }];
 
 		lines(10);
 		await endBuild(ctx, planId);
 		expect(await topics(ctx)).toEqual([]);
 		lines(300);
-		await endBuild(ctx, planId, fixed);
+		expect((await answerBuild(ctx, planId, fixed)).status).toBe(200);
+		await endBuild(ctx, planId);
 		lines(400);
-		await endBuild(ctx, planId, fixed);
+		expect((await answerBuild(ctx, planId, fixed)).status).toBe(200);
+		await endBuild(ctx, planId);
 
 		expect(await topics(ctx)).toEqual(["Size notice for owl-1 (build)"]);
 	});
 
 	test.each([
-		["a declined item", "blocking", "declined", "held_for_controller" as const],
-		["the last suggestion answered", "suggestion", "actioned", "completed" as const],
-	])("the size notice is posted on an end that starts no check: %s", async (_case, kind, disposition, outcome) => {
+		["a declined item", "blocking", { item: "B1", disposition: "declined", reason: "as meant" }, "held_for_controller" as const],
+		["the last suggestion answered", "suggestion", { item: "S1", disposition: "actioned", places: ["app.txt:1"] }, "completed" as const],
+	])("the size notice is posted on an end that starts no check: %s", async (_case, kind, answer, outcome) => {
 		const ctx = await setupFlight(reportOf({ summary: "One item", items: [{ kind, title: "Item", evidence: "seen" }] }));
 		const planId = await startBuild(ctx, { estimate_lines: 100 });
 		await endBuild(ctx, planId);
 		fs.writeFileSync(path.join(ctx.wt, "app.txt"), "line\n".repeat(300));
 
-		const ended = await endBuild(ctx, planId, [{ id: kind === "blocking" ? "B1" : "S1", disposition, reason: "as meant" }]);
+		expect((await answerBuild(ctx, planId, [answer])).status).toBe(200);
+		const ended = await endBuild(ctx, planId);
 
 		expect(ended.body.outcome).toBe(outcome);
 		expect(await topics(ctx)).toEqual(["Size notice for owl-1 (build)"]);

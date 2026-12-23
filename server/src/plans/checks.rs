@@ -163,6 +163,7 @@ fn apply_first_look(
                 at,
                 by: PlanActor::Checker,
                 event: PlanItemEvent::Raised,
+                places: Vec::new(),
                 text: None,
                 look: Some(1),
             }],
@@ -291,6 +292,7 @@ fn apply_later_look(
             at,
             by: PlanActor::Checker,
             event,
+            places: Vec::new(),
             text: opt_non_blank(Some(st.evidence)),
             look: Some(look),
         });
@@ -307,6 +309,7 @@ fn apply_later_look(
                 at,
                 by: PlanActor::Checker,
                 event: PlanItemEvent::Raised,
+                places: Vec::new(),
                 text: None,
                 look: Some(look),
             }],

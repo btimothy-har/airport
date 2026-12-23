@@ -303,6 +303,8 @@ pub struct PlanItemHistoryEntry {
     pub at: i64,
     pub by: PlanActor,
     pub event: PlanItemEvent,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub places: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -337,13 +339,22 @@ pub enum PlanItemDisposition {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct PlanItemAnswer {
-    pub id: String,
+    pub item: String,
     pub disposition: PlanItemDisposition,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub places: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "openapi", schema(max_length = 4000))]
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duplicate_of: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AnswerPlanItemsRequest {
+    #[cfg_attr(feature = "openapi", schema(min_items = 1))]
+    pub answers: Vec<PlanItemAnswer>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -453,11 +464,10 @@ pub struct StartPlanStepResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
 pub struct EndPlanStepRequest {
     #[cfg_attr(feature = "openapi", schema(max_length = 4000))]
     pub result: String,
-    #[serde(default)]
-    pub item_answers: Vec<PlanItemAnswer>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

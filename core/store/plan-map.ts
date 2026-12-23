@@ -23,6 +23,7 @@ export function toPlanItem(item: ServerPlanItem): Item {
 			at: entry.at,
 			by: entry.by,
 			event: entry.event,
+			...(entry.places !== undefined && entry.places.length > 0 ? { places: entry.places } : {}),
 			...(entry.text !== undefined && entry.text !== null ? { text: entry.text } : {}),
 			...(entry.look !== undefined && entry.look !== null ? { look: entry.look } : {}),
 		})),
@@ -32,8 +33,9 @@ export function toPlanItem(item: ServerPlanItem): Item {
 
 export function fromItemAnswer(answer: ItemAnswer): ServerPlanItemAnswer {
 	return {
-		id: answer.id,
+		item: answer.item,
 		disposition: answer.disposition,
+		...(answer.places !== undefined ? { places: answer.places } : {}),
 		...(answer.reason !== undefined ? { reason: answer.reason } : {}),
 		...(answer.duplicateOf !== undefined ? { duplicate_of: answer.duplicateOf } : {}),
 	};

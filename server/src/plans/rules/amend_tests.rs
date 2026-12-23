@@ -95,7 +95,7 @@ fn criteria_and_objective_refusal_table() {
     let mut p = multi_step_plan();
     p = start_flight_step(&p, "design", None, 110).unwrap().plan;
     let EndStepDecision::StartCheck { plan: p, .. } =
-        end_flight_step(&p, "design", "done".into(), vec![], 120).unwrap()
+        end_flight_step(&p, "design", "done".into(), 120).unwrap()
     else {
         panic!("expected StartCheck");
     };
@@ -352,7 +352,7 @@ fn text_length_limits_and_stop_lifecycle_rules() {
     let mut single = crate::plans::test_helpers::single_build_plan(None);
     single = start_flight_step(&single, "build", None, 110).unwrap().plan;
     let EndStepDecision::StartCheck { plan: checking, .. } =
-        end_flight_step(&single, "build", "done".into(), vec![], 120).unwrap()
+        end_flight_step(&single, "build", "done".into(), 120).unwrap()
     else {
         panic!("expected StartCheck");
     };
@@ -390,7 +390,7 @@ fn drop_last_step_and_add_move_refusal_table() {
     let mut p = multi_step_plan();
     p = start_flight_step(&p, "design", None, 110).unwrap().plan;
     let EndStepDecision::StartCheck { plan: p, .. } =
-        end_flight_step(&p, "design", "done".into(), vec![], 120).unwrap()
+        end_flight_step(&p, "design", "done".into(), 120).unwrap()
     else {
         panic!("expected StartCheck");
     };

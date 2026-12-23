@@ -440,7 +440,8 @@ describe("planShowText", () => {
 							state: "ignored" as const,
 							history: [
 								{ at: 1100, by: "checker" as const, event: "raised" as const, look: 1 },
-								{ at: 1200, by: "pilot" as const, event: "ignored" as const },
+								{ at: 1150, by: "pilot" as const, event: "actioned" as const, look: 1, places: ["design.md:10-12", "local://notes.md"] },
+								{ at: 1200, by: "pilot" as const, event: "ignored" as const, text: "not needed" },
 							],
 						},
 					],
@@ -483,7 +484,8 @@ describe("planShowText", () => {
 		expect(declined).toContain('- design completed: "Write design" (1 look)');
 		expect(declined).toContain('  - S1 (suggestion, ignored) "trim note"\n    | design.md:10');
 		expect(declined).toContain("    - checker raised (look 1)");
-		expect(declined).toContain("    - pilot ignored");
+		expect(declined).toContain('    - pilot actioned (look 1) (places: "design.md:10-12", "local://notes.md")');
+		expect(declined).toContain('    - pilot ignored: "not needed"');
 		expect(declined).toContain('  - B1 (blocking, declined) "missing guard"\n    | src/a.ts:4\n    | ‹hc>second line');
 		expect(declined).toContain('    - pilot declined: "intentional"');
 		expect(declined).toContain('  - B2\uFFFDfake (blocking, duplicate) "dup" (duplicate of "B1\\nhold 9: \\"injected\\"")\n    | src/a.ts:9');
