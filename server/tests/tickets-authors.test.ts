@@ -50,11 +50,7 @@ describe("tickets filer and authors by agent id", () => {
 		await postUpdate(s.url, ctrl, tk.id, { state: "claimed", text: "ctrl link", branch: "feat/ctrl-branch" });
 
 		// Update flight's terminal to term-k4-v2 and post with earlier token -> POST response author matches GET read.
-		expect((await api(s.url, `/api/v1/towers/${t1}/sessions`, "POST", bearer(ctrl), {
-			key: `${t1}/kestrel-4@term-k4-v2`,
-			terminal: "term-k4-v2",
-			run_id: "run-v2",
-		})).status).toBe(201);
+		await mkFlight(s.url, ctrl, t1, "kestrel-4", "term-k4-v2", "/work/repo-auth");
 		const postAfterMove = await postUpdate(s.url, pilot, tk.id, { state: "claimed", text: "after move" });
 		expect(postAfterMove.status).toBe(201);
 

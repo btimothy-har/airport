@@ -44,6 +44,16 @@ async function asClient(rig: Rig, who: string, place = ALPHA.main): Promise<Airp
 	const match = who.match(/^([^/]+)\/([^@]+)@(.+)$/);
 	const towerId = who.startsWith("controller:") ? who.slice("controller:".length) : match?.[1];
 	if (!towerId) throw new Error(`unsupported actor: ${who}`);
+	if (match) {
+		const flights = await srv.admin.agents.listFlights(towerId);
+		if (!flights.some(f => f.callsign === match[2])) {
+			await srv.admin.agents.upsertFlight(towerId, match[2], {
+				callsign: match[2], title: match[2], charter: "c", terminal: match[3], launched: Date.now(),
+				repo: { key: place, label: path.basename(place), main: place },
+				copy: { kind: "full", path: `/work/wt/${towerId}-${match[2]}`, branch: `wt/${match[2]}`, base: "main" },
+			});
+		}
+	}
 	const minted = await mintTokenFile(srv.running, match
 		? { role: "pilot", tower_id: towerId, flight_id: match[2], terminal_key: match[3] }
 		: { role: "controller", tower_id: towerId, terminal_key: "t1" });
@@ -118,12 +128,15 @@ describe("ticket: reading", () => {
 		const lines = [
 			"#6 [ready] six · last: released",
 			"#1 [new] one",
-			`#2 [claimed] two · held by ${sessionOf(flight)} (you) · last: claimed`,
-			`#3 [claimed] three · held by ${sessionOf(flight)} (you) · branch feature/x · last: note`,
+			`#2 [claimed] two · held by a (you) · a · last: claimed`,
+			`#3 [claimed] three · held by a (you) · a · branch feature/x · last: note`,
 			`#4 [done] four · branch feature/y · ${PULL} · last: done`,
 			"#5 [new] five · last: note",
 			"#7 [closed] seven · last: closed",
-			...others.map((holder, at) => `#${8 + at} [claimed] other ${at} · held by ${holder} · last: claimed`),
+			`#8 [claimed] other 0 · held by a (you) · a · last: claimed`,
+			`#9 [claimed] other 1 · held by ab · ab · last: claimed`,
+			`#10 [claimed] other 2 · held by a (you) · a · last: claimed`,
+			`#11 [claimed] other 3 · held by ${sp2}/a@t7 · last: claimed`,
 			`#${merged} [closed] merged · branch feature/z · ${PULL} · last: closed`,
 		];
 		// Without a state the closed tickets are left out.
@@ -147,18 +160,21 @@ describe("ticket: reading", () => {
 			launched: NOW,
 			copy: { kind: "full" as const, path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" },
 		});
+		await flight.server!.admin.agents.upsertFlight(flight.space, "c", mkFlight("c", "t8", "Old door"));
+		const earlier = await claimTicket(flight, sessionOf(flight, "c", "t8"), { title: "earlier" });
+		await flight.server!.admin.agents.deleteFlight(flight.space, "c");
 		await flight.server!.admin.agents.upsertFlight(flight.space, "a", mkFlight("a", "t7", "Mend the roof"));
 		await flight.server!.admin.agents.upsertFlight(flight.space, "c", mkFlight("c", "t9", "Paint the door"));
 		const sp2 = await foreignTower(flight, "sp2");
 		const mine = await claimTicket(flight, sessionOf(flight), { title: "mine" });
 		const peer = await claimTicket(flight, sessionOf(flight, "c", "t9"), { title: "peer" });
-		const earlier = await claimTicket(flight, sessionOf(flight, "c", "t8"), { title: "earlier" });
 		const unlisted = await claimTicket(flight, sessionOf(flight, "d", "t3"), { title: "unlisted" });
+		await flight.server!.admin.agents.deleteFlight(flight.space, "d");
 		const foreign = await claimTicket(flight, `${sp2}/c@t9`, { title: "foreign" });
 		const lines = [
+			`#${earlier} [claimed] earlier · held by ${sessionOf(flight, "c", "t8")} · last: claimed`,
 			`#${mine} [claimed] mine · held by a (you) · Mend the roof · last: claimed`,
 			`#${peer} [claimed] peer · held by c · Paint the door · last: claimed`,
-			`#${earlier} [claimed] earlier · held by ${sessionOf(flight, "c", "t8")} · last: claimed`,
 			`#${unlisted} [claimed] unlisted · held by ${sessionOf(flight, "d", "t3")} · last: claimed`,
 			`#${foreign} [claimed] foreign · held by ${sp2}/c@t9 · last: claimed`,
 		];
@@ -205,7 +221,7 @@ describe("ticket: reading", () => {
 		await ctrl.tickets.postUpdate(ready, { state: "ready", text: "" });
 		const held = await claimTicket(controller, sessionOf(controller), { title: "alpha two" });
 
-		const all = [LISTING, "r:", `#${ready} [ready] alpha ready · last: promoted`, "#1 [new] alpha one", `#${held} [claimed] alpha two · held by ${sessionOf(controller)} · last: claimed`];
+		const all = [LISTING, "r:", `#${ready} [ready] alpha ready · last: promoted`, "#1 [new] alpha one", `#${held} [claimed] alpha two · held by a · a · last: claimed`];
 		expect(await controller.run("ticket", { op: "list" })).toEqual({ text: all.join("\n") });
 		expect(await controller.run("ticket", { op: "list", state: "ready" })).toEqual({ text: [LISTING, "r:", `#${ready} [ready] alpha ready · last: promoted`].join("\n") });
 		expect(await controller.run("ticket", { op: "list", state: "new" })).toEqual({ text: [LISTING, "r:", "#1 [new] alpha one"].join("\n") });
@@ -285,7 +301,7 @@ describe("ticket: reading", () => {
 			expect((await rig.run("ticket", { op: "read", ticket: held })).text).toStartWith(`Ticket #4 [claimed] in r, filed by ${ctrlName} · held by ${selfName}${you(selfName)}\n`);
 			expect((await rig.run("ticket", { op: "read", ticket: pulled })).text).toStartWith(`Ticket #5 [done] in r, filed by ${ctrlName}\n${AGENT_TEXT_MARK}\nTitle: Fix the parser\nBranch: feature/p\nPull request: ${PULL}\n| Make it accept tabs.\n`);
 			expect((await rig.run("ticket", { op: "read", ticket: other })).text).toStartWith(`Ticket #${other} [claimed] in r, filed by ${ctrlName} · held by ${otherName}${you(otherName)}\n`);
-			expect((await rig.run("ticket", { op: "read", ticket: lookalike })).text).toStartWith(`Ticket #${lookalike} [claimed] in r, filed by ${ctrlName} · held by ${lookalikeName}\n`);
+			expect((await rig.run("ticket", { op: "read", ticket: lookalike })).text).toStartWith(`Ticket #${lookalike} [claimed] in r, filed by ${ctrlName} · held by ${selfName}${you(selfName)}\n`);
 			expect((await rig.run("ticket", { op: "read", ticket: longer })).text).toStartWith(`Ticket #${longer} [claimed] in r, filed by ${ctrlName} · held by ${longerName}\n`);
 			expect(await rig.run("ticket", { op: "read", ticket: 99 })).toEqual(refused("not found on the airport server"));
 		}

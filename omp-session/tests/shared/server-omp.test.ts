@@ -317,7 +317,7 @@ describe("a real omp against the real Rust server", () => {
 	}, 120_000);
 
 	test("the controller's SSE stream receives pushed unread counts from the server and flight updates shows them and moves the cursors", async () => {
-		const world = await startWorld({ withFlight: false });
+		const world = await startWorld({ withFlight: true });
 		const provider = standInProvider([
 			{ tool: "flight", input: { op: "updates" } },
 			"text",

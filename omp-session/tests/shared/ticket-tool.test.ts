@@ -44,6 +44,16 @@ async function asClient(rig: Rig, who: string, place = ALPHA.main): Promise<Airp
 	const match = who.match(/^([^/]+)\/([^@]+)@(.+)$/);
 	const towerId = who.startsWith("controller:") ? who.slice("controller:".length) : match?.[1];
 	if (!towerId) throw new Error(`unsupported actor: ${who}`);
+	if (match) {
+		const flights = await srv.admin.agents.listFlights(towerId);
+		if (!flights.some(f => f.callsign === match[2])) {
+			await srv.admin.agents.upsertFlight(towerId, match[2], {
+				callsign: match[2], title: match[2], charter: "c", terminal: match[3], launched: Date.now(),
+				repo: { key: place, label: path.basename(place), main: place },
+				copy: { kind: "full", path: `/work/wt/${towerId}-${match[2]}`, branch: `wt/${match[2]}`, base: "main" },
+			});
+		}
+	}
 	const minted = await mintTokenFile(srv.running, match
 		? { role: "pilot", tower_id: towerId, flight_id: match[2], terminal_key: match[3] }
 		: { role: "controller", tower_id: towerId, terminal_key: "t1" });
