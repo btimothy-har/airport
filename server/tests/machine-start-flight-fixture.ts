@@ -20,6 +20,7 @@ export interface StandInOpts {
 	failEndAfterExit?: string[];
 	emitEndedOnKill?: boolean;
 	onRun?: (params: Record<string, unknown>, address: string) => Promise<void> | void;
+	onWait?: (terminal: string) => Promise<void> | void;
 }
 
 export async function startStandIn(home: string, initialTerms: StandInTerminal[], opts: StandInOpts = {}) {
@@ -59,7 +60,9 @@ export async function startStandIn(home: string, initialTerms: StandInTerminal[]
 					turn: 0,
 				});
 			} else {
-				reply({ terminal: term, ended: false, reason: "timeout", exit_code: null, signal: null, status: null, turn: 0 });
+				Promise.resolve(opts.onWait?.(term ?? "")).then(() => {
+					reply({ terminal: term, ended: false, reason: "timeout", exit_code: null, signal: null, status: null, turn: 0 });
+				});
 			}
 		} else if (req.method === "terminal.read") {
 			reply({ text: opts.failWaitExit?.tail ?? "boot error\n", complete: true, how: "history", why: null });

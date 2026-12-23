@@ -88,6 +88,17 @@ fn flight_keyed_store_enforces_ownership_writes_updates_and_skips_noop_events() 
     let store =
         Store::open_for_test(&home.join("airport.db"), &home, StoreConfig::default()).unwrap();
     let (tx, mut rx) = broadcast::channel::<ServerEvent>(16);
+    store
+        .with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO towers (id, place_key, folder, label, created_at)
+                 VALUES ('tw_1', 'pk', '/tmp/test', 'test', 1)",
+                [],
+            )
+            .map_err(crate::store::internal)?;
+            Ok(())
+        })
+        .unwrap();
 
     let owner = PlanOwner {
         tower_id: Some("tw_1".into()),

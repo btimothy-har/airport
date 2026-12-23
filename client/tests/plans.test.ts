@@ -21,11 +21,17 @@ describe("plans client", () => {
 			copy: { kind: "full", path: "/work/r-t1", branch: "wt/f1", base: "main" },
 		});
 		expect(await pilotClient.plans.getByFlight("f1")).toBeUndefined();
+		const ticket = await ctrlClient.tickets.create({
+			place_key: "/work/r-t1",
+			place_label: "repo",
+			title: "Ship plans client",
+			body: "Track plans client work",
+		});
 		const created = await pilotClient.plans.createFlight({
 			flight_id: "f1",
 			base: "main",
 			objectives: ["Ship plans client"],
-			tickets: [1],
+			tickets: [ticket.id],
 			steps: [{ id: "build", kind: "build", goal: "Build it", criteria: ["tests pass"] }],
 		});
 		expect(created.state).toBe("active");

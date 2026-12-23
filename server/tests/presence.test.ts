@@ -378,25 +378,29 @@ describe("server session presence", () => {
 			).status,
 		).toBe(200);
 
-		// Cross-tower live omp_session_id conflict returns 409 without leaking the other tower's session key.
-		const conflictPost = await registerSession(url, p2.raw, otherTowerId, {
-			key: `${otherTowerId}/heron-20@p2`,
-			terminal: "p2",
-			run_id: "r2",
-			omp_session_id: "omp-10001",
-		});
-		expect(conflictPost.status).toBe(409);
-		expect(conflictPost.body.message).toBe("omp_session_id is already registered to another live session");
+		// Cross-tower conflict names the flight without leaking the other tower's session key.
+		const otherKey = `${otherTowerId}/heron-20@p2`;
+		const conflictCases: [Record<string, unknown>, string][] = [
+			[{ worktree: "/work/wt-shared" }, "working copy already held by flight falcon-10"],
+			[{ omp_session_id: "omp-10001" }, "omp_session_id is already registered to flight falcon-10"],
+		];
+		for (const [extra, expectedMsg] of conflictCases) {
+			const postRes = await registerSession(url, p2.raw, otherTowerId, { key: otherKey, terminal: "p2", run_id: "r2", ...extra });
+			expect(postRes.status).toBe(409);
+			expect(postRes.body.message).toBe(expectedMsg);
+		}
 
-		expect((await registerSession(url, p2.raw, otherTowerId, { key: `${otherTowerId}/heron-20@p2`, terminal: "p2", run_id: "r2" })).status).toBe(201);
-		const conflictPatchOmp = await fetch(`${url}/api/v1/towers/${otherTowerId}/sessions/${encodeURIComponent(`${otherTowerId}/heron-20@p2`)}`, {
-			method: "PATCH",
-			headers: jsonBearer(p2.raw),
-			body: JSON.stringify({ terminal: "p2", omp_session_id: "omp-10001" }),
-		});
-		expect(conflictPatchOmp.status).toBe(409);
-		expect(((await conflictPatchOmp.json()) as { message: string }).message).toBe("omp_session_id is already registered to another live session");
-
+		expect((await registerSession(url, p2.raw, otherTowerId, { key: otherKey, terminal: "p2", run_id: "r2" })).status).toBe(201);
+		for (const [extra, expectedMsg] of conflictCases) {
+			const patchRes = await fetch(`${url}/api/v1/towers/${otherTowerId}/sessions/${encodeURIComponent(otherKey)}`, {
+				method: "PATCH",
+				headers: jsonBearer(p2.raw),
+				body: JSON.stringify({ terminal: "p2", ...extra }),
+			});
+			expect(patchRes.status).toBe(409);
+			const patchBody = (await patchRes.json()) as { message?: string };
+			expect(patchBody.message).toBe(expectedMsg);
+		}
 		// Same flight registering a new terminal in its own working copy and continuing its omp_session_id is allowed.
 		expect(
 			(

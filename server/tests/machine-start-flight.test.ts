@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../testing/server.ts";
+import { cleanupTestServers, mintTokenFile, mkHome, type RunningServer, startServer } from "../../testing/server.ts";
 import {
 	cleanupStandIns,
 	hdrs,
@@ -310,5 +310,41 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 				else process.env[k] = v;
 			}
 		}
+	}, 15_000);
+
+	test("succeeds when the restarted session registers itself during terminal.wait", async () => {
+		const home = mkHome();
+		const { repo, wt } = makeGitWorktree(home, "wt-wait-reg");
+		const installDir = path.join(home, "install");
+		const tplDir = path.join(installDir, "prompts", "templates");
+		fs.mkdirSync(tplDir, { recursive: true });
+		fs.writeFileSync(path.join(tplDir, "FLIGHT_TEMPLATE.md"), "# Role\nFlight {{flight}} of {{tower}}\n");
+
+		let srv!: RunningServer;
+		let tw1 = "";
+		let regStatus = 0;
+		const standIn = await startStandIn(home, [{ address: "t1", state: "finished" }], {
+			nextAddress: "t2-restarted",
+			onWait: async (terminal) => {
+				const reg = await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, srv.humanToken, {
+					key: `${tw1}/hawk-1@${terminal}`,
+					terminal,
+					worktree: wt,
+					omp_session_id: "omp-restarted-wait",
+				});
+				regStatus = reg.status;
+			},
+		});
+		srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath, AIRPORT_INSTALL_DIR: installDir }));
+		await standIn.waitConnected();
+		tw1 = await createTower(srv, srv.humanToken, { place_key: repo, folder: repo });
+		await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
+		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null, terminal_key: `controller:${tw1}` })).token;
+
+		const res = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/hawk-1/start`, ctrl);
+		expect(regStatus).toBe(201);
+		expect(res.status).toBe(200);
+		const body = await readJson<StartFlightResponse>(res);
+		expect(body.flight.terminal).toBe("t2-restarted");
 	}, 15_000);
 });

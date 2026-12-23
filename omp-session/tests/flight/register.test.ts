@@ -18,7 +18,7 @@ afterAll(closeRigs);
 const sessionKeyOf = (rig: Rig, flight = "a", terminal = "t7") => `${rig.space}/${flight}@${terminal}`;
 const controllerKeyOf = (rig: Rig) => `controller:${rig.space}`;
 const sessionRowOf = async (rig: Rig, space = rig.space, key = sessionKeyOf(rig)) =>
-	(await rig.server!.admin.agents.listSessions(space, key)).find(row => row.key === key);
+	(await rig.server!.admin.agents.listSessions(space, key)).filter(row => row.key === key).at(-1);
 const upsertAlphaFlight = (rig: Rig) =>
 	rig.server!.admin.agents.upsertFlight(rig.space, "a", {
 		callsign: "a",
@@ -60,7 +60,16 @@ describe("the flight's session", () => {
 		const link = path.join(flight.dir, "link");
 		fs.symlinkSync(first, link);
 		await flight.fire("session_start");
-		await flight.server!.admin.agents.registerSession(flight.space, { key: sessionKeyOf(flight, "a", "t9"), terminal: "t9" });
+		await flight.server!.admin.agents.upsertFlight(flight.space, "b", {
+			callsign: "b",
+			title: "Flight b",
+			charter: "work",
+			repo: { key: ALPHA.main, label: ALPHA.label, main: ALPHA.main, folder: null },
+			effort: "med",
+			terminal: "t7",
+			launched: Date.now(),
+			copy: { kind: "full", path: flight.dir, branch: "wt/b", base: "refs/remotes/origin/main" },
+		});
 		await flight.server!.admin.agents.registerSession(flight.space, { key: sessionKeyOf(flight, "b", "t7"), terminal: "t7" });
 		const placed = async (): Promise<unknown> => (await sessionRowOf(flight))?.worktree;
 		const turn = (cwd: string) => flight.fire("before_agent_start", { systemPrompt: ["omp's prompt", `tail ${CRITICAL}`] }, flight.ctx({ cwd }));
@@ -80,8 +89,7 @@ describe("the flight's session", () => {
 		await turn("/nonexistent//flight/../flight/worktree/");
 		expect(await placed()).toBe("/nonexistent//flight/../flight/worktree/");
 		expect(await turn("/nonexistent//flight/../flight/worktree/")).toBeUndefined();
-		// The row of this flight in another terminal, and of another flight in this one, are not touched.
-		expect((await sessionRowOf(flight, flight.space, sessionKeyOf(flight, "a", "t9")))?.worktree).toBeNull();
+		// The row of another flight in this terminal is not touched.
 		expect((await sessionRowOf(flight, flight.space, sessionKeyOf(flight, "b", "t7")))?.worktree).toBeNull();
 	});
 
@@ -244,7 +252,7 @@ describe("the flight's session", () => {
 	});
 
 	test("a 409 worktree conflict at session_start keeps omp_session_id, blocks deliveries, tells the model each turn without blocking tools, and recovers once cleared", async () => {
-		const flight = await boot(FLIGHT_ENV);
+		const flight = await boot(FLIGHT_ENV, { server: { seedFlight: false } });
 		await upsertAlphaFlight(flight);
 		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space, terminal_key: controllerKeyOf(flight) });
 		const ctrl = createClient({ baseUrl: flight.server!.running.url, token: ctrlMint.token });
@@ -600,7 +608,7 @@ describe("the flight's session", () => {
 
 describe("the flight tool of a flight", () => {
 	test("a flight's status reads tower status from the server, marks itself, shows no queue, handles empty and missing towers, and runs no CLI", async () => {
-		const flight = await boot(FLIGHT_ENV);
+		const flight = await boot(FLIGHT_ENV, { server: { seedFlight: false } });
 		expect(await flight.run("flight", { op: "status" })).toEqual({ text: "No flights." });
 		await upsertAlphaFlight(flight);
 		await flight.server!.admin.agents.upsertFlight(flight.space, "b", {
@@ -654,7 +662,7 @@ describe("the flight tool of a flight", () => {
 	});
 
 	test("a flight's send to the controller surfaces 403 refusals, honours abort, and posts to the real server without running the CLI", async () => {
-		const flight = await boot(FLIGHT_ENV);
+		const flight = await boot(FLIGHT_ENV, { server: { seedFlight: false } });
 		expect(await flight.run("flight", { op: "send", flight: "controller", text: "before upsert" })).toEqual(
 			refused("send needs pilot token to name a flight of this tower"),
 		);

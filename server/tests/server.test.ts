@@ -212,7 +212,7 @@ describe("airport HTTP server", () => {
 		const stderr = await new Response(proc.stderr as ReadableStream).text();
 		expect(stdout).toBe("");
 		expect(stderr).toContain(
-			"this database was made by another build of the airport (schema version 99, this build uses 28): move it and its person token aside to start fresh",
+			"this database was made by another build of the airport (schema version 99, this build uses 29): move it and its person token aside to start fresh",
 		);
 		expect(fs.statSync(home).mode & 0o777).toBe(0o755);
 		expect(fs.statSync(dbPath).mode & 0o777).toBe(0o644);
@@ -376,13 +376,13 @@ describe("airport HTTP server", () => {
 			const s2 = await fetch(`${url}/api/v1/towers/${t2.id}/sessions`, {
 				method: "POST",
 				headers: { ...auth, "content-type": "application/json" },
-				body: JSON.stringify({ key: `${t2.id}/controller`, terminal: "p1" }),
+				body: JSON.stringify({ key: `controller:${t2.id}`, terminal: "p1" }),
 			});
 			expect(s2.status).toBe(201);
 			const s1 = await fetch(`${url}/api/v1/towers/${t1.id}/sessions`, {
 				method: "POST",
 				headers: { ...auth, "content-type": "application/json" },
-				body: JSON.stringify({ key: `${t1.id}/controller`, terminal: "p1" }),
+				body: JSON.stringify({ key: `controller:${t1.id}`, terminal: "p1" }),
 			});
 			expect(s1.status).toBe(201);
 			const ev = await sse.nextEvent();
