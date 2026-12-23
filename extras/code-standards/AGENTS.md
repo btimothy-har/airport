@@ -19,13 +19,13 @@ Markdown rule files for omp's TTSR engine, laid into omp's agent folder by the a
 - The README lists every judged rule by name in its table. Adding or renaming a judged rule means updating that row.
 
 ## omp coupling
-- No omp imports. The coupling is the rule frontmatter schema (`description`, `condition`, `astCondition`, `question`, `scope`, `interruptMode`), the `scope` selector syntax, the `omp ttsr test` command and its JSON report, and the settings `ttsr.judge`, `ttsr.repeatMode` and the `judge` model role named in the README.
-- `rules.test.ts` reads these fields from the report: `triggered` and `notTriggered` lists whose entries carry `name`, `question` and `defined.regex`.
-- On an omp upgrade, expect breakage in the `ttsr test` flags (`--rule`, `--source`, `--tool`, `--path`, `--file`, `--json`), in the report shape, or in how `condition` and `astCondition` are parsed.
+- No omp imports. The coupling is the rule frontmatter schema (`description`, `condition`, `astCondition`, `question`, `scope`, `interruptMode`), the `scope` selector syntax, `.omp/rules` project rule discovery (including a symlinked folder), the `omp ttsr scan` and `omp ttsr test` commands and their JSON reports, and the settings `ttsr.judge`, `ttsr.repeatMode` and the `judge` model role named in the README.
+- `rules.test.ts` reads `files[].filePath` and `matches[].name` from `ttsr scan --no-gitignore --json`, and `triggered` / `notTriggered` entries (`name`, `question`, `defined.regex`) from `ttsr test --json`.
+- On an omp upgrade, expect breakage in the `ttsr scan` (`--no-gitignore`, `--json`) or `ttsr test` (`--source`, `--tool`, `--path`, `--file`, `--json`) flags, in the report shapes, or in how `condition` and `astCondition` are parsed.
 
 ## Tests
 Run `image=$(make -s image) && podman run --rm -v "$PWD":/repo:ro "$image" bun test extras/tests/code-standards`.
-- Every test except `every pattern rule has a case` spawns the real `omp ttsr test` with the rule file, `--source tool --tool edit`, and the snippet on stdin.
-- Judged rules are exercised with the path `a.py` and the snippet `x = 1`, so that test shows only that the question and prefilter load. Neither scope nor the judge's verdict is tested for them; check those live.
-- `ttsr test` never calls the judge. Scope is asserted only in `scope keeps rules off other languages`: two assertions on pattern rules, plus one on a judged rule that can never report as triggered, which proves nothing.
-- The test needs no fixtures or env vars and writes nothing; `omp` must be on `PATH`, which the container image provides.
+- `beforeAll` writes all pattern and scope snippets into a temporary project whose `.omp/rules` symlinks `rules/`, runs one `omp ttsr scan` for all pattern/scope snippets, one `omp ttsr test` (`a.py`, `x = 1`) for judged-rule registration, and one `omp ttsr test --source tool --tool edit --path a.ts` for tool-edit scope filtering.
+- Judged rules are checked via `notTriggered` on `a.py` (`x = 1`), so that test shows only that the question and prefilter load without firing. Neither scope nor the judge's verdict is tested for them; check those live.
+- `ttsr test` never calls the judge. Scope is asserted in `scope keeps rules off other languages` (both via `ttsr scan` and via `ttsr test --source tool --tool edit --path a.ts`).
+- The test creates and removes its own temp directory; `omp` must be on `PATH`, which the container image provides.
