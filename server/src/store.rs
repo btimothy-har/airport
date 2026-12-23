@@ -1,5 +1,5 @@
 use crate::agents::towers::{CreateTowerRequest, Tower};
-use crate::contract::{EventType, ResyncReason, ServerEvent, ServerEventData};
+use crate::contract::ServerEvent;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::ErrorKind;
@@ -29,14 +29,6 @@ CREATE TABLE tower_state (
     ended_at INTEGER
 );
 CREATE UNIQUE INDEX idx_tower_state_active_workspace_id ON tower_state (workspace_id) WHERE workspace_id IS NOT NULL AND ended_at IS NULL;
-CREATE TABLE events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    event_type TEXT NOT NULL,
-    tower_id TEXT,
-    at INTEGER NOT NULL,
-    payload_json TEXT NOT NULL
-);
-CREATE INDEX idx_events_tower_id ON events (tower_id, id);
 CREATE TABLE server_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -46,6 +38,7 @@ INSERT INTO server_meta (key, value) VALUES ('pruned_through', '0');
 
 const SCHEMA_DDL: &[&str] = &[
     CORE_DDL,
+    crate::events::EVENTS_DDL,
     crate::auth::TOKENS_DDL,
     crate::deliveries::DELIVERIES_DDL,
     crate::workspace::store::WORKSPACE_CORE_DDL,
@@ -93,13 +86,6 @@ impl StoreError {
             | Self::Internal(m) => m,
         }
     }
-}
-
-#[derive(Debug)]
-pub struct ReplayPlan {
-    pub latest_id: i64,
-    pub resync: Option<ResyncReason>,
-    pub rows: Vec<ServerEvent>,
 }
 
 pub struct Store {
@@ -293,7 +279,8 @@ impl Store {
             return Err(err);
         }
         let tx = conn.transaction().map_err(|e| format!("prune tx: {e}"))?;
-        prune_events_tx(&tx, cfg, now_ms()).map_err(|e| format!("startup prune: {e:?}"))?;
+        crate::events::prune_events_tx(&tx, cfg, now_ms())
+            .map_err(|e| format!("startup prune: {e:?}"))?;
         tx.commit().map_err(|e| format!("prune commit: {e}"))?;
         Ok(Self {
             conn: Mutex::new(conn),
@@ -397,91 +384,6 @@ impl Store {
     ) -> Result<Tower, StoreError> {
         crate::agents::towers::store::create_tower(self, req, events_tx)
     }
-
-    pub fn append_event(
-        &self,
-        event_type: EventType,
-        tower_id: Option<String>,
-        data: ServerEventData,
-        events_tx: &broadcast::Sender<ServerEvent>,
-    ) -> Result<ServerEvent, StoreError> {
-        let at = now_ms();
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|e| StoreError::Internal(e.to_string()))?;
-        let tx = conn.transaction().map_err(internal)?;
-        let event = insert_event_tx(&tx, self.cfg, event_type, tower_id, at, data)?;
-        tx.commit().map_err(internal)?;
-        let _ = events_tx.send(event.clone());
-        Ok(event)
-    }
-
-    pub fn latest_event_id(&self) -> Result<i64, StoreError> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| StoreError::Internal(e.to_string()))?;
-        let pruned = read_pruned_through(&conn)?;
-        let max_id: i64 = conn
-            .query_row("SELECT COALESCE(MAX(id), 0) FROM events", [], |r| r.get(0))
-            .map_err(internal)?;
-        Ok(max_id.max(pruned))
-    }
-
-    pub fn read_replay(&self, last_event_id: Option<&str>) -> Result<ReplayPlan, StoreError> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| StoreError::Internal(e.to_string()))?;
-        let pruned = read_pruned_through(&conn)?;
-        let max_id: i64 = conn
-            .query_row("SELECT COALESCE(MAX(id), 0) FROM events", [], |r| r.get(0))
-            .map_err(internal)?;
-        let latest_id = max_id.max(pruned);
-
-        let Some(raw) = last_event_id else {
-            return Ok(ReplayPlan {
-                latest_id,
-                resync: None,
-                rows: Vec::new(),
-            });
-        };
-        let Ok(cursor) = raw.trim().parse::<i64>() else {
-            return Ok(ReplayPlan {
-                latest_id,
-                resync: Some(ResyncReason::InvalidCursor),
-                rows: Vec::new(),
-            });
-        };
-        if cursor < 0 || cursor > latest_id {
-            return Ok(ReplayPlan {
-                latest_id,
-                resync: Some(ResyncReason::InvalidCursor),
-                rows: Vec::new(),
-            });
-        }
-        if cursor < pruned {
-            return Ok(ReplayPlan {
-                latest_id,
-                resync: Some(ResyncReason::HistoryPruned),
-                rows: Vec::new(),
-            });
-        }
-        let mut stmt = conn
-            .prepare("SELECT id, event_type, tower_id, at, payload_json FROM events WHERE id > ?1 ORDER BY id ASC")
-            .map_err(internal)?;
-        let rows = stmt
-            .query_map(params![cursor], row_to_event)
-            .map_err(internal)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(internal)?;
-        Ok(ReplayPlan {
-            latest_id,
-            resync: None,
-            rows,
-        })
-    }
 }
 
 pub(crate) fn internal(e: impl std::fmt::Display) -> StoreError {
@@ -562,103 +464,6 @@ pub(crate) fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
         controller_terminal_key: ctrl_term,
         controller,
     })
-}
-
-fn row_to_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<ServerEvent> {
-    let payload: String = r.get(4)?;
-    crate::contract::parse_server_event(&payload).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, Box::new(e))
-    })
-}
-
-fn read_pruned_through(conn: &Connection) -> Result<i64, StoreError> {
-    let raw: Option<String> = conn
-        .query_row(
-            "SELECT value FROM server_meta WHERE key = 'pruned_through'",
-            [],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(internal)?;
-    Ok(raw.and_then(|v| v.parse::<i64>().ok()).unwrap_or(0))
-}
-
-pub(crate) fn insert_event_tx(
-    tx: &rusqlite::Transaction<'_>,
-    cfg: StoreConfig,
-    event_type: EventType,
-    tower_id: Option<String>,
-    at: i64,
-    data: ServerEventData,
-) -> Result<ServerEvent, StoreError> {
-    tx.execute(
-        "INSERT INTO events (event_type, tower_id, at, payload_json) VALUES (?1, ?2, ?3, '')",
-        params![event_type.as_str(), tower_id, at],
-    )
-    .map_err(internal)?;
-    let id = tx.last_insert_rowid();
-    let event = ServerEvent {
-        id,
-        event_type,
-        tower_id,
-        at,
-        data,
-    };
-    let json = serde_json::to_string(&event).map_err(internal)?;
-    tx.execute(
-        "UPDATE events SET payload_json = ?1 WHERE id = ?2",
-        params![json, id],
-    )
-    .map_err(internal)?;
-    prune_events_tx(tx, cfg, at)?;
-    Ok(event)
-}
-
-fn prune_events_tx(
-    tx: &rusqlite::Transaction<'_>,
-    cfg: StoreConfig,
-    now: i64,
-) -> Result<(), StoreError> {
-    let mut cutoff_id: i64 = 0;
-    if cfg.retention_secs >= 0 {
-        let cutoff_at = now.saturating_sub(cfg.retention_secs.saturating_mul(1000));
-        if let Some(id) = tx
-            .query_row(
-                "SELECT MAX(id) FROM events WHERE at < ?1",
-                params![cutoff_at],
-                |r| r.get::<_, Option<i64>>(0),
-            )
-            .map_err(internal)?
-        {
-            cutoff_id = cutoff_id.max(id);
-        }
-    }
-    if let Some(max_rows) = cfg.max_rows
-        && max_rows > 0
-        && let Some(id) = tx
-            .query_row(
-                "SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?1",
-                params![max_rows],
-                |r| r.get::<_, i64>(0),
-            )
-            .optional()
-            .map_err(internal)?
-    {
-        cutoff_id = cutoff_id.max(id);
-    }
-    if cutoff_id > 0 {
-        tx.execute("DELETE FROM events WHERE id <= ?1", params![cutoff_id])
-            .map_err(internal)?;
-        let prev = read_pruned_through(tx)?;
-        let next = prev.max(cutoff_id);
-        tx.execute(
-            "INSERT INTO server_meta (key, value) VALUES ('pruned_through', ?1)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![next.to_string()],
-        )
-        .map_err(internal)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]

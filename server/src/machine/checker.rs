@@ -16,6 +16,7 @@ use airport_machine::{HerdrClient, HerdrError, RpcErrorKind, RunTerminal, Termin
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::machine::checker_config::{CHECKER_SHELL_SCRIPT, validate_config};
 use crate::machine::checker_path::server_path_with_omp;
 
 pub(crate) const CHECKER_ROLE_KEY: &str = "airport.role";
@@ -23,24 +24,6 @@ pub(crate) const CHECKER_ROLE_VAL: &str = "checker";
 pub(crate) const CHECKER_ID_KEY: &str = "airport.check";
 const MAX_REASON_TAIL_CHARS: usize = 300;
 const MAX_RESULT_BYTES: u64 = 256 * 1024;
-
-// A checker has no airport identity and never talks to Herdr or airport-server, so unset every
-// variable whose name starts with AIRPORT_, HC_, or HERDR_ before starting omp.
-const CHECKER_SHELL_SCRIPT: &str = r#"schema="$1"; prompt="$2"; out="$3"; explicit_model="$4"; tools="$5"; server_path="$6"
-if [ -n "$server_path" ]; then export PATH="$server_path${PATH:+:$PATH}"; fi
-eval "$(env | awk -F= '/^(AIRPORT_|HC_|HERDR_)[A-Za-z0-9_]*=/{print "unset " $1}')"
-set -- -p --no-extensions --no-skills --no-rules --no-context-files --no-title --no-session --no-tools
-if [ -n "$tools" ]; then set -- "$@" "--tools=$tools"; fi
-if [ -n "$explicit_model" ]; then
-  set -- "$@" "--model=$explicit_model"
-else
-  case "$(omp config get modelRoles --json 2>/dev/null)" in
-    *'"checker":'*) set -- "$@" --model=@checker ;;
-    *'"validator":'*) set -- "$@" --model=@validator ;;
-    *'"default":'*) set -- "$@" --model=@default ;;
-  esac
-fi
-exec omp "$@" --output-schema "$schema" --output-schema-mode=strict -- "@$prompt" > "$out""#;
 
 #[derive(Debug, Clone)]
 pub struct CheckRequest {
@@ -53,6 +36,7 @@ pub struct CheckRequest {
     pub schema: Value,
     pub tools: Vec<String>,
     pub model: Option<String>,
+    pub config: Option<PathBuf>,
     pub labels: BTreeMap<String, String>,
     pub env: BTreeMap<String, String>,
 }
@@ -243,6 +227,7 @@ pub async fn start_check(
     env: &(dyn Env + Sync),
 ) -> Result<CheckHandle, CheckerError> {
     let worktree = validate_request(req)?;
+    let config = validate_config(req.config.as_deref())?;
     mkdir_0700(&req.run_dir)
         .map_err(|e| CheckerError::Io(format!("cannot create the check's folder: {e}")))?;
     let canon_run_dir = fs::canonicalize(&req.run_dir)
@@ -295,6 +280,10 @@ pub async fn start_check(
                 .into(),
             req.tools.join(","),
             server_path,
+            config
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default(),
         ],
         cwd: Some(worktree.to_string_lossy().into_owned()),
         labels,
@@ -487,6 +476,9 @@ pub async fn collect_check(
 #[cfg(test)]
 #[path = "checker_collect_tests.rs"]
 mod collect_tests;
+#[cfg(test)]
+#[path = "checker_config_live_tests.rs"]
+mod config_live_tests;
 #[cfg(test)]
 #[path = "checker_live_tests.rs"]
 mod live_tests;

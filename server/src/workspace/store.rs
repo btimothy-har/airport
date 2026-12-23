@@ -1,6 +1,7 @@
 use crate::agents::towers::store::require_tower;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
-use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, internal, now_ms};
+use crate::events::insert_event_tx;
+use crate::store::{Store, StoreConfig, StoreError, internal, now_ms};
 use crate::text::{TextOrigin, clean_message_text, clean_subject, scrub_output, validate_word};
 use crate::workspace::contract::{
     WorkspaceAuthor, WorkspaceChannelSummary, WorkspaceChannelUpdatedData, WorkspaceChannelView,

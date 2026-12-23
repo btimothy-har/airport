@@ -1,4 +1,5 @@
 use super::CopyError;
+use super::worktree_lock::with_repo_worktree_lock;
 use super::{
     CopyContext, Git, Repo, TREE_TIMEOUT, WorkingCopy, WorkingCopyKind, first_line, folder_name,
     io_error_code, mkdir_0700, real,
@@ -201,11 +202,13 @@ fn save_and_remove(
         .count();
     let _ = inside.timed(&["fsmonitor--daemon", "stop"], TREE_TIMEOUT);
     let copy_s = copy.path.to_string_lossy();
-    let removed = Git {
-        ctx,
-        dir: &place.main,
-    }
-    .timed(&["worktree", "remove", "--force", &copy_s], TREE_TIMEOUT);
+    let removed = with_repo_worktree_lock(&place.main, || {
+        Git {
+            ctx,
+            dir: &place.main,
+        }
+        .timed(&["worktree", "remove", "--force", &copy_s], TREE_TIMEOUT)
+    });
     if removed.code != 0 {
         let mut res = stays(format!(
             "git worktree remove failed: {}",

@@ -238,6 +238,17 @@ impl PlanCheckCoordinator {
                         .await;
                     return;
                 }
+                Err(StartError::TimedOut) => {
+                    self.record_failure(
+                        key,
+                        CheckFailureKind::TimedOut,
+                        String::new(),
+                        Some(&run_dir),
+                        false,
+                    )
+                    .await;
+                    return;
+                }
                 Err(StartError::Failed(detail)) => {
                     self.record_failure(
                         key,
