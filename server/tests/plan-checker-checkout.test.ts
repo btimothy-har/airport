@@ -118,7 +118,7 @@ describe("nested checker checkouts", () => {
 				fs.writeFileSync(resultFile, JSON.stringify(PASS));
 				finish(0);
 			}) as CheckerAction,
-			"completed",
+			"completed" as const,
 		],
 		[
 			"crash on both tries",
@@ -126,13 +126,13 @@ describe("nested checker checkouts", () => {
 			(({ finish }) => {
 				finish(1);
 			}) as CheckerAction,
-			"held_for_controller",
+			"held_for_controller" as const,
 		],
 		[
 			"timeout on both tries",
 			600,
 			(() => {}) as CheckerAction,
-			"held_for_controller",
+			"held_for_controller" as const,
 		],
 	])("removes the nested checkout and worktree record after %s", async (_label, timeoutMs, action, expectedOutcome) => {
 		const ctx = await setupFlight(action, timeoutMs ? { timeoutMs } : {});
