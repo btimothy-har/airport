@@ -313,7 +313,6 @@ describe("pushed controller inbox unread count", () => {
 		const t2 = await createTower(url, humanToken, "/work/other");
 		const ctrl1 = await mintToken(url, humanToken, "controller", t1);
 		const ctrl2 = await mintToken(url, humanToken, "controller", t2);
-		await req(`${url}/api/v1/towers/${t1}/flights/f1`, humanToken, { method: "PUT", body: JSON.stringify({ callsign: "f1", title: "F1", charter: "c", terminal: "p1", launched: Date.now(), repo: { key: "/work/shared", label: "shared", main: "/work/shared" }, copy: { kind: "full", path: "/tmp/wt-f1", branch: "b", base: "main" } }) });
 		const pilot1 = await mintToken(url, humanToken, "pilot", t1, "f1");
 
 		const s1 = await openSseFrames(`${url}/api/v1/events?tower_id=${t1}&scope=inbox_unread_updated`, ctrl1);
