@@ -125,11 +125,18 @@ pub async fn start_flight(
     let reveal_other_towers = auth.identity.role == TokenRole::Human;
 
     if let Some(wt) = worktree.as_deref() {
-        let others =
-            match others_in_worktree(&state, &tower, &flight, wt, &live, reveal_other_towers) {
-                Ok(o) => o,
-                Err(resp) => return resp,
-            };
+        let others = match others_in_worktree(
+            &state,
+            &tower,
+            &flight.callsign,
+            &flight.repo,
+            wt,
+            &live,
+            reveal_other_towers,
+        ) {
+            Ok(o) => o,
+            Err(resp) => return resp,
+        };
         if !others.is_empty() {
             return conflict(format!(
                 "flight {}: its worktree {} is the worktree of {}: bring it to the user",

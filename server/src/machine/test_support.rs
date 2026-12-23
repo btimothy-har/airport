@@ -241,8 +241,13 @@ impl LaunchHarness {
 
     pub(crate) fn flight(&self, id: &str, effort: Option<FlightEffort>) -> FlightRecord {
         FlightRecord {
-            id: FlightId(id.into()),
-            callsign: Callsign(id.into()),
+            id: FlightId::new(format!(
+                "fl_{:016x}",
+                id.bytes().fold(1u64, |acc, byte| acc
+                    .wrapping_mul(31)
+                    .wrapping_add(u64::from(byte)))
+            )),
+            callsign: Callsign::new(id),
             status: FlightStatus::Open,
             closed_at: None,
             title: "Build launch".into(),

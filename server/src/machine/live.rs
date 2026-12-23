@@ -179,8 +179,9 @@ pub(crate) fn others_in_worktree(
             };
             let who = airport_machine::flight_state::callsign_of_session(&row.key);
             if row.key.starts_with(&own_prefix)
-                || normalize_worktree(flight, Path::new(wt)) != target
-                || !flight_terminal(live, &t.id, &Callsign::from(who), &row.terminal)
+                || airport_machine::flight_state::normalize_worktree_for_repo(repo, Path::new(wt))
+                    != target
+                || !flight_terminal(live, &t.id, &who, &row.terminal)
                     .is_some_and(|i| i.state == TerminalState::Live)
             {
                 continue;

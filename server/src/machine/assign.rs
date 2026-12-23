@@ -59,7 +59,12 @@ fn check_ticket_holder(
         .split_once('/')
         .and_then(|(tw, _)| {
             terminal_of_session(by).and_then(|t| {
-                flight_terminal(live, tw, &Callsign(flight_of_session(by).to_string()), t)
+                flight_terminal(
+                    live,
+                    tw,
+                    &airport_machine::flight_state::callsign_of_session(by),
+                    t,
+                )
             })
         })
         .is_some_and(|i| i.state == TerminalState::Live);
@@ -225,7 +230,10 @@ pub async fn assign_flight(
     };
     let Some(row) = sessions.into_iter().find(|s| s.key == key) else {
         let msg = if now - flight.launched < STARTING_MS {
-            format!("flight {flight_id} is still starting: try again shortly")
+            format!(
+                "flight {} is still starting: try again shortly",
+                flight.callsign
+            )
         } else {
             format!(
                 "flight {}'s session did not report in: close the flight and make it again",

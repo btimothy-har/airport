@@ -710,8 +710,11 @@ pub(crate) fn evaluate_flight_conditions(
     for row in rows {
         let (flight_id, terminal, launched, presence, plan_state, plan_holds, work_since) =
             row.map_err(internal)?;
-        let (activity, activity_changed_at) =
-            herdr.flight_terminal_activity(tower_id, &flight_id, &terminal);
+        let (activity, activity_changed_at) = herdr.flight_terminal_activity(
+            tower_id,
+            &airport_protocol::Callsign::new(&flight_id),
+            &terminal,
+        );
         let flight_terminal = format!("{flight_id}@{terminal}");
         let entry = match presence.as_deref() {
             Some("ended") => Some(InboxConditionEntry {
@@ -1104,9 +1107,7 @@ pub(crate) fn read_tower_status_conn(
             }
             if row.place_key == tower.place_key
                 && row.assigned_to.as_deref().is_some_and(|a| {
-                    a == fr.terminal.as_str()
-                        || a == fr.callsign.as_str()
-                        || a == sk.as_str()
+                    a == fr.terminal.as_str() || a == fr.callsign.as_str() || a == sk.as_str()
                 })
             {
                 assigned.push(TowerStatusTicketRef {
