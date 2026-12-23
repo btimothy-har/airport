@@ -26,4 +26,4 @@ For one omp session, from the repo root: `omp --plugin-dir extras/code-standards
 
 ## Tests
 
-`rules.test.ts` runs `omp ttsr test` against the installed omp. Pattern rules must fire on their violating snippet and stay quiet on the clean one, and rules must stay off files outside their scope. Judged rules must register their question and compile their prefilter. `ttsr test` never calls the judge, so judged verdicts are verified live, not in the test suite.
+`rules.test.ts` runs `omp ttsr scan` and `omp ttsr test` against the installed omp. Pattern rules must fire on their violating snippet and stay quiet on the clean one, and rules must stay off files outside their scope. Judged rules must register their question and compile their prefilter. `ttsr test` never calls the judge, so judged verdicts are verified live, not in the test suite.
