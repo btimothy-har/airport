@@ -46,7 +46,7 @@ The file is Markdown with these eight second-level headings, in this order, and 
   - For every new path, how an empty input, a missing one, a conflict and an error are handled, or that they are not and why.
   - For a build, an estimate of the lines it adds, code and tests apart.
   - Done when: one observable check for this step.
-- **Success criteria.** The observable outcomes that are true when the work is done, each checkable on its own, never `it works` or `tests pass`. They become the criteria of the steps that follow: the design reshapes those steps with `add`, `drop` and `criteria` before it ends.
+- **Success criteria.** The observable outcomes that are true when the work is done, each checkable on its own, never `it works` or `tests pass`. They become the criteria of the steps that follow: the design reshapes those steps with `step-add`, `step-drop` and `step-criteria` before it ends.
 - **Verification.** The end-to-end proof that covers every success criterion, with at least one check of the new behaviour: a concrete input and the observable output expected from it, and not only a build, a typecheck or the existing suite. Give the exact commands and what they need: the working directory, the environment variables, the fixtures, and any manual access to a UI or to state. Tie the checks of a risky step to that step.
 
 Four rules hold for the whole file:
@@ -73,4 +73,4 @@ A thin one: `Be careful, do it properly.` It names nothing the pilot can act on.
 
 - Shape the plan from this skill, so that each thing the ticket says needs care has its step: an open approach, a design; an order of events, a spec with a model.
 - Where your plan leaves one of them uncovered, tell the controller why in one line before you start the first step.
-- A design reshapes the plan with `add`, `move`, `drop` and `criteria`, never by filing again.
+- A design reshapes the plan with `step-add`, `step-move`, `step-drop` and `step-criteria`, never by filing again.

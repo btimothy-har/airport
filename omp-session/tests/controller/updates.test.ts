@@ -124,7 +124,7 @@ describe("server-backed flight updates", () => {
 			expect(out.text).toContain("- Flight f1 is blocked: read its screen with `hc read t1 --lines 0`");
 			expect(out.text).toContain("- Flight f2 is error: read its screen with `hc read t2 --lines 0`");
 			expect(out.text).toContain("- Flight f3 is unregistered: close it and make it again");
-			expect(out.text).toContain("- Flight f4 is held 2: read its plan with `flightplan show`: a plan is held when the pilot declined a blocking item, a third or later look left blocking items, a checker failed, or the pilot asked for a plan change.");
+			expect(out.text).toContain("- Flight f4 is held 2: read its plan with `flightplan status` (using the plan id from `flight status`): a plan is held when the pilot declined a blocking item, a third or later look left blocking items, a checker failed, or the pilot asked for a plan change.");
 			expect(out.text).toContain("- Flight f5 is idle: read its ticket's log");
 			expect(markedBody).toMatchObject({
 				conditions: allConditions.map((condition, i) => ({

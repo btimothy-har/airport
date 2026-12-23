@@ -232,6 +232,7 @@ pub fn create_nested_checkout(
         )?;
         let checker_git =
             |action: &str, args: &[&str]| git_safe(runner, action, &checkout, args, None);
+        checker_git("remove remote", &["remote", "remove", "origin"])?;
         checker_git(
             "detach HEAD",
             &["update-ref", "--no-deref", "HEAD", head_oid],

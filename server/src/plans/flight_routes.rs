@@ -1,4 +1,4 @@
-//! HTTP route handlers for flight-keyed flight plans, step start/end, item evidence, and amendments.
+//! HTTP route handlers for flight-keyed flight plans, step reads, step start/end, and amendments.
 
 use axum::Json;
 use axum::extract::{Path, Query, State, rejection::JsonRejection};
@@ -13,14 +13,14 @@ use crate::agents::flights::store as flights_store;
 use crate::auth::{AuthIdentity, AuthUser, TokenRole};
 use crate::contract::api_error;
 use crate::machine::plans::answer_flight_plan_hold;
-use crate::plans::checks::{hide_check_paths, record_step_start_tree};
+use crate::plans::checks::{hide_check_paths, hide_step_check_paths, record_step_start_tree};
 use crate::plans::contract::{
     AnswerPlanItemsRequest, CreateFlightPlanRequest, EndPlanStepRequest, NewFlightPlanStep, Plan,
     PlanAct, PlanActRequest, PlanActor, PlanState, StartPlanStepRequest, StartPlanStepResponse,
 };
 use crate::plans::flight_store::{
     create_flight_plan as store_create_flight_plan, get_plan_by_flight as store_get_plan_by_flight,
-    get_plan_item as store_get_plan_item, update_flight_plan,
+    update_flight_plan,
 };
 use crate::plans::routes::{in_plan_scope, owner_from_identity};
 use crate::plans::rules::{
@@ -146,26 +146,61 @@ pub async fn get_plan_by_flight(
     }
 }
 
-pub async fn get_plan_item(
+pub async fn get_plan_by_id(
     State(state): State<AppState>,
     auth: AuthUser,
-    Path((plan_id, step_id, item_id)): Path<(i64, String, String)>,
+    Path(plan_id): Path<i64>,
 ) -> Response {
-    match store_get_plan_item(&state.store, plan_id, &step_id, &item_id) {
-        Ok(Some((owner, item))) => {
-            if !in_plan_scope(&owner, &auth.identity) {
+    match get_plan(&state.store, plan_id) {
+        Ok(Some(rec)) => {
+            if !in_plan_scope(&rec.owner, &auth.identity) {
                 return api_error(
                     StatusCode::FORBIDDEN,
                     "forbidden",
-                    "cannot read a plan item outside your scope",
+                    "cannot read a plan outside your scope",
                 );
             }
-            (StatusCode::OK, Json(item)).into_response()
+            (StatusCode::OK, Json(shown_to(&auth.identity, rec.plan))).into_response()
         }
         Ok(None) => api_error(
             StatusCode::NOT_FOUND,
             "not_found",
-            format!("item {item_id} of step {step_id} in plan {plan_id} not found"),
+            format!("plan {plan_id} not found"),
+        ),
+        Err(e) => map_err(e),
+    }
+}
+
+pub async fn get_plan_step(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((plan_id, step_id)): Path<(i64, String)>,
+) -> Response {
+    match get_plan(&state.store, plan_id) {
+        Ok(Some(rec)) => {
+            if !in_plan_scope(&rec.owner, &auth.identity) {
+                return api_error(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "cannot read a plan step outside your scope",
+                );
+            }
+            let Some(mut step) = rec.plan.steps.into_iter().find(|s| s.id == step_id) else {
+                return api_error(
+                    StatusCode::NOT_FOUND,
+                    "not_found",
+                    format!("step {step_id} of plan {plan_id} not found"),
+                );
+            };
+            if auth.identity.role == TokenRole::Pilot {
+                hide_step_check_paths(&mut step);
+            }
+            (StatusCode::OK, Json(step)).into_response()
+        }
+        Ok(None) => api_error(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            format!("plan {plan_id} not found"),
         ),
         Err(e) => map_err(e),
     }

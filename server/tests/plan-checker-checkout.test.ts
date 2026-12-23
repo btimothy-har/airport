@@ -221,11 +221,12 @@ describe("nested checker checkouts", () => {
 		).toBe(true);
 
 		const ack = ackPlanHold(ctx.srv, ctx.pilot, "t1");
-		await api<AnswerRes>(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/flights/owl-1/plan-answer`, {
+		const ans = await api<AnswerRes>(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/plans/${planId}/answer`, {
 			action: "continue",
-			holds: 1,
+			hold: 1,
 			words: "Try again",
 		});
+		expect(ans.status).toBe(200);
 		await ack;
 
 		const allowEndOld = Promise.withResolvers<void>();

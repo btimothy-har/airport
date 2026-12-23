@@ -39,10 +39,11 @@ export type PlanStepPatch = components["schemas"]["PlanStepPatch"];
 export interface PlansClient {
 	createFlight(req: CreateFlightPlanRequest): Promise<Plan>;
 	getByFlight(flightId: string, opts?: { signal?: AbortSignal }): Promise<Plan | undefined>;
+	getById(planId: number, opts?: { signal?: AbortSignal }): Promise<Plan | undefined>;
+	getStep(planId: number, stepId: string): Promise<PlanStep>;
 	startStep(planId: number, stepId: string, req?: StartPlanStepRequest): Promise<StartPlanStepResponse>;
 	answerItems(planId: number, stepId: string, req: AnswerPlanItemsRequest): Promise<Plan>;
 	endStep(planId: number, stepId: string, req: EndPlanStepRequest, opts?: { signal?: AbortSignal; onDelivery?: (state: RequestDelivery) => void }): Promise<EndPlanStepResponse>;
-	getItem(planId: number, stepId: string, itemId: string): Promise<PlanItem>;
 	act(planId: number, req: PlanActRequest): Promise<Plan>;
 }
 export function createPlansClient(http: HttpClient): PlansClient {
@@ -68,6 +69,26 @@ export function createPlansClient(http: HttpClient): PlansClient {
 				if (error instanceof PlanError && error.status === 404 && error.code === "not_found") return undefined;
 				throw error;
 			}
+		},
+		async getById(planId, opts) {
+			try {
+				return await http.request<Plan>({
+					method: "GET",
+					path: `/api/v1/plans/${encodeSegment(planId)}`,
+					errorClass: PlanError,
+					signal: opts?.signal,
+				});
+			} catch (error) {
+				if (error instanceof PlanError && error.status === 404 && error.code === "not_found") return undefined;
+				throw error;
+			}
+		},
+		getStep(planId, stepId) {
+			return http.request<PlanStep>({
+				method: "GET",
+				path: `/api/v1/plans/${encodeSegment(planId)}/steps/${encodeSegment(stepId)}`,
+				errorClass: PlanError,
+			});
 		},
 
 		startStep(planId, stepId, req = {}) {
@@ -99,13 +120,6 @@ export function createPlansClient(http: HttpClient): PlansClient {
 			});
 		},
 
-		getItem(planId, stepId, itemId) {
-			return http.request<PlanItem>({
-				method: "GET",
-				path: `/api/v1/plans/${encodeSegment(planId)}/steps/${encodeSegment(stepId)}/items/${encodeSegment(itemId)}`,
-				errorClass: PlanError,
-			});
-		},
 		act(planId, req) {
 			return http.request<Plan>({
 				method: "POST",

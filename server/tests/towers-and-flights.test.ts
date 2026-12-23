@@ -226,7 +226,6 @@ describe("towers and flights identity split", () => {
 			{ path: "park", body: {} },
 			{ path: "start", body: {} },
 			{ path: "assign", body: { ticket: 1 } },
-			{ path: "plan-answer", body: { action: "continue", holds: 1 } },
 		]) {
 			const closedResp = await fetch(`${url}/api/v1/machine/towers/${tower.id}/flights/${f1.id}/${route.path}`, {
 				method: "POST",
