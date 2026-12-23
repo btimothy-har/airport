@@ -47,47 +47,93 @@ describe("tickets filer and authors by agent id", () => {
 		await postUpdate(s.url, ctrl, tk.id, { state: "ready", text: "ready" });
 		await postUpdate(s.url, pilot, tk.id, { state: "claimed", text: "start", branch: "feat/k4" });
 		await postUpdate(s.url, s.humanToken, tk.id, { state: "claimed", text: "human note", pull: "https://example.com/pr/4" });
+		await postUpdate(s.url, ctrl, tk.id, { state: "claimed", text: "ctrl link", branch: "feat/ctrl-branch" });
+
+		// Update flight's terminal to term-k4-v2 and post with earlier token -> POST response author matches GET read.
+		expect((await api(s.url, `/api/v1/towers/${t1}/sessions`, "POST", bearer(ctrl), {
+			key: `${t1}/kestrel-4@term-k4-v2`,
+			terminal: "term-k4-v2",
+			run_id: "run-v2",
+		})).status).toBe(201);
+		const postAfterMove = await postUpdate(s.url, pilot, tk.id, { state: "claimed", text: "after move" });
+		expect(postAfterMove.status).toBe(201);
 
 		const view = await api<TicketView>(s.url, `/api/v1/tickets/${tk.id}`, "GET", bearer(ctrl));
 		expect(view.status).toBe(200);
+		expect(postAfterMove.body.update.author).toBe(`${t1}/kestrel-4@term-k4-v2`);
+		expect(view.body.updates.at(-1)?.author).toBe(postAfterMove.body.update.author);
 		expect(view.body.updates.map(u => u.author)).toEqual([
-			`${t1}/kestrel-4@term-k4`,
+			`${t1}/kestrel-4@term-k4-v2`,
 			`controller:${t1}`,
-			`${t1}/kestrel-4@term-k4`,
+			`${t1}/kestrel-4@term-k4-v2`,
 			"human",
+			`controller:${t1}`,
+			`${t1}/kestrel-4@term-k4-v2`,
 		]);
 		expect(view.body.links.map(l => ({ kind: l.kind, value: l.value, author: l.author }))).toEqual([
-			{ kind: "branch", value: "feat/k4", author: `${t1}/kestrel-4@term-k4` },
+			{ kind: "branch", value: "feat/k4", author: `${t1}/kestrel-4@term-k4-v2` },
 			{ kind: "pull", value: "https://example.com/pr/4", author: "human" },
+			{ kind: "branch", value: "feat/ctrl-branch", author: `controller:${t1}` },
 		]);
 
-		// /tickets/places?filed_by= matches both opaque agent_id and display string, and rejects another agent's id.
-		const byAgentId = await api<TicketPlaceListResponse>(
+		// done_by reads as "human" and "controller:<tower>" over HTTP.
+		const tkHuman = await mkTicket(s.url, s.humanToken, { place_key: "/work/repo-auth", title: "Human done" });
+		await postUpdate(s.url, ctrl, tkHuman.id, { state: "ready", text: "go" });
+		await postUpdate(s.url, s.humanToken, tkHuman.id, { state: "claimed", text: "taking" });
+		await postUpdate(s.url, s.humanToken, tkHuman.id, { state: "done", text: "human finished" });
+		const tkCtrl = await mkTicket(s.url, ctrl, { place_key: "/work/repo-auth", title: "Ctrl done" });
+		await postUpdate(s.url, ctrl, tkCtrl.id, { state: "ready", text: "go" });
+		await postUpdate(s.url, ctrl, tkCtrl.id, { state: "claimed", text: "taking" });
+		await postUpdate(s.url, ctrl, tkCtrl.id, { state: "done", text: "ctrl finished" });
+		const listed = await api<TicketListResponse>(s.url, "/api/v1/tickets", "GET", bearer(ctrl));
+		expect(listed.body.tickets.find(r => r.ticket.id === tkHuman.id)?.done_by).toBe("human");
+		expect(listed.body.tickets.find(r => r.ticket.id === tkCtrl.id)?.done_by).toBe(`controller:${t1}`);
+
+		// /tickets/places?filed_by= matches display string only (not raw opaque agent_id).
+		const byDisplay = await api<TicketPlaceListResponse>(
+			s.url,
+			`/api/v1/tickets/places?filed_by=${encodeURIComponent(`${t1}/kestrel-4@term-k4-v2`)}`,
+			"GET",
+			bearer(s.humanToken),
+		);
+		expect(byDisplay.status).toBe(200);
+		expect(byDisplay.body.places).toEqual([{ key: "/work/repo-auth", label: "Repo Auth" }]);
+
+		const byRawAgentId = await api<TicketPlaceListResponse>(
 			s.url,
 			`/api/v1/tickets/places?filed_by=${encodeURIComponent(pilotAgent!.id)}`,
 			"GET",
 			bearer(s.humanToken),
 		);
-		expect(byAgentId.status).toBe(200);
-		expect(byAgentId.body.places).toEqual([{ key: "/work/repo-auth", label: "Repo Auth" }]);
-
-		const byDisplay = await api<TicketPlaceListResponse>(
-			s.url,
-			`/api/v1/tickets/places?filed_by=${encodeURIComponent(`${t1}/kestrel-4@term-k4`)}`,
-			"GET",
-			bearer(s.humanToken),
-		);
-		expect(byDisplay.body.places).toEqual([{ key: "/work/repo-auth", label: "Repo Auth" }]);
-
-		const byOtherAgent = await api<TicketPlaceListResponse>(
-			s.url,
-			`/api/v1/tickets/places?filed_by=${encodeURIComponent(ctrlAgent!.id)}`,
-			"GET",
-			bearer(s.humanToken),
-		);
-		expect(byOtherAgent.body.places).toEqual([]);
+		expect(byRawAgentId.body.places).toEqual([]);
 	});
 
+	test("newest done update decides sent_back: controller done after pilot done clears sent_back for the pilot", async () => {
+		const s = await startServer();
+		const t1 = await mkTower(s.url, s.humanToken, "/work/repo-sb2");
+		const ctrl = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t1, terminal_key: "ctrl1" });
+		await mkFlight(s.url, ctrl, t1, "swift-3", "term-s3", "/work/repo-sb2");
+		const pilot = await mintToken(s.url, s.humanToken, {
+			role: "pilot",
+			tower_id: t1,
+			flight_id: "swift-3",
+			terminal_key: "term-s3",
+		});
+
+		const tk = await mkTicket(s.url, ctrl, { place_key: "/work/repo-sb2", title: "Latest done wins" });
+		await postUpdate(s.url, ctrl, tk.id, { state: "ready", text: "go" });
+		await postUpdate(s.url, pilot, tk.id, { state: "claimed", text: "work" });
+		await postUpdate(s.url, pilot, tk.id, { state: "done", text: "pilot done" });
+		await postUpdate(s.url, ctrl, tk.id, { state: "ready", text: "return" });
+		await postUpdate(s.url, ctrl, tk.id, { state: "claimed", text: "ctrl claim" });
+		await postUpdate(s.url, ctrl, tk.id, { state: "done", text: "ctrl done" });
+
+		const assigned = await api<AssignTicketResponse>(s.url, `/api/v1/tickets/${tk.id}/assignment`, "PUT", bearer(ctrl), {
+			terminal_key: "term-s3",
+		});
+		expect(assigned.status).toBe(200);
+		expect(assigned.body.sent_back).toBe(false);
+	});
 	test("sent_back compares done author flight id so a new flight reusing a closed flight callsign is not sent_back", async () => {
 		const s = await startServer();
 		const t1 = await mkTower(s.url, s.humanToken, "/work/repo-sb");

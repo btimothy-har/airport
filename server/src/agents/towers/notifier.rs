@@ -362,6 +362,11 @@ mod tests {
                         )
                         .map_err(crate::store::internal)?;
                     }
+                    let (akind, aagent): (&str, Option<String>) = if i < 5 {
+                        ("agent", Some(format!("ag_p{i:015x}")))
+                    } else {
+                        ("human", None)
+                    };
                     for j in 0..40 {
                         let ticket_id = (i * 40 + j + 1) as i64;
                         tx.execute(
@@ -372,8 +377,8 @@ mod tests {
                         .map_err(crate::store::internal)?;
                         tx.execute(
                             "INSERT INTO ticket_updates (ticket_id, kind, state, author_kind, author_agent_id, text, at)
-                             VALUES (?1, 'done', 'done', 'human', NULL, 'update', ?2)",
-                            params![ticket_id, now],
+                             VALUES (?1, 'done', 'done', ?2, ?3, 'update', ?4)",
+                            params![ticket_id, akind, aagent, now],
                         )
                         .map_err(crate::store::internal)?;
                     }

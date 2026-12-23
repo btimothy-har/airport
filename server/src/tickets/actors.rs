@@ -61,13 +61,6 @@ impl ActorRef {
         }
     }
 
-    pub fn display(&self) -> &str {
-        match self {
-            Self::Human => "human",
-            Self::Program => "program",
-            Self::Agent(_, d) => d.as_str(),
-        }
-    }
 
     pub fn from_caller(caller: &CallerScope) -> Self {
         match caller.role {
@@ -104,6 +97,32 @@ pub struct CallerScope {
     pub terminal_key: Option<String>,
 }
 
+macro_rules! actor_display_sql {
+    ($kind:literal, $a:literal, $f:literal, $st:literal) => {
+        concat!(
+            "CASE ",
+            $kind,
+            " WHEN 'human' THEN 'human'",
+            " WHEN 'program' THEN 'program'",
+            " ELSE CASE ",
+            $a,
+            ".kind",
+            " WHEN 'controller' THEN 'controller:' || ",
+            $a,
+            ".tower_id",
+            " ELSE ",
+            $a,
+            ".tower_id || '/' || COALESCE(",
+            $f,
+            ".callsign, '') || '@' || COALESCE(",
+            $st,
+            ".terminal, '')",
+            " END END"
+        )
+    };
+}
+pub(crate) use actor_display_sql;
+
 pub(crate) const HOLDER_DISPLAY_SQL: &str = "
     CASE t.holder_kind
         WHEN 'human' THEN 'human'
@@ -112,17 +131,10 @@ pub(crate) const HOLDER_DISPLAY_SQL: &str = "
         ELSE NULL
     END";
 
-pub(crate) const TICKET_SELECT: &str = "
-    t.id, t.place_key, t.place_label, t.title, t.body, t.state, t.rank,
-    CASE t.filed_by_kind
-        WHEN 'human' THEN 'human'
-        WHEN 'program' THEN 'program'
-        ELSE CASE fa.kind
-            WHEN 'controller' THEN 'controller:' || fa.tower_id
-            ELSE fa.tower_id || '/' || COALESCE(ff.callsign, '') || '@' || COALESCE(fast.terminal, '')
-        END
-    END,
-    CASE t.holder_kind
+pub(crate) const TICKET_SELECT: &str = concat!(
+    "t.id, t.place_key, t.place_label, t.title, t.body, t.state, t.rank, ",
+    actor_display_sql!("t.filed_by_kind", "fa", "ff", "fast"),
+    ", CASE t.holder_kind
         WHEN 'human' THEN 'human'
         WHEN 'controller' THEN 'controller:' || ha.tower_id
         WHEN 'flight' THEN hf.tower_id || '/' || hf.callsign || '@' || COALESCE(hast.terminal, '')
@@ -137,7 +149,8 @@ pub(crate) const TICKET_SELECT: &str = "
     t.claimed_at,
     (SELECT l.value FROM ticket_links l WHERE l.ticket_id = t.id AND l.kind = 'branch' ORDER BY l.id DESC LIMIT 1),
     (SELECT l.value FROM ticket_links l WHERE l.ticket_id = t.id AND l.kind = 'pull' ORDER BY l.id DESC LIMIT 1),
-    t.closed_as, t.parent, t.created_at, t.updated_at";
+    t.closed_as, t.parent, t.created_at, t.updated_at"
+);
 
 pub(crate) const TICKET_FROM: &str = "
     FROM tickets t
@@ -151,17 +164,11 @@ pub(crate) const TICKET_FROM: &str = "
     LEFT JOIN agents aa ON aa.flight_id = af.id AND aa.kind = 'pilot'
     LEFT JOIN agent_state aast ON aast.agent_id = aa.id";
 
-pub(crate) const UPDATE_SELECT: &str = "
-    u.id, u.ticket_id, u.state, u.kind,
-    CASE u.author_kind
-        WHEN 'human' THEN 'human'
-        WHEN 'program' THEN 'program'
-        ELSE CASE ua.kind
-            WHEN 'controller' THEN 'controller:' || ua.tower_id
-            ELSE ua.tower_id || '/' || COALESCE(uf.callsign, '') || '@' || COALESCE(uast.terminal, '')
-        END
-    END,
-    u.text, u.closed_as, u.at";
+pub(crate) const UPDATE_SELECT: &str = concat!(
+    "u.id, u.ticket_id, u.state, u.kind, ",
+    actor_display_sql!("u.author_kind", "ua", "uf", "uast"),
+    ", u.text, u.closed_as, u.at"
+);
 
 pub(crate) const UPDATE_FROM: &str = "
     FROM ticket_updates u

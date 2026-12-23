@@ -200,7 +200,7 @@ describe("Herdr feed automatic reconciliation", () => {
 
 		const v1 = await ticketOf(srv.url, tok, tk1.id);
 		expect(v1.ticket).toMatchObject({ state: "ready", holder: null, assigned_to: null });
-		expect(v1.updates.at(-1)).toMatchObject({ kind: "release_session_end", author: "server", text: "the flight's session ended" });
+		expect(v1.updates.at(-1)).toMatchObject({ kind: "release_session_end", author: "program", text: "the flight's session ended" });
 		expect((await ticketOf(srv.url, tok, tk2.id)).ticket).toMatchObject({ state: "ready", holder: null, assigned_to: "p2" });
 		expect((await ticketOf(srv.url, tok, tkOrphan.id)).ticket.state).toBe("ready");
 		expect((await ticketOf(srv.url, tok, tk3.id)).ticket).toMatchObject({ state: "claimed", holder: `${t1}/f2@p2`, assigned_to: "p2" });
@@ -317,7 +317,7 @@ describe("Herdr feed automatic reconciliation", () => {
 		expect(await regFin.json()).toMatchObject({ key: `${t1}/f1@p_fin`, run_id: "r1", presence: "ended", ended_reason: "process_gone" });
 		const released = await ticketOf(srv.url, tok, tk.id);
 		expect(released.ticket).toMatchObject({ state: "ready", holder: null });
-		expect(released.updates.at(-1)).toMatchObject({ kind: "release_session_end", author: "server", text: "the flight's session ended" });
+		expect(released.updates.at(-1)).toMatchObject({ kind: "release_session_end", author: "program", text: "the flight's session ended" });
 
 		// Registering a new run on the same already-finished terminal also settles immediately.
 		const regFin2 = await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f1@p_fin`, terminal: "p_fin", run_id: "r2" });

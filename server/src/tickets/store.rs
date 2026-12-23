@@ -3,7 +3,7 @@ use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
 pub(crate) use crate::tickets::actors::{
     ActorRef, HOLDER_DISPLAY_SQL, StoredTicket, TICKET_FROM, TICKET_SELECT, UPDATE_FROM,
-    UPDATE_SELECT, holder_belongs_to_other_tower, row_to_stored_ticket,
+    UPDATE_SELECT, actor_display_sql, holder_belongs_to_other_tower, row_to_stored_ticket,
 };
 pub use crate::tickets::actors::{CallerScope, resolve_caller};
 use crate::tickets::contract::{
@@ -371,16 +371,12 @@ pub(crate) fn insert_update_tx(
     )
     .map_err(internal)?;
     let id = conn.last_insert_rowid();
-    Ok(TicketUpdate {
-        id,
-        ticket_id: u.ticket_id,
-        state: u.state,
-        kind: u.kind,
-        author: u.author.display().to_string(),
-        text: u.text.to_string(),
-        closed_as: u.closed_as,
-        at: u.at,
-    })
+    conn.query_row(
+        &format!("SELECT {UPDATE_SELECT} {UPDATE_FROM} WHERE u.id = ?1"),
+        params![id],
+        row_to_update,
+    )
+    .map_err(internal)
 }
 
 pub(crate) fn build_ticket_view(
@@ -768,7 +764,7 @@ pub fn list_ticket_places(
         .filter(|s| !s.is_empty());
     store.with_conn(|conn| {
         let mut places = if let Some(author) = filed_by {
-            conn.prepare(
+            conn.prepare(concat!(
                 "SELECT t.place_key, t.place_label
                  FROM tickets t
                  WHERE t.id IN (
@@ -776,19 +772,13 @@ pub fn list_ticket_places(
                      LEFT JOIN agents fa ON fa.id = t2.filed_by_agent_id
                      LEFT JOIN agent_state fast ON fast.agent_id = fa.id
                      LEFT JOIN flights ff ON ff.id = fa.flight_id
-                     WHERE t2.filed_by_agent_id = ?1
-                        OR CASE t2.filed_by_kind
-                            WHEN 'human' THEN 'human'
-                            WHEN 'program' THEN 'program'
-                            ELSE CASE fa.kind
-                                WHEN 'controller' THEN 'controller:' || fa.tower_id
-                                ELSE fa.tower_id || '/' || COALESCE(ff.callsign, '') || '@' || COALESCE(fast.terminal, '')
-                            END
-                        END = ?1
+                     WHERE ",
+                actor_display_sql!("t2.filed_by_kind", "fa", "ff", "fast"),
+                " = ?1
                      GROUP BY t2.place_key
                  )
-                 ORDER BY t.id ASC",
-            )
+                 ORDER BY t.id ASC"
+            ))
             .map_err(internal)?
             .query_map(params![author], |r| {
                 Ok(TicketPlace {

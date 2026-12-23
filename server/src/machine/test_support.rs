@@ -226,6 +226,16 @@ impl LaunchHarness {
                     "INSERT INTO tower_state (tower_id, ended_at) VALUES ('tw_1', NULL)",
                     [],
                 )
+                .map_err(internal)?;
+                c.execute(
+                    "INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES ('ag_c00000000000001', 'tw_1', NULL, 'controller', 1000)",
+                    [],
+                )
+                .map_err(internal)?;
+                c.execute(
+                    "INSERT INTO agent_state (agent_id, present, since, terminal) VALUES ('ag_c00000000000001', 1, 1000, 'ctrl-1')",
+                    [],
+                )
                 .map_err(internal)
             })
             .unwrap();

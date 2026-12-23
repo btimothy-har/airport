@@ -1,5 +1,5 @@
 use crate::store::{StoreError, internal};
-use crate::tickets::actors::ActorRef;
+use crate::tickets::actors::{ActorRef, actor_display_sql};
 use crate::tickets::contract::{TicketLink, TicketLinkKind};
 use rusqlite::{Connection, params};
 
@@ -62,48 +62,46 @@ pub(crate) fn insert_link_tx(
         ],
     )
     .map_err(internal)?;
+    let id = conn.last_insert_rowid();
+    conn.query_row(
+        &format!("SELECT {LINK_SELECT} {LINK_FROM} WHERE l.id = ?1"),
+        params![id],
+        row_to_link,
+    )
+    .map_err(internal)
+}
+
+const LINK_SELECT: &str = concat!(
+    "l.id, l.ticket_id, l.kind, l.value, ",
+    actor_display_sql!("l.author_kind", "la", "lf", "last"),
+    ", l.update_id, l.at"
+);
+
+const LINK_FROM: &str = "
+    FROM ticket_links l
+    LEFT JOIN agents la ON la.id = l.author_agent_id
+    LEFT JOIN agent_state last ON last.agent_id = la.id
+    LEFT JOIN flights lf ON lf.id = la.flight_id";
+
+fn row_to_link(r: &rusqlite::Row<'_>) -> rusqlite::Result<TicketLink> {
     Ok(TicketLink {
-        id: conn.last_insert_rowid(),
-        ticket_id,
-        kind,
-        value: value.to_string(),
-        author: author.display().to_string(),
-        update_id,
-        at,
+        id: r.get(0)?,
+        ticket_id: r.get(1)?,
+        kind: str_to_link_kind(&r.get::<_, String>(2)?)?,
+        value: r.get(3)?,
+        author: r.get(4)?,
+        update_id: r.get(5)?,
+        at: r.get(6)?,
     })
 }
 
 pub(crate) fn links_of(conn: &Connection, ticket_id: i64) -> Result<Vec<TicketLink>, StoreError> {
     let mut stmt = conn
-        .prepare(
-            "SELECT l.id, l.ticket_id, l.kind, l.value,
-                    CASE l.author_kind
-                        WHEN 'human' THEN 'human'
-                        WHEN 'program' THEN 'program'
-                        ELSE CASE la.kind
-                            WHEN 'controller' THEN 'controller:' || la.tower_id
-                            ELSE la.tower_id || '/' || COALESCE(lf.callsign, '') || '@' || COALESCE(last.terminal, '')
-                        END
-                    END,
-                    l.update_id, l.at
-             FROM ticket_links l
-             LEFT JOIN agents la ON la.id = l.author_agent_id
-             LEFT JOIN agent_state last ON last.agent_id = la.id
-             LEFT JOIN flights lf ON lf.id = la.flight_id
-             WHERE l.ticket_id = ?1 ORDER BY l.id ASC",
-        )
+        .prepare(&format!(
+            "SELECT {LINK_SELECT} {LINK_FROM} WHERE l.ticket_id = ?1 ORDER BY l.id ASC"
+        ))
         .map_err(internal)?;
-    stmt.query_map(params![ticket_id], |r| {
-        Ok(TicketLink {
-            id: r.get(0)?,
-            ticket_id: r.get(1)?,
-            kind: str_to_link_kind(&r.get::<_, String>(2)?)?,
-            value: r.get(3)?,
-            author: r.get(4)?,
-            update_id: r.get(5)?,
-            at: r.get(6)?,
-        })
-    })
+    stmt.query_map(params![ticket_id], row_to_link)
     .map_err(internal)?
     .collect::<Result<Vec<_>, _>>()
     .map_err(internal)

@@ -105,13 +105,12 @@ fn release_tickets_after_failed_launch(
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
+        let aid = crate::agents::identities::store::controller_agent_id_conn(&tx, tower_id)?
+            .ok_or_else(|| {
+                StoreError::Internal(format!("controller agent for tower '{tower_id}' not found"))
+            })?;
         let author_ref =
-            match crate::agents::identities::store::controller_agent_id_conn(&tx, tower_id)? {
-                Some(aid) => {
-                    crate::tickets::actors::ActorRef::Agent(aid, format!("controller:{tower_id}"))
-                }
-                None => crate::tickets::actors::ActorRef::Program,
-            };
+            crate::tickets::actors::ActorRef::Agent(aid, format!("controller:{tower_id}"));
         let (_, evs) = release_tickets_for_holder_tx(
             &tx,
             cfg,
