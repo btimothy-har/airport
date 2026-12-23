@@ -57,7 +57,7 @@ export const ROLE_VARS = ["AIRPORT_ROLE", "AIRPORT_HOME", "AIRPORT_SPACE", "AIRP
 const ENV_NAMES = [...ROLE_VARS, "AIRPORT_FLIGHT_TITLE", "AIRPORT_PID", "OMPCODE", "HOME", "PATH", "HC_PROBE", SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV, ADMIN_TOKEN_FILE_ENV];
 export const WORK_TOOLS = ["edit", "write", "ast_edit", "eval", "checkpoint", "rewind", "ask", "wait"];
 export const TICKET_OPS = ["list", "read", "file", "claim", "block", "note", "done", "release", "ready", "close", "under", "after", "label", "colour"];
-export const FLIGHT_OPS = ["new", "start", "assign", "send", "close", "status", "sessions", "updates", "watch"];
+export const FLIGHT_OPS = ["new", "start", "assign", "send", "close", "status", "sessions", "updates", "watch", "checkpoints"];
 const REAL_GIT = Bun.which("git") ?? "git";
 /** The session names the airport gives in the rig's tower: Nerd Fonts' `nf-md-airport` and `nf-md-airplane` head them. */
 export const TOWER_NAME = "\u{f084b} TOWER: ALPHA";
@@ -293,12 +293,15 @@ export async function boot(
 		["shared/server", "towers.ts"],
 		["shared/server", "plans.ts"],
 		["shared/server", "scratchpad.ts"],
+		["shared/server", "checkpoints.ts"],
 		["shared/server", "deliveries.ts"],
 		["shared/server", "tickets.ts"],
 		["shared/server", "news.ts"],
 		["shared/server", "board.ts"],
 		["shared/server", "machine.ts"],
 		["shared", "lifecycle.ts"],
+		["shared", "compaction.ts"],
+		["shared", "checkpoint-format.ts"],
 		["shared", "tool-reply.ts"],
 		["shared", "status-format.ts"],
 		["shared", "turns.ts"],
