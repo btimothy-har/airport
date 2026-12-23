@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { type HerdrStandIn, startHerdrStandIn } from "../../testing/herdr-standin.ts";
 import { testServerEnv } from "../../testing/server.ts";
+import { putTestFlight, sendDirectMessage } from "./messages-fixture.ts";
 interface InboxUnreadEvent {
 	id: number;
 	type: string;
@@ -122,23 +123,6 @@ async function mintToken(
 	return fs.readFileSync(res.body.token_file, "utf8").trim();
 }
 
-async function putFlight(baseUrl: string, token: string, towerId: string, id: string, title = id, terminal = "p1") {
-	const res = await req(`${baseUrl}/api/v1/towers/${towerId}/flights/${id}`, token, {
-		method: "PUT",
-		body: JSON.stringify({
-			id,
-			title,
-			charter: "c",
-			repo: { key: "/work/p1/.git", label: "p1", main: "/work/p1", folder: null },
-			effort: "med",
-			terminal,
-			launched: Date.now(),
-			copy: { kind: "full", path: `/work/wt/${id}`, branch: "feat/x", base: "refs/remotes/origin/main" },
-		}),
-	});
-	expect(res.status).toBe(200);
-}
-
 async function openSseFrames(url: string, token: string, extraHeaders: Record<string, string> = {}) {
 	const ac = new AbortController();
 	aborters.push(ac);
@@ -220,15 +204,8 @@ describe("pushed controller inbox unread count", () => {
 		).toBe(201);
 
 		// 2. Pilot direct message to controller
-		await putFlight(url, humanToken, t1, "f1", MARKER, "p1");
-		expect(
-			(
-				await req(`${url}/api/v1/machine/towers/${t1}/messages`, pilot1, {
-					method: "POST",
-					body: JSON.stringify({ to: "controller", text: MARKER }),
-				})
-			).status,
-		).toBe(200);
+		await putTestFlight(url, humanToken, t1, "f1", { title: MARKER, terminal: "p1" });
+		await sendDirectMessage(url, pilot1, t1, "controller", MARKER);
 
 		// 3. Flight ended condition
 		expect(
@@ -268,17 +245,10 @@ describe("pushed controller inbox unread count", () => {
 		const t1 = await createTower(url, humanToken, "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", t1);
 		const pilot = await mintToken(url, humanToken, "pilot", t1, "f1");
-		await putFlight(url, humanToken, t1, "f1");
+		await putTestFlight(url, humanToken, t1, "f1");
 		const sse = await openSseFrames(`${url}/api/v1/events?tower_id=${t1}&scope=inbox_unread_updated`, ctrl);
 
-		expect(
-			(
-				await req(`${url}/api/v1/machine/towers/${t1}/messages`, pilot, {
-					method: "POST",
-					body: JSON.stringify({ to: "controller", text: "hi" }),
-				})
-			).status,
-		).toBe(200);
+		await sendDirectMessage(url, pilot, t1, "controller", "hi");
 		await sse.waitFor((list) => list.length >= 1);
 		const afterPostCount = sse.frames.length;
 		const pushedBefore = (JSON.parse(sse.frames.at(-1)!.data) as InboxUnreadEvent).data;
@@ -375,15 +345,8 @@ describe("pushed controller inbox unread count", () => {
 		const ctrl = await mintToken(first.url, first.humanToken, "controller", t1);
 		const pilot = await mintToken(first.url, first.humanToken, "pilot", t1, "f1");
 		const marker = "SECRET_RESTART_MARKER_7391";
-		await putFlight(first.url, first.humanToken, t1, "f1");
-		expect(
-			(
-				await req(`${first.url}/api/v1/machine/towers/${t1}/messages`, pilot, {
-					method: "POST",
-					body: JSON.stringify({ to: "controller", text: `unread ${marker}` }),
-				})
-			).status,
-		).toBe(200);
+		await putTestFlight(first.url, first.humanToken, t1, "f1");
+		await sendDirectMessage(first.url, pilot, t1, "controller", `unread ${marker}`);
 		first.proc.kill("SIGTERM");
 		await first.proc.exited;
 
@@ -413,33 +376,13 @@ describe("pushed controller inbox unread count", () => {
 		});
 
 		// Unrelated FlightUpdated leaving counts unchanged must NOT re-announce total=1 (guards boot seeding).
-		const putF9 = await req(`${second.url}/api/v1/towers/${t1}/flights/f9`, second.humanToken, {
-			method: "PUT",
-			body: JSON.stringify({
-				id: "f9",
-				title: "unrelated",
-				charter: "c",
-				repo: { key: "/work/p1/.git", label: "p1", main: "/work/p1", folder: null },
-				effort: "med",
-				terminal: "p9",
-				launched: Date.now(),
-				copy: { kind: "full", path: "/work/wt/f9", branch: "feat/y", base: "refs/remotes/origin/main" },
-			}),
-		});
-		expect(putF9.status).toBe(200);
+		await putTestFlight(second.url, second.humanToken, t1, "f9", { title: "unrelated", terminal: "p9" });
 		await Bun.sleep(120);
 		expect(sNoCursor.frames.length).toBe(1);
 		expect(sWithCursor.frames.length).toBe(1);
 
 		// A genuine new unread item after restart pushes total=2.
-		expect(
-			(
-				await req(`${second.url}/api/v1/machine/towers/${t1}/messages`, pilot, {
-					method: "POST",
-					body: JSON.stringify({ to: "controller", text: "second" }),
-				})
-			).status,
-		).toBe(200);
+		await sendDirectMessage(second.url, pilot, t1, "controller", "second");
 		await sNoCursor.waitFor((list) => list.length === 2);
 		expect((JSON.parse(sNoCursor.frames[1]!.data) as InboxUnreadEvent).data).toEqual({
 			tower_id: t1,
@@ -455,7 +398,7 @@ describe("pushed controller inbox unread count", () => {
 		const t1 = await createTower(url, humanToken, "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", t1);
 		const pilot = await mintToken(url, humanToken, "pilot", t1, "f1");
-		await putFlight(url, humanToken, t1, "f1");
+		await putTestFlight(url, humanToken, t1, "f1");
 
 		// Zero unread: connecting controller gets nothing.
 		const sZero = await openSseFrames(`${url}/api/v1/events?tower_id=${t1}&scope=inbox_unread_updated`, ctrl);
@@ -471,14 +414,7 @@ describe("pushed controller inbox unread count", () => {
 			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: markerTicket, body: markerTicket }),
 		});
 		expect(filed.status).toBe(201);
-		expect(
-			(
-				await req(`${url}/api/v1/machine/towers/${t1}/messages`, pilot, {
-					method: "POST",
-					body: JSON.stringify({ to: "controller", text: markerMsg }),
-				})
-			).status,
-		).toBe(200);
+		await sendDirectMessage(url, pilot, t1, "controller", markerMsg);
 
 		// Controller connects: receives current count immediately without any further change, no SSE id, no markers.
 		const s1 = await openSseFrames(`${url}/api/v1/events?tower_id=${t1}&scope=inbox_unread_updated`, ctrl);

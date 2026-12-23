@@ -1,8 +1,7 @@
 use crate::agents::flights::store as flights_store;
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
-use crate::deliveries::routes::create_delivery_with_message_op;
-use crate::deliveries::store::DirectMessageRecord;
+use crate::deliveries::with_message::{DirectMessageRecord, create_delivery_with_message_op};
 use crate::machine::live::{conflict, live_flight, load_active_tower};
 use crate::machine::routes::require_tower_session;
 use crate::messages::MessageSenderKind;

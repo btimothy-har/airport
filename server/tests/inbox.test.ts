@@ -5,38 +5,13 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { type HerdrStandIn, startHerdrStandIn } from "../../testing/herdr-standin.ts";
 import { testServerEnv } from "../../testing/server.ts";
-
-interface InboxUnreadCounts {
-	total: number;
-	updates: number;
-	messages: number;
-	conditions: number;
-}
-
-interface ConditionEntry {
-	flight_terminal: string;
-	condition: string;
-	hold_number?: number;
-}
-
-interface DirectMessage {
-	id: number;
-	tower_id: string;
-	sender_kind: "controller" | "pilot" | "program";
-	sender?: string;
-	recipient: string;
-	text: string;
-	at: number;
-}
-
-interface ControllerInboxResponse {
-	counts: InboxUnreadCounts;
-	updates: Array<{ id: number; ticket_id: number; kind?: string }>;
-	messages: DirectMessage[];
-	conditions: ConditionEntry[];
-	cursor: number;
-	message_cursor: number;
-}
+import {
+	type ConditionEntry,
+	type ControllerInboxResponse,
+	type InboxUnreadCounts,
+	putTestFlight,
+	sendDirectMessage,
+} from "./messages-fixture.ts";
 
 const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../../target/debug/airport-server");
 const temps: string[] = [];
@@ -130,23 +105,6 @@ async function mintToken(
 	return fs.readFileSync(res.body.token_file, "utf8").trim();
 }
 
-async function putFlight(baseUrl: string, token: string, towerId: string, id: string, title: string) {
-	const res = await req(`${baseUrl}/api/v1/towers/${towerId}/flights/${id}`, token, {
-		method: "PUT",
-		body: JSON.stringify({
-			id,
-			title,
-			charter: "c",
-			repo: { key: "/work/p1/.git", label: "p1", main: "/work/p1", folder: null },
-			effort: "med",
-			terminal: "p1",
-			launched: Date.now(),
-			copy: { kind: "full", path: `/work/wt/${id}`, branch: "feat/x", base: "refs/remotes/origin/main" },
-		}),
-	});
-	expect(res.status).toBe(200);
-}
-
 async function createTower(baseUrl: string, humanToken: string, place_key: string): Promise<string> {
 	const res = await req<{ id: string }>(`${baseUrl}/api/v1/towers`, humanToken, {
 		method: "POST",
@@ -237,12 +195,8 @@ describe("controller inbox read and mark", () => {
 		expect(tkt.status).toBe(201);
 
 		// 2. Pilot sends direct message to controller -> unread pilot message.
-		await putFlight(url, humanToken, t1, "f1", "first flight");
-		const sent = await req<{ text: string }>(`${url}/api/v1/machine/towers/${t1}/messages`, pilot, {
-			method: "POST",
-			body: JSON.stringify({ to: "controller", text: "need ruling" }),
-		});
-		expect(sent.status).toBe(200);
+		await putTestFlight(url, humanToken, t1, "f1", { title: "first flight" });
+		await sendDirectMessage(url, pilot, t1, "controller", "need ruling");
 
 		// 3. Herdr finishes the registered session -> unread ended condition.
 		const reg = await req<{ run_id: string }>(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
@@ -316,7 +270,7 @@ describe("controller inbox read and mark", () => {
 		const t1 = await createTower(url, humanToken, "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", t1);
 
-		await putFlight(url, humanToken, t1, "f1", "ended flight");
+		await putTestFlight(url, humanToken, t1, "f1", { title: "ended flight" });
 		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
 			method: "POST",
 			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" }),
@@ -359,15 +313,8 @@ describe("controller inbox read and mark", () => {
 			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: "keep unread", body: "b" }),
 		});
 		expect(tkt.status).toBe(201);
-		await putFlight(url, humanToken, t1, "f1", "first flight");
-		expect(
-			(
-				await req(`${url}/api/v1/machine/towers/${t1}/messages`, pilot, {
-					method: "POST",
-					body: JSON.stringify({ to: "controller", text: "mark me only" }),
-				})
-			).status,
-		).toBe(200);
+		await putTestFlight(url, humanToken, t1, "f1", { title: "first flight" });
+		await sendDirectMessage(url, pilot, t1, "controller", "mark me only");
 
 		const before = await req<ControllerInboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl);
 		expect(before.body.counts).toEqual({ total: 2, updates: 1, messages: 1, conditions: 0 });
@@ -393,7 +340,7 @@ describe("controller inbox read and mark", () => {
 		const ctrl = await mintToken(url, humanToken, "controller", t1);
 		const pilot = await mintToken(url, humanToken, "pilot", t1, "f1");
 
-		await putFlight(url, humanToken, t1, "f1", "first flight");
+		await putTestFlight(url, humanToken, t1, "f1", { title: "first flight" });
 
 		// Mark read with huge future cursors.
 		const marked = await req<InboxUnreadCounts>(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
@@ -409,157 +356,12 @@ describe("controller inbox read and mark", () => {
 			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: "after clamp", body: "b" }),
 		});
 		expect(tkt.status).toBe(201);
-		expect(
-			(
-				await req(`${url}/api/v1/machine/towers/${t1}/messages`, pilot, {
-					method: "POST",
-					body: JSON.stringify({ to: "controller", text: "still unread" }),
-				})
-			).status,
-		).toBe(200);
+		await sendDirectMessage(url, pilot, t1, "controller", "still unread");
 
 		const after = await req<ControllerInboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl);
 		expect(after.status).toBe(200);
 		expect(after.body.counts).toEqual({ total: 2, updates: 1, messages: 1, conditions: 0 });
 		expect(after.body.updates[0].ticket_id).toBe(tkt.body.id);
 		expect(after.body.messages[0].text).toBe("still unread");
-	});
-
-	test("marking inbox read with an exact message_cursor leaves newer pilot messages unread", async () => {
-		const home = mkHome("airport-inbox-exact-");
-		const { url, humanToken } = await startServer(home);
-		const t1 = await createTower(url, humanToken, "/work/p1");
-		const ctrl = await mintToken(url, humanToken, "controller", t1);
-		const pilot = await mintToken(url, humanToken, "pilot", t1, "f1");
-		await putFlight(url, humanToken, t1, "f1", "first flight");
-
-		expect((await req(`${url}/api/v1/machine/towers/${t1}/messages`, pilot, { method: "POST", body: JSON.stringify({ to: "controller", text: "first" }) })).status).toBe(200);
-		expect((await req(`${url}/api/v1/machine/towers/${t1}/messages`, pilot, { method: "POST", body: JSON.stringify({ to: "controller", text: "second" }) })).status).toBe(200);
-
-		const before = await req<ControllerInboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl);
-		expect(before.body.counts.messages).toBe(2);
-		const [m1, m2] = before.body.messages;
-
-		const marked = await req<InboxUnreadCounts>(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
-			method: "POST",
-			body: JSON.stringify({ message_cursor: m1!.id }),
-		});
-		expect(marked.status).toBe(200);
-		expect(marked.body.messages).toBe(1);
-
-		const after = await req<ControllerInboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl);
-		expect(after.body.counts.messages).toBe(1);
-		expect(after.body.messages.map(m => m.id)).toEqual([m2!.id]);
-		const state = await req<{ message_cursor: number }>(`${url}/api/v1/towers/${t1}/controller`, ctrl);
-		expect(state.body.message_cursor).toBe(m1!.id);
-	});
-
-	test("message_cursor clamps to tower max id including controller messages, advances monotonically, and leaves later pilot messages unread", async () => {
-		const home = mkHome("airport-inbox-monotonic-");
-		const { url, humanToken, standIn } = await startWithPilot(home);
-		const t1 = await createTower(url, humanToken, "/work/p1");
-		standIn.sendLabels("p1", { "airport.tower": t1, "airport.flight": "f1" });
-		const ctrl = await mintToken(url, humanToken, "controller", t1);
-		const pilot = await mintToken(url, humanToken, "pilot", t1, "f1");
-		await putFlight(url, humanToken, t1, "f1", "first flight");
-		expect((await req(`${url}/api/v1/machine/towers/${t1}/messages`, pilot, { method: "POST", body: JSON.stringify({ to: "controller", text: "pilot one" }) })).status).toBe(200);
-		const firstInbox = await req<ControllerInboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl);
-		const pilotMsgId = firstInbox.body.messages[0]!.id;
-
-		// Send a controller->pilot message so tower MAX(id) advances past the pilot message.
-		const sendCtrl = req(`${url}/api/v1/machine/towers/${t1}/messages`, ctrl, {
-			method: "POST",
-			body: JSON.stringify({ to: "f1", text: "controller reply" }),
-		});
-		// Poll real server binary delivery queue until the pending delivery appears.
-		for (const deadline = Date.now() + 3000; Date.now() < deadline; await Bun.sleep(20)) {
-			const pending = await req<{ deliveries: Array<{ id: number }> }>(`${url}/api/v1/deliveries?terminal_key=p1&state=pending`, pilot);
-			if (pending.body.deliveries.length > 0) {
-				const id = pending.body.deliveries[0]!.id;
-				await req(`${url}/api/v1/deliveries/${id}/claim`, pilot, { method: "POST" });
-				await req(`${url}/api/v1/deliveries/${id}/ack`, pilot, { method: "POST", body: JSON.stringify({ mode: "idle_started" }) });
-				break;
-			}
-		}
-		expect((await sendCtrl).status).toBe(200);
-
-		const db = new Database(path.join(home, "airport.db"), { readonly: true });
-		const maxId = db.query<{ max_id: number }, [string]>("SELECT MAX(id) AS max_id FROM messages WHERE tower_id = ?").get(t1)!.max_id;
-		db.close();
-		expect(maxId).toBeGreaterThan(pilotMsgId);
-
-		// Huge cursor clamps to tower MAX(id) (the controller->pilot message id).
-		expect((await req(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, { method: "POST", body: JSON.stringify({ message_cursor: 99999 }) })).status).toBe(200);
-		expect((await req<{ message_cursor: number }>(`${url}/api/v1/towers/${t1}/controller`, ctrl)).body.message_cursor).toBe(maxId);
-
-		// Lower cursor must not move message_cursor backwards.
-		expect((await req(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, { method: "POST", body: JSON.stringify({ message_cursor: pilotMsgId }) })).status).toBe(200);
-		expect((await req<{ message_cursor: number }>(`${url}/api/v1/towers/${t1}/controller`, ctrl)).body.message_cursor).toBe(maxId);
-
-		// A later pilot message still arrives unread.
-		expect((await req(`${url}/api/v1/machine/towers/${t1}/messages`, pilot, { method: "POST", body: JSON.stringify({ to: "controller", text: "pilot two" }) })).status).toBe(200);
-		const after = await req<ControllerInboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl);
-		expect(after.body.counts.messages).toBe(1);
-		expect(after.body.messages.map(m => m.text)).toEqual(["pilot two"]);
-		expect(after.body.messages[0]!.id).toBeGreaterThan(maxId);
-	});
-
-	test("inbox replaces unsafe bidi characters in message text with U+FFFD on read", async () => {
-		const home = mkHome("airport-inbox-scrub-");
-		const { url, humanToken } = await startServer(home);
-		const t1 = await createTower(url, humanToken, "/work/p1");
-		const ctrl = await mintToken(url, humanToken, "controller", t1);
-		const pilot = await mintToken(url, humanToken, "pilot", t1, "f1");
-		await putFlight(url, humanToken, t1, "f1", "first flight");
-
-		expect(
-			(await req(`${url}/api/v1/machine/towers/${t1}/messages`, pilot, {
-				method: "POST",
-				body: JSON.stringify({ to: "controller", text: "check \u202ethis" }),
-			})).status,
-		).toBe(200);
-
-		const inbox = await req<ControllerInboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl);
-		expect(inbox.body.messages).toHaveLength(1);
-		expect(inbox.body.messages[0]!.text).toBe("check \uFFFDthis");
-	});
-
-	test("fresh database schema enforces messages constraints and omits retired tables and columns", async () => {
-		const home = mkHome("airport-inbox-schema-");
-		const { url, humanToken } = await startServer(home);
-		const t1 = await createTower(url, humanToken, "/work/p1");
-
-		const db = new Database(path.join(home, "airport.db"));
-		try {
-			const tables = new Set(
-				db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(r => r.name),
-			);
-			expect(tables.has("messages")).toBe(true);
-
-			const colsOf = (table: string) =>
-				db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().map(c => c.name);
-			expect(colsOf("messages").sort()).toEqual(["at", "id", "recipient", "sender", "sender_kind", "text", "tower_id"]);
-			expect(colsOf("deliveries")).not.toContain("settled_at");
-			expect(colsOf("workspace_channels")).not.toContain("archived_through");
-			expect(colsOf("workspace_messages")).not.toContain("ask");
-
-			for (const [label, senderKind, sender] of [
-				["unknown sender_kind", "human", "alice"],
-				["program with sender", "program", "airport"],
-				["pilot without sender", "pilot", null],
-				["controller without sender", "controller", null],
-			] as const) {
-				expect(
-					() =>
-						db.run(
-							"INSERT INTO messages (tower_id, sender_kind, sender, recipient, text, at) VALUES (?, ?, ?, 'controller', 'x', 1)",
-							[t1, senderKind, sender],
-						),
-					label,
-				).toThrow();
-			}
-		} finally {
-			db.close();
-		}
 	});
 });

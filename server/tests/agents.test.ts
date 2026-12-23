@@ -5,6 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { testServerEnv } from "../../testing/server.ts";
 import type { components } from "../../client/schema.d.ts";
+import { putTestFlight, sendDirectMessage } from "./messages-fixture.ts";
 
 type Tower = components["schemas"]["Tower"];
 type FlightRecord = components["schemas"]["FlightRecord"];
@@ -835,21 +836,8 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		expect(pilotTokRes.status).toBe(201);
 		const pilotTokData: { token_file: string } = await pilotTokRes.json();
 		const pilotAuth = { authorization: `Bearer ${fs.readFileSync(pilotTokData.token_file, "utf8").trim()}` };
-		expect(
-			(
-				await fetch(`${url}/api/v1/towers/${towerId}/flights/f1`, {
-					method: "PUT",
-					headers: { ...auth, "content-type": "application/json" },
-					body: JSON.stringify(sampleFlight("f1", { terminal: "t1", launched: Date.now() })),
-				})
-			).status,
-		).toBe(200);
-		const msgRes = await fetch(`${url}/api/v1/machine/towers/${towerId}/messages`, {
-			method: "POST",
-			headers: { ...pilotAuth, "content-type": "application/json" },
-			body: JSON.stringify({ to: "controller", text: "Hello" }),
-		});
-		expect(msgRes.status).toBe(200);
+		await putTestFlight(url, auth, towerId, "f1", { terminal: "t1" });
+		await sendDirectMessage(url, pilotAuth, towerId, "controller", "Hello");
 		const preInbox = (await (await fetch(`${url}/api/v1/towers/${towerId}/inbox`, { headers: auth })).json()) as ControllerInboxResponse;
 		const messageId = preInbox.messages[0]!.id;
 		// Per-tower isolation: advancing otherTowerId's cursor does not move towerId's cursor.
@@ -1046,24 +1034,8 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		const pilot1 = await mint({ role: "pilot", tower_id: towerId, flight_id: "falcon-1", terminal_key: "p1" });
 		const pilot2 = await mint({ role: "pilot", tower_id: otherTowerId, flight_id: "heron-2", terminal_key: "p2" });
 
-		expect(
-			(
-				await fetch(`${url}/api/v1/towers/${towerId}/flights/falcon-1`, {
-					method: "PUT",
-					headers: { ...auth, "content-type": "application/json" },
-					body: JSON.stringify(sampleFlight("falcon-1", { terminal: "p1", launched: Date.now() })),
-				})
-			).status,
-		).toBe(200);
-		expect(
-			(
-				await fetch(`${url}/api/v1/towers/${otherTowerId}/flights/heron-2`, {
-					method: "PUT",
-					headers: { ...auth, "content-type": "application/json" },
-					body: JSON.stringify(sampleFlight("heron-2", { terminal: "p2", launched: Date.now() })),
-				})
-			).status,
-		).toBe(200);
+		await putTestFlight(url, auth, towerId, "falcon-1", { terminal: "p1" });
+		await putTestFlight(url, auth, otherTowerId, "heron-2", { terminal: "p2" });
 
 		const post = (base: string, p: string, headers: Record<string, string>, body: unknown) =>
 			fetch(`${base}${p}`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -1071,18 +1043,8 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			(await (await fetch(`${base}/api/v1/towers/${towerId}/inbox`, { headers: ctrl1 })).json()) as ControllerInboxResponse;
 
 		// Pilot1 sends before the first poll; pilot2 sends in the other tower.
-		expect(
-			(await post(url, `/api/v1/machine/towers/${towerId}/messages`, pilot1, {
-				to: "controller",
-				text: "Need a \u202eruling",
-			})).status,
-		).toBe(200);
-		expect(
-			(await post(url, `/api/v1/machine/towers/${otherTowerId}/messages`, pilot2, {
-				to: "controller",
-				text: "Not for t1",
-			})).status,
-		).toBe(200);
+		await sendDirectMessage(url, pilot1, towerId, "controller", "Need a \u202eruling");
+		await sendDirectMessage(url, pilot2, otherTowerId, "controller", "Not for t1");
 
 		// Reading inbox must NOT seed or advance message_cursor: pilotMsg1Id stays unread across polls.
 		const firstRead = await fetchInbox(url);
@@ -1107,12 +1069,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		expect(afterRestart.message_cursor).toBe(pilotMsg1Id);
 
 		// A new message from the first tower’s pilot shows up after the persisted cursor.
-		expect(
-			(await post(second.url, `/api/v1/machine/towers/${towerId}/messages`, pilot1, {
-				to: "controller",
-				text: "Follow-up",
-			})).status,
-		).toBe(200);
+		await sendDirectMessage(second.url, pilot1, towerId, "controller", "Follow-up");
 		const afterMsg2 = await fetchInbox(second.url);
 		expect(afterMsg2.messages.map(m => m.text)).toEqual(["Follow-up"]);
 		expect(afterMsg2.messages[0]!.id).toBeGreaterThan(pilotMsg1Id);

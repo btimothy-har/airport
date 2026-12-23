@@ -4,7 +4,7 @@ use crate::deliveries::contract::{
     AckDeliveryRequest, AckMode, CreateDeliveryRequest, CreateDeliveryResponse, Delivery,
     DeliveryKind, DeliveryListResponse, DeliveryState, WaitOutcome,
 };
-use crate::deliveries::store::{self, CreateDeliveryInput, DeliveryRow, DirectMessageRecord};
+use crate::deliveries::store::{self, DeliveryRow};
 use crate::routes::AppState;
 use crate::store::{Store, StoreError, now_ms};
 use axum::{
@@ -20,16 +20,16 @@ use tokio::sync::broadcast;
 
 pub type AckHook = Arc<dyn Fn(&Store, &Delivery) + Send + Sync>;
 
-const DEFAULT_TTL_MS: i64 = 5_000;
-const MAX_TTL_MS: i64 = 86_400_000;
+pub(super) const DEFAULT_TTL_MS: i64 = 5_000;
+pub(super) const MAX_TTL_MS: i64 = 86_400_000;
 pub(crate) const MAX_WAIT_TTL_MS: i64 = 60_000;
 pub(crate) const MAX_GRACE_MS: i64 = 5_000;
 
-fn map_store_err(err: StoreError) -> Response {
+pub(super) fn map_store_err(err: StoreError) -> Response {
     crate::routes::map_err(err)
 }
 
-fn bad_request(msg: &str) -> Response {
+pub(super) fn bad_request(msg: &str) -> Response {
     api_error(StatusCode::BAD_REQUEST, "bad_request", msg)
 }
 
@@ -53,75 +53,40 @@ pub async fn create_delivery_op(
     req: CreateDeliveryRequest,
     wait: bool,
 ) -> Result<CreateDeliveryResponse, Response> {
-    create_delivery_with_message_op(state, sender_token_id, req, wait, None).await
+    super::with_message::create_delivery_with_message_op(state, sender_token_id, req, wait, None)
+        .await
 }
 
-pub async fn create_delivery_with_message_op(
+pub(super) async fn wait_or_return_delivery(
     state: &AppState,
-    sender_token_id: Option<&str>,
-    req: CreateDeliveryRequest,
-    wait: bool,
-    message: Option<DirectMessageRecord<'_>>,
+    delivery: Delivery,
+    ttl_ms: i64,
+    rx: Option<broadcast::Receiver<ServerEvent>>,
 ) -> Result<CreateDeliveryResponse, Response> {
-    let tower_id = req.tower_id.trim().to_string();
-    let terminal_key = req.terminal_key.trim().to_string();
-    let sender = req.sender.trim().to_string();
-    if tower_id.is_empty() || terminal_key.is_empty() || sender.is_empty() {
-        return Err(bad_request(
-            "tower_id, terminal_key, and sender must be non-empty",
-        ));
-    }
-    let ttl_ms = req.ttl_ms.unwrap_or(DEFAULT_TTL_MS);
-    let max_ttl = if wait { MAX_WAIT_TTL_MS } else { MAX_TTL_MS };
-    if ttl_ms <= 0 || ttl_ms > max_ttl {
-        return Err(bad_request("ttl_ms out of allowed range"));
-    }
-    let now = now_ms();
-    let expires_at = now
-        .checked_add(ttl_ms)
-        .ok_or_else(|| bad_request("ttl_ms overflow"))?;
-    let expect_report = req.expect_report.unwrap_or(false);
-
-    // Subscribe before committing so fast claim/ack events are never missed.
-    let rx = wait.then(|| state.events_tx.subscribe());
-
-    let delivery = store::create_delivery_with_message(
-        &state.store,
-        &state.events_tx,
-        CreateDeliveryInput {
-            tower_id,
-            terminal_key,
-            kind: req.kind,
-            sender,
-            sender_token_id,
-            payload: req.payload,
-            expect_report,
-            now,
-            expires_at,
-        },
-        message,
-    )
-    .map_err(map_store_err)?;
-
-    if let Some(rx) = rx {
-        let mut guard = WithdrawOnDrop {
-            state,
-            id: delivery.id,
-            armed: true,
-        };
-        let (final_delivery, outcome) =
-            wait_for_delivery(state, rx, delivery.id, expires_at, ttl_ms.min(MAX_GRACE_MS)).await?;
-        guard.armed = false;
-        Ok(CreateDeliveryResponse {
-            delivery: final_delivery,
-            outcome: Some(outcome),
-        })
-    } else {
-        Ok(CreateDeliveryResponse {
+    let Some(rx) = rx else {
+        return Ok(CreateDeliveryResponse {
             delivery,
             outcome: None,
-        })
-    }
+        });
+    };
+    let mut guard = WithdrawOnDrop {
+        state,
+        id: delivery.id,
+        armed: true,
+    };
+    let (final_delivery, outcome) = wait_for_delivery(
+        state,
+        rx,
+        delivery.id,
+        delivery.expires_at,
+        ttl_ms.min(MAX_GRACE_MS),
+    )
+    .await?;
+    guard.armed = false;
+    Ok(CreateDeliveryResponse {
+        delivery: final_delivery,
+        outcome: Some(outcome),
+    })
 }
 
 struct WithdrawOnDrop<'a> {
