@@ -69,7 +69,7 @@ export function bindTool(client: AirportClient, cwd: string, flightId = FLIGHT_I
 	const pi = {
 		zod: OPAQUE_ZOD,
 		registerTool: (tool: RegisteredTool) => tools.push(tool),
-		// Explicitly omit flight-validator to prove file no longer requires it.
+		// No flight-validator among the agents: filing a plan needs none.
 		getAllTools: () => [{ name: "task", description: "Agents:\n- `scout`: read-only scout" }],
 	} as unknown as ExtensionAPI;
 

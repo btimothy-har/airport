@@ -9,7 +9,7 @@ pub use super::checks_failures::{
 use crate::plans::contract::{
     CheckerFirstLookReport, CheckerItemStatus, CheckerLaterLookReport, CheckerReport, Plan,
     PlanActor, PlanHoldReason, PlanItem, PlanItemEvent, PlanItemHistoryEntry, PlanItemKind,
-    PlanItemState, PlanLogWhat, PlanState, PlanStepKind, PlanStepState,
+    PlanItemState, PlanLogEntry, PlanLogWhat, PlanState, PlanStepKind, PlanStepState,
 };
 use crate::plans::items::{
     check_report_text, is_item_open, next_item_id, resolve_design_estimates,
@@ -68,7 +68,8 @@ pub fn hide_check_paths(plan: &mut Plan) {
     }
 }
 
-/// Reads a checker's report as the look's form has it: one that lacks a field does not fit.
+/// Reads a checker's report for `look`: one that lacks a field of that look does not fit. Whether a
+/// design's report has its estimates is for `apply_check_report`, which knows the step.
 pub fn read_check_report(look: i64, value: serde_json::Value) -> Result<CheckerReport, StoreError> {
     let report = if look == 1 {
         serde_json::from_value(value).map(CheckerReport::FirstLook)
@@ -96,14 +97,19 @@ pub fn apply_check_report(
     let look = cs.look;
 
     let mut next = plan.clone();
-    match report {
+    let mut out = match report {
         CheckerReport::FirstLook(first) => {
             apply_first_look(&mut next, idx, step_id, look, first, at)
         }
         CheckerReport::LaterLook(later) => {
             apply_later_look(&mut next, idx, step_id, look, later, at)
         }
+    }?;
+    let result = |e: &&mut PlanLogEntry| e.step.as_deref() == Some(step_id);
+    if let Some(entry) = out.plan.log.iter_mut().rfind(result) {
+        entry.look = Some(look);
     }
+    Ok(out)
 }
 
 fn apply_first_look(

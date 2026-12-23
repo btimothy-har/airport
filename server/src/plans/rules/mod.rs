@@ -154,6 +154,7 @@ pub(crate) fn push_log(
         who,
         what,
         step,
+        look: None,
         text,
     });
 }

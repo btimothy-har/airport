@@ -188,7 +188,7 @@ describe("flightplan tool", () => {
 		const aborted = await pending;
 		expect(aborted).toEqual({
 			isError: false,
-			text: "Cannot tell whether end reached the server. Run flightplan status. If the step is being checked, do not call end again: its result arrives as a message. If status shows a check result for this step that you have not read, that is the result and no message follows. Otherwise the end did not reach the server: call end again.",
+			text: "Cannot tell whether end reached the server. Run flightplan status. If the step is being checked, do not call end again: its result arrives as a message. If status shows a check result for this step that you have not read, that is the result: act on it once, also when a message brings it again. If status shows neither and the step still waits for your end (open, or held for your answers), the end did not reach the server: call end again.",
 		});
 	});
 

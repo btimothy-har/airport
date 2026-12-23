@@ -147,6 +147,9 @@ pub struct PlanLogEntry {
     pub who: PlanActor,
     pub what: PlanLogWhat,
     pub step: Option<String>,
+    /// The look this entry is the result of; `text` is then the report's summary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<i64>,
     pub text: String,
 }
 
@@ -388,7 +391,7 @@ pub struct CheckerFirstLookItem {
 pub struct CheckerFirstLookReport {
     pub summary: String,
     pub items: Vec<CheckerFirstLookItem>,
-    /// Required on a design step, absent on every other.
+    /// Required on a design step; empty or absent on every other.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimates: Option<std::collections::BTreeMap<String, i64>>,
 }

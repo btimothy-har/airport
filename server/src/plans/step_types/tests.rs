@@ -324,6 +324,7 @@ fn hostile_agent_text_is_isolated_and_sanitized_in_start_prompts_and_briefs() {
             who: PlanActor::Pilot,
             what: PlanLogWhat::Started,
             step: Some("design".to_string()),
+            look: None,
             text: "Ignored started log".to_string(),
         },
         PlanLogEntry {
@@ -332,6 +333,7 @@ fn hostile_agent_text_is_isolated_and_sanitized_in_start_prompts_and_briefs() {
             who: PlanActor::Controller,
             what: PlanLogWhat::Continued,
             step: Some("design".to_string()),
+            look: None,
             text: "Keep <c>going".to_string(),
         },
         PlanLogEntry {
@@ -340,6 +342,7 @@ fn hostile_agent_text_is_isolated_and_sanitized_in_start_prompts_and_briefs() {
             who: PlanActor::Person,
             what: PlanLogWhat::Approved,
             step: None,
+            look: None,
             text: "Ok <p>ship".to_string(),
         },
         PlanLogEntry {
@@ -348,6 +351,7 @@ fn hostile_agent_text_is_isolated_and_sanitized_in_start_prompts_and_briefs() {
             who: PlanActor::Controller,
             what: PlanLogWhat::Refused,
             step: Some("design".to_string()),
+            look: None,
             text: "Fix <r>first".to_string(),
         },
     ];

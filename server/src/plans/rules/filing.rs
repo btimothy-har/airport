@@ -122,6 +122,7 @@ pub fn new_flight_plan(req: CreateFlightPlanRequest, at: i64) -> Result<Plan, St
         who: PlanActor::Pilot,
         what: PlanLogWhat::Filed,
         step: None,
+        look: None,
         text: headline(&objectives[0].0),
     }];
     Ok(Plan {

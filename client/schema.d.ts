@@ -1124,7 +1124,7 @@ export interface components {
             title: string;
         };
         CheckerFirstLookReport: {
-            /** @description Required on a design step, absent on every other. */
+            /** @description Required on a design step; empty or absent on every other. */
             estimates?: {
                 [key: string]: number;
             } | null;
@@ -1753,6 +1753,11 @@ export interface components {
         PlanLogEntry: {
             /** Format: int64 */
             at: number;
+            /**
+             * Format: int64
+             * @description The look this entry is the result of; `text` is then the report's summary.
+             */
+            look?: number | null;
             /** Format: int64 */
             seq: number;
             step?: string | null;

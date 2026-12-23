@@ -305,15 +305,15 @@ fn find_herdr_checker_matches_finished_terminal_so_unrecorded_checkers_are_colle
             end: None,
         }],
     }));
-    let coord = PlanCheckCoordinator::new(
-        store,
-        events_tx,
-        shutdown_tx,
-        herdr,
-        Arc::new(MachineRuntime::for_tests()),
-    );
+    let mut machine = MachineRuntime::for_tests();
+    machine.server_home = home.clone();
+    let coord = PlanCheckCoordinator::new(store, events_tx, shutdown_tx, herdr, Arc::new(machine));
+    let key = CheckKey::new(7, "build", 1, 1);
+    // Labelled alike but without its folder, it is the checker of an earlier run of the same try.
+    assert_eq!(coord.find_herdr_checker(&key), None);
+    fs::create_dir_all(key.run_dir(&home).join("check-chk-42")).unwrap();
     assert_eq!(
-        coord.find_herdr_checker(&CheckKey::new(7, "build", 1, 1)),
+        coord.find_herdr_checker(&key),
         Some(("t-finished".into(), "chk-42".into()))
     );
     assert_eq!(

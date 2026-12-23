@@ -1,5 +1,5 @@
-//! Unit tests for how a check's result is stored: atomically with its message, with the events of both
-//! in order, and as a message when the waiting call went away.
+//! Unit tests for how a check is settled: its result stored atomically with its message, the events of
+//! both in order, a message when the waiting call went away, and what stays of a try without Herdr.
 
 use std::fs;
 use std::path::PathBuf;
@@ -315,8 +315,7 @@ fn another_writers_events_never_come_between_those_of_a_result_and_its_message()
 async fn a_checker_that_may_still_run_keeps_its_folder_when_the_plan_is_held_without_herdr() {
     let checking = Checking::start("chk-no-herdr");
     let run_dir = checking.key.run_dir(&checking.home);
-    let check = run_dir.join("check-abc");
-    fs::create_dir_all(&check).unwrap();
+    fs::create_dir_all(run_dir.join("check-abc")).unwrap();
 
     checking
         .coord
@@ -328,5 +327,12 @@ async fn a_checker_that_may_still_run_keeps_its_folder_when_the_plan_is_held_wit
         .unwrap()
         .plan;
     assert_eq!(plan.state, PlanState::Held);
-    assert!(check.exists());
+    // Under another name: a later run of the same try must not find it.
+    assert!(!run_dir.exists());
+    let kept: Vec<PathBuf> = fs::read_dir(checking.home.join("plan-checks"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path().join("check-abc"))
+        .collect();
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].is_dir());
 }

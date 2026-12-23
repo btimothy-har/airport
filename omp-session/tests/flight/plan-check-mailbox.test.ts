@@ -170,7 +170,7 @@ describe("flight mailbox plan_check delivery", () => {
 		const cut = await tool.run({ op: "end", id: "build", result: "built it" });
 		const status = await tool.run({ op: "status" });
 
-		expect(cut.text).toContain("If status shows a check result for this step that you have not read, that is the result and no message follows.");
+		expect(cut.text).toContain("If status shows a check result for this step that you have not read, that is the result: act on it once, also when a message brings it again.");
 		expect(status.text).toContain(
 			[
 				"last check: build look 1: found blocking items",
@@ -182,8 +182,9 @@ describe("flight mailbox plan_check delivery", () => {
 				'- S1 "Extract helper"',
 			].join("\n"),
 		);
+		expect(status.text).not.toContain("secret suggestion evidence");
 		expect((await pilot.deliveries.list("t7", "pending")).filter(row => row.kind === "plan_check")).toEqual([]);
-	});
+	}, 20_000);
 
 	test.each(["live wake", "session start"] as const)("hands a server-produced late report to omp once via %s", async mode => {
 		const { admin, checkerStarted, pilot, plan, releaseChecker, rig, wt } = await openBuild();

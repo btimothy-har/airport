@@ -114,8 +114,8 @@ function setupServerTool(handlers: {
 }
 
 const BROKEN_WAIT_GUIDANCE =
-	"Run flightplan status. If the step is being checked, do not call end again: its result arrives as a message. If status shows a check result for this step that you have not read, that is the result and no message follows.";
-const UNCERTAIN_GUIDANCE = `${BROKEN_WAIT_GUIDANCE} Otherwise the end did not reach the server: call end again.`;
+	"Run flightplan status. If the step is being checked, do not call end again: its result arrives as a message. If status shows a check result for this step that you have not read, that is the result: act on it once, also when a message brings it again.";
+const UNCERTAIN_GUIDANCE = `${BROKEN_WAIT_GUIDANCE} If status shows neither and the step still waits for your end (open, or held for your answers), the end did not reach the server: call end again.`;
 
 function expectStillRunning(out: { isError: boolean; text: string }): void {
 	expect(out.isError).toBe(false);

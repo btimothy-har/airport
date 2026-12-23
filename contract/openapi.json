@@ -5797,7 +5797,7 @@
               "object",
               "null"
             ],
-            "description": "Required on a design step, absent on every other.",
+            "description": "Required on a design step; empty or absent on every other.",
             "additionalProperties": {
               "type": "integer",
               "format": "int64"
@@ -8514,6 +8514,14 @@
           "at": {
             "type": "integer",
             "format": "int64"
+          },
+          "look": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The look this entry is the result of; `text` is then the report's summary."
           },
           "seq": {
             "type": "integer",

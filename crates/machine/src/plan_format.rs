@@ -183,6 +183,7 @@ mod tests {
             what: PlanLogWhat::Continued,
             who: PlanActor::Controller,
             step: Some("build".into()),
+            look: None,
             text: text.into(),
             at: 1500 + seq,
         };

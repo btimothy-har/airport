@@ -100,6 +100,7 @@ export function toPlan(p: ServerPlan): Plan {
 			who: entry.who,
 			what: entry.what,
 			...(entry.step ? { step: entry.step } : {}),
+			...(entry.look ? { look: entry.look } : {}),
 			text: entry.text,
 		})),
 	};

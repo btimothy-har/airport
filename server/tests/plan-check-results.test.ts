@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { startHerdrStandIn } from "../../testing/herdr-standin.ts";
 import { type RunningServer, startServer } from "../../testing/server.ts";
 import {
 	api,
@@ -69,6 +70,11 @@ describe("results of program-run checks", () => {
 		const late = await waitPendingDelivery(srv, ctx.pilot, "t1", "plan_check");
 		expect(late.payload).toMatchObject({ outcome: "completed", summary: "All clear" });
 		expect(ctx.herdr.runs.length).toBe(1);
+		// Without Herdr nobody knows whether the checker has ended: its folder stays.
+		if (herdrGone) {
+			await Bun.sleep(50); // the folder is put aside right after the message is stored
+			expect(fs.readdirSync(path.join(ctx.home, "plan-checks"))).toEqual([expect.stringContaining("-left-")]);
+		}
 	});
 
 	test("a check that got no checker before the server stopped past the time limit gets one after the restart", async () => {
@@ -150,6 +156,31 @@ describe("results of program-run checks", () => {
 		expect(held.outcome).toBe("held_for_controller");
 		expect(held.plan.hold?.text).toContain("try 1: checker did not report within the time limit: Herdr unreachable");
 	});
+
+	test("a checker whose try was settled without Herdr is ended once Herdr is back", async () => {
+		const ctx = await setupFlight(() => {}, { timeoutMs: 1000, extraEnv: { AIRPORT_START_UNCERTAIN_GRACE_MS: "200" } });
+		const end = endBuild(ctx, await startBuild(ctx));
+		while (ctx.herdr.runs.length === 0) await Bun.sleep(15); // polling the live server until its checker runs
+		await Bun.sleep(50); // the server records the terminal right after the run
+		await ctx.herdr.standIn.close();
+		expect((await end).body.outcome).toBe("held_for_controller");
+
+		const { address, labels } = ctx.herdr.runs[0]!;
+		const removed: unknown[] = [];
+		const back = await startHerdrStandIn(ctx.home, [{ address, labels, state: "live" }], (req, reply) => {
+			if (req.method === "terminal.rm") {
+				removed.push(req.params?.terminal);
+				reply({ removed: address });
+			} else if (req.method === "terminal.wait") {
+				reply({ terminal: address, ended: true, reason: "exit", exit_code: 0, signal: null, status: null, turn: 0 });
+			} else reply({ address, state: "finished", labels, argv: [], cwd: ctx.wt });
+		});
+
+		const runs = () => fs.readdirSync(path.join(ctx.home, "plan-checks")).filter(name => !name.endsWith(".patch"));
+		while (runs().length > 0) await Bun.sleep(15); // polling the live server's clean-up
+		expect(removed).toContain(address);
+		await back.close();
+	}, 20_000);
 
 	test("a result the waiting end returns is never stored as a message", async () => {
 		const ctx = await setupFlight(reportOf(PASS));

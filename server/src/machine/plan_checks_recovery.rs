@@ -192,10 +192,12 @@ impl PlanCheckCoordinator {
         }
     }
 
+    /// The terminal of a checker this try started: labelled for it, and with its folder in the try's.
     pub(crate) fn find_herdr_checker(&self, key: &CheckKey) -> Option<(String, String)> {
         let pid = key.plan_id.to_string();
         let look_s = key.look.to_string();
         let att_s = key.attempt.to_string();
+        let run_dir = key.run_dir(&self.machine.server_home);
         self.herdr.read_table(|table| {
             for term in table.terminals() {
                 if term.labels.get(CHECKER_ROLE_KEY).map(String::as_str) != Some(CHECKER_ROLE_VAL) {
@@ -209,7 +211,9 @@ impl PlanCheckCoordinator {
                         == Some(att_s.as_str())
                 {
                     let check_id = term.labels.get(CHECKER_ID_KEY).cloned().unwrap_or_default();
-                    return Some((term.address.clone(), check_id));
+                    if run_dir.join(format!("check-{check_id}")).is_dir() {
+                        return Some((term.address.clone(), check_id));
+                    }
                 }
             }
             None
@@ -328,11 +332,7 @@ impl PlanCheckCoordinator {
                         _ = shutdown_rx.changed() => return Ok(None),
                     }
                 }
-                Err(CheckerError::StartUncertain {
-                    check_id,
-                    per_run_dir,
-                    ..
-                }) => {
+                Err(CheckerError::StartUncertain { per_run_dir, .. }) => {
                     let result_file = per_run_dir.join("result.json");
                     let mut connected_since: Option<i64> = None;
                     loop {
@@ -358,11 +358,7 @@ impl PlanCheckCoordinator {
                             break 'start CheckHandle {
                                 terminal: term_addr,
                                 result_file,
-                                check_id: if found_id.is_empty() {
-                                    check_id
-                                } else {
-                                    found_id
-                                },
+                                check_id: found_id,
                             };
                         }
                         let now = now_ms();

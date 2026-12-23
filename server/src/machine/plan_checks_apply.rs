@@ -64,30 +64,30 @@ fn name_files(files: &[String]) -> String {
     }
 }
 
-fn remove_run(run_dir: Option<&Path>) {
-    if let Some(dir) = run_dir {
+fn remove_run(done_with: Option<&Path>) {
+    if let Some(dir) = done_with {
         let _ = fs::remove_dir_all(dir);
     }
 }
 
 impl PlanCheckCoordinator {
-    /// Applies a try's report. `run_dir` is the try's folder, removed here; `None` while its checker
+    /// Applies a try's report. `done_with` is the try's folder, removed here; `None` while its checker
     /// may still run, which that folder is the way to find.
     pub(super) async fn apply_collected_report(
         self: &Arc<Self>,
         key: &CheckKey,
         worktree: &Path,
         value: serde_json::Value,
-        run_dir: Option<&Path>,
+        done_with: Option<&Path>,
         base_fallback: bool,
     ) {
         let Some(rec) = get_plan(&self.store, key.plan_id).ok().flatten() else {
-            remove_run(run_dir);
+            remove_run(done_with);
             self.fail_waiter(key, StoreError::NotFound("plan not found".into()));
             return;
         };
         if self.answer_waiter_if_not_current(key, &rec.plan) {
-            remove_run(run_dir);
+            remove_run(done_with);
             return;
         }
         let cs = rec
@@ -112,7 +112,8 @@ impl PlanCheckCoordinator {
             Err(e) => Some((CheckFailureKind::CompareFailed, clean_detail(&e))),
         };
         if let Some((kind, detail)) = discarded {
-            self.record_failure(key, kind, detail, run_dir, false).await;
+            self.record_failure(key, kind, detail, done_with, false)
+                .await;
             return;
         }
 
@@ -123,7 +124,7 @@ impl PlanCheckCoordinator {
                     key,
                     CheckFailureKind::BadReport,
                     e.message().to_string(),
-                    run_dir,
+                    done_with,
                     false,
                 )
                 .await;
@@ -172,7 +173,7 @@ impl PlanCheckCoordinator {
         );
         match applied {
             Ok((next_plan, (resp, messaged))) => {
-                remove_run(run_dir);
+                remove_run(done_with);
                 let closed = matches!(next_plan.state, PlanState::Complete | PlanState::Ended);
                 self.hand_over(key, resp, messaged);
                 drop(_guard);
@@ -182,23 +183,23 @@ impl PlanCheckCoordinator {
             }
             Err(StoreError::BadRequest(msg)) => {
                 drop(_guard);
-                self.record_failure(key, CheckFailureKind::BadReport, msg, run_dir, false)
+                self.record_failure(key, CheckFailureKind::BadReport, msg, done_with, false)
                     .await;
             }
             Err(err) => {
-                remove_run(run_dir);
+                remove_run(done_with);
                 self.fail_waiter(key, err);
             }
         }
     }
 
-    /// Records a try's failure; `run_dir` as for `apply_collected_report`.
+    /// Records a try's failure; `done_with` as for `apply_collected_report`.
     pub(super) async fn record_failure(
         self: &Arc<Self>,
         key: &CheckKey,
         kind: CheckFailureKind,
         detail: String,
-        run_dir: Option<&Path>,
+        done_with: Option<&Path>,
         immediate_hold: bool,
     ) {
         let lock = self.plan_lock(key.plan_id);
@@ -236,19 +237,19 @@ impl PlanCheckCoordinator {
         );
         match res {
             Ok((_, (CheckNextAction::RetryCheck { attempt }, _))) => {
-                remove_run(run_dir);
+                remove_run(done_with);
                 drop(_guard);
                 self.take_up_check(key.with_attempt(attempt), true);
             }
             Ok((_, (_, Some((resp, messaged))))) => {
-                remove_run(run_dir);
+                remove_run(done_with);
                 self.hand_over(key, resp, messaged);
             }
             Ok(_) => {
-                remove_run(run_dir);
+                remove_run(done_with);
             }
             Err(err) => {
-                remove_run(run_dir);
+                remove_run(done_with);
                 self.cleanup_if_closed(key.plan_id);
                 self.fail_waiter(key, err);
             }

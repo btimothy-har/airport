@@ -383,9 +383,17 @@ impl PlanCheckCoordinator {
         fresh: bool,
         base_fallback: bool,
     ) {
-        let checks = entries(run_dir);
         self.settle_from_disk(key, run_dir, fresh, base_fallback)
             .await;
+        // Out of the try's own name: after a continue the same look and try can run again, and must
+        // not take this checker or its report for its own.
+        let mut left = run_dir.as_os_str().to_owned();
+        left.push(format!("-left-{}", now_ms()));
+        let left = PathBuf::from(left);
+        if fs::rename(run_dir, &left).is_err() || fs::remove_dir(&left).is_ok() {
+            return; // no checker was started
+        }
+        let checks = entries(&left);
         let coord = Arc::clone(self);
         tokio::spawn(async move {
             if let Some(client) = coord.herdr_until_stop().await {
