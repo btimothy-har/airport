@@ -102,7 +102,7 @@ pub(crate) fn links_of(conn: &Connection, ticket_id: i64) -> Result<Vec<TicketLi
         ))
         .map_err(internal)?;
     stmt.query_map(params![ticket_id], row_to_link)
-    .map_err(internal)?
-    .collect::<Result<Vec<_>, _>>()
-    .map_err(internal)
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)
 }

@@ -10,7 +10,9 @@ pub(crate) fn seed_flight_with_agent(
     open: bool,
 ) -> Result<(String, String), StoreError> {
     let seq: i64 = conn
-        .query_row("SELECT COUNT(*) + 1 FROM flights", [], |r| r.get(0))
+        .query_row("SELECT COALESCE(MAX(rowid), 0) + 1 FROM flights", [], |r| {
+            r.get(0)
+        })
         .map_err(internal)?;
     let fid = format!("fl_{seq:016x}");
     let aid = format!("ag_p{seq:015x}");

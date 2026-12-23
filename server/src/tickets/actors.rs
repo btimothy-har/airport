@@ -61,7 +61,6 @@ impl ActorRef {
         }
     }
 
-
     pub fn from_caller(caller: &CallerScope) -> Self {
         match caller.role {
             TokenRole::Human => Self::Human,
