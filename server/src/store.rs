@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
 /// Schema version stored in `PRAGMA user_version`. Raise by 1 on any schema change.
-const SCHEMA_VERSION: i64 = 25;
+const SCHEMA_VERSION: i64 = 27;
 
 const CORE_DDL: &str = "
 CREATE TABLE towers (
@@ -53,10 +53,11 @@ const SCHEMA_DDL: &[&str] = &[
     crate::workspace::store::WORKSPACE_CORE_DDL,
     crate::scratchpad::SCRATCHPAD_DDL,
     crate::checkpoints::CHECKPOINTS_DDL,
-    crate::message_board::MESSAGE_BOARD_DDL,
+    crate::messages::MESSAGES_DDL,
     crate::agents::AGENTS_DDL,
     crate::plans::PLANS_DDL,
     crate::tickets::TICKETS_DDL,
+    crate::tickets::TICKET_LINKS_DDL,
     crate::places::PLACES_DDL,
 ];
 

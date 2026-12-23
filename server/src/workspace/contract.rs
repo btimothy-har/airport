@@ -11,14 +11,6 @@ pub enum WorkspaceAuthor {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum WorkspaceAsk {
-    None,
-    Waits,
-    Answered,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
 pub enum WorkspaceShowFilter {
     Inbox,
     Archived,
@@ -48,7 +40,6 @@ pub struct WorkspaceMessage {
     pub author_kind: WorkspaceAuthor,
     pub text: String,
     pub at: i64,
-    pub ask: WorkspaceAsk,
     pub sent_now: bool,
     pub seen: bool,
     pub moved_from: Option<WorkspaceMovedFrom>,
@@ -99,14 +90,12 @@ pub struct CreateWorkspaceChannelRequest {
     pub subject: String,
     pub text: String,
     pub ticket_id: Option<i64>,
-    pub ask: Option<bool>,
     pub sent_now: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PostWorkspaceMessageRequest {
     pub text: String,
-    pub ask: Option<bool>,
     pub sent_now: Option<bool>,
 }
 

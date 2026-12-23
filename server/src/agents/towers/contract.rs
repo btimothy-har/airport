@@ -1,5 +1,5 @@
 use crate::agents::flights::{ConditionEntry, InboxConditionEntry};
-use crate::message_board::MessageBoardPost;
+use crate::messages::DirectMessage;
 use crate::tickets::TicketUpdate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -17,7 +17,7 @@ pub struct ControllerState {
     #[schema(minimum = 0, maximum = 86400)]
     pub watch_seconds: i64,
     pub log_cursor: i64,
-    pub post_cursor: i64,
+    pub message_cursor: i64,
     pub conditions: Vec<ConditionEntry>,
 }
 
@@ -49,10 +49,10 @@ pub struct InboxUnreadEventData {
 pub struct ControllerInboxResponse {
     pub counts: InboxUnreadCounts,
     pub updates: Vec<TicketUpdate>,
-    pub messages: Vec<MessageBoardPost>,
+    pub messages: Vec<DirectMessage>,
     pub conditions: Vec<InboxConditionEntry>,
     pub cursor: i64,
-    pub post_cursor: i64,
+    pub message_cursor: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<TowerStatusResponse>,
 }
@@ -62,7 +62,7 @@ pub struct MarkInboxReadRequest {
     #[serde(default)]
     pub cursor: Option<i64>,
     #[serde(default)]
-    pub post_cursor: Option<i64>,
+    pub message_cursor: Option<i64>,
     #[serde(default)]
     pub conditions: Vec<InboxConditionEntry>,
     #[serde(default)]

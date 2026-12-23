@@ -27,7 +27,7 @@ pub(crate) fn controller_news(
     let tower_prefix = format!("{tower_id}/");
 
     conn.prepare(
-        "SELECT u.id, u.ticket_id, u.state, u.kind, u.author, u.text, u.branch, u.pull, u.closed_as, u.at
+        "SELECT u.id, u.ticket_id, u.state, u.kind, u.author, u.text, u.closed_as, u.at
          FROM ticket_updates u
          JOIN tickets t ON t.id = u.ticket_id
          WHERE u.id > ?1
@@ -66,10 +66,7 @@ pub(crate) fn controller_news(
          ORDER BY u.id ASC",
     )
     .map_err(internal)?
-    .query_map(
-        params![after, tower_place, tower_prefix],
-        row_to_update,
-    )
+    .query_map(params![after, tower_place, tower_prefix], row_to_update)
     .map_err(internal)?
     .collect::<Result<Vec<_>, _>>()
     .map_err(internal)

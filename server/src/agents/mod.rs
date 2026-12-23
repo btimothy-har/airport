@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS controller_state (
     tower_id TEXT PRIMARY KEY REFERENCES towers(id) ON DELETE CASCADE,
     watch_seconds INTEGER,
     log_cursor INTEGER,
-    post_cursor INTEGER
+    message_cursor INTEGER
 );
 CREATE TABLE IF NOT EXISTS flight_conditions (
     tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE CASCADE,

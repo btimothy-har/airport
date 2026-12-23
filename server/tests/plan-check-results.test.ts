@@ -10,10 +10,10 @@ import {
 	cleanupWiringTests,
 	type Deliveries,
 	type EndRes,
+	type Inbox,
 	mutatePlanDoc,
 	type Plan,
 	setupFlight,
-	type TopicList,
 	waitPendingDelivery,
 } from "./plan-wiring-fixture.ts";
 
@@ -43,8 +43,19 @@ const answerBuild = (ctx: FlightCtx, planId: number, answers: object[]) =>
 const endBuild = (ctx: FlightCtx, planId: number) =>
 	api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "built" });
 
-const topics = async (ctx: FlightCtx) =>
-	((await api<TopicList>(ctx.srv, ctx.ctrl, "GET", `/api/v1/towers/${ctx.towerId}/message-board/topics`)).body.topics ?? []).map(t => t.title);
+const sizeNotices = async (ctx: FlightCtx) =>
+	(await api<Inbox>(ctx.srv, ctx.ctrl, "GET", `/api/v1/towers/${ctx.towerId}/inbox`)).body.messages;
+
+function expectProgramSizeNotice(msgs: Inbox["messages"], towerId: string) {
+	expect(msgs).toHaveLength(1);
+	expect(msgs[0]).toMatchObject({
+		tower_id: towerId,
+		sender_kind: "program",
+		recipient: "controller",
+	});
+	expect("sender" in msgs[0]!).toBe(false);
+	expect(msgs[0]!.text.startsWith("Flight owl-1: ")).toBe(true);
+}
 
 const checkState = (doc: Record<string, unknown>): CheckState => (doc.steps as Array<{ check_state: CheckState }>)[0]!.check_state;
 
@@ -222,7 +233,7 @@ describe("results of program-run checks", () => {
 
 		lines(10);
 		await endBuild(ctx, planId);
-		expect(await topics(ctx)).toEqual([]);
+		expect(await sizeNotices(ctx)).toEqual([]);
 		lines(300);
 		expect((await answerBuild(ctx, planId, fixed)).status).toBe(200);
 		await endBuild(ctx, planId);
@@ -230,7 +241,7 @@ describe("results of program-run checks", () => {
 		expect((await answerBuild(ctx, planId, fixed)).status).toBe(200);
 		await endBuild(ctx, planId);
 
-		expect(await topics(ctx)).toEqual(["Size notice for owl-1 (build)"]);
+		expectProgramSizeNotice(await sizeNotices(ctx), ctx.towerId);
 	});
 
 	test.each([
@@ -246,7 +257,7 @@ describe("results of program-run checks", () => {
 		const ended = await endBuild(ctx, planId);
 
 		expect(ended.body.outcome).toBe(outcome);
-		expect(await topics(ctx)).toEqual(["Size notice for owl-1 (build)"]);
+		expectProgramSizeNotice(await sizeNotices(ctx), ctx.towerId);
 	});
 
 	test("the size notice is posted when the change crosses the line during the earlier try", async () => {
@@ -257,7 +268,7 @@ describe("results of program-run checks", () => {
 
 		await endBuild(ctx, await startBuild(ctx, { estimate_lines: 100 }));
 
-		expect(await topics(ctx)).toEqual(["Size notice for owl-1 (build)"]);
+		expectProgramSizeNotice(await sizeNotices(ctx), ctx.towerId);
 	});
 
 	test("a check whose files could not be recorded is not started", async () => {

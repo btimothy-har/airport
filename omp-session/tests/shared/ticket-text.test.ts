@@ -465,4 +465,32 @@ describe("ticket: reading", () => {
 			expect((await rig.run("ticket", { op: "read", ticket: waited })).text).not.toContain("labels");
 		}
 	});
+
+	test("read shows multiple pull requests and branches in last-seen order without duplicates while list shows the latest of each kind", async () => {
+		const rig = await boot(CONTROLLER_ENV);
+		const ctrl = await asClient(rig, controllerOf(rig));
+		const pilotA = await asClient(rig, sessionOf(rig, "a", "t7"));
+		const id = await claimTicket(rig, sessionOf(rig, "a", "t7"));
+		const pull1 = "https://github.com/example/repo/pull/1";
+		const pull2 = "https://github.com/example/repo/pull/2";
+
+		await pilotA.tickets.postUpdate(id, { state: "claimed", text: "first branch", branch: "feat/a" });
+		await pilotA.tickets.postUpdate(id, { state: "claimed", text: "second branch", branch: "feat/b" });
+		await pilotA.tickets.postUpdate(id, { state: "done", text: "first pr", branch: "feat/a", pull: pull1 });
+		await ctrl.tickets.postUpdate(id, { state: "ready", text: "reopen" });
+		await pilotA.tickets.postUpdate(id, { state: "claimed", text: "second pass", branch: "feat/a" });
+		await pilotA.tickets.postUpdate(id, { state: "done", text: "second pr", pull: pull2 });
+
+		const readLines = (await rig.run("ticket", { op: "read", ticket: id })).text.split("\n");
+		const linkLines = readLines.filter(line => line.startsWith("Branch: ") || line.startsWith("Pull request: "));
+		expect(linkLines).toEqual([
+			"Branch: feat/b",
+			"Branch: feat/a",
+			`Pull request: ${pull1}`,
+			`Pull request: ${pull2}`,
+		]);
+		const listText = (await rig.run("ticket", { op: "list" })).text;
+		expect(listText).toContain(`branch feat/a · ${pull2}`);
+		expect(listText).not.toContain(pull1);
+	});
 });

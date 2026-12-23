@@ -9,7 +9,7 @@ pub mod extract;
 pub mod identifiers;
 pub mod log;
 pub mod machine;
-pub mod message_board;
+pub mod messages;
 pub mod openapi;
 pub mod places;
 pub mod plans;

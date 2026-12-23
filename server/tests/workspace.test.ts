@@ -136,9 +136,9 @@ describe("workspace core API", () => {
 		const ctrlTok = await mintToken(url, humanToken, { role: "controller", tower_id: t1, terminal_key: `controller:${t1}` });
 
 		const c1 = await mkChan(url, t1, ctrlTok, { subject: "Release plan", text: "Which branch?", ticket_id: 42 });
-		expect(c1.message).toMatchObject({ channel_id: c1.channel_id, author_kind: "controller", text: "Which branch?", ask: "none", sent_now: false, seen: false, moved_from: null });
+		expect(c1.message).toMatchObject({ channel_id: c1.channel_id, author_kind: "controller", text: "Which branch?", sent_now: false, seen: false, moved_from: null });
 		const m2 = await mkMsg(url, t1, c1.channel_id, humanToken, { text: "main" });
-		expect(m2.message).toMatchObject({ author_kind: "human", text: "main", ask: "none", sent_now: false, seen: false });
+		expect(m2.message).toMatchObject({ author_kind: "human", text: "main", sent_now: false, seen: false });
 		const v = await api<View>(url, `/api/v1/towers/${t1}/workspace/channels/${c1.channel_id}`, "GET", bearer(humanToken));
 		expect(v.status).toBe(200);
 		expect(v.body).toMatchObject({ id: c1.channel_id, tower_id: t1, subject: "Release plan", ticket_id: 42, labels: [], waits: false, archived: false, moved: [] });
@@ -340,9 +340,7 @@ describe("workspace core API", () => {
 		const t1 = await mkTower(url, humanToken, "t1");
 		const c1 = await mkChan(url, t1, humanToken, { subject: "Core", text: "ok" });
 		for (const [m, p, b] of [
-			["POST", `/api/v1/towers/${t1}/workspace/channels`, { subject: "S", text: "a", ask: true }],
 			["POST", `/api/v1/towers/${t1}/workspace/channels`, { subject: "S", text: "a", sent_now: true }],
-			["POST", `/api/v1/towers/${t1}/workspace/channels/${c1.channel_id}/messages`, { text: "a", ask: true }],
 			["POST", `/api/v1/towers/${t1}/workspace/channels/${c1.channel_id}/messages`, { text: "a", sent_now: true }],
 			["GET", `/api/v1/towers/${t1}/workspace/channels?label=bug`, undefined],
 			["GET", `/api/v1/towers/${t1}/workspace/channels?show=archived`, undefined],

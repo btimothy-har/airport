@@ -3,7 +3,7 @@ use crate::agents::sessions::SessionPresenceEventData;
 use crate::agents::towers::{InboxUnreadEventData, Tower};
 use crate::deliveries::{DeliveryCreatedData, DeliveryUpdatedData};
 use crate::log::ServerErrorReason;
-use crate::message_board::{MessageBoardPostEventData, MessageBoardTopicEventData};
+use crate::messages::MessageEventData;
 use crate::plans::PlanEventData;
 use crate::scratchpad::ScratchpadEventData;
 use crate::tickets::{
@@ -67,8 +67,7 @@ pub enum EventType {
     TicketUpdated,
     TicketMetadataUpdated,
     TicketAssigned,
-    MessageBoardTopicCreated,
-    MessageBoardPostCreated,
+    MessageCreated,
     ScratchpadUpdated,
     FlightUpdated,
     PlanUpdated,
@@ -90,8 +89,7 @@ impl EventType {
             Self::TicketUpdated => "ticket_updated",
             Self::TicketMetadataUpdated => "ticket_metadata_updated",
             Self::TicketAssigned => "ticket_assigned",
-            Self::MessageBoardTopicCreated => "message_board_topic_created",
-            Self::MessageBoardPostCreated => "message_board_post_created",
+            Self::MessageCreated => "message_created",
             Self::ScratchpadUpdated => "scratchpad_updated",
             Self::FlightUpdated => "flight_updated",
             Self::PlanUpdated => "plan_updated",
@@ -130,8 +128,7 @@ pub enum ServerEventData {
     TicketUpdated(TicketUpdatedEventData),
     TicketAssigned(TicketAssignedEventData),
     TicketMetadataUpdated(TicketMetadataUpdatedEventData),
-    MessageBoardPostCreated(MessageBoardPostEventData),
-    MessageBoardTopicCreated(MessageBoardTopicEventData),
+    MessageCreated(MessageEventData),
     ScratchpadUpdated(ScratchpadEventData),
     FlightUpdated(FlightEventData),
     PlanUpdated(PlanEventData),
@@ -194,11 +191,8 @@ pub fn parse_server_event(raw: &str) -> Result<ServerEvent, serde_json::Error> {
         EventType::TicketAssigned => {
             ServerEventData::TicketAssigned(serde_json::from_value(raw_ev.data)?)
         }
-        EventType::MessageBoardTopicCreated => {
-            ServerEventData::MessageBoardTopicCreated(serde_json::from_value(raw_ev.data)?)
-        }
-        EventType::MessageBoardPostCreated => {
-            ServerEventData::MessageBoardPostCreated(serde_json::from_value(raw_ev.data)?)
+        EventType::MessageCreated => {
+            ServerEventData::MessageCreated(serde_json::from_value(raw_ev.data)?)
         }
         EventType::ScratchpadUpdated => {
             ServerEventData::ScratchpadUpdated(serde_json::from_value(raw_ev.data)?)
@@ -230,9 +224,10 @@ pub fn parse_server_event(raw: &str) -> Result<ServerEvent, serde_json::Error> {
 mod tests {
     use super::*;
     use crate::deliveries::{AckMode, DeliveryKind, DeliveryState};
+    use crate::messages::MessageSenderKind;
     use crate::plans::PlanState;
     use crate::tickets::TicketState;
-    use crate::workspace::{WorkspaceAsk, WorkspaceAuthor, WorkspaceMessage};
+    use crate::workspace::{WorkspaceAuthor, WorkspaceMessage};
     use airport_protocol::{Callsign, FlightId};
 
     #[test]
@@ -280,7 +275,6 @@ mod tests {
                         channel_id: 1,
                         author_kind: WorkspaceAuthor::Human,
                         text: "hi".into(),
-                        ask: WorkspaceAsk::None,
                         sent_now: false,
                         seen: true,
                         moved_from: None,
@@ -333,19 +327,11 @@ mod tests {
                 }),
             ),
             (
-                EventType::MessageBoardTopicCreated,
-                ServerEventData::MessageBoardTopicCreated(MessageBoardTopicEventData {
-                    topic_id: 3,
+                EventType::MessageCreated,
+                ServerEventData::MessageCreated(MessageEventData {
+                    message_id: 9,
                     tower_id: "t1".into(),
-                }),
-            ),
-            (
-                EventType::MessageBoardPostCreated,
-                ServerEventData::MessageBoardPostCreated(MessageBoardPostEventData {
-                    tower_id: "t1".into(),
-                    topic_id: 3,
-                    post_id: 9,
-                    post_count: 4,
+                    sender_kind: MessageSenderKind::Pilot,
                 }),
             ),
             (

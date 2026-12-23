@@ -408,7 +408,7 @@ export default function (pi) {
 		fs.writeFileSync(role, controllerRole(CONTROLLER_MD, { label: "alpha", inRepo: true }));
 		const off = await startOmpServer(false);
 		const controller = firstRequest(dir, await off.controllerEnv(home), [`--system-prompt-template=${role}`, EXTENSION_FLAG]);
-		expect(controller.names).toEqual(expect.arrayContaining(["board", "ticket", "flight"]));
+		expect(controller.names).toEqual(expect.arrayContaining(["ticket", "flight"]));
 		expect(controller.names).not.toContain("report");
 		expect(controller.system).toContain("You are the controller in the tower of the Herdr workspace `alpha`");
 		expect(controller.system).not.toContain("`report`");
@@ -550,7 +550,7 @@ export default function (pi) {
 		expect(worktrees()).toBe(1);
 	}, 180_000);
 
-	test("started as a flight it has the board, ticket and report tools and a flight tool of status and send, keeps every tool omp gave it and omp's closing block, holds the flight template in its prompt, and registers itself on the server", async () => {
+	test("started as a flight it has the ticket and report tools and a flight tool of status and send, keeps every tool omp gave it and omp's closing block, holds the flight template in its prompt, and registers itself on the server", async () => {
 		const dir = scratch();
 		const home = path.join(dir, "home");
 		fs.mkdirSync(home);
@@ -559,7 +559,7 @@ export default function (pi) {
 		const flight = firstRequest(dir, await srv.flightEnv(home), [flightFlag(dir), EXTENSION_FLAG]);
 
 		expect(plain.names).toEqual(expect.arrayContaining(["read", "bash", "edit", "write", "eval", "task"]));
-		expect(sorted(flight.names)).toEqual(sorted([...plain.names, "board", "ticket", "flight", "report"]));
+		expect(sorted(flight.names)).toEqual(sorted([...plain.names, "ticket", "flight", "report"]));
 		expect(schemaOf(flight.tools, "flight")).toEqual(FLIGHT_FLIGHT_SCHEMA);
 		expect(flight.system).toContain("# Your work");
 		expect(plain.system).not.toContain("# Your work");
@@ -597,7 +597,7 @@ export default function (pi) {
 		// The shell's pid is the omp's after `exec`, as the launch line makes it.
 		const flight = firstRequest(dir, await srv.flightEnv(home), [EXTENSION_FLAG, FLIGHTPLAN_FLAG], ["sh", "-c", 'AIRPORT_PID=$$ exec "$@"', "sh"]);
 
-		expect(sorted(flight.names)).toEqual(sorted([...plain.names, "board", "ticket", "flight", "flightplan", "report"]));
+		expect(sorted(flight.names)).toEqual(sorted([...plain.names, "ticket", "flight", "flightplan", "report"]));
 	}, 120_000);
 
 	test("an omp whose AIRPORT_PID is empty counts as unmarked, which the gate lets through, and is the flight", async () => {
@@ -607,7 +607,7 @@ export default function (pi) {
 		const srv = await startOmpServer(true);
 		const plain = firstRequest(dir, {}, []);
 		const flight = firstRequest(dir, { ...(await srv.flightEnv(home)), AIRPORT_PID: "" }, [EXTENSION_FLAG]);
-		expect(sorted(flight.names)).toEqual(sorted([...plain.names, "board", "ticket", "flight", "report"]));
+		expect(sorted(flight.names)).toEqual(sorted([...plain.names, "ticket", "flight", "report"]));
 	}, 120_000);
 
 	test("started with the extension but without a role, with a role it does not know, or with a role and a variable missing, it has none of the airport's tools and loses nothing", async () => {

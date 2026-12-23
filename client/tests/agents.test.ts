@@ -160,7 +160,7 @@ describe("agents client", () => {
 
 		const remaining = await admin.agents.markInboxRead(tower.id, {
 			cursor: plain.cursor,
-			post_cursor: plain.post_cursor,
+			message_cursor: plain.message_cursor,
 			conditions: plain.conditions,
 		});
 		expect(remaining).toEqual({ total: 0, updates: 0, messages: 0, conditions: 0 });

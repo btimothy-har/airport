@@ -7,19 +7,15 @@ import type {
 	CompactionCheckpointListQuery,
 	CompactionCheckpointListResponse,
 	CreateCompactionCheckpointRequest,
-	CreateMessageBoardTopicRequest,
 	Delivery,
+	DirectMessage,
 	EventStream,
 	EventStreamOptions,
 	EventType,
 	InboxConditionEntry,
 	InboxUnreadCounts,
 	MarkInboxReadRequest,
-	MessageBoardPost,
-	MessageBoardTopicSummary,
-	MessageBoardTopicView,
 	NewFlightRequest,
-	PostMessageBoardMessageRequest,
 	SendMessageRequest,
 	TowerStatusResponse,
 } from "../../client/index.ts";
@@ -27,7 +23,7 @@ import { serverConfigOf } from "../../core/host/server-env.ts";
 import { type Act, type EndStepResult, type FileInput, type ItemAnswer, type Plan, PlanError, type StartStepResult, type Step, type Who } from "../../core/store/plans.ts";
 import type { Entry as PadEntry, Found } from "../../core/store/scratchpad.ts";
 import { AirportError, type Tower } from "../../core/store/store.ts";
-import type { CloseReason, FileTicketInput, Label, LabelColour, LabelInUse, ListedTicket, LogEntry, LogKind, Message, Note, SessionRow, Ticket, TicketDetail, TicketState, WaitRef } from "../../core/store/tickets/types.ts";
+import type { CloseReason, FileTicketInput, Label, LabelColour, LabelInUse, ListedTicket, LogEntry, LogKind, Note, SessionRow, Ticket, TicketDetail, TicketState, WaitRef } from "../../core/store/tickets/types.ts";
 import { serverSessionStore } from "./server/index.ts";
 
 export const NO_TOWER = "this workspace has no tower yet";
@@ -35,11 +31,11 @@ export const NO_TOWER = "this workspace has no tower yet";
 export interface SessionInbox {
 	counts: InboxUnreadCounts;
 	entries: (LogEntry<LogKind> & { id: number })[];
-	/** Unread pilot messages from the board. */
-	posts: (Message & { id: number })[];
+	/** Unread pilot messages and program notices for the controller. */
+	messages: DirectMessage[];
 	conditions: InboxConditionEntry[];
 	cursor: number;
-	post_cursor: number;
+	message_cursor: number;
 	status?: TowerStatusResponse;
 }
 
@@ -142,14 +138,6 @@ export interface SessionStore {
 	markInboxRead(space: string, input: MarkInboxReadRequest): Promise<InboxUnreadCounts>;
 	watch(space: string): Promise<number>;
 	setWatch(space: string, seconds: number): Promise<void>;
-
-	// Message board
-	listBoardTopics(space: string, ticketId?: number): Promise<MessageBoardTopicSummary[]>;
-	createBoardTopic(space: string, req: CreateMessageBoardTopicRequest): Promise<MessageBoardTopicView>;
-	getBoardTopic(topicId: number): Promise<MessageBoardTopicView>;
-	postBoardMessage(topicId: number, req: PostMessageBoardMessageRequest): Promise<MessageBoardPost>;
-	subscribeBoardTopic(topicId: number): Promise<void>;
-	unsubscribeBoardTopic(topicId: number): Promise<void>;
 
 	// Machine actions
 	sendMessage(space: string, req: SendMessageRequest, opts?: { signal?: AbortSignal }): Promise<string>;

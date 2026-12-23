@@ -34,8 +34,6 @@ function sampleUpdate(overrides: Partial<ServerTicketUpdate> = {}): ServerTicket
 		kind: "claim",
 		author: "t1/f1@term1",
 		text: "",
-		branch: null,
-		pull: null,
 		closed_as: null,
 		at: 1000,
 		...overrides,
@@ -45,7 +43,7 @@ function sampleUpdate(overrides: Partial<ServerTicketUpdate> = {}): ServerTicket
 describe("core/store/server-map explicit update kinds", () => {
 	test("same-millisecond takeover followed by note maps latest_update to note and preserves takeover in log", () => {
 		const takeover = sampleUpdate({ id: 3, state: "claimed", kind: "takeover", author: "t1/f2@term2", text: "taking over", at: 1000 });
-		const note = sampleUpdate({ id: 4, state: "claimed", kind: "note", author: "t1/f2@term2", text: "progress", at: 1000 });
+		const note = sampleUpdate({ id: 4, state: null, kind: "note", author: "t1/f2@term2", text: "progress", at: 1000 });
 
 		const listed: ServerListedTicket = {
 			ticket: sampleTicket({ holder: "t1/f2@term2", claimed_at: 1000 }),
@@ -65,6 +63,7 @@ describe("core/store/server-map explicit update kinds", () => {
 				takeover,
 				note,
 			],
+			links: [{ id: 1, ticket_id: 1, kind: "branch", value: "feat/x", author: "t1/f2@term2", update_id: 4, at: 1000 }],
 			children: [],
 			parent_ref: null,
 			waits_for: [],
@@ -79,6 +78,9 @@ describe("core/store/server-map explicit update kinds", () => {
 		expect(mapped.notes.map(n => [n.id, n.body])).toEqual([
 			[3, "taking over"],
 			[4, "progress"],
+		]);
+		expect(mapped.links).toEqual([
+			{ id: 1, ticketId: 1, kind: "branch", value: "feat/x", author: "t1/f2@term2", updateId: 4, at: 1000 },
 		]);
 	});
 
@@ -117,7 +119,7 @@ describe("core/store/server-map explicit update kinds", () => {
 		for (const call of [
 			() => requireUpdateKind(stale),
 			() => toListedTicket({ ticket: sampleTicket(), latest_update: stale, done_by: null, under: null, open_waits_for: [], labels: [] }),
-			() => toTicketView({ ticket: sampleTicket(), updates: [stale], children: [], parent_ref: null, waits_for: [], labels: [] }),
+			() => toTicketView({ ticket: sampleTicket(), updates: [stale], links: [], children: [], parent_ref: null, waits_for: [], labels: [] }),
 			() => toNewsEntry(stale),
 		]) {
 			try {

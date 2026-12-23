@@ -4,8 +4,8 @@ use serde_json::{Map, Value};
 use tokio::sync::broadcast;
 
 use crate::contract::ServerEvent;
-use crate::message_board::contract::{CreateMessageBoardTopicRequest, MessageBoardAuthorKind};
-use crate::message_board::store::{PostActor, create_topic};
+use crate::messages::MessageSenderKind;
+use crate::messages::store::insert_message;
 use crate::plans::checks::hide_check_paths;
 use crate::plans::contract::{
     EndPlanStepResponse, EndStepOutcome, Plan, PlanBlockingItemView, PlanItemKind, PlanItemState,
@@ -17,9 +17,8 @@ use crate::plans::store::PlanOwner;
 use crate::store::Store;
 
 const PLAN_CHECK_DELIVERY_TTL_MS: i64 = 86_400_000;
-const PROGRAM_AUTHOR: &str = "airport";
 
-/// Single formatter for build size notices shared by the pilot response and controller board post.
+/// Single formatter for build size notices shared by the pilot response and controller notice.
 pub fn format_size_notice(notice: &SizeNotice) -> String {
     format!(
         "Build step '{}' measured {} lines against its {}-line estimate (informational; does not block).",
@@ -91,7 +90,7 @@ pub fn plan_check_delivery(step_id: &str, resp: &EndPlanStepResponse) -> Pending
     }
 }
 
-/// Posts a non-blocking build size notice to the tower's message board under program author kind.
+/// Records a non-blocking build size notice to the tower's messages table under program sender kind.
 pub fn post_size_notice(
     store: &Store,
     events_tx: &broadcast::Sender<ServerEvent>,
@@ -102,27 +101,23 @@ pub fn post_size_notice(
     else {
         return;
     };
-    let title = format!("Size notice for {flight_id} ({})", notice.step_id);
     let text = format!("Flight {flight_id}: {}", format_size_notice(notice));
-    let actor = PostActor {
-        kind: MessageBoardAuthorKind::Program,
-        author: PROGRAM_AUTHOR.to_string(),
-        token_id: "",
-    };
-    let req = CreateMessageBoardTopicRequest {
-        title,
-        text,
-        ticket_id: None,
-        mentions: Some(vec!["controller".to_string()]),
-    };
-    let _ = create_topic(store, events_tx, tower_id, actor, req);
+    let _ = insert_message(
+        store,
+        events_tx,
+        tower_id,
+        MessageSenderKind::Program,
+        None,
+        "controller",
+        &text,
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::agents::towers::contract::CreateTowerRequest;
-    use crate::message_board::store::{get_topic, list_topics};
+    use crate::messages::store::unread_controller_messages;
     use crate::plans::checks::{apply_check_failure, record_check_tree};
     use crate::plans::contract::{PlanItem, PlanItemHistoryEntry};
     use crate::plans::rules::{end_flight_step, start_flight_step};
@@ -226,12 +221,14 @@ mod tests {
             actual_lines: 220,
         };
         post_size_notice(&store, &events_tx, &owner, &notice);
-        let topics = list_topics(&store, &tower.id, None).unwrap();
-        assert_eq!(topics.len(), 1);
-        let view = get_topic(&store, topics[0].id, None).unwrap();
-        assert_eq!(view.posts[0].author, PROGRAM_AUTHOR);
-        assert_eq!(view.posts[0].author_kind, MessageBoardAuthorKind::Program);
-        assert!(view.posts[0].text.contains(&format_size_notice(&notice)));
+        let messages = store
+            .with_conn(|conn| unread_controller_messages(conn, &tower.id, 0))
+            .unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].sender_kind, MessageSenderKind::Program);
+        assert_eq!(messages[0].sender, None);
+        assert_eq!(messages[0].recipient, "controller");
+        assert!(messages[0].text.contains(&format_size_notice(&notice)));
         let _ = fs::remove_dir_all(&home);
     }
 

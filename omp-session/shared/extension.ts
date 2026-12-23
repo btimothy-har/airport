@@ -1,7 +1,7 @@
 /**
  * The omp extension every tower controller and every flight is started with, told apart by `AIRPORT_ROLE`. Both get the
  * `ticket` tool, which tracks the work (a flight's `file`, `done` and `release` also tell the controller), the `flight` tool (the controller's starts and steers
- * flights; a flight's has only `status` and `send`, which messages another pilot or the controller), the `board` tool (message board topics and posts), an omp session name the airport sets (`SESSION_TITLES`, never over a
+ * flights; a flight's has only `status` and `send`, which messages another pilot or the controller), an omp session name the airport sets (`SESSION_TITLES`, never over a
  * name the person gave) and, when reporting is enabled for the tower, the `report` tool,
  * which has a confined omp session of its own, the reporter (`reporter.ts`), write up a problem with the airport itself, then
  * scrubs that summary and posts it in the airport's repository (`publish.ts`). Both also get a footer notice, checked every minute, when the
@@ -15,7 +15,6 @@
  */
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { createSession } from "./session.ts";
-import { registerBoardTool } from "./board-tool.ts";
 import { registerTicketTool } from "./ticket-tool.ts";
 import { registerReportTool } from "./report-tool.ts";
 import { registerCompactionCheckpoints } from "./compaction.ts";
@@ -29,7 +28,6 @@ export default function airportExtension(pi: ExtensionAPI): void {
 	registerLifecycle(s);
 	registerCompactionCheckpoints(s);
 	registerTicketTool(s);
-	registerBoardTool(s);
 	registerReportTool(s);
 	if (s.controller) registerController(s);
 	else registerFlight(s);

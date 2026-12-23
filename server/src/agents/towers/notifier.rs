@@ -1,6 +1,7 @@
 use crate::agents::towers::contract::{InboxUnreadCounts, InboxUnreadEventData};
 use crate::agents::towers::store::{ClockConfig, read_inbox_conn};
 use crate::contract::{EventType, ServerEvent, ServerEventData};
+use crate::messages::MessageSenderKind;
 use crate::store::{Store, now_ms};
 use rusqlite::params;
 use std::collections::HashMap;
@@ -240,9 +241,15 @@ impl InboxNotifier {
                     self.notify_place(&place_key);
                 }
             }
+            EventType::MessageCreated => {
+                if let ServerEventData::MessageCreated(data) = &ev.data
+                    && data.sender_kind != MessageSenderKind::Controller
+                {
+                    let tower_id = ev.tower_id.as_deref().unwrap_or(&data.tower_id);
+                    self.notify_tower(tower_id);
+                }
+            }
             EventType::TowerCreated
-            | EventType::MessageBoardTopicCreated
-            | EventType::MessageBoardPostCreated
             | EventType::FlightUpdated
             | EventType::PlanUpdated
             | EventType::SessionPresenceUpdated => {

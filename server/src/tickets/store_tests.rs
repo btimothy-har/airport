@@ -193,9 +193,10 @@ fn label_names(names: &[&str]) -> Vec<LabelName> {
 type DbSnapshot = Vec<(&'static str, Vec<Vec<Value>>)>;
 
 fn db_snapshot(store: &Store) -> DbSnapshot {
-    const QUERIES: [(&str, &str); 7] = [
+    const QUERIES: [(&str, &str); 8] = [
         ("tickets", "SELECT * FROM tickets ORDER BY id"),
         ("ticket_updates", "SELECT * FROM ticket_updates ORDER BY id"),
+        ("ticket_links", "SELECT * FROM ticket_links ORDER BY id"),
         (
             "ticket_waits",
             "SELECT * FROM ticket_waits ORDER BY ticket_id, waits_for",
@@ -669,9 +670,7 @@ fn check_invariants(
 
     for item in &listed {
         let view = &views[&item.ticket.id];
-        assert_eq!(item.labels, view.labels, "{context}: labels");
-        assert_eq!(item.ticket, view.ticket, "{context}: ticket");
-
+        crate::tickets::links_tests::assert_listed_and_link_invariants(item, view, context);
         let t = &view.ticket;
         let held = matches!(t.state, TicketState::Claimed | TicketState::Blocked);
         assert_eq!(t.holder.is_some(), held, "{context}: holder on #{}", t.id);

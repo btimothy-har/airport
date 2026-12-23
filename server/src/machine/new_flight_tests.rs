@@ -129,7 +129,7 @@ async fn done_ticket_with_later_controller_note_still_reserves_finishing_flight_
             .map_err(internal)?;
             c.execute(
                 "INSERT INTO ticket_updates (ticket_id, state, kind, author, text, at)
-                 VALUES (1, 'done', 'note', 'controller:tw_1', 'looks good', 2000)",
+                 VALUES (1, NULL, 'note', 'controller:tw_1', 'looks good', 2000)",
                 [],
             )
             .map_err(internal)

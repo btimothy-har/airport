@@ -5,7 +5,7 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { WINDOW_MS } from "../../controller/window.ts";
 import { ALPHA, CONTROLLER_ENV, boot, closeRigs } from "../../../testing/extension-rig.ts";
-import { activeTimers, customUnread, pilotClient, waitFor, waitForLive, withMockSse } from "./look-helpers.ts";
+import { activeTimers, customUnread, pilotClient, sendToController, waitFor, waitForLive, withMockSse } from "./look-helpers.ts";
 
 afterEach(closeRigs);
 afterAll(closeRigs);
@@ -36,7 +36,7 @@ describe("the controller's 10-second unread-count window", () => {
 		const firstWindow = activeTimers(controller, WINDOW_MS)[0];
 
 		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Second", body: "b" });
-		await pilot.messageBoard.createTopic(controller.space, { title: "Third", text: "body" });
+		await sendToController(pilot, controller.space, "Third");
 		await Bun.sleep(150);
 		expect(controller.messages).toHaveLength(1);
 

@@ -7,7 +7,6 @@ use serde_json::Value;
 pub enum DeliveryKind {
     Assignment,
     Direct,
-    Board,
     WorkspaceSendNow,
     PlanHold,
     PlanCheck,

@@ -6,7 +6,7 @@ import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { WINDOW_MS } from "../../controller/window.ts";
 import { AFTER_TURN_MS } from "../../shared/turns.ts";
 import { ALPHA, CONTROLLER_ENV, boot, closeRigs } from "../../../testing/extension-rig.ts";
-import { activeTimers, customUnread, pilotClient, waitFor, waitForLive, withMockSse } from "./look-helpers.ts";
+import { activeTimers, customUnread, pilotClient, sendToController, waitFor, waitForLive, withMockSse } from "./look-helpers.ts";
 
 afterEach(closeRigs);
 afterAll(closeRigs);
@@ -21,13 +21,13 @@ describe("the controller's mid-turn unread-count aside and error handling", () =
 		controller.idle = () => false;
 		await controller.fire("before_agent_start", { systemPrompt: [] });
 
-		await pilot.messageBoard.createTopic(controller.space, { title: "Mid 1", text: "body" });
+		await sendToController(pilot, controller.space, "Mid 1");
 		await waitFor(() => controller.messages.length === 1);
 		expect(controller.sent).toEqual([]);
 		expect(controller.messages[0]).toEqual(customUnread(1));
 		const firstWindow = activeTimers(controller, WINDOW_MS)[0];
 
-		await pilot.messageBoard.createTopic(controller.space, { title: "Mid 2", text: "body" });
+		await sendToController(pilot, controller.space, "Mid 2");
 		await Bun.sleep(150);
 		expect(controller.messages).toHaveLength(1);
 
@@ -43,11 +43,11 @@ describe("the controller's mid-turn unread-count aside and error handling", () =
 
 		controller.idle = () => false;
 		await controller.fire("before_agent_start", { systemPrompt: [] });
-		await pilot.messageBoard.createTopic(controller.space, { title: "One", text: "body" });
+		await sendToController(pilot, controller.space, "One");
 		await waitFor(() => controller.messages.length === 1);
 		const firstWindow = activeTimers(controller, WINDOW_MS)[0];
 
-		await pilot.messageBoard.createTopic(controller.space, { title: "Two", text: "body" });
+		await sendToController(pilot, controller.space, "Two");
 		await Bun.sleep(150);
 		await controller.fire("agent_end", { willContinue: false });
 
@@ -69,7 +69,7 @@ describe("the controller's mid-turn unread-count aside and error handling", () =
 		await waitForLive(controller);
 		const pilot = await pilotClient(controller);
 
-		await pilot.messageBoard.createTopic(controller.space, { title: "One", text: "body" });
+		await sendToController(pilot, controller.space, "One");
 		await waitFor(() => controller.messages.length === 1);
 		const firstWindow = activeTimers(controller, WINDOW_MS)[0];
 
@@ -78,7 +78,7 @@ describe("the controller's mid-turn unread-count aside and error handling", () =
 		await controller.run("flight", { op: "updates" });
 		await firstWindow.run();
 
-		await pilot.messageBoard.createTopic(controller.space, { title: "Two", text: "body" });
+		await sendToController(pilot, controller.space, "Two");
 		await waitFor(() => controller.messages.length === 2);
 		const secondWindow = activeTimers(controller, WINDOW_MS).filter(t => t !== firstWindow)[0];
 

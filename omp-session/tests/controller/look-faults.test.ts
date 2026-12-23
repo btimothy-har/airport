@@ -5,7 +5,7 @@ import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { WINDOW_MS } from "../../controller/window.ts";
 import { AFTER_TURN_MS } from "../../shared/turns.ts";
 import { ALPHA, CONTROLLER_ENV, boot, closeRigs } from "../../../testing/extension-rig.ts";
-import { activeTimers, customUnread, pilotClient, waitFor, waitForLive } from "./look-helpers.ts";
+import { activeTimers, customUnread, pilotClient, sendToController, waitFor, waitForLive } from "./look-helpers.ts";
 
 afterEach(closeRigs);
 afterAll(closeRigs);
@@ -18,9 +18,9 @@ describe("the controller's pushed inbox notifier ordering faults", () => {
 		const pilot = await pilotClient(controller);
 
 		// Send count 3 idle (window opens).
-		await pilot.messageBoard.createTopic(controller.space, { title: "1", text: "b" });
-		await pilot.messageBoard.createTopic(controller.space, { title: "2", text: "b" });
-		await pilot.messageBoard.createTopic(controller.space, { title: "3", text: "b" });
+		await sendToController(pilot, controller.space, "1");
+		await sendToController(pilot, controller.space, "2");
+		await sendToController(pilot, controller.space, "3");
 		await waitFor(() => controller.messages.length === 1);
 		await Bun.sleep(100);
 		await activeTimers(controller, WINDOW_MS).at(-1)!.run();
@@ -31,11 +31,11 @@ describe("the controller's pushed inbox notifier ordering faults", () => {
 		controller.idle = () => false;
 		await controller.fire("before_agent_start", { systemPrompt: [] });
 		for (let i = 4; i <= 7; i++) {
-			await pilot.messageBoard.createTopic(controller.space, { title: `${i}`, text: "b" });
+			await sendToController(pilot, controller.space, `${i}`);
 		}
 		await controller.run("flight", { op: "updates" });
 		// Now 1 more arrives mid-turn (total 3), queued in openWindow.
-		await pilot.messageBoard.createTopic(controller.space, { title: "8", text: "b" });
+		await sendToController(pilot, controller.space, "8");
 		await Bun.sleep(150);
 		await controller.fire("agent_end", { willContinue: false });
 
@@ -63,19 +63,19 @@ describe("the controller's pushed inbox notifier ordering faults", () => {
 		const pilot = await pilotClient(controller);
 
 		// Count 1 sent idle, window opens.
-		await pilot.messageBoard.createTopic(controller.space, { title: "1", text: "b" });
+		await sendToController(pilot, controller.space, "1");
 		await waitFor(() => controller.messages.length === 1);
 		const openWindow = activeTimers(controller, WINDOW_MS)[0];
 
 		// Mid-turn: count 2 waits in openWindow.
 		controller.idle = () => false;
 		await controller.fire("before_agent_start", { systemPrompt: [] });
-		await pilot.messageBoard.createTopic(controller.space, { title: "2", text: "b" });
+		await sendToController(pilot, controller.space, "2");
 		await Bun.sleep(150);
 
 		// Turn ends (postTurn); count 3 arrives in the gap.
 		await controller.fire("agent_end", { willContinue: false });
-		await pilot.messageBoard.createTopic(controller.space, { title: "3", text: "b" });
+		await sendToController(pilot, controller.space, "3");
 		await Bun.sleep(150);
 
 		// openWindow (holding 2) expires during postTurn; it must NOT overwrite held 3 with 2.
@@ -94,7 +94,7 @@ describe("the controller's pushed inbox notifier ordering faults", () => {
 		controller.idle = () => false;
 		await controller.fire("before_agent_start", { systemPrompt: [] });
 		await controller.fire("agent_end", { willContinue: false });
-		await pilot.messageBoard.createTopic(controller.space, { title: "1", text: "b" });
+		await sendToController(pilot, controller.space, "1");
 		await Bun.sleep(150);
 		const firstAfterTurn = activeTimers(controller, AFTER_TURN_MS).at(-1)!;
 
@@ -105,7 +105,7 @@ describe("the controller's pushed inbox notifier ordering faults", () => {
 		expect(rearmed).toHaveLength(1);
 
 		// A second push arriving in the same pre-idle gap must NOT send while !isIdle.
-		await pilot.messageBoard.createTopic(controller.space, { title: "2", text: "b" });
+		await sendToController(pilot, controller.space, "2");
 		await Bun.sleep(150);
 		expect(controller.messages).toEqual([]);
 
@@ -153,10 +153,10 @@ describe("the controller's pushed inbox notifier ordering faults", () => {
 		await waitForLive(controller);
 		const pilot = await pilotClient(controller);
 
-		await pilot.messageBoard.createTopic(controller.space, { title: "1", text: "b" });
+		await sendToController(pilot, controller.space, "1");
 		await waitFor(() => controller.messages.length === 1);
 		const openWindow = activeTimers(controller, WINDOW_MS)[0];
-		await pilot.messageBoard.createTopic(controller.space, { title: "2", text: "b" });
+		await sendToController(pilot, controller.space, "2");
 		await Bun.sleep(150);
 
 		// Hold session recording (PUT /sessions/...) during session_switch and verify openWindow is already cleared before the await resolves.

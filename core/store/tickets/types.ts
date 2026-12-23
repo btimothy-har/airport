@@ -41,6 +41,16 @@ export interface Ticket {
 	created: number;
 	updated: number;
 }
+export type TicketLinkKind = "branch" | "pull";
+export interface TicketLink {
+	id: number;
+	ticketId: number;
+	kind: TicketLinkKind;
+	value: string;
+	author: string;
+	updateId: number | null;
+	at: number;
+}
 /** A ticket named by what a reader needs of it: the ticket above one (its parent) or a ticket under one; `WaitRef` adds to it for a ticket one waits for. */
 export interface TicketRef {
 	id: number;
@@ -69,12 +79,6 @@ export interface LogEntry<K extends LogKind = HistoryLogKind> {
 	text: string;
 	at: number;
 }
-/** A flight session's message to its controller; `author` is the session's name. */
-export interface Message {
-	author: string;
-	text: string;
-	at: number;
-}
 export interface SessionRow {
 	key: string;
 	terminal: string;
@@ -95,6 +99,7 @@ export interface FileTicketInput {
 export type TicketDetail = Ticket & {
 	notes: Note[];
 	log: LogEntry[];
+	links: TicketLink[];
 	children: TicketRef[];
 	above?: TicketRef;
 	after: WaitRef[];
