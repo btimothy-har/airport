@@ -10,7 +10,7 @@ use crate::machine::test_support::{LaunchHarness, spawn_herdr, wire_terminal};
 #[tokio::test]
 async fn early_exit_runs_end_terminal_revokes_token_and_releases_only_failed_session_ticket() {
     let h = LaunchHarness::new("exit-log", true);
-    let fid = h.seed_flight("tw_1", "falcon-10", "t_0");
+    let fid = h.seed_flight("tw_1", "falcon-10", "t_bad");
     let flight = h.flight("falcon-10", None).to_upsert();
     h.seed_claimed_ticket(1, "tw_1/falcon-10@t_bad");
     h.seed_claimed_ticket(2, "tw_1/falcon-10@t_prev");
@@ -72,7 +72,7 @@ async fn early_exit_runs_end_terminal_revokes_token_and_releases_only_failed_ses
 async fn exit_and_not_started_with_failing_kill_are_not_still_running_and_release_ticket() {
     for (idx, reason) in ["exit", "not_started"].into_iter().enumerate() {
         let h = LaunchHarness::new(&format!("exited-kill-{idx}"), true);
-        let fid = h.seed_flight("tw_1", "falcon-10", "t_0");
+        let fid = h.seed_flight("tw_1", "falcon-10", "t_dead");
         let flight = h.flight("falcon-10", None).to_upsert();
         h.seed_claimed_ticket(10, "tw_1/falcon-10@t_dead");
         h.seed_claimed_ticket(11, "tw_1/falcon-10@t_earlier");
