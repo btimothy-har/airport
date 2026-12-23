@@ -1,5 +1,6 @@
 pub mod assign;
 pub mod checker;
+pub(crate) mod checker_checkout;
 mod checker_path;
 pub mod close;
 pub mod contract;

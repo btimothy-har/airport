@@ -1,15 +1,19 @@
 /**
- * The controller's pushed-inbox notifier: forwards server-pushed unread counts as a compact count-only line when idle,
- * or once after a running turn ends. Never polls on a timer and never quotes item text.
+ * The controller's pushed-inbox notifier: forwards server-pushed unread counts as a displayed custom message
+ * within a 10-second timing window (waking an idle controller and arriving as a mid-turn aside during a turn).
+ * Never polls on a timer and never quotes item text.
  */
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import type { InboxUnreadCounts } from "../../client/index.ts";
 import { scrub } from "../../core/format/text.ts";
 import { AirportError } from "../../core/store/store.ts";
 import type { AirportSession } from "../shared/session.ts";
-import { AFTER_TURN_MS, endsTurn } from "../shared/turns.ts";
+import { AFTER_TURN_MS, ASIDE_CUSTOM_DELIVERY, endsTurn } from "../shared/turns.ts";
 import { unreadLine } from "./updates.ts";
+import { createUnreadWindow } from "./window.ts";
 
+/** Custom message type for the controller's unread-count notices. */
+export const UNREAD_CUSTOM_TYPE = "airport.controller.unread";
 /** What the controller's other hooks take from the notifier: pushed SSE counts, inbox refresh, mute toggle (`flight watch`), read notification, and shutdown cleanup. */
 export interface Look {
 	onUnreadCounts: (ctx: ExtensionContext | undefined, counts: InboxUnreadCounts) => void;
@@ -20,20 +24,17 @@ export interface Look {
 	stop: (ctx: ExtensionContext) => void;
 }
 
-const countsKey = (counts: InboxUnreadCounts): string => `${counts.updates}:${counts.messages}:${counts.conditions}`;
-
 export function registerLook(s: AirportSession): Look {
 	const { pi, space, store, activate } = s;
 	let muted = false;
 	let pendingCounts: InboxUnreadCounts | undefined;
-	let notifiedKey = "";
 	let afterTurn: Timer | undefined;
 	let afterTurnCtx: ExtensionContext | undefined;
 	let inboxSeq = 0;
 	let needsRefreshAfterTurn = false;
 	let refreshRetries = 0;
+	let sendRetries = 0;
 	let postTurn = false;
-
 	const cancelTimer = (ctx?: ExtensionContext): void => {
 		if (!afterTurn) return;
 		(ctx ?? afterTurnCtx)?.clearTimer(afterTurn);
@@ -41,24 +42,32 @@ export function registerLook(s: AirportSession): Look {
 		afterTurnCtx = undefined;
 	};
 
-	const deliver = (ctx: ExtensionContext, counts: InboxUnreadCounts): void => {
-		const key = countsKey(counts);
-		if (muted || counts.total <= 0 || key === notifiedKey || !ctx.isIdle()) return;
-		notifiedKey = key;
-		pendingCounts = undefined;
-		try {
-			void Promise.resolve(pi.sendUserMessage(unreadLine(counts.total), { attribution: "agent" })).then(
-				() => {},
-				() => {
-					if (notifiedKey === key) notifiedKey = "";
-					if (!pendingCounts) pendingCounts = counts;
-				},
-			);
-		} catch {
-			if (notifiedKey === key) notifiedKey = "";
+	const sendCount = (ctx: ExtensionContext, counts: InboxUnreadCounts): boolean => {
+		if (muted || counts.total <= 0) return false;
+		if (postTurn && !ctx.isIdle()) {
 			if (!pendingCounts) pendingCounts = counts;
+			armAfterTurn(ctx);
+			return false;
+		}
+		try {
+			pi.sendMessage(
+				{ customType: UNREAD_CUSTOM_TYPE, content: unreadLine(counts.total), display: true, attribution: "agent" },
+				ASIDE_CUSTOM_DELIVERY,
+			);
+			sendRetries = 0;
+			pendingCounts = undefined;
+			return true;
+		} catch {
+			if (!pendingCounts) pendingCounts = counts;
+			if (sendRetries < 1) {
+				sendRetries++;
+				armAfterTurn(ctx);
+			}
+			return false;
 		}
 	};
+
+	const window = createUnreadWindow(sendCount);
 
 	const refreshAfterTurn = (ctx: ExtensionContext): void => {
 		const reqSeq = inboxSeq;
@@ -68,7 +77,6 @@ export function registerLook(s: AirportSession): Look {
 				if (reqSeq !== inboxSeq) return;
 				refreshRetries = 0;
 				needsRefreshAfterTurn = false;
-				notifiedKey = "";
 				pendingCounts = undefined;
 				onUnreadCounts(ctx, res.counts);
 			},
@@ -77,8 +85,11 @@ export function registerLook(s: AirportSession): Look {
 				if (fallback && fallback.total > 0) {
 					refreshRetries = 0;
 					needsRefreshAfterTurn = false;
-					if (ctx.isIdle()) deliver(ctx, fallback);
-					else pendingCounts = fallback;
+					if (ctx.isIdle()) {
+						if (window.offer(ctx, fallback) === "queued") pendingCounts = fallback;
+					} else {
+						pendingCounts = fallback;
+					}
 				} else if (refreshRetries < 1) {
 					refreshRetries++;
 					armAfterTurn(ctx, AFTER_TURN_MS * 3);
@@ -96,12 +107,21 @@ export function registerLook(s: AirportSession): Look {
 		afterTurn = ctx.setTimeout(() => {
 			afterTurn = undefined;
 			afterTurnCtx = undefined;
+			if (muted) {
+				postTurn = false;
+				return;
+			}
+			if (!ctx.isIdle()) {
+				armAfterTurn(ctx, delayMs);
+				return;
+			}
 			postTurn = false;
-			if (muted || !ctx.isIdle()) return;
 			if (needsRefreshAfterTurn) {
 				refreshAfterTurn(ctx);
 			} else if (pendingCounts && pendingCounts.total > 0) {
-				deliver(ctx, pendingCounts);
+				const next = pendingCounts;
+				pendingCounts = undefined;
+				if (window.offer(ctx, next) === "queued") pendingCounts = next;
 			}
 		}, delayMs);
 	};
@@ -109,28 +129,29 @@ export function registerLook(s: AirportSession): Look {
 	const onUnreadCounts = (ctx: ExtensionContext | undefined, counts: InboxUnreadCounts): void => {
 		inboxSeq++;
 		refreshRetries = 0;
+		sendRetries = 0;
 		if (muted) return;
 		if (counts.total <= 0) {
 			pendingCounts = undefined;
-			notifiedKey = "";
+			window.onRead(counts);
 			if (!needsRefreshAfterTurn) cancelTimer(ctx);
 			return;
 		}
-		const key = countsKey(counts);
-		if (key !== notifiedKey) notifiedKey = "";
 		if (!ctx) {
 			pendingCounts = counts;
 			return;
 		}
 		if (ctx.isIdle()) {
 			postTurn = false;
-			if (key === notifiedKey) return;
 			needsRefreshAfterTurn = false;
+			pendingCounts = undefined;
 			cancelTimer(ctx);
-			deliver(ctx, counts);
-		} else {
+			if (window.offer(ctx, counts) === "queued") pendingCounts = counts;
+		} else if (postTurn) {
 			pendingCounts = counts;
-			if (postTurn) armAfterTurn(ctx);
+			armAfterTurn(ctx);
+		} else {
+			if (window.offer(ctx, counts) === "queued") pendingCounts = counts;
 		}
 	};
 
@@ -138,10 +159,11 @@ export function registerLook(s: AirportSession): Look {
 		if (resetNotified) {
 			inboxSeq++;
 			refreshRetries = 0;
-			notifiedKey = "";
+			sendRetries = 0;
 			pendingCounts = undefined;
 			needsRefreshAfterTurn = false;
 			cancelTimer(ctx);
+			window.reset(ctx);
 		}
 		if (muted) return;
 		const reqSeq = inboxSeq;
@@ -162,11 +184,12 @@ export function registerLook(s: AirportSession): Look {
 		if (muted) {
 			inboxSeq++;
 			refreshRetries = 0;
+			sendRetries = 0;
 			pendingCounts = undefined;
-			notifiedKey = "";
 			needsRefreshAfterTurn = false;
 			postTurn = false;
 			cancelTimer(ctx);
+			window.reset(ctx);
 		} else if (wasMuted) {
 			refresh(ctx);
 		}
@@ -175,7 +198,7 @@ export function registerLook(s: AirportSession): Look {
 	const onRead = (ctx: ExtensionContext | undefined, remaining: InboxUnreadCounts): void => {
 		inboxSeq++;
 		refreshRetries = 0;
-		notifiedKey = "";
+		window.onRead(remaining);
 		if (remaining.total <= 0) {
 			pendingCounts = undefined;
 			cancelTimer(ctx);
@@ -217,10 +240,12 @@ export function registerLook(s: AirportSession): Look {
 	const stop = (ctx: ExtensionContext): void => {
 		inboxSeq++;
 		refreshRetries = 0;
+		sendRetries = 0;
 		pendingCounts = undefined;
 		needsRefreshAfterTurn = false;
 		postTurn = false;
 		cancelTimer(ctx);
+		window.reset(ctx);
 	};
 
 	return { onUnreadCounts, refresh, setMuted, onRead, onTurnStart, stop };

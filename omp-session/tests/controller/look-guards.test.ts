@@ -2,37 +2,40 @@
  * Ordering-guard tests for the controller's pushed-inbox notifier (`look.ts` + `register.ts`).
  */
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
-import { unreadLine } from "../../controller/updates.ts";
+import { WINDOW_MS } from "../../controller/window.ts";
+import { AFTER_TURN_MS } from "../../shared/turns.ts";
 import { CONTROLLER_ENV, boot, closeRigs } from "../../../testing/extension-rig.ts";
-import { pilotClient, waitFor, waitForLive } from "./look-helpers.ts";
+import { activeTimers, customUnread, pilotClient, waitFor, waitForLive } from "./look-helpers.ts";
 
 afterEach(closeRigs);
 afterAll(closeRigs);
 
 describe("the controller's pushed inbox notifier", () => {
-	test("an idle delivery of a newer count clears any stale deferred count from an earlier busy push", async () => {
+	test("an idle delivery of a newer count clears any stale deferred count from an earlier postTurn push", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		await controller.fire("session_start");
 		await waitForLive(controller);
 		const pilot = await pilotClient(controller);
-		// Push 1 arrives while busy and is deferred in pendingCounts.
+		// Push 1 arrives during postTurn (before idle) and is deferred in pendingCounts.
 		controller.idle = () => false;
+		await controller.fire("before_agent_start", { systemPrompt: [] });
+		await controller.fire("agent_end", { willContinue: false });
 		await pilot.messageBoard.createTopic(controller.space, { title: "First", text: "body-1" });
 		await Bun.sleep(150);
-		expect(controller.sent).toEqual([]);
+		expect(controller.messages).toEqual([]);
 
 		// Controller becomes idle and push 2 arrives, delivering unreadLine(2) immediately.
 		controller.idle = () => true;
 		await pilot.messageBoard.createTopic(controller.space, { title: "Second", text: "body-2" });
-		await waitFor(() => controller.sent.length === 1);
-		expect(controller.sent[0]).toEqual([unreadLine(2), { attribution: "agent" }]);
+		await waitFor(() => controller.messages.length === 1);
+		expect(controller.messages[0]).toEqual(customUnread(2));
 
 		// Ending that turn must NOT deliver the stale deferred unreadLine(1).
 		controller.idle = () => false;
 		await controller.fire("agent_end", { willContinue: false });
 		controller.idle = () => true;
-		for (const timer of controller.delayed.filter(t => !t.cleared)) await timer.run();
-		expect(controller.sent).toEqual([[unreadLine(2), { attribution: "agent" }]]);
+		for (const timer of activeTimers(controller, AFTER_TURN_MS)) await timer.run();
+		expect(controller.messages).toEqual([customUnread(2)]);
 	});
 
 	test("a slow GET /inbox refresh superseded by a newer SSE push is discarded", async () => {
@@ -41,7 +44,8 @@ describe("the controller's pushed inbox notifier", () => {
 		await waitForLive(controller);
 		const pilot = await pilotClient(controller);
 		await pilot.messageBoard.createTopic(controller.space, { title: "First", text: "body-1" });
-		await waitFor(() => controller.sent.length === 1);
+		await waitFor(() => controller.messages.length === 1);
+		const firstWindow = activeTimers(controller, WINDOW_MS)[0];
 
 		controller.idle = () => false;
 		await controller.fire("before_agent_start", { systemPrompt: [] });
@@ -68,15 +72,19 @@ describe("the controller's pushed inbox notifier", () => {
 		}) as typeof fetch;
 		try {
 			controller.idle = () => true;
-			for (const timer of controller.delayed.filter(t => !t.cleared)) await timer.run();
+			for (const timer of activeTimers(controller, AFTER_TURN_MS)) await timer.run();
 			await inboxEntered.promise;
 			await pilot.messageBoard.createTopic(controller.space, { title: "Third", text: "body-3" });
-			await waitFor(() => controller.sent.length === 2);
-			expect(controller.sent[1]).toEqual([unreadLine(2), { attribution: "agent" }]);
+			await Bun.sleep(150);
+			await firstWindow.run();
+			await waitFor(() => controller.messages.length === 2);
+			expect(controller.messages[1]).toEqual(customUnread(2));
 			// Now release the stale GET /inbox (total=1); it must be discarded.
 			releaseInbox.resolve();
 			await Bun.sleep(100);
-			expect(controller.sent).toHaveLength(2);
+			const secondWindow = activeTimers(controller, WINDOW_MS).filter(t => t !== firstWindow).at(-1)!;
+			await secondWindow.run();
+			expect(controller.messages).toHaveLength(2);
 		} finally {
 			globalThis.fetch = realFetch;
 		}
@@ -88,7 +96,8 @@ describe("the controller's pushed inbox notifier", () => {
 		await waitForLive(controller);
 		const pilot = await pilotClient(controller);
 		await pilot.messageBoard.createTopic(controller.space, { title: "First", text: "body-1" });
-		await waitFor(() => controller.sent.length === 1);
+		await waitFor(() => controller.messages.length === 1);
+		const firstWindow = activeTimers(controller, WINDOW_MS)[0];
 
 		controller.idle = () => false;
 		await controller.fire("before_agent_start", { systemPrompt: [] });
@@ -116,12 +125,14 @@ describe("the controller's pushed inbox notifier", () => {
 
 		await controller.fire("agent_end", { willContinue: false });
 		controller.idle = () => true;
-		for (const timer of controller.delayed.filter(t => !t.cleared)) await timer.run();
-		await waitFor(() => controller.sent.length === 2);
-		expect(controller.sent[1]).toEqual([unreadLine(2), { attribution: "agent" }]);
+		for (const timer of activeTimers(controller, AFTER_TURN_MS)) await timer.run();
+		await Bun.sleep(100);
+		await firstWindow.run();
+		await waitFor(() => controller.messages.length === 2);
+		expect(controller.messages[1]).toEqual(customUnread(2));
 	});
 
-	test("starting a new turn during postTurn cancels any armed afterTurn timer and prevents mid-turn arming", async () => {
+	test("starting a new turn during postTurn cancels any armed afterTurn timer and prevents mid-turn afterTurn arming", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		await controller.fire("session_start");
 		await waitForLive(controller);
@@ -133,11 +144,11 @@ describe("the controller's pushed inbox notifier", () => {
 		await controller.fire("agent_end", { willContinue: false });
 		await controller.fire("before_agent_start", { systemPrompt: [] });
 
-		// A push arriving mid-Turn 2 must NOT arm an afterTurn timer before Turn 2's own agent_end.
+		// A push arriving mid-Turn 2 delivers as a mid-turn aside and must NOT arm an afterTurn timer before Turn 2's own agent_end.
 		await pilot.messageBoard.createTopic(controller.space, { title: "Mid-turn 2", text: "body" });
-		await Bun.sleep(150);
-		expect(controller.delayed.filter(t => !t.cleared)).toEqual([]);
-		expect(controller.sent).toEqual([]);
+		await waitFor(() => controller.messages.length === 1);
+		expect(activeTimers(controller, AFTER_TURN_MS)).toEqual([]);
+		expect(controller.messages).toEqual([customUnread(1)]);
 	});
 
 	test("a late zero SSE push after a read does not cancel the armed post-read afterTurn refresh timer", async () => {
@@ -173,7 +184,8 @@ describe("the controller's pushed inbox notifier", () => {
 			await waitForLive(controller);
 			const pilot = await pilotClient(controller);
 			await pilot.messageBoard.createTopic(controller.space, { title: "First", text: "body-1" });
-			await waitFor(() => controller.sent.length === 1);
+			await waitFor(() => controller.messages.length === 1);
+			const firstWindow = activeTimers(controller, WINDOW_MS)[0];
 
 			controller.idle = () => false;
 			await controller.fire("before_agent_start", { systemPrompt: [] });
@@ -187,58 +199,28 @@ describe("the controller's pushed inbox notifier", () => {
 			sseController!.enqueue(heldZeroChunk!);
 			await new Promise(resolve => setImmediate(resolve));
 			await new Promise(resolve => setImmediate(resolve));
-			expect(controller.delayed.filter(t => !t.cleared)).toHaveLength(1);
+			expect(activeTimers(controller, AFTER_TURN_MS)).toHaveLength(1);
 
 			controller.idle = () => true;
-			for (const timer of controller.delayed.filter(t => !t.cleared)) await timer.run();
-			await waitFor(() => controller.sent.length === 2);
-			expect(controller.sent[1]).toEqual([unreadLine(1), { attribution: "agent" }]);
+			for (const timer of activeTimers(controller, AFTER_TURN_MS)) await timer.run();
+			await Bun.sleep(100);
+			await firstWindow.run();
+			await waitFor(() => controller.messages.length === 2);
+			expect(controller.messages[1]).toEqual(customUnread(1));
 		} finally {
 			globalThis.fetch = realFetch;
 		}
 	});
 
-	test("an async sendUserMessage rejection does not overwrite a newer pending count with the failed count", async () => {
-		const controller = await boot(CONTROLLER_ENV);
-		let firstReject: ((err: Error) => void) | undefined;
-		controller.deliver = () => {
-			if (!firstReject) {
-				const { promise, reject } = Promise.withResolvers<void>();
-				firstReject = reject;
-				return promise;
-			}
-			return undefined;
-		};
-		await controller.fire("session_start");
-		await waitForLive(controller);
-		const pilot = await pilotClient(controller);
-
-		// Message 1 starts an idle deliver(1) whose promise has not rejected yet.
-		await pilot.messageBoard.createTopic(controller.space, { title: "First", text: "body-1" });
-		await waitFor(() => firstReject !== undefined);
-		controller.idle = () => false;
-
-		// Message 2 arrives while busy -> pendingCounts becomes 2; then deliver(1) rejects asynchronously.
-		await pilot.messageBoard.createTopic(controller.space, { title: "Second", text: "body-2" });
-		await Bun.sleep(150);
-		firstReject!(new Error("omp busy"));
-		await Promise.resolve();
-		await Promise.resolve();
-
-		await controller.fire("agent_end", { willContinue: false });
-		controller.idle = () => true;
-		for (const timer of controller.delayed.filter(t => !t.cleared)) await timer.run();
-		expect(controller.sent.at(-1)).toEqual([unreadLine(2), { attribution: "agent" }]);
-	});
-
 	test("a failed post-read GET /inbox delivers a known pending count or retries once with a longer delay", async () => {
-		// Case 1: known pendingCounts from SSE after read survives failed GET /inbox and is delivered immediately.
+		// Case 1: known count queued in open window survives failed GET /inbox and delivers at window end.
 		const c1 = await boot(CONTROLLER_ENV);
 		await c1.fire("session_start");
 		await waitForLive(c1);
 		const p1 = await pilotClient(c1);
 		await p1.messageBoard.createTopic(c1.space, { title: "First", text: "body-1" });
-		await waitFor(() => c1.sent.length === 1);
+		await waitFor(() => c1.messages.length === 1);
+		const c1Window = activeTimers(c1, WINDOW_MS)[0];
 		c1.idle = () => false;
 		await c1.fire("before_agent_start", { systemPrompt: [] });
 		await c1.run("flight", { op: "updates" });
@@ -254,14 +236,15 @@ describe("the controller's pushed inbox notifier", () => {
 		}) as typeof fetch;
 		try {
 			c1.idle = () => true;
-			for (const timer of c1.delayed.filter(t => !t.cleared)) await timer.run();
-			await waitFor(() => c1.sent.length === 2, 1000);
-			expect(c1.sent[1]).toEqual([unreadLine(1), { attribution: "agent" }]);
+			for (const timer of activeTimers(c1, AFTER_TURN_MS)) await timer.run();
+			await c1Window.run();
+			await waitFor(() => c1.messages.length === 2, 1000);
+			expect(c1.messages[1]).toEqual(customUnread(1));
 		} finally {
 			globalThis.fetch = realFetch;
 		}
 
-		// Case 2: no known pendingCounts (coalesced SSE) + failed GET /inbox arms one longer-delay retry and delivers when retry succeeds.
+		// Case 2: no known pendingCounts (coalesced SSE) + failed GET /inbox arms one longer-delay retry and delivers at window end.
 		const c2 = await boot(CONTROLLER_ENV);
 		let dropSse = false;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -278,7 +261,8 @@ describe("the controller's pushed inbox notifier", () => {
 			await waitForLive(c2);
 			const p2 = await pilotClient(c2);
 			await p2.messageBoard.createTopic(c2.space, { title: "First", text: "body-1" });
-			await waitFor(() => c2.sent.length === 1);
+			await waitFor(() => c2.messages.length === 1);
+			const c2Window = activeTimers(c2, WINDOW_MS)[0];
 			c2.idle = () => false;
 			await c2.fire("before_agent_start", { systemPrompt: [] });
 			dropSse = true;
@@ -297,15 +281,17 @@ describe("the controller's pushed inbox notifier", () => {
 				return sseFetch(input, init);
 			}) as typeof fetch;
 			c2.idle = () => true;
-			const firstTimer = c2.delayed.filter(t => !t.cleared).at(-1)!;
+			const firstTimer = activeTimers(c2, AFTER_TURN_MS).at(-1)!;
 			const beforeRetry = c2.delayed.length;
 			await firstTimer.run();
 			await waitFor(() => c2.delayed.length > beforeRetry, 1000);
 			const retryTimer = c2.delayed.at(-1)!;
 			expect(retryTimer.ms).toBeGreaterThan(firstTimer.ms);
 			await retryTimer.run();
-			await waitFor(() => c2.sent.length === 2, 1000);
-			expect(c2.sent[1]).toEqual([unreadLine(1), { attribution: "agent" }]);
+			await Bun.sleep(100);
+			await c2Window.run();
+			await waitFor(() => c2.messages.length === 2, 1000);
+			expect(c2.messages[1]).toEqual(customUnread(1));
 		} finally {
 			globalThis.fetch = realFetch;
 		}
