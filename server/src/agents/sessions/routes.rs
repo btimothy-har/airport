@@ -77,8 +77,13 @@ pub async fn register_session(
     if let Err(resp) = check_pilot_register_auth(&state.store, &auth, &tower_id, &req) {
         return resp;
     }
-    if matches!(auth.identity.role, TokenRole::Pilot | TokenRole::Controller)
-        && req.agent_id.is_none()
+    if req.agent_id.is_none()
+        && (auth.identity.role == TokenRole::Pilot
+            || (auth.identity.role == TokenRole::Controller
+                && req
+                    .key
+                    .as_deref()
+                    .is_none_or(|k| k == format!("controller:{tower_id}"))))
     {
         req.agent_id = auth.identity.agent_id.clone();
     }

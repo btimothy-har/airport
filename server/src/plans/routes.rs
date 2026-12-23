@@ -1,7 +1,7 @@
 use crate::auth::{AuthIdentity, AuthUser, TokenRole};
 use crate::contract::api_error;
 use crate::plans::contract::PlanActRequest;
-use crate::plans::{flight_routes, store::PlanOwner};
+use crate::plans::{flight_routes, step_routes, store::PlanOwner};
 use crate::routes::AppState;
 use axum::{
     Json, Router,
@@ -28,19 +28,19 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/plans/{plan_id}/act", post(act_on_plan))
         .route(
             "/api/v1/plans/{plan_id}/steps/{step_id}",
-            get(flight_routes::get_plan_step),
+            get(step_routes::get_plan_step),
         )
         .route(
             "/api/v1/plans/{plan_id}/steps/{step_id}/start",
-            post(flight_routes::start_plan_step),
+            post(step_routes::start_plan_step),
         )
         .route(
             "/api/v1/plans/{plan_id}/steps/{step_id}/answers",
-            post(flight_routes::answer_plan_items),
+            post(step_routes::answer_plan_items),
         )
         .route(
             "/api/v1/plans/{plan_id}/steps/{step_id}/end",
-            post(flight_routes::end_plan_step),
+            post(step_routes::end_plan_step),
         )
 }
 

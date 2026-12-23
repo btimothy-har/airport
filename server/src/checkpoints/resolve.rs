@@ -1,6 +1,5 @@
 //! Session resolution for compaction checkpoint creation.
 
-use crate::agents::identities::store::controller_agent_id_conn;
 use crate::checkpoints::store::{CheckpointCaller, ValidatedCreateRequest, parse_agent_kind_col};
 use crate::store::{StoreError, internal};
 use airport_protocol::{AgentId, AgentKind, FlightId, SessionId};
@@ -40,26 +39,6 @@ fn parse_pilot_session_key<'a>(tower_id: &str, sk: &'a str) -> Option<(&'a str, 
         return None;
     }
     Some((callsign, terminal))
-}
-
-fn pilot_agent_id_by_callsign(
-    tx: &Transaction<'_>,
-    tower_id: &str,
-    callsign: &str,
-) -> Result<Option<AgentId>, StoreError> {
-    tx.query_row(
-        "SELECT a.id
-         FROM agents a
-         JOIN flights f ON f.id = a.flight_id
-         JOIN flight_state fs ON fs.flight_id = f.id
-         WHERE a.tower_id = ?1 AND a.kind = 'pilot' AND f.callsign = ?2
-         ORDER BY (fs.status = 'open') DESC, f.created_at DESC, f.rowid DESC, a.created_at DESC, a.rowid DESC
-         LIMIT 1",
-        params![tower_id, callsign],
-        |r| Ok(AgentId::new(r.get::<_, String>(0)?)),
-    )
-    .optional()
-    .map_err(internal)
 }
 
 fn fetch_session_by_id(
@@ -129,7 +108,6 @@ pub(crate) fn resolve_checkpoint_session(
             ))
         })?;
         match caller {
-            CheckpointCaller::Human => {}
             CheckpointCaller::Controller(own_agent) if &resolved.agent_id != own_agent => {
                 return Err(StoreError::Forbidden(
                     "controller checkpoints must reference this tower's controller session".into(),
@@ -150,18 +128,12 @@ pub(crate) fn resolve_checkpoint_session(
 
     if let Some(sk) = &req.session_key {
         if is_controller_session_key(tower_id, sk) {
-            if matches!(caller, CheckpointCaller::Pilot { .. }) {
-                return Err(StoreError::Forbidden(
+            return match caller {
+                CheckpointCaller::Controller(aid) => resolve_session_for_agent(tx, tower_id, aid),
+                CheckpointCaller::Pilot { .. } => Err(StoreError::Forbidden(
                     "pilot checkpoints must use their own flight session_key".into(),
-                ));
-            }
-            let agent_id = match caller {
-                CheckpointCaller::Controller(aid) => aid.clone(),
-                _ => controller_agent_id_conn(tx, tower_id)?.ok_or_else(|| {
-                    StoreError::Conflict("agent has no session for checkpoint".into())
-                })?,
+                )),
             };
-            return resolve_session_for_agent(tx, tower_id, &agent_id);
         }
         if let Some((callsign, key_terminal)) = parse_pilot_session_key(tower_id, sk) {
             let agent_id = match caller {
@@ -174,18 +146,10 @@ pub(crate) fn resolve_checkpoint_session(
                 CheckpointCaller::Pilot {
                     agent_id: own_agent,
                     ..
-                } => own_agent.clone(),
-                CheckpointCaller::Human => pilot_agent_id_by_callsign(tx, tower_id, callsign)?
-                    .ok_or_else(|| {
-                        StoreError::NotFound(format!(
-                            "session '{sk}' not found for tower '{tower_id}'"
-                        ))
-                    })?,
+                } => own_agent,
             };
-            let resolved = resolve_session_for_agent(tx, tower_id, &agent_id)?;
-            if matches!(caller, CheckpointCaller::Pilot { .. })
-                && resolved.flight_callsign.as_deref() != Some(callsign)
-            {
+            let resolved = resolve_session_for_agent(tx, tower_id, agent_id)?;
+            if resolved.flight_callsign.as_deref() != Some(callsign) {
                 return Err(StoreError::Forbidden(
                     "pilot checkpoints must use their own flight session_key".into(),
                 ));
@@ -204,16 +168,10 @@ pub(crate) fn resolve_checkpoint_session(
             CheckpointCaller::Pilot { .. } => Err(StoreError::Forbidden(
                 "pilot checkpoints must use their own flight session_key".into(),
             )),
-            CheckpointCaller::Human => Err(StoreError::BadRequest(format!(
-                "invalid session_key '{sk}' for tower '{tower_id}'"
-            ))),
         };
     }
 
     match caller {
-        CheckpointCaller::Human => Err(StoreError::BadRequest(
-            "human checkpoints must specify session_id or session_key".into(),
-        )),
         CheckpointCaller::Controller(own_agent) => {
             resolve_session_for_agent(tx, tower_id, own_agent)
         }

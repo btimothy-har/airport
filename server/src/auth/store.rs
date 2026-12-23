@@ -257,7 +257,7 @@ pub fn revoke_cookie_session(store: &Store, raw: &str) -> Option<String> {
 
 pub fn list_tokens(store: &Store) -> Result<Vec<TokenRecord>, StoreError> {
     let sql = format!(
-        "{TOKEN_IDENTITY_SELECT} WHERE t.revoked_at IS NULL AND t.is_session = 0 ORDER BY t.created_at ASC, t.token_id ASC"
+        "{TOKEN_IDENTITY_SELECT} WHERE t.revoked_at IS NULL AND t.is_session = 0 ORDER BY t.created_at ASC, t.rowid ASC"
     );
     store.with_conn(|conn| {
         let mut stmt = conn.prepare(&sql).map_err(internal)?;

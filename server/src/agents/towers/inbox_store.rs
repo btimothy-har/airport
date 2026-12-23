@@ -51,8 +51,11 @@ fn inbox_to_flight_condition(c: InboxCondition) -> FlightCondition {
 }
 
 fn validate_inbox_condition_entry(entry: &InboxConditionEntry) -> Result<(), StoreError> {
-    if entry.flight_id.as_str().trim().is_empty() {
-        return Err(StoreError::BadRequest("flight_id must be non-empty".into()));
+    if !crate::identifiers::is_flight_id_shape(entry.flight_id.as_str()) {
+        return Err(StoreError::BadRequest(format!(
+            "flight_id '{}' must be a flight id (fl_<16 hex>)",
+            entry.flight_id.as_str()
+        )));
     }
     if let Some(n) = entry.hold_number {
         if entry.condition != InboxCondition::Held {
@@ -311,6 +314,22 @@ pub fn mark_inbox_read(
                 params![agent_id.as_str(), init_log, clamped_msg.unwrap_or(0), clamped_cursor, created_log_cursor, clamped_msg],
             )
             .map_err(internal)?;
+        }
+        for entry in req.conditions.iter().chain(req.cleared_conditions.iter()) {
+            let exists: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM flights WHERE id = ?1 AND tower_id = ?2",
+                    params![entry.flight_id.as_str(), tower_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(internal)?;
+            if exists.is_none() {
+                return Err(StoreError::NotFound(format!(
+                    "flight '{}' not found in tower '{tower_id}'",
+                    entry.flight_id.as_str()
+                )));
+            }
         }
         if !req.conditions.is_empty() {
             let current = evaluate_flight_conditions(&tx, tower_id, &tower_place, clock, herdr, now_ms())?;

@@ -121,6 +121,7 @@ describe("server-backed flight updates", () => {
 			}
 			if (init?.method === "POST" && url.includes(`/towers/${controller.space}/inbox/read`)) {
 				markedBody = JSON.parse(String(init.body));
+				return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
 			}
 			return realFetch(input, init);
 		}) as typeof fetch;

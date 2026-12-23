@@ -51,7 +51,6 @@ const FROM_JOIN: &str = "
 
 #[derive(Debug, Clone, Copy)]
 pub enum CheckpointCaller<'a> {
-    Human,
     Controller(&'a AgentId),
     Pilot {
         agent_id: &'a AgentId,

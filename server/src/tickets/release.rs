@@ -68,19 +68,25 @@ pub(crate) fn parse_release_target_ids(
     flight_id: Option<FlightId>,
     agent_id: Option<AgentId>,
 ) -> Result<(Option<FlightId>, Option<AgentId>), StoreError> {
-    use crate::tickets::text::validate_non_empty;
     match (flight_id, agent_id) {
-        (Some(fid), None) => Ok((
-            Some(FlightId::new(validate_non_empty(
-                fid.as_str(),
-                "flight_id",
-            )?)),
-            None,
-        )),
-        (None, Some(aid)) => Ok((
-            None,
-            Some(AgentId::new(validate_non_empty(aid.as_str(), "agent_id")?)),
-        )),
+        (Some(fid), None) => {
+            let trimmed = fid.as_str().trim();
+            if !crate::identifiers::is_flight_id_shape(trimmed) {
+                return Err(StoreError::BadRequest(format!(
+                    "flight_id '{trimmed}' must be a flight id (fl_<16 hex>)"
+                )));
+            }
+            Ok((Some(FlightId::new(trimmed.to_string())), None))
+        }
+        (None, Some(aid)) => {
+            let trimmed = aid.as_str().trim();
+            if !crate::identifiers::is_agent_id_shape(trimmed) {
+                return Err(StoreError::BadRequest(format!(
+                    "agent_id '{trimmed}' must be an agent id (ag_<16 hex>)"
+                )));
+            }
+            Ok((None, Some(AgentId::new(trimmed.to_string()))))
+        }
         _ => Err(StoreError::BadRequest(
             "release-all requires exactly one of flight_id or agent_id".into(),
         )),
@@ -103,7 +109,10 @@ pub(crate) fn resolve_release_target_tx(
             .optional()
             .map_err(internal)?;
         let Some(tid) = tower_id else {
-            return Ok(None);
+            return Err(StoreError::NotFound(format!(
+                "flight '{}' not found",
+                fid.as_str()
+            )));
         };
         if caller_tower_id.is_some_and(|caller_tid| caller_tid != tid) {
             return Err(StoreError::Forbidden(
@@ -122,7 +131,10 @@ pub(crate) fn resolve_release_target_tx(
             .optional()
             .map_err(internal)?;
         let Some((tid, kind, fid)) = row else {
-            return Ok(None);
+            return Err(StoreError::NotFound(format!(
+                "agent '{}' not found",
+                aid.as_str()
+            )));
         };
         if caller_tower_id.is_some_and(|caller_tid| caller_tid != tid) {
             return Err(StoreError::Forbidden(

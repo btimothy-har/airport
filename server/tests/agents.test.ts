@@ -612,7 +612,7 @@ describe("agents flights and sessions role matrix", () => {
 				"POST session own terminal",
 				"POST",
 				`/api/v1/towers/${towerId}/sessions`,
-				{ agent_id: falcon.pilot_agent_id, key: `${towerId}/falcon-10@p1`, terminal: "p1" },
+				{ key: `${towerId}/falcon-10@p1`, terminal: "p1" },
 				401,
 				201,
 				201,

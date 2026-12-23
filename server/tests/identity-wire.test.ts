@@ -54,6 +54,19 @@ describe("identity fields on the wire", () => {
 		const unreg = beforeBody.conditions.find(c => c.condition === "unregistered");
 		expect(unreg).toBeDefined();
 		expect(unreg!.flight_id).toBe(flightId);
+		// Invalid flight_id shape on inbox condition ack returns 400; right-shape missing flight returns 404.
+		const badCond = await fetch(`${url}/api/v1/towers/${towerId}/inbox/read`, {
+			method: "POST",
+			headers: { ...bearer(ctrl), "content-type": "application/json" },
+			body: JSON.stringify({ conditions: [{ flight_id: "hawk-3", flight_terminal: "hawk-3@t-old", condition: "unregistered" }] }),
+		});
+		expect(badCond.status).toBe(400);
+		const missingCond = await fetch(`${url}/api/v1/towers/${towerId}/inbox/read`, {
+			method: "POST",
+			headers: { ...bearer(ctrl), "content-type": "application/json" },
+			body: JSON.stringify({ conditions: [{ flight_id: "fl_0000000000000000", flight_terminal: "hawk-3@t-old", condition: "unregistered" }] }),
+		});
+		expect(missingCond.status).toBe(404);
 		// Acking by flight_id matches even when flight_terminal display text does not match.
 		const markRes = await fetch(`${url}/api/v1/towers/${towerId}/inbox/read`, {
 			method: "POST",
