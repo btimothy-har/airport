@@ -32,9 +32,6 @@ export function registerFlight(s: AirportSession): void {
 	let registered = false;
 	let ended = false;
 	let refusedReason: string | undefined;
-	const repoKey = value("AIRPORT_REPO");
-	const plainFolder = repoKey.startsWith("folder:");
-	const worktreeOf = (cwd: string): string => (plainFolder ? real(cwd) : worktreeRoot(cwd));
 	let placed: string | undefined;
 	let identified: string | undefined;
 	const ensureRegistered = async (): Promise<void> => {
@@ -66,7 +63,7 @@ export function registerFlight(s: AirportSession): void {
 		}
 		if (!placeWorktree) return;
 		// Resolve to the Git worktree root so nested-folder flights align with `flight.copy.path`, `isMain` and `othersInWorktree`.
-		const folder = worktreeOf(ctx.cwd);
+		const folder = worktreeRoot(ctx.cwd);
 		if (placed !== folder) {
 			await store.placeSession(space, self, terminal, folder);
 			placed = folder;
@@ -115,7 +112,7 @@ export function registerFlight(s: AirportSession): void {
 		await activate();
 		// A session omp started again in place (`/restart`, after an install) has no first prompt to record it at. A repository flight still
 		// in its main checkout is left for its first turn to record.
-		const [here, main] = [worktreeOf(ctx.cwd), real(value("AIRPORT_MAIN"))];
+		const [here, main] = [worktreeRoot(ctx.cwd), real(value("AIRPORT_MAIN"))];
 		await tryRecord(ctx, here !== main);
 		if (ctx.mode !== "tui" || refusedReason !== undefined) return;
 		mailbox.open(ctx);
@@ -196,7 +193,7 @@ export function registerFlight(s: AirportSession): void {
 	// The airport makes the flight's working copy and starts omp in it; a session still in the main checkout would change the controller's own files.
 	pi.on("tool_call", (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return undefined;
-		const [here, main] = [worktreeOf(ctx.cwd), real(value("AIRPORT_MAIN"))];
+		const [here, main] = [worktreeRoot(ctx.cwd), real(value("AIRPORT_MAIN"))];
 		return here === main ? { block: true, reason: NO_WORKTREE } : undefined;
 	});
 }

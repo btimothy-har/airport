@@ -17,8 +17,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::collections::HashSet;
 use tokio::sync::broadcast;
 
-pub use super::inbox_store::{get_controller_state, mark_inbox_read, update_controller_state};
-pub(crate) use super::inbox_store::{read_inbox_conn, unread_conditions_conn};
+use super::inbox_store::read_inbox_conn;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ClockConfig {

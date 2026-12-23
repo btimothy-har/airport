@@ -652,18 +652,6 @@ describe("the flight's session", () => {
 		expect((await sessionRowOf(inMainSub))?.worktree).toBe(fs.realpathSync(main));
 	});
 
-	test("a folder flight (folder:) does not walk up to an ancestor .git entry", async () => {
-		const probe = await boot(FLIGHT_ENV);
-		const ancestor = path.join(probe.dir, "ancestor");
-		const sub = path.join(ancestor, "nested", "work");
-		for (const dir of [path.join(ancestor, ".git"), sub]) fs.mkdirSync(dir, { recursive: true });
-		const flight = await boot({ ...FLIGHT_ENV, AIRPORT_REPO: `folder:${sub}`, AIRPORT_MAIN: ancestor });
-		await upsertAlphaFlight(flight);
-		await flight.fire("session_start", {}, flight.ctx({ cwd: sub }));
-		expect((await sessionRowOf(flight))?.worktree).toBe(fs.realpathSync(sub));
-		expect(await flight.fire("tool_call", { toolName: "bash", input: {} }, flight.ctx({ cwd: sub }))).toBeUndefined();
-	});
-
 	test("a flight's folder is judged at each call, not once", async () => {
 		const flight = await boot({ ...FLIGHT_ENV, AIRPORT_MAIN: os.tmpdir() });
 		const call = (cwd: string) => flight.fire("tool_call", { toolName: "bash" }, flight.ctx({ cwd }));

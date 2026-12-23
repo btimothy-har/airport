@@ -23,7 +23,7 @@ export function toFlight(rec: FlightRecord): Flight {
 		terminal: rec.terminal,
 		launched: rec.launched,
 		copy: {
-			...(rec.copy.kind ? { kind: rec.copy.kind } : {}),
+			kind: rec.copy.kind,
 			path: rec.copy.path,
 			branch: rec.copy.branch,
 			base: rec.copy.base,
