@@ -2,13 +2,13 @@
 import { type AirportClient, ClientError, type RequestDelivery, type Plan as ServerPlan } from "../../../client/index.ts";
 import { scrub } from "../../../core/format/text.ts";
 import { PlanError } from "../../../core/store/plans.ts";
-import { actOnFlightPlan, fromItemAnswer, toEndStepResult, toPlan, toPlanItem } from "../../../core/store/plan-map.ts";
+import { actOnFlightPlan, fromItemAnswer, toEndStepResult, toPlan, toPlanStep } from "../../../core/store/plan-map.ts";
 import { PlanEndInterruptedError, type SessionStore } from "../store.ts";
 import { fixedServerErrorMessage } from "./index.ts";
 
 type PlansDomain = Pick<
 	SessionStore,
-	"planByFlight" | "planFileFlight" | "planStartStep" | "planAnswerItems" | "planEndStep" | "planItem" | "planActFlight"
+	"planByFlight" | "planById" | "planFileFlight" | "planStartStep" | "planAnswerItems" | "planEndStep" | "planStep" | "planStepById" | "planActFlight"
 >;
 function throwPlanError(error: unknown): never {
 	if (error instanceof ClientError) throw new PlanError(fixedServerErrorMessage(error));
@@ -46,6 +46,14 @@ export function serverPlans(client: AirportClient): PlansDomain {
 		async planByFlight(_space, flightId) {
 			try {
 				const plan = await client.plans.getByFlight(flightId);
+				return plan ? toPlan(plan) : undefined;
+			} catch (error) {
+				throwPlanError(error);
+			}
+		},
+		async planById(_space, planId) {
+			try {
+				const plan = await client.plans.getById(planId);
 				return plan ? toPlan(plan) : undefined;
 			} catch (error) {
 				throwPlanError(error);
@@ -122,12 +130,21 @@ export function serverPlans(client: AirportClient): PlansDomain {
 				{ signal },
 			);
 		},
-		planItem(_space, flightId, stepId, itemId) {
+		planStep(_space, flightId, stepId) {
 			return withFlightPlan(
 				flightId,
 				async plan => {
-					const item = await client.plans.getItem(plan.id, stepId, itemId);
-					return { item: toPlanItem(item) };
+					const step = await client.plans.getStep(plan.id, stepId);
+					return { planId: plan.id, step: toPlanStep(step) };
+				},
+				{ allowNotFound: true },
+			);
+		},
+		planStepById(_space, planId, stepId) {
+			return mapPlanRefusal(
+				async () => {
+					const step = await client.plans.getStep(planId, stepId);
+					return { step: toPlanStep(step) };
 				},
 				{ allowNotFound: true },
 			);

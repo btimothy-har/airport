@@ -5,11 +5,11 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import type { Plan as ServerPlan } from "../../../client/plans.ts";
+import { formatPlanStatus } from "../../../core/format/plans.ts";
 import { unfitText } from "../../../core/format/text.ts";
 import { toPlan } from "../../../core/store/plan-map.ts";
 import type { HoldReason, Plan, StepState } from "../../../core/store/plans.ts";
 import { type AsyncPlans, createPersonPlanAct, type Flight, flightplanEngine } from "../../flight/index.ts";
-import { renderStatus } from "../../flight/plan-report.ts";
 import type { ToolOut } from "../../flight/util.ts";
 
 type Hook = (event: unknown, ctx: ExtensionContext) => unknown;
@@ -93,7 +93,7 @@ function createSharedPlans(initial?: Plan) {
 		},
 		answer: async () => ({ why: "unused" }),
 		end: async () => ({ why: "unused" }),
-		item: async () => ({ why: "unused" }),
+		step: async () => ({ why: "unused" }),
 		act: async () => ({ why: "unused" }),
 	};
 	return {
@@ -220,13 +220,13 @@ describe("flightplanEngine", () => {
 		expect(second.messages).toEqual([
 			{
 				customType: STATUS,
-				content: renderStatus(PLAN, 61_000),
+				content: formatPlanStatus(PLAN, 61_000),
 				display: true,
 				attribution: "agent",
 				options: { deliverAs: "aside" },
 			},
 		]);
-		expect(second.messages[0]!.content).toContain("S1 [suggestion, actioned]");
+		expect(second.messages[0]!.content).toContain("  items: suggestion: 1 actioned");
 		expect(second.messages[0]!.content).toContain("B1 [blocking, open]");
 		expect(second.widgets.at(-1)?.[1]).toBe("design ✓ › build ◐");
 	});
@@ -266,7 +266,7 @@ describe("flightplanEngine", () => {
 			expect(m.messages).toEqual([
 				{
 					customType: STATUS,
-					content: renderStatus(held, 61_000),
+					content: formatPlanStatus(held, 61_000),
 					display: true,
 					attribution: "agent",
 					options: { deliverAs: "aside" },
@@ -339,7 +339,7 @@ describe("flightplanEngine", () => {
 			const m = mountEngine({ initialPlan: PLAN });
 			await m.command("status");
 			expect(m.shown).toEqual([]);
-			expect(m.notices).toEqual([{ text: renderStatus(PLAN, 61_000), level: "info" }]);
+			expect(m.notices).toEqual([{ text: formatPlanStatus(PLAN, 61_000), level: "info" }]);
 		});
 
 		test.each<[string, Plan | undefined, string, string]>([
@@ -437,7 +437,14 @@ describe("flightplanEngine", () => {
 				tickets: [1],
 				steps: [
 					{ id: "design", kind: "design", state: "completed", goal: "Design", criteria: ["ok"], items: [] },
-					{ id: "build", kind: "build", state: "held", goal: "Build", criteria: ["ok"], items: [] },
+					{
+						id: "build",
+						kind: "build",
+						state: "held",
+						goal: "Build",
+						criteria: ["ok"],
+						items: reason === "declined" ? [{ id: "B1", kind: "blocking", title: "Guard", evidence: "a.ts:1", state: "open", history: [] }] : [],
+					},
 				],
 				log: [],
 			};

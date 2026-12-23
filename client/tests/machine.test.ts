@@ -83,10 +83,10 @@ describe("machine client", () => {
 			},
 			{
 				name: "answerPlan",
-				call: () => ctrlClient.machine.answerPlan("t1", "falcon-10", { action: "approve", holds: 1, words: "ok" }),
+				call: () => ctrlClient.machine.answerPlan("t1", 7, { action: "approve", hold: 1, words: "ok" }),
 				method: "POST",
-				path: "/api/v1/machine/towers/t1/flights/falcon-10/plan-answer",
-				body: { action: "approve", holds: 1, words: "ok" },
+				path: "/api/v1/machine/towers/t1/plans/7/answer",
+				body: { action: "approve", hold: 1, words: "ok" },
 				error: AirportError,
 			},
 		];

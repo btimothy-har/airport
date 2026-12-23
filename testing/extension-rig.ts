@@ -41,7 +41,7 @@ export const CONDITION_ASK: Record<string, (terminal: string) => string> = {
 	unregistered: () => "close it and make it again; the second time, bring it to the user with what you would do.",
 	blocked: terminal => `read its screen with \`hc read ${terminal} --lines 0\`, and bring it to the user with what it waits on.`,
 	error: terminal => `read its screen with \`hc read ${terminal} --lines 0\`; bring it to the user with what it shows and what you would do.`,
-	held: () => "read its plan with `flightplan show`: it says what failed or what the pilot asks. Answer it with `flightplan`: continue a failed step once, with words that change what the pilot does (note on the ticket first to redirect), approve or refuse a request; a step held again after a continue goes to the user, never to another continue.",
+	held: () => "read its plan with `flightplan status` (using the plan id from `flight status`): it says what failed or what the pilot asks. Answer it with `flightplan`: continue a failed step once, with words that change what the pilot does (note on the ticket first to redirect), approve or refuse a request; a step held again after a continue goes to the user, never to another continue.",
 	idle: () => "read its ticket's log; leave it when it waits on something it named, else ask its pilot once where it stands; idle again without moving on, bring it to the user with what you would do.",
 	shared: () => "bring it to the user.",
 };
@@ -63,7 +63,26 @@ const REAL_GIT = Bun.which("git") ?? "git";
 export const TOWER_NAME = "\u{f084b} TOWER: ALPHA";
 export const OLD_NAME = "\u{f084b} TOWER: OLD";
 
-export const OPAQUE_ZOD = new Proxy({}, { get: function chain(): unknown { return new Proxy(() => {}, { get: chain, apply: () => new Proxy({}, { get: chain }) }); } });
+export type CapturedZod = { kind?: string; values?: readonly string[]; shape?: Record<string, CapturedZod> };
+const wrapZod = (node: CapturedZod): unknown =>
+	new Proxy(node, {
+		get(target, prop) {
+			if (prop in target) return target[prop as keyof CapturedZod];
+			return () => wrapZod(target);
+		},
+	});
+export const OPAQUE_ZOD = new Proxy(
+	{
+		object: (shape: Record<string, CapturedZod>) => wrapZod({ kind: "object", shape }),
+		enum: (values: readonly string[]) => wrapZod({ kind: "enum", values }),
+	},
+	{
+		get(target, prop) {
+			if (prop in target) return target[prop as keyof typeof target];
+			return () => wrapZod({ kind: String(prop) });
+		},
+	},
+);
 const TASK_DESCRIPTION = "# Available Agents\n- `scout` (read-only, no edits): Fast scout\n- `devils-advocate` (read-only, no edits): Second opinion\n- `task`: General-purpose subagent";
 /** Tools beside `task`, whose descriptions list a read-only agent and `flight-reviewer`: only the description of `task` counts. */
 const OTHER_TOOLS = [{ name: "notes", description: "- `fixer` (read-only, no edits): x\n- `flight-reviewer`: x" }, { name: "tasks", description: "- `fixer2` (read-only, no edits): x" }];
@@ -164,6 +183,7 @@ export interface Command { description: string; handler: (args: string, ctx: Ctx
 export interface Tool {
 	name: string;
 	description: string;
+	parameters?: CapturedZod;
 	loadMode?: string;
 	defaultInactive?: boolean;
 	execute: (id: string, params: object, signal: AbortSignal | undefined, onUpdate: undefined, ctx: Ctx) => Promise<{ content: { type: string; text: string }[]; isError?: boolean }>;
