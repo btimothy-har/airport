@@ -148,15 +148,16 @@ pub(super) fn resolve_mint_target(
         }
         TokenRole::Pilot => {
             if let Some(aid) = agent_id {
-                let row: Option<(
-                    String,
-                    String,
-                    String,
-                    Option<String>,
-                    Option<String>,
-                    Option<String>,
-                    Option<String>,
-                )> = conn
+                struct PilotAgentRow {
+                    id: String,
+                    tower_id: String,
+                    kind: String,
+                    flight_id: Option<String>,
+                    callsign: Option<String>,
+                    status: Option<String>,
+                    terminal: Option<String>,
+                }
+                let row: Option<PilotAgentRow> = conn
                     .query_row(
                         "SELECT a.id, a.tower_id, a.kind, a.flight_id, f.callsign, fs.status, ast.terminal
                          FROM agents a
@@ -166,20 +167,28 @@ pub(super) fn resolve_mint_target(
                          WHERE a.id = ?1",
                         params![aid],
                         |r| {
-                            Ok((
-                                r.get(0)?,
-                                r.get(1)?,
-                                r.get(2)?,
-                                r.get(3)?,
-                                r.get(4)?,
-                                r.get(5)?,
-                                r.get(6)?,
-                            ))
+                            Ok(PilotAgentRow {
+                                id: r.get(0)?,
+                                tower_id: r.get(1)?,
+                                kind: r.get(2)?,
+                                flight_id: r.get(3)?,
+                                callsign: r.get(4)?,
+                                status: r.get(5)?,
+                                terminal: r.get(6)?,
+                            })
                         },
                     )
                     .optional()
                     .map_err(internal)?;
-                let Some((id, agent_tower, kind, agent_fid, callsign, status, terminal)) = row
+                let Some(PilotAgentRow {
+                    id,
+                    tower_id: agent_tower,
+                    kind,
+                    flight_id: agent_fid,
+                    callsign,
+                    status,
+                    terminal,
+                }) = row
                 else {
                     return Err(StoreError::NotFound(format!("agent '{aid}' not found")));
                 };
