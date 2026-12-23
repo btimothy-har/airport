@@ -51,8 +51,10 @@ export async function setFlightTerminal(
 
 export async function mintToken(url: string, adminTok: string, body: Record<string, unknown>): Promise<string> {
 	const { terminal_key, ...reqBody } = body;
-	if (reqBody.role === "pilot" && typeof reqBody.tower_id === "string" && typeof reqBody.flight_id === "string") {
-		reqBody.flight_id = await setFlightTerminal(url, adminTok, reqBody.tower_id, reqBody.flight_id, typeof terminal_key === "string" ? terminal_key : "p1");
+	if (reqBody.role === "pilot" && typeof reqBody.tower_id === "string" && typeof reqBody.flight_id === "string" && !reqBody.flight_id.startsWith("fl_")) {
+		const list = await api<{ flights: Array<{ id: string; callsign: string; status: string }> }>(url, `/api/v1/towers/${reqBody.tower_id}/flights`, "GET", bearer(adminTok));
+		const existing = list.status === 200 ? list.body.flights.find(f => f.callsign === reqBody.flight_id && f.status === "open") : undefined;
+		reqBody.flight_id = existing ? existing.id : await setFlightTerminal(url, adminTok, reqBody.tower_id, reqBody.flight_id, typeof terminal_key === "string" ? terminal_key : "p1");
 	}
 	const r = await api<MintResp>(url, "/api/v1/tokens", "POST", bearer(adminTok), reqBody);
 	expect(r.status).toBe(201);
@@ -67,6 +69,34 @@ export async function mkTower(url: string, tok: string, placeKeyOrSlug = "/work/
 	});
 	expect(r.status).toBe(201);
 	return r.body.id;
+}
+
+export async function mkFlight(
+	url: string,
+	tok: string,
+	towerId: string,
+	callsign: string,
+	terminal: string,
+	repoKey = "/work/repo-t1",
+): Promise<{ id: string; callsign: string; pilot_agent_id: string }> {
+	const r = await api<{ id: string; callsign: string; pilot_agent_id: string }>(
+		url,
+		`/api/v1/towers/${towerId}/flights/${callsign}`,
+		"PUT",
+		bearer(tok),
+		{
+			callsign,
+			title: callsign,
+			charter: "work",
+			repo: { key: repoKey, label: "Repo", main: repoKey, folder: null },
+			effort: "med",
+			terminal,
+			launched: Date.now(),
+			copy: { path: "/tmp/wt", branch: "wt/a", base: "main" },
+		},
+	);
+	expect(r.status).toBe(200);
+	return r.body;
 }
 
 export async function mkTicket(url: string, tok: string, overrides: Record<string, unknown> = {}): Promise<Ticket> {
@@ -148,17 +178,17 @@ export function createTicketHarness(prefix: string) {
 			tower_id: t1,
 			terminal_key: "ctrl1",
 		});
-		const pilot1a2 = await mintToken(s.url, s.humanToken, {
-			role: "pilot",
-			tower_id: t1,
-			flight_id: "f1",
-			terminal_key: "term1b",
-		});
 		const pilot1a = await mintToken(s.url, s.humanToken, {
 			role: "pilot",
 			tower_id: t1,
 			flight_id: "f1",
 			terminal_key: "term1",
+		});
+		const pilot1a2 = await mintToken(s.url, s.humanToken, {
+			role: "pilot",
+			tower_id: t1,
+			flight_id: "f1",
+			terminal_key: "term1b",
 		});
 		const pilot1b = await mintToken(s.url, s.humanToken, {
 			role: "pilot",
@@ -171,6 +201,7 @@ export function createTicketHarness(prefix: string) {
 			tower_id: t2,
 			terminal_key: "ctrl2",
 		});
+		await mkFlight(s.url, ctrl2, t2, "f9", "term9", "/work/repo-t2");
 		const pilot2 = await mintToken(s.url, s.humanToken, {
 			role: "pilot",
 			tower_id: t2,

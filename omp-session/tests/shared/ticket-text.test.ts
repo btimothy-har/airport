@@ -169,7 +169,10 @@ describe("ticket: reading", () => {
 			`#4 [done] four · branch feature/y · ${PULL} · last: done`,
 			"#5 [new] five · last: note",
 			"#7 [closed] seven · last: closed",
-			...others.map((holder, at) => `#${8 + at} [claimed] other ${at} · held by ${holder} · last: claimed`),
+			`#8 [claimed] other 0 · held by a (you) · Flight a · last: claimed`,
+			`#9 [claimed] other 1 · held by ${sessionOf(flight, "ab", "t7")} · last: claimed`,
+			`#10 [claimed] other 2 · held by a (you) · Flight a · last: claimed`,
+			`#11 [claimed] other 3 · held by ${sp2}/a@t7 · last: claimed`,
 			`#${merged} [closed] merged · branch feature/z · ${PULL} · last: closed`,
 		];
 		// Without a state the closed tickets are left out.
@@ -193,17 +196,19 @@ describe("ticket: reading", () => {
 			launched: NOW,
 			copy: { kind: "full" as const, path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" },
 		});
+		await flight.server!.admin.agents.upsertFlight(flight.space, "c", mkFlight("c", "t8", "Old door"));
+		const earlier = await claimTicket(flight, sessionOf(flight, "c", "t8"), { title: "earlier" });
+		await flight.server!.admin.agents.deleteFlight(flight.space, "c");
 		await flight.server!.admin.agents.upsertFlight(flight.space, "c", mkFlight("c", "t9", "Paint the door"));
 		const sp2 = await foreignTower(flight, "sp2");
 		const mine = await claimTicket(flight, sessionOf(flight), { title: "mine" });
 		const peer = await claimTicket(flight, sessionOf(flight, "c", "t9"), { title: "peer" });
-		const earlier = await claimTicket(flight, sessionOf(flight, "c", "t8"), { title: "earlier" });
 		const unlisted = await claimTicket(flight, sessionOf(flight, "d", "t3"), { title: "unlisted" });
 		const foreign = await claimTicket(flight, `${sp2}/c@t9`, { title: "foreign" });
 		const lines = [
+			`#${earlier} [claimed] earlier · held by ${sessionOf(flight, "c", "t8")} · last: claimed`,
 			`#${mine} [claimed] mine · held by a (you) · Mend the roof · last: claimed`,
 			`#${peer} [claimed] peer · held by c · Paint the door · last: claimed`,
-			`#${earlier} [claimed] earlier · held by ${sessionOf(flight, "c", "t8")} · last: claimed`,
 			`#${unlisted} [claimed] unlisted · held by ${sessionOf(flight, "d", "t3")} · last: claimed`,
 			`#${foreign} [claimed] foreign · held by ${sp2}/c@t9 · last: claimed`,
 		];
@@ -330,7 +335,7 @@ describe("ticket: reading", () => {
 			expect((await rig.run("ticket", { op: "read", ticket: held })).text).toStartWith(`Ticket #4 [claimed] in r, filed by ${ctrlName} · held by ${selfName}${you(selfName)}\n`);
 			expect((await rig.run("ticket", { op: "read", ticket: pulled })).text).toStartWith(`Ticket #5 [done] in r, filed by ${ctrlName}\n${AGENT_TEXT_MARK}\nTitle: Fix the parser\nBranch: feature/p\nPull request: ${PULL}\n| Make it accept tabs.\n`);
 			expect((await rig.run("ticket", { op: "read", ticket: other })).text).toStartWith(`Ticket #${other} [claimed] in r, filed by ${ctrlName} · held by ${otherName}${you(otherName)}\n`);
-			expect((await rig.run("ticket", { op: "read", ticket: lookalike })).text).toStartWith(`Ticket #${lookalike} [claimed] in r, filed by ${ctrlName} · held by ${lookalikeName}\n`);
+			expect((await rig.run("ticket", { op: "read", ticket: lookalike })).text).toStartWith(`Ticket #${lookalike} [claimed] in r, filed by ${ctrlName} · held by ${selfName}${you(selfName)}\n`);
 			expect((await rig.run("ticket", { op: "read", ticket: longer })).text).toStartWith(`Ticket #${longer} [claimed] in r, filed by ${ctrlName} · held by ${longerName}\n`);
 			expect(await rig.run("ticket", { op: "read", ticket: 99 })).toEqual(refused("not found on the airport server"));
 		}

@@ -5,6 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { testServerEnv } from "../../testing/server.ts";
 import type { components } from "../../client/schema.d.ts";
+import { mkFlight } from "./tickets-fixture.ts";
 
 type Ticket = components["schemas"]["Ticket"];
 type TicketListResponse = components["schemas"]["TicketListResponse"];
@@ -150,7 +151,9 @@ async function openSse(url: string, tok: string, query = "", extraHeaders: Recor
 					buf = buf.slice(sep + 2);
 					if (!raw.trim() || raw.startsWith(":")) continue;
 					for (const line of raw.split("\n")) {
-						if (line.startsWith("data:")) return JSON.parse(line.slice(5).trim()) as ServerEvent;
+						if (!line.startsWith("data:")) continue;
+						const ev = JSON.parse(line.slice(5).trim()) as ServerEvent;
+						if (ev.type !== "inbox_unread_updated") return ev;
 					}
 				}
 				const { value, done } = await reader.read();
@@ -520,18 +523,13 @@ describe("single-place towers, cross-place controller access, and between-tower 
 		const t2 = await mkTower(s.url, s.humanToken, "/work/shared");
 		const ctrl2 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t2, terminal_key: "ctrl2" });
 		const pilot2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t2, flight_id: "f2", terminal_key: "term2" });
-
 		const listed = await api<TicketListResponse>(s.url, "/api/v1/tickets", "GET", bearer(ctrl2));
 		expect(listed.status).toBe(200);
 		expect(listed.body.tickets.map(t => t.ticket.id)).toEqual([filed.id]);
 
-		const claimed = await api<{ ticket: Ticket }>(s.url, `/api/v1/tickets/${filed.id}/updates`, "POST", bearer(pilot2), {
-			state: "claimed",
-			text: "taking it",
-		});
+		const claimed = await api<{ ticket: Ticket }>(s.url, `/api/v1/tickets/${filed.id}/updates`, "POST", bearer(pilot2), { state: "claimed", text: "taking it" });
 		expect(claimed.status).toBe(201);
-		expect(claimed.body.ticket.state).toBe("claimed");
-		expect(claimed.body.ticket.holder).toBe(`${t2}/f2@term2`);
+		expect(claimed.body.ticket).toMatchObject({ state: "claimed", holder: `${t2}/f2@term2` });
 	});
 
 	test("a tower at a nested folder does not see or allow its pilot to list or claim tickets from its parent folder", async () => {
@@ -541,7 +539,6 @@ describe("single-place towers, cross-place controller access, and between-tower 
 		const ctrlParent = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: tParent, terminal_key: "ctrl-p" });
 		const ctrlNested = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: tNested, terminal_key: "ctrl-n" });
 		const pilotNested = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: tNested, flight_id: "f1", terminal_key: "term-n" });
-
 		const parentTicket = await mkTicket(s.url, ctrlParent, { place_key: "/work/mono", title: "Parent work" });
 		expect((await api(s.url, `/api/v1/tickets/${parentTicket.id}/updates`, "POST", bearer(ctrlParent), { state: "ready", text: "go" })).status).toBe(201);
 
@@ -554,8 +551,6 @@ describe("single-place towers, cross-place controller access, and between-tower 
 		expect(pilotDefaultList.body.tickets).toEqual([]);
 
 		expect((await api(s.url, `/api/v1/tickets?place=${encodeURIComponent("/work/mono")}`, "GET", bearer(pilotNested))).status).toBe(403);
-		expect(
-			(await api(s.url, `/api/v1/tickets/${parentTicket.id}/updates`, "POST", bearer(pilotNested), { state: "claimed", text: "nested claim" })).status,
-		).toBe(403);
+		expect((await api(s.url, `/api/v1/tickets/${parentTicket.id}/updates`, "POST", bearer(pilotNested), { state: "claimed", text: "nested claim" })).status).toBe(403);
 	});
 });

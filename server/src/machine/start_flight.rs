@@ -263,7 +263,7 @@ pub async fn start_flight(
             unclaimed_assigned_tickets = close_store::open_assigned_tickets(
                 &state_owned.store,
                 &tower.place_key,
-                &flight.terminal,
+                &flight.id,
             )
             .map_err(StartFailure::Store)?;
             if let Some(line) = format_assigned(&unclaimed_assigned_tickets) {

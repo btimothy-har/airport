@@ -102,75 +102,42 @@ fn row_to_delivery_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DeliveryRow> {
     })
 }
 
-pub(crate) struct AssignmentDeliveryActors {
-    pub tower_id: String,
-    pub recipient_agent_id: AgentId,
-    pub sender_kind: DeliverySenderKind,
-    pub sender_agent_id: Option<AgentId>,
-}
-
-/// Resolves the recipient pilot agent and sender actor for a ticket assignment before the
-/// assignment is committed. Returns `Ok(None)` when the ticket does not exist or has no active
-/// tower, letting `record_assignment` return its own error or record without a delivery.
-pub(crate) fn resolve_ticket_assignment_actors(
+/// Resolves the recipient pilot agent and sender actor for a ticket assignment from the ticket's
+/// stored `assigned_flight_id` (one lookup by flight ID, never a second lookup by text).
+pub(crate) fn resolve_assignment_delivery_actors(
     store: &Store,
+    tower_id: &str,
     ticket_id: i64,
-    caller: &crate::tickets::store::CallerScope,
-    target: &str,
-) -> Result<Option<AssignmentDeliveryActors>, StoreError> {
+    role: crate::auth::TokenRole,
+) -> Result<(AgentId, DeliverySenderKind, Option<AgentId>), StoreError> {
     use crate::agents::identities::store::controller_agent_id_conn;
     use crate::auth::TokenRole;
-    let target = target.trim();
-    if target.is_empty() {
-        return Ok(None);
-    }
     store.with_conn(|conn| {
-        let place_key: Option<String> = conn
+        let pilot_id: Option<String> = conn
             .query_row(
-                "SELECT place_key FROM tickets WHERE id = ?1 AND state IN ('ready', 'claimed', 'blocked', 'done')",
+                "SELECT pa.id
+                 FROM tickets t
+                 JOIN agents pa ON pa.flight_id = t.assigned_flight_id AND pa.kind = 'pilot'
+                 WHERE t.id = ?1",
                 params![ticket_id],
                 |r| r.get(0),
             )
             .optional()
             .map_err(internal)?;
-        let Some(place_key) = place_key else {
-            return Ok(None);
-        };
-        let Some(tower_id) = crate::tickets::store::event_tower_for_place(conn, caller, &place_key)? else {
-            return Ok(None);
-        };
-        let recipient: Option<String> = conn
-            .query_row(
-                "SELECT pa.id
-                 FROM flights f
-                 JOIN flight_state fs ON fs.flight_id = f.id AND fs.status = 'open'
-                 JOIN agents pa ON pa.flight_id = f.id AND pa.kind = 'pilot'
-                 JOIN agent_state ast ON ast.agent_id = pa.id
-                 WHERE f.tower_id = ?1 AND (f.id = ?2 OR f.callsign = ?2 OR ast.terminal = ?2)",
-                params![&tower_id, target],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(internal)?;
-        let recipient = recipient.ok_or_else(|| {
+        let pilot_id = pilot_id.ok_or_else(|| {
             StoreError::NotFound(format!(
-                "pilot agent for target '{target}' not found in tower '{tower_id}'"
+                "pilot agent for assigned flight of ticket {ticket_id} not found in tower '{tower_id}'"
             ))
         })?;
-        let (sk, sa) = if caller.role == TokenRole::Human {
+        let (sk, sa) = if role == TokenRole::Human {
             (DeliverySenderKind::Human, None)
         } else {
-            let ctrl = controller_agent_id_conn(conn, &tower_id)?.ok_or_else(|| {
+            let ctrl = controller_agent_id_conn(conn, tower_id)?.ok_or_else(|| {
                 StoreError::NotFound(format!("controller agent not found for tower '{tower_id}'"))
             })?;
             (DeliverySenderKind::Controller, Some(ctrl))
         };
-        Ok(Some(AssignmentDeliveryActors {
-            tower_id,
-            recipient_agent_id: AgentId::new(recipient),
-            sender_kind: sk,
-            sender_agent_id: sa,
-        }))
+        Ok((AgentId::new(pilot_id), sk, sa))
     })
 }
 

@@ -245,7 +245,7 @@ describe("a flight plan when its flight is closed or started again", () => {
 				signal: AbortSignal.timeout(4000),
 			});
 			const nextPilot = (await mintTokenFile(ctx.srv, {
-				role: "pilot", tower_id: ctx.towerId, flight_id: "owl-1", terminal_key: terminal,
+				role: "pilot", tower_id: ctx.towerId, flight_id: ctx.flightId,
 			})).token;
 			expect((await api(ctx.srv, nextPilot, "POST", `/api/v1/towers/${ctx.towerId}/sessions`, {
 				key: `${ctx.towerId}/owl-1@${terminal}`,

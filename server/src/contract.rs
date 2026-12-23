@@ -313,7 +313,9 @@ mod tests {
                 EventType::TicketAssigned,
                 ServerEventData::TicketAssigned(TicketAssignedEventData {
                     ticket_id: 10,
-                    assigned_to: Some("falcon-1".into()),
+                    assigned_to: Some("term-1".into()),
+                    flight_id: Some(airport_protocol::FlightId::new("fl_0000000000000001")),
+                    callsign: Some(airport_protocol::Callsign::new("falcon-1")),
                 }),
             ),
             (

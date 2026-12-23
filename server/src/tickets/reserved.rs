@@ -5,11 +5,19 @@ use std::collections::HashSet;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::store::{Store, StoreError, internal};
+use crate::tickets::actors::actor_display_sql;
 
-/// SQL returning the latest `kind = 'done'` update author for a ticket.
-pub(crate) const DONE_BY_SQL: &str = "SELECT author FROM ticket_updates
-     WHERE ticket_id = ?1 AND kind = 'done'
-     ORDER BY id DESC LIMIT 1";
+/// SQL returning the latest `kind = 'done'` update author display text for a ticket.
+pub(crate) const DONE_BY_SQL: &str = concat!(
+    "SELECT ",
+    actor_display_sql!("u.author_kind", "ua", "uf", "uast"),
+    " FROM ticket_updates u
+     LEFT JOIN agents ua ON ua.id = u.author_agent_id
+     LEFT JOIN agent_state uast ON uast.agent_id = ua.id
+     LEFT JOIN flights uf ON uf.id = ua.flight_id
+     WHERE u.ticket_id = ?1 AND u.kind = 'done'
+     ORDER BY u.id DESC LIMIT 1"
+);
 
 pub(crate) fn latest_done_author(
     conn: &Connection,
@@ -20,6 +28,27 @@ pub(crate) fn latest_done_author(
         .map_err(internal)
 }
 
+pub(crate) fn latest_done_flight_id(
+    conn: &Connection,
+    ticket_id: i64,
+) -> Result<Option<(String, airport_protocol::FlightId)>, StoreError> {
+    let row: Option<(Option<String>, Option<String>)> = conn
+        .query_row(
+            "SELECT ua.tower_id, ua.flight_id
+             FROM ticket_updates u
+             LEFT JOIN agents ua ON ua.id = u.author_agent_id AND u.author_kind = 'agent' AND ua.kind = 'pilot'
+             WHERE u.ticket_id = ?1 AND u.kind = 'done'
+             ORDER BY u.id DESC LIMIT 1",
+            params![ticket_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(internal)?;
+    Ok(match row {
+        Some((Some(tower), Some(fid))) => Some((tower, airport_protocol::FlightId::new(fid))),
+        _ => None,
+    })
+}
 /// Returns every open ticket's active actor (`holder`, or `latest_done_author` when `state = 'done'`)
 /// whose session key starts with `prefix`.
 pub fn open_ticket_actors_with_prefix(
@@ -29,8 +58,18 @@ pub fn open_ticket_actors_with_prefix(
     store.with_conn(|conn| {
         let mut stmt = conn
             .prepare(
-                "SELECT id, state, holder FROM tickets
-                 WHERE state IN ('new', 'ready', 'claimed', 'blocked', 'done')",
+                "SELECT t.id, t.state,
+                        CASE t.holder_kind
+                            WHEN 'human' THEN 'human'
+                            WHEN 'controller' THEN 'controller:' || ha.tower_id
+                            WHEN 'flight' THEN hf.tower_id || '/' || hf.callsign || '@' || COALESCE(hast.terminal, '')
+                            ELSE NULL
+                        END
+                 FROM tickets t
+                 LEFT JOIN agents ha ON ha.id = t.holding_agent_id
+                 LEFT JOIN agent_state hast ON hast.agent_id = ha.id
+                 LEFT JOIN flights hf ON hf.id = t.holding_flight_id
+                 WHERE t.state IN ('new', 'ready', 'claimed', 'blocked', 'done')",
             )
             .map_err(internal)?;
         let rows: Vec<(i64, String, Option<String>)> = stmt

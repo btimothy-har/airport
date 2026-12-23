@@ -1,13 +1,18 @@
-use crate::auth::{AuthIdentity, TokenRole};
+use crate::auth::TokenRole;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::events::insert_event_tx;
 use crate::store::{Store, StoreError, internal, now_ms};
+pub(crate) use crate::tickets::actors::{
+    ActorRef, HOLDER_DISPLAY_SQL, StoredTicket, TICKET_FROM, TICKET_SELECT, UPDATE_FROM,
+    UPDATE_SELECT, actor_display_sql, holder_belongs_to_other_tower, row_to_stored_ticket,
+};
+pub use crate::tickets::actors::{CallerScope, resolve_caller};
 use crate::tickets::contract::{
     CloseReason, CreateTicketRequest, LabelColour, LabelName, ListedTicket, Ticket,
     TicketCreatedEventData, TicketLabel, TicketPlace, TicketRef, TicketState, TicketUnderCount,
     TicketUpdate, TicketUpdateKind, TicketView, TicketWaitRef,
 };
-use crate::tickets::links::{TICKET_SELECT, links_of};
+use crate::tickets::links::links_of;
 pub use crate::tickets::metadata::{
     list_labels, record_assignment, rollback_assignment, update_label_colour,
     update_ticket_metadata, withdraw_assignment,
@@ -31,27 +36,45 @@ CREATE TABLE IF NOT EXISTS tickets (
     body TEXT NOT NULL,
     state TEXT NOT NULL DEFAULT 'new' CHECK (state IN ('new', 'ready', 'claimed', 'blocked', 'done', 'closed')),
     rank INTEGER,
-    filed_by TEXT NOT NULL,
-    holder TEXT,
-    holder_flight TEXT,
-    assigned_to TEXT,
+    filed_by_kind TEXT NOT NULL CHECK (filed_by_kind IN ('agent', 'human', 'program')),
+    filed_by_agent_id TEXT REFERENCES agents(id) ON DELETE RESTRICT,
+    holder_kind TEXT CHECK (holder_kind IS NULL OR holder_kind IN ('flight', 'controller', 'human')),
+    holding_flight_id TEXT REFERENCES flights(id) ON DELETE RESTRICT,
+    holding_agent_id TEXT REFERENCES agents(id) ON DELETE RESTRICT,
+    assigned_flight_id TEXT REFERENCES flights(id) ON DELETE RESTRICT,
     claimed_at INTEGER,
     closed_as TEXT CHECK (closed_as IN ('merged', 'dropped', 'completed')),
     parent INTEGER REFERENCES tickets(id),
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    CHECK (
+        (filed_by_kind = 'agent' AND filed_by_agent_id IS NOT NULL)
+        OR (filed_by_kind IN ('human', 'program') AND filed_by_agent_id IS NULL)
+    ),
+    CHECK (
+        (holder_kind IS NULL AND holding_flight_id IS NULL AND holding_agent_id IS NULL)
+        OR (holder_kind = 'flight' AND holding_flight_id IS NOT NULL AND holding_agent_id IS NOT NULL)
+        OR (holder_kind = 'controller' AND holding_flight_id IS NULL AND holding_agent_id IS NOT NULL)
+        OR (holder_kind = 'human' AND holding_flight_id IS NULL AND holding_agent_id IS NULL)
+    )
 );
 CREATE INDEX IF NOT EXISTS idx_tickets_place_state_rank ON tickets (place_key, state, rank, id);
 CREATE INDEX IF NOT EXISTS idx_tickets_parent ON tickets (parent);
-CREATE INDEX IF NOT EXISTS idx_tickets_holder ON tickets (holder);
-CREATE INDEX IF NOT EXISTS idx_tickets_assigned_to
-    ON tickets (assigned_to) WHERE assigned_to IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_tickets_filed_by_agent
+    ON tickets (filed_by_agent_id) WHERE filed_by_agent_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_tickets_holding_flight
+    ON tickets (holding_flight_id) WHERE holding_flight_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_tickets_holding_agent
+    ON tickets (holding_agent_id) WHERE holding_agent_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_tickets_assigned_flight
+    ON tickets (assigned_flight_id) WHERE assigned_flight_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS ticket_updates (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ticket_id INTEGER NOT NULL REFERENCES tickets(id),
     state TEXT,
-    author TEXT NOT NULL,
+    author_kind TEXT NOT NULL CHECK (author_kind IN ('agent', 'human', 'program')),
+    author_agent_id TEXT REFERENCES agents(id) ON DELETE RESTRICT,
     text TEXT NOT NULL,
     closed_as TEXT CHECK (closed_as IN ('merged', 'dropped', 'completed')),
     at INTEGER NOT NULL,
@@ -61,11 +84,17 @@ CREATE TABLE IF NOT EXISTS ticket_updates (
             'block', 'done', 'release', 'release_session_end', 'return', 'close'
         )),
     CHECK (
+        (author_kind = 'agent' AND author_agent_id IS NOT NULL)
+        OR (author_kind IN ('human', 'program') AND author_agent_id IS NULL)
+    ),
+    CHECK (
         (kind = 'note' AND state IS NULL)
         OR (kind != 'note' AND state IN ('new', 'ready', 'claimed', 'blocked', 'done', 'closed'))
     )
 );
 CREATE INDEX IF NOT EXISTS idx_ticket_updates_ticket ON ticket_updates (ticket_id, id);
+CREATE INDEX IF NOT EXISTS idx_ticket_updates_author_agent
+    ON ticket_updates (author_agent_id) WHERE author_agent_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS ticket_waits (
     ticket_id INTEGER NOT NULL REFERENCES tickets(id),
@@ -86,26 +115,10 @@ CREATE TABLE IF NOT EXISTS ticket_labels (
 
 CREATE TABLE IF NOT EXISTS ticket_withdrawals (
     ticket_id INTEGER NOT NULL REFERENCES tickets(id),
-    terminal_key TEXT NOT NULL,
+    flight_id TEXT NOT NULL REFERENCES flights(id) ON DELETE RESTRICT,
     withdrawn_at INTEGER NOT NULL,
-    PRIMARY KEY (ticket_id, terminal_key)
+    PRIMARY KEY (ticket_id, flight_id)
 );";
-
-#[derive(Debug, Clone)]
-pub(crate) struct StoredTicket {
-    pub ticket: Ticket,
-    pub holder_flight: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct CallerScope {
-    pub role: TokenRole,
-    pub actor: String,
-    pub tower_id: Option<String>,
-    pub place_key: Option<String>,
-    pub flight_key: Option<String>,
-    pub terminal_key: Option<String>,
-}
 
 #[derive(Debug, Clone, Default)]
 pub struct ListTicketsFilter {
@@ -156,73 +169,6 @@ pub fn ticket_place_for_event(
     })
 }
 
-pub(crate) fn holder_belongs_to_other_tower(caller: &CallerScope, stored: &StoredTicket) -> bool {
-    let Some(caller_tid) = &caller.tower_id else {
-        return false;
-    };
-    if let Some(hf) = &stored.holder_flight
-        && let Some((holder_tid, _)) = hf.split_once('\0')
-    {
-        return holder_tid != caller_tid;
-    }
-    let Some(holder) = &stored.ticket.holder else {
-        return false;
-    };
-    if let Some(holder_tid) = holder.strip_prefix("controller:") {
-        return holder_tid != caller_tid;
-    }
-    if holder.contains('/') {
-        return !holder.starts_with(&format!("{caller_tid}/"));
-    }
-    false
-}
-
-pub fn resolve_caller(store: &Store, id: &AuthIdentity) -> Result<CallerScope, StoreError> {
-    match id.role {
-        TokenRole::Human => Ok(CallerScope {
-            role: TokenRole::Human,
-            actor: "human".to_string(),
-            tower_id: None,
-            place_key: None,
-            flight_key: None,
-            terminal_key: None,
-        }),
-        TokenRole::Controller | TokenRole::Pilot => {
-            let tid = id
-                .tower_id
-                .as_deref()
-                .ok_or_else(|| StoreError::Forbidden("token missing tower_id".into()))?;
-            let tk = id
-                .terminal_key
-                .as_deref()
-                .ok_or_else(|| StoreError::Forbidden("token missing terminal_key".into()))?;
-            let tower_place = store
-                .with_conn(|conn| tower_place(conn, tid))?
-                .ok_or_else(|| StoreError::Forbidden(format!("unknown tower '{tid}'")))?;
-            let (actor, flight_key, place_key) = match id.role {
-                TokenRole::Controller => (format!("controller:{tid}"), None, None),
-                TokenRole::Pilot => {
-                    let fid = id.callsign().unwrap_or("");
-                    let fk = id
-                        .callsign()
-                        .filter(|f| !f.is_empty())
-                        .map(|f| format!("{tid}\0{f}"));
-                    (format!("{tid}/{fid}@{tk}"), fk, Some(tower_place))
-                }
-                TokenRole::Human => unreachable!(),
-            };
-            Ok(CallerScope {
-                role: id.role,
-                actor,
-                tower_id: Some(tid.to_string()),
-                place_key,
-                flight_key,
-                terminal_key: Some(tk.to_string()),
-            })
-        }
-    }
-}
-
 pub(crate) fn check_place_access(caller: &CallerScope, place_key: &str) -> Result<(), StoreError> {
     if let Some(allowed) = &caller.place_key
         && allowed != place_key
@@ -259,35 +205,6 @@ pub(crate) fn event_tower_for_place(
     event_tower_or_newest_for_place(conn, caller.tower_id.as_deref(), place_key)
 }
 
-pub(crate) fn row_to_stored_ticket(r: &rusqlite::Row<'_>) -> rusqlite::Result<StoredTicket> {
-    let closed_as = r
-        .get::<_, Option<String>>(14)?
-        .map(|s| str_to_close(&s))
-        .transpose()?;
-    Ok(StoredTicket {
-        ticket: Ticket {
-            id: r.get(0)?,
-            place_key: r.get(1)?,
-            place_label: r.get(2)?,
-            title: r.get(3)?,
-            body: r.get(4)?,
-            state: str_to_state(&r.get::<_, String>(5)?)?,
-            rank: r.get(6)?,
-            filed_by: r.get(7)?,
-            holder: r.get(8)?,
-            assigned_to: r.get(10)?,
-            claimed_at: r.get(11)?,
-            branch: r.get(12)?,
-            pull: r.get(13)?,
-            closed_as,
-            parent: r.get(15)?,
-            created_at: r.get(16)?,
-            updated_at: r.get(17)?,
-        },
-        holder_flight: r.get(9)?,
-    })
-}
-
 pub(super) fn row_to_update(r: &rusqlite::Row<'_>) -> rusqlite::Result<TicketUpdate> {
     let state = r
         .get::<_, Option<String>>(2)?
@@ -314,7 +231,7 @@ pub(crate) fn fetch_stored_ticket(
     id: i64,
 ) -> Result<Option<StoredTicket>, StoreError> {
     conn.query_row(
-        &format!("SELECT {TICKET_SELECT} FROM tickets t WHERE t.id = ?1"),
+        &format!("SELECT {TICKET_SELECT} {TICKET_FROM} WHERE t.id = ?1"),
         params![id],
         row_to_stored_ticket,
     )
@@ -429,7 +346,7 @@ pub(crate) struct NewUpdate<'a> {
     pub ticket_id: i64,
     pub state: Option<TicketState>,
     pub kind: TicketUpdateKind,
-    pub author: &'a str,
+    pub author: &'a ActorRef,
     pub text: &'a str,
     pub closed_as: Option<CloseReason>,
     pub at: i64,
@@ -440,13 +357,14 @@ pub(crate) fn insert_update_tx(
     u: NewUpdate<'_>,
 ) -> Result<TicketUpdate, StoreError> {
     conn.execute(
-        "INSERT INTO ticket_updates (ticket_id, state, kind, author, text, closed_as, at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO ticket_updates (ticket_id, state, kind, author_kind, author_agent_id, text, closed_as, at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             u.ticket_id,
             u.state.map(state_to_str),
             kind_to_str(u.kind),
-            u.author,
+            u.author.kind_str(),
+            u.author.agent_id(),
             u.text,
             u.closed_as.map(close_to_str),
             u.at
@@ -454,16 +372,12 @@ pub(crate) fn insert_update_tx(
     )
     .map_err(internal)?;
     let id = conn.last_insert_rowid();
-    Ok(TicketUpdate {
-        id,
-        ticket_id: u.ticket_id,
-        state: u.state,
-        kind: u.kind,
-        author: u.author.to_string(),
-        text: u.text.to_string(),
-        closed_as: u.closed_as,
-        at: u.at,
-    })
+    conn.query_row(
+        &format!("SELECT {UPDATE_SELECT} {UPDATE_FROM} WHERE u.id = ?1"),
+        params![id],
+        row_to_update,
+    )
+    .map_err(internal)
 }
 
 pub(crate) fn build_ticket_view(
@@ -471,16 +385,14 @@ pub(crate) fn build_ticket_view(
     ticket: Ticket,
 ) -> Result<TicketView, StoreError> {
     let updates = conn
-        .prepare(
-            "SELECT id, ticket_id, state, kind, author, text, closed_as, at
-             FROM ticket_updates WHERE ticket_id = ?1 ORDER BY id ASC",
-        )
+        .prepare(&format!(
+            "SELECT {UPDATE_SELECT} {UPDATE_FROM} WHERE u.ticket_id = ?1 ORDER BY u.id ASC"
+        ))
         .map_err(internal)?
         .query_map(params![ticket.id], row_to_update)
         .map_err(internal)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(internal)?;
-
     let links = links_of(conn, ticket.id)?;
     let children = conn
         .prepare("SELECT id, state, title FROM tickets WHERE parent = ?1 ORDER BY id ASC")
@@ -613,16 +525,17 @@ pub fn create_ticket(
 
         let waits = validate_waits_for(&tx, req.id, req.waits_for.as_deref().unwrap_or(&[]))?;
 
+        let actor_ref = ActorRef::from_caller(caller);
         let insert_res = match req.id {
             Some(explicit_id) => tx.execute(
-                "INSERT INTO tickets (id, place_key, place_label, title, body, state, filed_by, parent, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'new', ?6, ?7, ?8, ?9)",
-                params![explicit_id, place_key, place_label, title, body, caller.actor, new_parent, now, now],
+                "INSERT INTO tickets (id, place_key, place_label, title, body, state, filed_by_kind, filed_by_agent_id, parent, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'new', ?6, ?7, ?8, ?9, ?10)",
+                params![explicit_id, place_key, place_label, title, body, actor_ref.kind_str(), actor_ref.agent_id(), new_parent, now, now],
             ),
             None => tx.execute(
-                "INSERT INTO tickets (place_key, place_label, title, body, state, filed_by, parent, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, 'new', ?5, ?6, ?7, ?8)",
-                params![place_key, place_label, title, body, caller.actor, new_parent, now, now],
+                "INSERT INTO tickets (place_key, place_label, title, body, state, filed_by_kind, filed_by_agent_id, parent, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, 'new', ?5, ?6, ?7, ?8, ?9)",
+                params![place_key, place_label, title, body, actor_ref.kind_str(), actor_ref.agent_id(), new_parent, now, now],
             ),
         };
         if let Err(err) = insert_res {
@@ -645,7 +558,7 @@ pub fn create_ticket(
                 ticket_id: id,
                 state: Some(TicketState::New),
                 kind: TicketUpdateKind::Filed,
-                author: &caller.actor,
+                author: &actor_ref,
                 text: "filed",
                 closed_as: None,
                 at: now,
@@ -757,10 +670,10 @@ pub fn list_tickets(
 
         let tickets: Vec<StoredTicket> = conn
             .prepare(&format!(
-                "SELECT {TICKET_SELECT} FROM tickets t
+                "SELECT {TICKET_SELECT} {TICKET_FROM}
                  WHERE (?1 = 0 OR t.state <> 'closed')
-                   AND (?2 IS NULL OR t.holder = ?2)
-                   AND (?3 IS NULL OR t.assigned_to = ?3)
+                   AND (?2 IS NULL OR {HOLDER_DISPLAY_SQL} = ?2)
+                   AND (?3 IS NULL OR COALESCE(aast.terminal, af.callsign) = ?3)
                    AND (?4 IS NULL OR EXISTS (
                        SELECT 1 FROM ticket_labels g WHERE g.ticket_id = t.id AND g.label = ?4
                    ))
@@ -794,8 +707,7 @@ pub fn list_tickets(
             let tid = stored.ticket.id;
             let latest_update = conn
                 .query_row(
-                    "SELECT id, ticket_id, state, kind, author, text, closed_as, at
-                     FROM ticket_updates WHERE ticket_id = ?1 ORDER BY id DESC LIMIT 1",
+                    &format!("SELECT {UPDATE_SELECT} {UPDATE_FROM} WHERE u.ticket_id = ?1 ORDER BY u.id DESC LIMIT 1"),
                     params![tid],
                     row_to_update,
                 )
@@ -853,11 +765,21 @@ pub fn list_ticket_places(
         .filter(|s| !s.is_empty());
     store.with_conn(|conn| {
         let mut places = if let Some(author) = filed_by {
-            conn.prepare(
-                "SELECT place_key, place_label FROM tickets
-                 WHERE id IN (SELECT MIN(id) FROM tickets WHERE filed_by = ?1 GROUP BY place_key)
-                 ORDER BY id ASC",
-            )
+            conn.prepare(concat!(
+                "SELECT t.place_key, t.place_label
+                 FROM tickets t
+                 WHERE t.id IN (
+                     SELECT MIN(t2.id) FROM tickets t2
+                     LEFT JOIN agents fa ON fa.id = t2.filed_by_agent_id
+                     LEFT JOIN agent_state fast ON fast.agent_id = fa.id
+                     LEFT JOIN flights ff ON ff.id = fa.flight_id
+                     WHERE ",
+                actor_display_sql!("t2.filed_by_kind", "fa", "ff", "fast"),
+                " = ?1
+                     GROUP BY t2.place_key
+                 )
+                 ORDER BY t.id ASC"
+            ))
             .map_err(internal)?
             .query_map(params![author], |r| {
                 Ok(TicketPlace {

@@ -273,6 +273,7 @@ test("ending a tower enforces auth and flights, cleans state atomically, is idem
 		expect((await request(`/tickets/${made.id}/updates`, "POST", { state: "claimed", text: "" }, holderToken)).status).toBe(201);
 		return made.id;
 	};
+	expect((await request(`/towers/${t2}/flights/owl-10`, "PUT", { ...flightBody, repo: { key: "/work/other", label: "other", main: "/work/other" } })).status).toBe(200);
 	const orphanId = await claimTicket("/work/repo", "Orphan", pilot.token);
 	const controllerHeldId = await claimTicket("/work/repo", "Controller-held", ctrl.token);
 	const blockedId = await claimTicket("/work/repo", "Blocked", pilot.token);

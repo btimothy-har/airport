@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { components } from "../../client/schema.d.ts";
-import { api, bearer, mintToken, mkTicket, postUpdate, setFlightTerminal } from "./tickets-fixture.ts";
+import { api, bearer, mintToken, mkFlight, mkTicket, postUpdate, setFlightTerminal } from "./tickets-fixture.ts";
 import { testServerEnv } from "../../testing/server.ts";
 
 type AssignResp = components["schemas"]["AssignTicketResponse"];
@@ -103,30 +103,16 @@ async function mkTower(url: string, tok: string, placeKey = "/work/repo-t1"): Pr
 	expect(r.status).toBe(201);
 	return r.body.id;
 }
-async function putFlight(url: string, tok: string, tower: string, callsign: string, terminal: string): Promise<string> {
-	const r = await api<{ id: string }>(url, `/api/v1/towers/${tower}/flights/${encodeURIComponent(callsign)}`, "PUT", bearer(tok), {
-		callsign,
-		title: callsign,
-		charter: "Work",
-		terminal,
-		launched: 1,
-		repo: { key: "/work/repo", label: "repo", main: "/work/repo" },
-		copy: { path: `/tmp/wt-${callsign}`, branch: `wt/${callsign}`, base: "main" },
-	});
-	expect(r.status).toBe(200);
-	return r.body.id;
-}
-
-
 async function setupWorld() {
 	const s = await startAt();
 	const t1 = await mkTower(s.url, s.humanToken, "/work/repo-t1");
 	const t2 = await mkTower(s.url, s.humanToken, "/work/repo-t2");
 	const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t1, terminal_key: "ctrl1" });
-	const pilot1a2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term1b" });
 	const pilot1a = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term1" });
+	const pilot1a2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term1b" });
 	const pilot1b = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f2", terminal_key: "term2" });
 	const ctrl2 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t2, terminal_key: "ctrl2" });
+	await mkFlight(s.url, ctrl2, t2, "f9", "term9", "/work/repo-t2");
 	const pilot2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t2, flight_id: "f9", terminal_key: "term9" });
 	return { ...s, t1, t2, ctrl1, pilot1a, pilot1a2, pilot1b, ctrl2, pilot2 };
 }
@@ -475,20 +461,22 @@ describe("releasing, claiming, and closing", () => {
 	test("release-all treats the holder as literal, case-sensitive text", async () => {
 		const { url, humanToken } = await startAt();
 		const t1 = await mkTower(url, humanToken, "/work/repo-t1");
+		const ctrl1 = await mintToken(url, humanToken, { role: "controller", tower_id: t1, terminal_key: "ctrl1" });
 		const ids = [];
-		for (const [tower_id, place_key, terminal_key] of [
-			[t1, "/work/repo-t1", "fix_build"],
-			[t1, "/work/repo-t1", "fixXbuild"],
-			[t1, "/work/repo-t1", "FIX_BUILD"],
+		for (const [tower_id, place_key, flight_id, terminal_key] of [
+			[t1, "/work/repo-t1", "f1", "p_a"],
+			[t1, "/work/repo-t1", "f2", "pXa"],
+			[t1, "/work/repo-t1", "f3", "P_A"],
 		]) {
-			const pilot = await mintToken(url, humanToken, { role: "pilot", tower_id, flight_id: "f1", terminal_key });
+			await mkFlight(url, ctrl1, tower_id, flight_id, terminal_key, place_key);
+			const pilot = await mintToken(url, humanToken, { role: "pilot", tower_id, flight_id, terminal_key });
 			const t = await mkTicket(url, humanToken, { place_key, place_label: place_key });
 			await mustUpdate(url, humanToken, t.id, { state: "ready", text: "r" });
 			const claim = await mustUpdate(url, pilot, t.id, { state: "claimed", text: "c" });
-			expect(claim.ticket.holder).toBe(`${tower_id}/f1@${terminal_key}`);
+			expect(claim.ticket.holder).toBe(`${tower_id}/${flight_id}@${terminal_key}`);
 			ids.push(t.id);
 		}
-		const exact = await releaseAll(url, humanToken, { holder: `${t1}/f1@fix_build`, reason: "finished" });
+		const exact = await releaseAll(url, humanToken, { holder: `${t1}/f1@p_a`, reason: "finished" });
 		expect(exact.status).toBe(200);
 		expect(exact.body.tickets.map(t => t.id)).toEqual(ids.slice(0, 1));
 		const wildcard = await releaseAll(url, humanToken, { holder: `${t1}/%`, reason: "no such holder" });
@@ -811,6 +799,8 @@ describe("controller news, state, and session rows", () => {
 		const ctrl1b = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: t1b, terminal_key: "ctrl1b" });
 		const ctrl1c = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: t1c, terminal_key: "ctrl1c" });
 		const ctrl1d = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: t1d, terminal_key: "ctrl1d" });
+		await mkFlight(w.url, ctrl1c, t1c, "fc", "term-c", "/work/repo-t1c");
+		await mkFlight(w.url, ctrl1d, t1d, "fd", "term-d", "/work/repo-t1d");
 		const pilot1c = await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: t1c, flight_id: "fc", terminal_key: "term-c" });
 		const pilot1d = await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: t1d, flight_id: "fd", terminal_key: "term-d" });
 
@@ -819,6 +809,7 @@ describe("controller news, state, and session rows", () => {
 		const t3 = await mkTicket(w.url, w.pilot1a, { title: "U3" });
 		const u2 = (await getTicket(w.url, w.ctrl1, t2.id)).body.updates[0]!.id;
 
+		// f1 is already created in setupWorld with title "f1" and charter "work".
 		for (const text of ["p1", "p2", "p3"]) {
 			expect(
 				(await api(w.url, `/api/v1/machine/towers/${w.t1}/messages`, "POST", bearer(w.pilot1a), { to: "controller", text })).status,
@@ -865,16 +856,15 @@ describe("controller news, state, and session rows", () => {
 
 	test("condition marks isolate across towers and survive a server restart", async () => {
 		const w = await setupWorld();
-		const f1T1 = await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1");
-		const f2T1 = await setFlightTerminal(w.url, w.humanToken, w.t1, "f2", "term2");
-		const f1T2 = await putFlight(w.url, w.humanToken, w.t2, "f1", "term1");
+		const f1T2 = (await mkFlight(w.url, w.humanToken, w.t2, "f1", "term1", "/work/repo")).id;
 		const db = new Database(path.join(w.home, "airport.db"));
 		try {
+			const fid = (t: string, cs: string) => db.query<{ id: string }, [string, string]>("SELECT id FROM flights WHERE tower_id = ? AND callsign = ?").get(t, cs)!.id;
 			const ctrl1Agent = db.query<{ id: string }, [string]>("SELECT id FROM agents WHERE tower_id = ? AND kind = 'controller'").get(w.t1)!.id;
 			const ctrl2Agent = db.query<{ id: string }, [string]>("SELECT id FROM agents WHERE tower_id = ? AND kind = 'controller'").get(w.t2)!.id;
 			db.run(
 				"INSERT INTO controller_condition_acks (agent_id, flight_id, condition) VALUES (?, ?, 'blocked'), (?, ?, 'ended'), (?, ?, 'blocked')",
-				[ctrl1Agent, f1T1, ctrl1Agent, f2T1, ctrl2Agent, f1T2],
+				[ctrl1Agent, fid(w.t1, "f1"), ctrl1Agent, fid(w.t1, "f2"), ctrl2Agent, f1T2],
 			);
 		} finally {
 			db.close();
@@ -939,9 +929,9 @@ describe("controller news, state, and session rows", () => {
 
 	test("session PATCH ignores missing key, case mismatches, and wildcards, list isolates by prefix and tower, and DELETE sessions is 405", async () => {
 		const w = await setupWorld();
-		await putFlight(w.url, w.humanToken, w.t1, "fix-build", "term1");
-		await putFlight(w.url, w.humanToken, w.t1, "fixxbuild", "term2");
-		await putFlight(w.url, w.humanToken, w.t2, "fix-build", "term9");
+		await mkFlight(w.url, w.humanToken, w.t1, "fix-build", "term1", "/work/repo");
+		await mkFlight(w.url, w.humanToken, w.t1, "fixxbuild", "term2", "/work/repo");
+		await mkFlight(w.url, w.humanToken, w.t2, "fix-build", "term9", "/work/repo");
 		const list = (tower: string, tok: string, prefix?: string) =>
 			api<SessionList>(
 				w.url,

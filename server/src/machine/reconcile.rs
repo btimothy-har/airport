@@ -3,12 +3,11 @@
 use std::sync::Arc;
 
 use airport_protocol::{AgentId, AgentKind};
-use rusqlite::{Transaction, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use tokio::sync::broadcast;
 
 use crate::agents::sessions::store::{
-    find_live_session_by_key_tx, insert_presence_event, mark_terminal_sessions_ended,
-    project_session_key,
+    insert_presence_event, mark_terminal_sessions_ended, project_session_key,
 };
 use crate::agents::towers::store::require_active_tower;
 use crate::connections::ConnectionRegistry;
@@ -16,9 +15,9 @@ use crate::contract::ServerEvent;
 use crate::machine::feed::HerdrFeed;
 use crate::machine::runtime::MachineRuntime;
 use crate::store::{Store, StoreConfig, StoreError, internal, now_ms};
-use crate::tickets::updates::release_tickets_for_holder_tx;
+use crate::tickets::release::{ReleaseTarget, release_target_for_agent_tx};
+use crate::tickets::updates::release_tickets_for_target_tx;
 
-const SERVER_AUTHOR: &str = "server";
 const SESSION_ENDED_REASON: &str = "the flight's session ended";
 
 #[derive(Clone)]
@@ -47,15 +46,15 @@ fn tower_is_active(tx: &Transaction<'_>, tower_id: &str) -> Result<bool, StoreEr
 fn release_tx(
     tx: &Transaction<'_>,
     cfg: StoreConfig,
-    holder: &str,
+    target: &ReleaseTarget,
     tower_id: &str,
     now: i64,
 ) -> Result<(Vec<i64>, Vec<ServerEvent>), StoreError> {
-    let (released, evs) = release_tickets_for_holder_tx(
+    let (released, evs) = release_tickets_for_target_tx(
         tx,
         cfg,
-        holder,
-        SERVER_AUTHOR,
+        target,
+        &crate::tickets::actors::ActorRef::Program,
         SESSION_ENDED_REASON,
         Some(tower_id),
         now,
@@ -148,8 +147,9 @@ fn reconcile_matching(
                 first_err = Some(e);
             }
         }
-        for holder in find_orphan_holders(&deps.store, &tower_id, &matches_term)? {
-            if let Err(e) = release_orphan_holder(deps, &tower_id, &holder, Some(cutoff_ms))
+        for (flight_id, holder) in find_orphan_holders(&deps.store, &tower_id, &matches_term)? {
+            if let Err(e) =
+                release_orphan_holder(deps, &tower_id, &flight_id, &holder, Some(cutoff_ms))
                 && first_err.is_none()
             {
                 first_err = Some(e);
@@ -175,25 +175,34 @@ fn find_orphan_holders(
     store: &Store,
     tower_id: &str,
     mut term_matches: impl FnMut(&str, &str, &str) -> bool,
-) -> Result<Vec<String>, StoreError> {
-    let prefix = format!("{tower_id}/");
+) -> Result<Vec<(airport_protocol::FlightId, String)>, StoreError> {
     store.with_conn(|conn| {
         let mut stmt = conn
             .prepare(
-                "SELECT DISTINCT holder FROM tickets
-                 WHERE holder IS NOT NULL AND state IN ('claimed', 'blocked')
-                   AND instr(holder, ?1) = 1
-                 ORDER BY holder ASC",
+                "SELECT DISTINCT t.holding_flight_id,
+                        hf.tower_id || '/' || hf.callsign || '@' || COALESCE(hast.terminal, '')
+                 FROM tickets t
+                 JOIN flights hf ON hf.id = t.holding_flight_id
+                 JOIN agents ha ON ha.id = t.holding_agent_id
+                 JOIN agent_state hast ON hast.agent_id = ha.id
+                 WHERE t.holder_kind = 'flight' AND t.state IN ('claimed', 'blocked')
+                   AND hf.tower_id = ?1
+                 ORDER BY 1 ASC",
             )
             .map_err(internal)?;
         let holders = stmt
-            .query_map(params![prefix], |r| r.get::<_, String>(0))
+            .query_map(params![tower_id], |r| {
+                Ok((
+                    airport_protocol::FlightId::new(r.get::<_, String>(0)?),
+                    r.get::<_, String>(1)?,
+                ))
+            })
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
         Ok(holders
             .into_iter()
-            .filter(|h| {
+            .filter(|(_, h)| {
                 h.rsplit_once('@')
                     .is_some_and(|(_, t)| term_matches(tower_id, h, t))
             })
@@ -230,8 +239,17 @@ pub(crate) fn end_session_and_release(
             return Ok(None);
         };
         let mut events = vec![insert_presence_event(&tx, cfg, tower_id, &updated, now)?];
-        let released_ids = if session_owns_holder(tower_id, session_key, terminal) {
-            let (ids, ticket_evs) = release_tx(&tx, cfg, session_key, tower_id, now)?;
+        let has_other_live: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sessions WHERE agent_id = ?1 AND ended_at IS NULL)",
+                params![updated.agent_id.as_str()],
+                |r| r.get(0),
+            )
+            .map_err(internal)?;
+        let released_ids = if !has_other_live
+            && let Some(target) = release_target_for_agent_tx(&tx, &updated.agent_id)?
+        {
+            let (ids, ticket_evs) = release_tx(&tx, cfg, &target, tower_id, now)?;
             events.extend(ticket_evs);
             ids
         } else {
@@ -257,6 +275,7 @@ pub(crate) fn end_session_and_release(
 pub(crate) fn release_orphan_holder(
     deps: &ReconcileDeps,
     tower_id: &str,
+    flight_id: &airport_protocol::FlightId,
     holder: &str,
     snapshot_at: Option<i64>,
 ) -> Result<Vec<i64>, StoreError> {
@@ -280,16 +299,34 @@ pub(crate) fn release_orphan_holder(
         {
             return Ok(None);
         }
-        let live = find_live_session_by_key_tx(&tx, tower_id, holder)?;
-        if let Some((Some(active_term), started_at)) = live
-            && (!deps
-                .feed
-                .is_session_terminal_gone(tower_id, holder, &active_term)
-                || snapshot_at.is_some_and(|snap| started_at > snap))
-        {
-            return Ok(None);
+        let live: Option<(Option<String>, i64)> = tx
+            .query_row(
+                "SELECT s.terminal, s.started_at
+                 FROM sessions s
+                 JOIN agents a ON a.id = s.agent_id
+                 WHERE a.flight_id = ?1 AND a.kind = 'pilot' AND s.ended_at IS NULL
+                 ORDER BY s.started_at DESC, s.id DESC
+                 LIMIT 1",
+                params![flight_id.as_str()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(internal)?;
+        if let Some((active_term, started_at)) = live {
+            let term_live = active_term
+                .as_deref()
+                .is_none_or(|t| !deps.feed.is_session_terminal_gone(tower_id, holder, t));
+            if term_live || snapshot_at.is_some_and(|snap| started_at > snap) {
+                return Ok(None);
+            }
         }
-        let (released_ids, events) = release_tx(&tx, cfg, holder, tower_id, now)?;
+        let (released_ids, events) = release_tx(
+            &tx,
+            cfg,
+            &ReleaseTarget::Flight(flight_id.clone()),
+            tower_id,
+            now,
+        )?;
         if released_ids.is_empty() {
             return Ok(None);
         }

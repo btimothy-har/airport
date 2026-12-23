@@ -309,6 +309,21 @@ pub(crate) fn agent_by_flight_conn(
     .map_err(internal)
 }
 
+/// Looks up the `AgentId` associated with a token ID (`None` for human tokens or missing tokens).
+pub(crate) fn agent_by_token_id_conn(
+    conn: &rusqlite::Connection,
+    token_id: &str,
+) -> Result<Option<AgentId>, StoreError> {
+    conn.query_row(
+        "SELECT agent_id FROM tokens WHERE token_id = ?1",
+        params![token_id],
+        |r| r.get::<_, Option<String>>(0),
+    )
+    .optional()
+    .map(|opt| opt.flatten().map(AgentId::new))
+    .map_err(internal)
+}
+
 /// Loads an agent's kind and (for pilots) flight callsign, verifying it belongs to `tower_id`.
 pub(crate) fn load_agent_in_tower_conn(
     conn: &rusqlite::Connection,
