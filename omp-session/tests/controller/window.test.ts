@@ -289,6 +289,38 @@ describe("the controller's 10-second unread-count window and mid-turn aside", ()
 		expect(activeTimers(controller, WINDOW_MS)).toHaveLength(1);
 	});
 
+	test("a synchronous pi.sendMessage throw at window close arms one bounded afterTurn retry", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		await controller.fire("session_start");
+		await waitForLive(controller);
+		const pilot = await pilotClient(controller);
+
+		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "First", body: "b" });
+		await waitFor(() => controller.messages.length === 1);
+		const firstWindow = activeTimers(controller, WINDOW_MS)[0];
+
+		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Second", body: "b" });
+		await Bun.sleep(150);
+		let failuresLeft = 2;
+		const origPush = controller.messages.push.bind(controller.messages);
+		controller.messages.push = ((...items: Parameters<typeof origPush>) => {
+			if (failuresLeft > 0) {
+				failuresLeft--;
+				throw new Error("omp busy");
+			}
+			return origPush(...items);
+		}) as typeof controller.messages.push;
+
+		await firstWindow.run();
+		expect(controller.messages).toHaveLength(1);
+		const retry1 = activeTimers(controller, AFTER_TURN_MS);
+		expect(retry1).toHaveLength(1);
+
+		await retry1[0].run();
+		expect(controller.messages).toHaveLength(1);
+		expect(activeTimers(controller, AFTER_TURN_MS).filter(t => t !== retry1[0])).toEqual([]);
+	});
+
 	test.each([
 		["idle burst, window close, second burst, empty close, immediate send", ["push:1:0", "push:2:0", "push:3:0", "win", "push:4:0", "win", "win", "push:5:0"], [1, 3, 4, 5]],
 		["mid-turn aside, read during open window, arrival during window, window close", ["turn_start", "push:1:0", "push:0:0", "push:1:0", "win"], [1, 1]],

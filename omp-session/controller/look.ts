@@ -33,6 +33,7 @@ export function registerLook(s: AirportSession): Look {
 	let inboxSeq = 0;
 	let needsRefreshAfterTurn = false;
 	let refreshRetries = 0;
+	let sendRetries = 0;
 	let postTurn = false;
 	const cancelTimer = (ctx?: ExtensionContext): void => {
 		if (!afterTurn) return;
@@ -44,19 +45,24 @@ export function registerLook(s: AirportSession): Look {
 	const sendCount = (ctx: ExtensionContext, counts: InboxUnreadCounts): boolean => {
 		if (muted || counts.total <= 0) return false;
 		if (postTurn && !ctx.isIdle()) {
-			pendingCounts = counts;
+			if (!pendingCounts) pendingCounts = counts;
 			armAfterTurn(ctx);
 			return false;
 		}
-		pendingCounts = undefined;
 		try {
 			pi.sendMessage(
 				{ customType: UNREAD_CUSTOM_TYPE, content: unreadLine(counts.total), display: true, attribution: "agent" },
 				ASIDE_CUSTOM_DELIVERY,
 			);
+			sendRetries = 0;
+			pendingCounts = undefined;
 			return true;
 		} catch {
-			pendingCounts = counts;
+			if (!pendingCounts) pendingCounts = counts;
+			if (sendRetries < 1) {
+				sendRetries++;
+				armAfterTurn(ctx);
+			}
 			return false;
 		}
 	};
@@ -79,8 +85,11 @@ export function registerLook(s: AirportSession): Look {
 				if (fallback && fallback.total > 0) {
 					refreshRetries = 0;
 					needsRefreshAfterTurn = false;
-					if (ctx.isIdle()) window.offer(ctx, fallback);
-					else pendingCounts = fallback;
+					if (ctx.isIdle()) {
+						if (window.offer(ctx, fallback) === "queued") pendingCounts = fallback;
+					} else {
+						pendingCounts = fallback;
+					}
 				} else if (refreshRetries < 1) {
 					refreshRetries++;
 					armAfterTurn(ctx, AFTER_TURN_MS * 3);
@@ -98,14 +107,21 @@ export function registerLook(s: AirportSession): Look {
 		afterTurn = ctx.setTimeout(() => {
 			afterTurn = undefined;
 			afterTurnCtx = undefined;
+			if (muted) {
+				postTurn = false;
+				return;
+			}
+			if (!ctx.isIdle()) {
+				armAfterTurn(ctx, delayMs);
+				return;
+			}
 			postTurn = false;
-			if (muted || !ctx.isIdle()) return;
 			if (needsRefreshAfterTurn) {
 				refreshAfterTurn(ctx);
 			} else if (pendingCounts && pendingCounts.total > 0) {
 				const next = pendingCounts;
 				pendingCounts = undefined;
-				window.offer(ctx, next);
+				if (window.offer(ctx, next) === "queued") pendingCounts = next;
 			}
 		}, delayMs);
 	};
@@ -113,6 +129,7 @@ export function registerLook(s: AirportSession): Look {
 	const onUnreadCounts = (ctx: ExtensionContext | undefined, counts: InboxUnreadCounts): void => {
 		inboxSeq++;
 		refreshRetries = 0;
+		sendRetries = 0;
 		if (muted) return;
 		if (counts.total <= 0) {
 			pendingCounts = undefined;
@@ -129,12 +146,12 @@ export function registerLook(s: AirportSession): Look {
 			needsRefreshAfterTurn = false;
 			pendingCounts = undefined;
 			cancelTimer(ctx);
-			window.offer(ctx, counts);
+			if (window.offer(ctx, counts) === "queued") pendingCounts = counts;
 		} else if (postTurn) {
 			pendingCounts = counts;
 			armAfterTurn(ctx);
 		} else {
-			window.offer(ctx, counts);
+			if (window.offer(ctx, counts) === "queued") pendingCounts = counts;
 		}
 	};
 
@@ -142,6 +159,7 @@ export function registerLook(s: AirportSession): Look {
 		if (resetNotified) {
 			inboxSeq++;
 			refreshRetries = 0;
+			sendRetries = 0;
 			pendingCounts = undefined;
 			needsRefreshAfterTurn = false;
 			cancelTimer(ctx);
@@ -166,6 +184,7 @@ export function registerLook(s: AirportSession): Look {
 		if (muted) {
 			inboxSeq++;
 			refreshRetries = 0;
+			sendRetries = 0;
 			pendingCounts = undefined;
 			needsRefreshAfterTurn = false;
 			postTurn = false;
@@ -221,6 +240,7 @@ export function registerLook(s: AirportSession): Look {
 	const stop = (ctx: ExtensionContext): void => {
 		inboxSeq++;
 		refreshRetries = 0;
+		sendRetries = 0;
 		pendingCounts = undefined;
 		needsRefreshAfterTurn = false;
 		postTurn = false;

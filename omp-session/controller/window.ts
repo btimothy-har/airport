@@ -11,8 +11,10 @@ export const WINDOW_MS = 10_000;
 
 export const countsKey = (counts: InboxUnreadCounts): string => `${counts.updates}:${counts.messages}:${counts.conditions}`;
 
+export type OfferOutcome = "sent" | "queued" | "ignored";
+
 export interface UnreadWindow {
-	offer: (ctx: ExtensionContext, counts: InboxUnreadCounts) => void;
+	offer: (ctx: ExtensionContext, counts: InboxUnreadCounts) => OfferOutcome;
 	onRead: (remaining: InboxUnreadCounts) => void;
 	reset: (ctx?: ExtensionContext) => void;
 }
@@ -50,12 +52,12 @@ export function createUnreadWindow(send: (ctx: ExtensionContext, counts: InboxUn
 		}, WINDOW_MS);
 	};
 
-	const offer = (ctx: ExtensionContext, counts: InboxUnreadCounts): void => {
+	const offer = (ctx: ExtensionContext, counts: InboxUnreadCounts): OfferOutcome => {
 		if (counts.total <= 0) {
 			queued = undefined;
 			queuedCtx = undefined;
 			lastSentKey = "";
-			return;
+			return "ignored";
 		}
 		const key = countsKey(counts);
 		if (key === lastSentKey) {
@@ -63,16 +65,17 @@ export function createUnreadWindow(send: (ctx: ExtensionContext, counts: InboxUn
 				queued = undefined;
 				queuedCtx = undefined;
 			}
-			return;
+			return "ignored";
 		}
 		if (timer) {
 			queued = counts;
 			queuedCtx = ctx;
-			return;
+			return "queued";
 		}
-		if (!send(ctx, counts)) return;
+		if (!send(ctx, counts)) return "ignored";
 		lastSentKey = key;
 		openWindow(ctx);
+		return "sent";
 	};
 
 	const onRead = (_remaining: InboxUnreadCounts): void => {
