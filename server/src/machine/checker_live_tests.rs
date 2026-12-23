@@ -237,6 +237,7 @@ impl LiveRig {
         CheckRequest {
             worktree: repo.to_path_buf(),
             run_dir: self.root.join("runs"),
+            check_id: None,
             instructions: "Read hello.txt, run a command, and yield your verdict.".into(),
             schema: sample_schema(),
             tools: CHECKER_TOOLS.map(String::from).to_vec(),

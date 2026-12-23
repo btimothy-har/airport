@@ -711,10 +711,14 @@ describe("omp-session against the server", () => {
 		expect(await flight.run("ticket", { op: "done", ticket: 1, text: "finished" })).toEqual({ text: "done: #1" });
 
 		const deadline = Date.now() + 4000;
-		while (Date.now() < deadline && !controller.sent.some(m => String(m[0]).includes("4 unread updates from your flights."))) {
+		while (Date.now() < deadline && controller.messages.length === 0) {
 			await Bun.sleep(20);
 		}
-		const sentText = String(controller.sent.at(-1)?.[0] ?? "");
+		await Bun.sleep(150);
+		for (const timer of controller.delayed.filter(t => !t.cleared && t.ms === 10_000)) await timer.run();
+		const last = controller.messages.at(-1)?.[0] as { content?: string } | undefined;
+		const sentText = last?.content ?? "";
+		expect(controller.sent).toEqual([]);
 		expect(sentText).toContain("4 unread updates from your flights.");
 		expect(sentText).not.toContain("SECRET-BLOCK-REASON");
 		expect(sentText).not.toContain("Need a ruling.");

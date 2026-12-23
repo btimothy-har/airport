@@ -373,12 +373,54 @@ describe("a real omp against the real Rust server", () => {
 		await controller.stop();
 
 		const turns = toolTurns(provider.requests);
-		const secondTurnTexts = userTexts(turns[2]);
+		const secondTurnTexts = turns[2].messages.flatMap(m =>
+			typeof m.content === "string" ? [m.content] : partsOf(m).flatMap(p => (p.type === "text" && p.text ? [p.text] : [])),
+		);
 		const countLines = secondTurnTexts.filter(t => t.startsWith("1 unread update from your flights."));
 		expect(countLines).toHaveLength(2);
 		expect(countLines.every(t => !t.includes("secret-second-pilot-note"))).toBe(true);
 	}, 120_000);
 
+	test("a pilot message arriving mid-turn delivers as a custom aside at the next step boundary without interrupting the running tool", async () => {
+		const world = await startWorld();
+		let turn = 0;
+		const provider = standInProvider(async () => {
+			turn++;
+			if (turn === 1) {
+				// Controller is mid-turn waiting on this provider reply; send a pilot message so the SSE aside queues before the tool step boundary.
+				await world.pilot.machine.sendMessage(world.towerId, { to: "controller", text: "secret-mid-turn-body" });
+				await Bun.sleep(200);
+				return { tool: "flight", input: { op: "status" } };
+			}
+			return "text";
+		});
+		openProviders.push(provider);
+		const controller = await spawnInteractive(world.repo, world.controllerEnv(provider.url));
+		await until("controller SSE stream became live", async () => {
+			const row = (await world.human.agents.listSessions(world.towerId, `controller:${world.towerId}`)).find(r => r.key === `controller:${world.towerId}`);
+			return row?.presence === "live";
+		});
+
+		// Start turn 1 with a user prompt (no unread window open yet).
+		const proc = openProcs.at(-1)!;
+		proc.terminal!.write("check status\r");
+		await until("controller received mid-turn aside on second provider request", () => toolTurns(provider.requests).length >= 2);
+		await controller.stop();
+
+		const turns = toolTurns(provider.requests);
+		const secondReq = turns[1];
+		const toolResult = secondReq.messages.flatMap(m => partsOf(m)).find(p => p.type === "tool_result");
+		expect(toolResult?.is_error ?? false).toBe(false);
+		const asideMsg = secondReq.messages.find(m => m.role === "system");
+		expect(asideMsg).toBeDefined();
+		const asideTexts = typeof asideMsg!.content === "string"
+			? [asideMsg!.content]
+			: partsOf(asideMsg!).flatMap(p => (p.type === "text" && p.text ? [p.text] : []));
+		expect(asideTexts).toEqual([
+			"1 unread update from your flights. Reminder: as controller you think with the user and coordinate your flights. You need not read these updates at once, and you may tell the user to wait.",
+		]);
+		expect(asideTexts[0]).not.toContain("secret-mid-turn-body");
+	}, 120_000);
 	test("stopping and restarting the server under a live pilot reports the outage once in fixed words, reconnects, and delivers a post-restart message", async () => {
 		const world = await startWorld();
 		const provider = standInProvider(["text"]);

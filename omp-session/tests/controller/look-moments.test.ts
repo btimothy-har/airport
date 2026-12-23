@@ -1,10 +1,11 @@
 /**
- * Deterministic arrival-moment table for the controller's pushed-inbox notifier (`look.ts` + `updates.ts`).
+ * Deterministic arrival-moment table for the controller's pushed-inbox notifier (`look.ts` + `window.ts` + `updates.ts`).
  */
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
-import { unreadLine } from "../../controller/updates.ts";
+import { WINDOW_MS } from "../../controller/window.ts";
+import { AFTER_TURN_MS } from "../../shared/turns.ts";
 import { CONTROLLER_ENV, boot, closeRigs } from "../../../testing/extension-rig.ts";
-import { pilotClient, sendToController, waitFor, waitForLive } from "./look-helpers.ts";
+import { activeTimers, customUnread, pilotClient, sendToController, waitFor, waitForLive } from "./look-helpers.ts";
 
 afterEach(closeRigs);
 afterAll(closeRigs);
@@ -20,16 +21,8 @@ describe("the controller's pushed inbox notifier", () => {
 		["just after the turn ends and the session is idle", "after_idle", 1],
 	] as const)("delivers unread count when a pilot message arrives %s", async (_label, moment, expectedAfterTurn) => {
 		const controller = await boot(CONTROLLER_ENV);
-		// Real omp resolves pi.sendUserMessage at agent_end of the turn it starts.
-		const pendingTurnResolvers: (() => void)[] = [];
-		controller.deliver = () => {
-			const { promise, resolve } = Promise.withResolvers<void>();
-			pendingTurnResolvers.push(resolve);
-			return promise;
-		};
 		const finishTurn = async () => {
 			await controller.fire("agent_end", { willContinue: false });
-			while (pendingTurnResolvers.length) pendingTurnResolvers.shift()!();
 			await Promise.resolve();
 			await Promise.resolve();
 		};
@@ -63,7 +56,6 @@ describe("the controller's pushed inbox notifier", () => {
 			const sendMsg = (body: string) => sendToController(pilot, controller.space, body);
 			const waitSseTotal = async (expectedTotal: number, fromIndex: number) => {
 				await waitFor(() => sseTotals.slice(fromIndex).includes(expectedTotal));
-				// Allow the SSE stream reader loop to parse the enqueued chunk and invoke onUnreadCounts.
 				await new Promise(resolve => setImmediate(resolve));
 				await new Promise(resolve => setImmediate(resolve));
 			};
@@ -72,28 +64,26 @@ describe("the controller's pushed inbox notifier", () => {
 				await sendMsg(body);
 				await waitSseTotal(expectedTotal, from);
 			};
-			const runArmedTimers = async () => {
-				for (const timer of controller.delayed.filter(t => !t.cleared)) await timer.run();
-			};
 
 			if (moment === "after_agent_end_before_idle") {
-				// A turn with no updates read ends: agent_end fires while isIdle() is still false.
+				// No item 1, so no 10 s window is open; agent_end fires while isIdle() is still false.
 				controller.idle = () => false;
 				await controller.fire("before_agent_start", { systemPrompt: [] });
 				await finishTurn();
 				await postAndWaitSse("secret-late-msg", 1);
-				expect(controller.sent).toEqual([]);
+				expect(controller.messages).toEqual([]);
 				controller.idle = () => true;
-				await runArmedTimers();
-				expect(controller.sent).toEqual([[unreadLine(1), { attribution: "agent" }]]);
-				expect(controller.sent[0][0]).not.toContain("secret-late-msg");
+				for (const timer of activeTimers(controller, AFTER_TURN_MS)) await timer.run();
+				expect(controller.messages).toEqual([customUnread(1)]);
+				expect((controller.messages[0][0] as { content: string }).content).not.toContain("secret-late-msg");
+				expect(activeTimers(controller, WINDOW_MS)).toHaveLength(1);
 				return;
 			}
-
-			// Message 1 arrives while idle and starts turn 1.
+			// Message 1 arrives while idle and opens the 10-second window.
 			await sendMsg("secret-first-msg");
-			await waitFor(() => controller.sent.length === 1);
-			expect(controller.sent[0]).toEqual([unreadLine(1), { attribution: "agent" }]);
+			await waitFor(() => controller.messages.length === 1);
+			expect(controller.messages[0]).toEqual(customUnread(1));
+			const item1Window = activeTimers(controller, WINDOW_MS)[0];
 			controller.idle = () => false;
 			await controller.fire("before_agent_start", { systemPrompt: [] });
 
@@ -148,25 +138,32 @@ describe("the controller's pushed inbox notifier", () => {
 				globalThis.fetch = sseWrappedFetch;
 			}
 
-			// Nothing delivered mid-turn.
-			expect(controller.sent).toHaveLength(1);
+			// Still inside item 1's 10-second window: zero additional messages yet.
+			expect(controller.messages).toHaveLength(1);
 			await finishTurn();
 			controller.idle = () => true;
+
 			if (moment === "after_idle") {
-				await sendMsg("secret-second-msg");
-				await waitFor(() => controller.sent.length === 2);
-				await runArmedTimers();
+				for (const timer of activeTimers(controller, AFTER_TURN_MS)) await timer.run();
+				await postAndWaitSse("secret-second-msg", 1);
+				// Still inside item 1's 10-second window: nothing sent immediately.
+				expect(controller.messages).toHaveLength(1);
+				await item1Window.run();
 			} else {
-				await runArmedTimers();
-				if (expectedAfterTurn > 0) await waitFor(() => controller.sent.length === 2, 500);
+				// afterTurn refreshes /inbox but must NOT send while item 1's 10-second window is open.
+				for (const timer of activeTimers(controller, AFTER_TURN_MS)) await timer.run();
+				await Bun.sleep(100);
+				expect(controller.messages).toHaveLength(1);
+				await item1Window.run();
 			}
 
+			expect(controller.sent).toEqual([]);
 			if (expectedAfterTurn === 0) {
-				expect(controller.sent).toHaveLength(1);
+				expect(controller.messages).toHaveLength(1);
 			} else {
-				expect(controller.sent).toHaveLength(2);
-				expect(controller.sent[1]).toEqual([unreadLine(expectedAfterTurn), { attribution: "agent" }]);
-				expect(controller.sent[1][0]).not.toContain("secret-second-msg");
+				expect(controller.messages).toHaveLength(2);
+				expect(controller.messages[1]).toEqual(customUnread(expectedAfterTurn));
+				expect((controller.messages[1][0] as { content: string }).content).not.toContain("secret-second-msg");
 			}
 		} finally {
 			globalThis.fetch = realFetch;

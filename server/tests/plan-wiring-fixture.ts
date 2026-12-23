@@ -49,6 +49,7 @@ export type CheckerAction = (ctx: {
 	resultFile: string;
 	tools: string;
 	wt: string;
+	cwd: string;
 	finish: (exitCode: number) => void;
 }) => Promise<void> | void;
 
@@ -70,7 +71,7 @@ export async function startCheckerHerdr(
 	opts: HerdrHarnessOpts = {},
 ) {
 	let seq = 0;
-	const runs: Array<{ address: string; resultFile: string; tools: string; labels: Record<string, string> }> = [];
+	const runs: Array<{ address: string; resultFile: string; tools: string; labels: Record<string, string>; cwd: string }> = [];
 	const terms = new Map<string, StandInTerminal>();
 	const killed: string[] = [];
 	const removed: string[] = [];
@@ -92,13 +93,14 @@ export async function startCheckerHerdr(
 			const tools = argv[8] ?? "";
 			const labels = (req.params?.labels ?? {}) as Record<string, string>;
 			const address = `chk${++seq}`;
-			const term: StandInTerminal = { address, state: "live", labels, argv, cwd: wt };
+			const cwd = typeof req.params?.cwd === "string" ? req.params.cwd : wt;
+			const term: StandInTerminal = { address, state: "live", labels, argv, cwd };
 			terms.set(address, term);
 			standIn.setNextSnapshot(Array.from(terms.values()));
 			standIn.sendStarted(address, null, null, labels);
 			reply(term);
 			if (labels["airport.role"] !== "checker") return;
-			const runIndex = runs.push({ address, resultFile, tools, labels });
+			const runIndex = runs.push({ address, resultFile, tools, labels, cwd });
 			const finish = (exitCode: number) => {
 				const cur = terms.get(address);
 				if (cur) {
@@ -109,7 +111,7 @@ export async function startCheckerHerdr(
 				standIn.setNextSnapshot(Array.from(terms.values()));
 				standIn.sendFinished(address, "exited", exitCode);
 			};
-			void Promise.resolve(onCheckerRun({ runIndex, resultFile, tools, wt, finish }));
+			void Promise.resolve(onCheckerRun({ runIndex, resultFile, tools, wt, cwd, finish }));
 		} else if (req.method === "terminal.get") {
 			if (opts.failGetRemaining && opts.failGetRemaining() > 0) {
 				opts.onFailGet?.();
