@@ -10399,6 +10399,56 @@
           }
         }
       },
+      "TicketLink": {
+        "type": "object",
+        "required": [
+          "id",
+          "ticket_id",
+          "kind",
+          "value",
+          "author",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "author": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TicketLinkKind"
+          },
+          "ticket_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "update_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1
+          }
+        }
+      },
+      "TicketLinkKind": {
+        "type": "string",
+        "enum": [
+          "branch",
+          "pull"
+        ]
+      },
       "TicketListResponse": {
         "type": "object",
         "required": [
@@ -10546,7 +10596,6 @@
         "required": [
           "id",
           "ticket_id",
-          "state",
           "kind",
           "author",
           "text",
@@ -10559,12 +10608,6 @@
           },
           "author": {
             "type": "string"
-          },
-          "branch": {
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "closed_as": {
             "oneOf": [
@@ -10583,15 +10626,15 @@
           "kind": {
             "$ref": "#/components/schemas/TicketUpdateKind"
           },
-          "pull": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "maxLength": 300
-          },
           "state": {
-            "$ref": "#/components/schemas/TicketState"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TicketState"
+              }
+            ]
           },
           "text": {
             "type": "string",
@@ -10605,7 +10648,7 @@
       },
       "TicketUpdateKind": {
         "type": "string",
-        "description": "Explicit lifecycle event kind recorded on each `ticket_updates` row:\n`filed` (initial creation), `note` (same-state text update), `promote` (`new -> ready`),\n`rerank` (`ready -> ready` with explicit `rank`), `claim` (claiming or unblocking own ticket),\n`takeover` (different session claiming a held ticket), `block` (`-> blocked`), `done` (`-> done`),\n`release` (holder letting go `-> ready`), `release_session_end` (automatic `release-all` when a session ends),\n`return` (`done -> ready`), and `close` (`-> closed`).",
+        "description": "Explicit lifecycle event kind recorded on each `ticket_updates` row:\n`filed` (initial creation), `note` (text note with `state = null`), `promote` (`new -> ready`),\n`rerank` (`ready -> ready` with explicit `rank`), `claim` (claiming or unblocking own ticket),\n`takeover` (different session claiming a held ticket), `block` (`-> blocked`), `done` (`-> done`),\n`release` (holder letting go `-> ready`), `release_session_end` (automatic `release-all` when a session ends),\n`return` (`done -> ready`), and `close` (`-> closed`).",
         "enum": [
           "filed",
           "note",
@@ -10647,6 +10690,7 @@
         "required": [
           "ticket",
           "updates",
+          "links",
           "children",
           "waits_for",
           "labels"
@@ -10662,6 +10706,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/TicketLabel"
+            }
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketLink"
             }
           },
           "parent_ref": {

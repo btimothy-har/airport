@@ -90,7 +90,7 @@ pub enum TicketState {
 }
 
 /// Explicit lifecycle event kind recorded on each `ticket_updates` row:
-/// `filed` (initial creation), `note` (same-state text update), `promote` (`new -> ready`),
+/// `filed` (initial creation), `note` (text note with `state = null`), `promote` (`new -> ready`),
 /// `rerank` (`ready -> ready` with explicit `rank`), `claim` (claiming or unblocking own ticket),
 /// `takeover` (different session claiming a held ticket), `block` (`-> blocked`), `done` (`-> done`),
 /// `release` (holder letting go `-> ready`), `release_session_end` (automatic `release-all` when a session ends),
@@ -190,19 +190,37 @@ pub struct Ticket {
     pub updated_at: i64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TicketLinkKind {
+    Branch,
+    Pull,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TicketLink {
+    pub id: i64,
+    pub ticket_id: i64,
+    pub kind: TicketLinkKind,
+    #[cfg_attr(feature = "openapi", schema(min_length = 1, max_length = 300))]
+    pub value: String,
+    pub author: String,
+    pub update_id: Option<i64>,
+    pub at: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct TicketUpdate {
     pub id: i64,
     pub ticket_id: i64,
-    pub state: TicketState,
+    pub state: Option<TicketState>,
     pub kind: TicketUpdateKind,
     pub author: String,
     #[cfg_attr(feature = "openapi", schema(max_length = 8000))]
     pub text: String,
-    pub branch: Option<String>,
-    #[cfg_attr(feature = "openapi", schema(max_length = 300))]
-    pub pull: Option<String>,
     pub closed_as: Option<CloseReason>,
     pub at: i64,
 }
@@ -253,6 +271,7 @@ pub struct TicketListResponse {
 pub struct TicketView {
     pub ticket: Ticket,
     pub updates: Vec<TicketUpdate>,
+    pub links: Vec<TicketLink>,
     pub children: Vec<TicketRef>,
     pub parent_ref: Option<TicketRef>,
     pub waits_for: Vec<TicketWaitRef>,

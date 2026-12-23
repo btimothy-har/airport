@@ -71,7 +71,7 @@ async function setupNewsHistory() {
 				(12, 2, 'blocked', 'block', '${w.t2}/f9@term9', '', 0),
 				(13, 2, 'done', 'done', '${t1b}/fb@termb', '', 0),
 				(14, 2, 'ready', 'release', '${t1b}/fb@termb', '', 0),
-				(15, 3, 'done', 'note', '${w.t1}/f1@term1', '', 0),
+				(15, 3, NULL, 'note', '${w.t1}/f1@term1', '', 0),
 				(17, 5, 'done', 'done', '${w.t1}/f1@term1', '', 0),
 				(20, 4, 'ready', 'promote', 'controller:${w.t1}', 'Ordinary ready', 0),
 				(21, 7, 'new', 'filed', 'human', '', 0),
