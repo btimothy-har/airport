@@ -294,6 +294,3 @@ export function folderHeldMessage(claim: { tower_id: string; place_key: string; 
 	}
 	return `this folder's tower is already held by tower ${claim.tower_id} (if its session ended, close its tower terminal in Herdr and open a new tower, or run \`airport tower release ${claim.place_key}\` in a plain terminal)`;
 }
-
-/** Shown when the running server is older than the installed airport and lacks a required capability. */
-export const SERVER_OLDER_MESSAGE = "the airport server is older than the installed airport: run `airport server-agent restart` in a plain terminal";

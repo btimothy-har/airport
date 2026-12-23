@@ -1263,7 +1263,7 @@ export interface components {
         CompactionReason: "threshold" | "overflow" | "idle" | "incomplete";
         ConditionEntry: {
             condition: components["schemas"]["FlightCondition"];
-            flight_id?: null | components["schemas"]["FlightId"];
+            flight_id: components["schemas"]["FlightId"];
             flight_terminal: string;
             /** Format: int64 */
             hold_number?: number | null;
@@ -1551,8 +1551,8 @@ export interface components {
         InboxCondition: "ended" | "blocked" | "error" | "unregistered" | "held" | "idle";
         InboxConditionEntry: {
             condition: components["schemas"]["InboxCondition"];
-            flight_id?: null | components["schemas"]["FlightId"];
-            flight_terminal: string;
+            flight_id: components["schemas"]["FlightId"];
+            flight_terminal?: string;
             /** Format: int64 */
             hold_number?: number | null;
         };
@@ -1957,7 +1957,8 @@ export interface components {
             worktree?: string | null;
         };
         ReleaseAllTicketsRequest: {
-            holder: string;
+            agent_id?: null | components["schemas"]["AgentId"];
+            flight_id?: null | components["schemas"]["FlightId"];
             reason: string;
         };
         ReleaseAllTicketsResponse: {
@@ -2377,7 +2378,7 @@ export interface components {
         WorkingCopyRecord: {
             base: string;
             branch: string;
-            kind?: components["schemas"]["WorkingCopyKind"];
+            kind: components["schemas"]["WorkingCopyKind"];
             path: string;
             subfolder?: string | null;
         };

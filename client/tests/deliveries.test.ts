@@ -14,7 +14,7 @@ async function setupAgents(srv: RunningServer) {
 		repo: { key: "/work/repo-t1", label: "repo", main: "/tmp/t1" },
 		terminal: "p1",
 		launched: Date.now(),
-		copy: { path: "/tmp/wt-f1", branch: "wt/f1", base: "main" },
+		copy: { kind: "full", path: "/tmp/wt-f1", branch: "wt/f1", base: "main" },
 	});
 	const res = await fetch(`${srv.url}/api/v1/towers/${encodeURIComponent(tower.id)}/agents?kind=controller`, {
 		headers: { authorization: `Bearer ${srv.humanToken}` },

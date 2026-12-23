@@ -154,7 +154,7 @@ async function startWorld(): Promise<TestWorld> {
 		repo: { key: placeKey, label: TOWER_LABEL, main: repo },
 		terminal: TERMINAL,
 		launched: Date.now(),
-		copy: { path: worktree, branch: "wt/a", base: "main" },
+		copy: { kind: "full", path: worktree, branch: "wt/a", base: "main" },
 	});
 	const pilotAgentId = flight.pilot_agent_id;
 	const controllerMint = await mintTokenFile(server, { role: "controller", tower_id: towerId });

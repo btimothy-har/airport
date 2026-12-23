@@ -9,6 +9,7 @@ import {
 	mkTicket,
 	mkTower,
 	postUpdate,
+	setFlightTerminal,
 } from "./tickets-fixture.ts";
 
 type AssignTicketResponse = components["schemas"]["AssignTicketResponse"];
@@ -126,7 +127,7 @@ describe("tickets holder, assignee, and withdrawals by flight and agent id", () 
 		expect(asg.body.recorded).toBe(true);
 
 		const rel = await api<ReleaseAllTicketsResponse>(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
-			holder: `${w.t1}/f1@term1`,
+			flight_id: f1Id,
 			reason: "session ended",
 		});
 		expect(rel.status).toBe(200);
@@ -222,5 +223,57 @@ describe("tickets holder, assignee, and withdrawals by flight and agent id", () 
 		);
 		expect(byRawId.body.tickets).toEqual([]);
 		expect(f2.id).toMatch(/^fl_[0-9a-f]{16}$/);
+	});
+
+	test("release-all by flight_id or agent_id releases claims after terminal change and refuses text holder", async () => {
+		const w = await setupWorld();
+		const f1Id = await flightId(w.url, w.ctrl1, w.t1, "f1");
+		const tk = await mkTicket(w.url, w.ctrl1, { title: "Terminal moved claim" });
+		await postUpdate(w.url, w.ctrl1, tk.id, { state: "ready", text: "go" });
+		expect((await postUpdate(w.url, w.pilot1a, tk.id, { state: "claimed", text: "start" })).status).toBe(201);
+
+		// Change f1's terminal so the old display text no longer matches.
+		await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1-moved");
+
+		const byText = await api<ErrBody>(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
+			holder: `${w.t1}/f1@term1`,
+			reason: "stale text",
+		});
+		expect(byText.status).toBe(400);
+
+		const byFlightId = await api<ReleaseAllTicketsResponse>(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
+			flight_id: f1Id,
+			reason: "terminal changed",
+		});
+		expect(byFlightId.status).toBe(200);
+		expect(byFlightId.body.tickets.map(t => t.id)).toEqual([tk.id]);
+		expect(byFlightId.body.tickets[0]).toMatchObject({ state: "ready", holder: null });
+
+		// Releasing by agent_id covers both pilot and controller agents and enforces tower scope.
+		const agents = await api<{ agents: Array<{ id: string; kind: string; flight_id: string | null }> }>(
+			w.url,
+			`/api/v1/towers/${w.t1}/agents`,
+			"GET",
+			bearer(w.ctrl1),
+		);
+		const pilotAgentId = agents.body.agents.find(a => a.kind === "pilot" && a.flight_id === f1Id)!.id;
+		const ctrlAgentId = agents.body.agents.find(a => a.kind === "controller")!.id;
+		expect((await postUpdate(w.url, w.pilot1a, tk.id, { state: "claimed", text: "reclaim" })).status).toBe(201);
+		expect((await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl2), { agent_id: pilotAgentId, reason: "other" })).status).toBe(403);
+		const byPilotAgent = await api<ReleaseAllTicketsResponse>(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
+			agent_id: pilotAgentId,
+			reason: "by pilot agent",
+		});
+		expect(byPilotAgent.status).toBe(200);
+		expect(byPilotAgent.body.tickets.map(t => t.id)).toEqual([tk.id]);
+
+		expect((await postUpdate(w.url, w.ctrl1, tk.id, { state: "claimed", text: "ctrl claim" })).status).toBe(201);
+		expect((await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl2), { agent_id: ctrlAgentId, reason: "other" })).status).toBe(403);
+		const byCtrlAgent = await api<ReleaseAllTicketsResponse>(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.humanToken), {
+			agent_id: ctrlAgentId,
+			reason: "by controller agent",
+		});
+		expect(byCtrlAgent.status).toBe(200);
+		expect(byCtrlAgent.body.tickets.map(t => t.id)).toEqual([tk.id]);
 	});
 });

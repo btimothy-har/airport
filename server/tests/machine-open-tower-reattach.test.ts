@@ -48,7 +48,7 @@ describe("POST /api/v1/machine/towers/open — refusal, reattach, and choose mod
 				title: "keep me",
 				charter: "work",
 				repo: { key: repo, label: "repo", main: repo },
-				copy: { base: "main", branch: "feat/keep", path: repo },
+				copy: { kind: "full", base: "main", branch: "feat/keep", path: repo },
 				terminal: "t-fl-1",
 				launched: Date.now(),
 				effort: "med",

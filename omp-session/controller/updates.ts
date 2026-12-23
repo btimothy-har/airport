@@ -37,7 +37,7 @@ const conditionKey = (entry: InboxConditionEntry): string =>
 	entry.hold_number !== undefined && entry.hold_number !== null ? `${entry.condition} ${entry.hold_number}` : entry.condition;
 /** The line of `flight updates` for an unread server condition, keyed `<flight id>@<terminal>`. */
 const conditionLine = (entry: InboxConditionEntry): string => {
-	const key = entry.flight_terminal;
+	const key = entry.flight_terminal ?? "";
 	const at = key.lastIndexOf("@");
 	const flight = at >= 0 ? key.slice(0, at) : key;
 	const terminal = at >= 0 ? key.slice(at + 1) : "";

@@ -33,7 +33,7 @@ async function addFlight(srv: RunningServer, tower: string, flight: string, term
 	await post(`${url}/api/v1/towers/${tower}/sessions`, human, { key: `${tower}/${flight}@${term}`, terminal: term, run_id: `r_${flight}` });
 	await openSse(url, pilotTok, `?tower_id=${tower}&session_key=${encodeURIComponent(`${tower}/${flight}@${term}`)}&run_id=r_${flight}`);
 	await waitUntil(`${flight} live`, async () => (await getJson<TowerStatus>(`${url}/api/v1/towers/${tower}/status`, human)).flights.find(f => f.callsign === flight)?.presence === "live");
-	return pilotTok;
+	return { id: fl.id, token: pilotTok };
 }
 
 describe("Herdr-only status and inbox read behaviour", () => {
@@ -51,13 +51,13 @@ describe("Herdr-only status and inbox read behaviour", () => {
 		const tok = srv.humanToken;
 		const { id: t1 } = (await (await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/p1", folder: "/p1" })).json()) as { id: string };
 		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: t1 })).token;
-		const tokens: Record<string, string> = {};
+		const flights: Record<string, { id: string; token: string }> = {};
 		for (const [f, term] of [["fw", "pw"], ["fd", "pd"], ["fo", "po"], ["fx", "px"]] as const) {
 			standIn.sendLabels(term, { "airport.tower": t1, "airport.flight": f });
-			tokens[f] = await addFlight(srv, t1, f, term);
+			flights[f] = await addFlight(srv, t1, f, term);
 		}
-		const pwTok = tokens.fw!;
-		const pdTok = tokens.fd!;
+		const pwTok = flights.fw!.token;
+		const pdTok = flights.fd!.token;
 		standIn.sendFinished("px");
 		await waitUntil("fx ended", async () => (await getJson<TowerStatus>(`${srv.url}/api/v1/towers/${t1}/status`, tok)).flights.find(f => f.callsign === "fx")?.presence === "ended");
 		const st = await getJson<TowerStatus>(`${srv.url}/api/v1/towers/${t1}/status`, tok);
@@ -72,7 +72,7 @@ describe("Herdr-only status and inbox read behaviour", () => {
 		}
 		await waitUntil("fd idle from Done", async () => (await getJson<Inbox>(`${srv.url}/api/v1/towers/${t1}/inbox`, ctrl)).conditions.some(c => c.flight_terminal === "fd@pd" && c.condition === "idle"));
 		expect((await getJson<Inbox>(`${srv.url}/api/v1/towers/${t1}/inbox`, ctrl)).conditions.some(c => c.flight_terminal === "fw@pw")).toBe(false);
-		await post(`${srv.url}/api/v1/towers/${t1}/inbox/read`, ctrl, { conditions: [{ flight_terminal: "fx@px", condition: "ended" }] });
+		await post(`${srv.url}/api/v1/towers/${t1}/inbox/read`, ctrl, { conditions: [{ flight_id: flights.fx!.id, flight_terminal: "fx@px", condition: "ended" }] });
 		const ctrlEvents = await openSse(srv.url, ctrl, `?tower_id=${t1}&scope=inbox_unread_updated`);
 		await waitUntil("initial SSE frame has conditions 1", async () => ctrlEvents.join("").includes('"conditions":1'));
 		const afterInitial = ctrlEvents.length;

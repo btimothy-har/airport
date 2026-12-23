@@ -42,7 +42,7 @@ const upsertAlphaFlight = async (rig: Rig, callsign = "a", terminal = "t7") => {
 		repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
 		terminal,
 		launched: 1_000,
-		copy: { path: rig.dir, branch: `wt/${callsign}`, base: "main" },
+		copy: { kind: "full", path: rig.dir, branch: `wt/${callsign}`, base: "main" },
 	});
 };
 
@@ -707,7 +707,7 @@ describe("the flight tool of a flight", () => {
 			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
 			terminal: "t9",
 			launched: 1_000,
-			copy: { path: "/tmp/wt-b", branch: "wt/b", base: "main" },
+			copy: { kind: "full", path: "/tmp/wt-b", branch: "wt/b", base: "main" },
 		});
 		expect(await flight.run("flight", { op: "status" })).toEqual({
 			text: [

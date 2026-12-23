@@ -99,7 +99,7 @@ export async function mintPilot(
 			terminal: terminalKey,
 			launched: 1,
 			repo: { key: "/work/project-a", label: "project-a", main: "/work/project-a" },
-			copy: { path: `/tmp/wt-${flightId}`, branch: `wt/${flightId}`, base: "main" },
+			copy: { kind: "full", path: `/tmp/wt-${flightId}`, branch: `wt/${flightId}`, base: "main" },
 		}),
 	});
 	expect(putFlight.status).toBe(200);

@@ -4,7 +4,8 @@ use airport_protocol::{AgentId, Callsign, SessionEndedReason};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use crate::agents::flights::FlightEventData;
-use crate::agents::sessions::store::{end_sessions_for_agents_tx, insert_presence_event};
+use crate::agents::sessions::log_store::end_sessions_for_agents_tx;
+use crate::agents::sessions::store::insert_presence_event;
 use crate::auth::store as auth_store;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::events::insert_event_tx;

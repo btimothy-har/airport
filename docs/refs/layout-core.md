@@ -12,7 +12,7 @@
 
 - `core/store/store.ts`: shared tower and flight types and helpers (`Condition`, `DEFAULT_SESSIONS`, `MAX_SESSIONS`, `Repo`, `EFFORTS`, `Effort`, `WorkingCopyKind`, `WorkingCopy`, `Flight`, `Controller`, `Tower`, `AirportError`, `FLIGHT_ID`). `copy` is the flight's `WorkingCopy` (`kind?`, `path`, `branch`, `base`, `subfolder?`), the working copy the airport made. A flight has no local state field: `flight status` reads its session presence from the server (derived from Herdr core's live feed). `Repo` is a place: a repository, or, with `folder: true`, a folder in no repository, whose key is `folder:<real path>`. A tower's stored `repo` is never a folder place, and a flight is never made in one.
 
-- `core/store/server-map.ts`: the shared mappers between `client/` server shapes and `core/store/` types (`toFlight`, `toTower`, `toSessionRow`, `toTicket`, `requireUpdateKind`, `toListedTicket`, `toTicketView`, `toScratchpadEntry`, `toNewsEntry`), used by `omp-session/shared/server/`.
+- `core/store/server-map.ts`: the shared mappers between `client/` server shapes and `core/store/` types (`toFlight`, `toTower`, `toSessionRow`, `toTicket`, `toListedTicket`, `toTicketView`, `toScratchpadEntry`, `toNewsEntry`), used by `omp-session/shared/server/`.
 
 - `core/store/plan-map.ts`: the flight plan mappers between `client/` server shapes and `core/store/plans.ts` types (`toPlan`, `toPlanItem`, `fromItemAnswer`, `toEndStepResult`, `fromPlanAct`, `actOnFlightPlan`), used by `omp-session/shared/server/plans.ts` and `omp-session/flight/index.ts`.
 

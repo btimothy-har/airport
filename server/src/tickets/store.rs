@@ -189,7 +189,7 @@ pub(crate) fn event_tower_or_newest_for_place(
         return Ok(Some(tid.to_string()));
     }
     conn.query_row(
-        "SELECT id FROM towers WHERE place_key = ?1 ORDER BY created_at DESC, id DESC LIMIT 1",
+        "SELECT id FROM towers WHERE place_key = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1",
         params![place_key],
         |r| r.get(0),
     )

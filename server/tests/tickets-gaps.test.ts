@@ -420,8 +420,9 @@ describe("releasing, claiming, and closing", () => {
 			});
 			await mustUpdate(w.url, w.humanToken, i, { state: "ready", text: "r", rank: 10 });
 		}
-		for (const id of [10, 8, 3, 9]) await mustUpdate(w.url, w.humanToken, id, { state: "claimed", text: "c" });
-		await mustUpdate(w.url, w.humanToken, 3, {
+		for (const id of [10, 3, 9]) await mustUpdate(w.url, w.pilot1a, id, { state: "claimed", text: "c" });
+		await mustUpdate(w.url, w.pilot2, 8, { state: "claimed", text: "c" });
+		await mustUpdate(w.url, w.pilot1a, 3, {
 			state: "claimed",
 			text: "wip",
 			branch: "feat-keep",
@@ -439,15 +440,17 @@ describe("releasing, claiming, and closing", () => {
 		`);
 		db.close(true);
 
-		const rel = await releaseAll(w.url, w.humanToken, { holder: "human", reason: "session ended" });
-		expect(rel.status).toBe(200);
-		expect(rel.body.tickets.map(t => [t.id, t.rank])).toEqual([
+		const rel1 = await releaseAll(w.url, w.humanToken, { flight_id: w.f1Id, reason: "session ended" });
+		expect(rel1.status).toBe(200);
+		expect(rel1.body.tickets.map(t => [t.id, t.rank])).toEqual([
 			[3, 2],
-			[8, 4],
 			[9, 6],
 			[10, 7],
 		]);
-		expect(rel.body.tickets[0]).toMatchObject({ branch: "feat-keep", pull: "https://example.test/pull/7" });
+		expect(rel1.body.tickets[0]).toMatchObject({ branch: "feat-keep", pull: "https://example.test/pull/7" });
+		const rel2 = await releaseAll(w.url, w.humanToken, { flight_id: w.f9Id, reason: "session ended" });
+		expect(rel2.status).toBe(200);
+		expect(rel2.body.tickets.map(t => [t.id, t.rank])).toEqual([[8, 4]]);
 
 		const countUpdates = () => {
 			const ro = new Database(path.join(w.home, "airport.db"), { readonly: true });
@@ -456,35 +459,44 @@ describe("releasing, claiming, and closing", () => {
 			return row.n;
 		};
 		const before = countUpdates();
-		expect((await releaseAll(w.url, w.humanToken, { holder: "human", reason: "again" })).body.tickets).toEqual([]);
-		expect((await releaseAll(w.url, w.humanToken, { holder: `${w.t1}/none@x`, reason: "nobody" })).body.tickets).toEqual([]);
+		expect((await releaseAll(w.url, w.humanToken, { flight_id: w.f1Id, reason: "again" })).body.tickets).toEqual([]);
+		expect((await releaseAll(w.url, w.humanToken, { flight_id: "fl_missing", reason: "nobody" })).body.tickets).toEqual([]);
 		expect(countUpdates()).toBe(before);
 	});
 
-	test("release-all treats the holder as literal, case-sensitive text", async () => {
+	test("release-all treats flight_id as literal, case-sensitive text and rejects invalid targets", async () => {
 		const { url, humanToken } = await startAt();
 		const t1 = await mkTower(url, humanToken, "/work/repo-t1");
 		const ctrl1 = await mintToken(url, humanToken, { role: "controller", tower_id: t1, terminal_key: "ctrl1" });
-		const ids = [];
-		for (const [tower_id, place_key, flight_id, terminal_key] of [
+		const ids: number[] = [];
+		const flightIds: string[] = [];
+		for (const [tower_id, place_key, callsign, terminal_key] of [
 			[t1, "/work/repo-t1", "f1", "p_a"],
 			[t1, "/work/repo-t1", "f2", "pXa"],
 			[t1, "/work/repo-t1", "f3", "P_A"],
 		]) {
-			await mkFlight(url, ctrl1, tower_id, flight_id, terminal_key, place_key);
-			const pilot = await mintToken(url, humanToken, { role: "pilot", tower_id, flight_id, terminal_key });
+			const fl = await mkFlight(url, ctrl1, tower_id, callsign, terminal_key, place_key);
+			const pilot = await mintToken(url, humanToken, { role: "pilot", tower_id, flight_id: fl.id, terminal_key });
 			const t = await mkTicket(url, humanToken, { place_key, place_label: place_key });
 			await mustUpdate(url, humanToken, t.id, { state: "ready", text: "r" });
 			const claim = await mustUpdate(url, pilot, t.id, { state: "claimed", text: "c" });
-			expect(claim.ticket.holder).toBe(`${tower_id}/${flight_id}@${terminal_key}`);
+			expect(claim.ticket.holder).toBe(`${tower_id}/${callsign}@${terminal_key}`);
 			ids.push(t.id);
+			flightIds.push(fl.id);
 		}
-		const exact = await releaseAll(url, humanToken, { holder: `${t1}/f1@p_a`, reason: "finished" });
+		const exact = await releaseAll(url, humanToken, { flight_id: flightIds[0]!, reason: "finished" });
 		expect(exact.status).toBe(200);
 		expect(exact.body.tickets.map(t => t.id)).toEqual(ids.slice(0, 1));
-		const wildcard = await releaseAll(url, humanToken, { holder: `${t1}/%`, reason: "no such holder" });
+		const wildcard = await releaseAll(url, humanToken, { flight_id: "fl_%", reason: "no such flight" });
 		expect(wildcard.status).toBe(200);
 		expect(wildcard.body.tickets).toEqual([]);
+		for (const bad of [
+			{ holder: `${t1}/f2@pXa`, reason: "removed field" },
+			{ reason: "missing target" },
+			{ flight_id: flightIds[1]!, agent_id: "ag_both", reason: "both targets" },
+		]) {
+			expect((await releaseAll(url, humanToken, bad)).status).toBe(400);
+		}
 	});
 
 	test("another terminal of the same flight can release a claimed ticket directly", async () => {
@@ -656,7 +668,7 @@ describe("validation, notes, assignments, and concurrency", () => {
 		await mustUpdate(w.url, w.pilot1a, tRace.id, { state: "claimed", text: "c" });
 		const [doneRes, relRes] = await Promise.all([
 			postUpdate(w.url, w.pilot1a, tRace.id, { state: "done", text: "finished" }),
-			releaseAll(w.url, w.ctrl1, { holder: `${w.t1}/f1@term1`, reason: "flight ended" }),
+			releaseAll(w.url, w.ctrl1, { flight_id: w.f1Id, reason: "flight ended" }),
 		]);
 		expect(relRes.status).toBe(200);
 		const finalRace = (await getTicket(w.url, w.ctrl1, tRace.id)).body.ticket;
@@ -875,7 +887,7 @@ describe("controller news, state, and session rows", () => {
 			db.close();
 		}
 		expect(
-			(await markRead(w.url, w.ctrl2, { cleared_conditions: [{ flight_terminal: "f1@term1", condition: "blocked" }] }, w.t2))
+			(await markRead(w.url, w.ctrl2, { cleared_conditions: [{ flight_id: f1T2, flight_terminal: "f1@term1", condition: "blocked" }] }, w.t2))
 				.status,
 		).toBe(200);
 		expect((await getCtrl(w.url, w.ctrl1, w.t1)).body.conditions).toHaveLength(2);
@@ -905,7 +917,7 @@ describe("controller news, state, and session rows", () => {
 		expect((await markRead(w.url, w.ctrl1, { cursor: beforeRelease.body.cursor }, w.t1)).status).toBe(200);
 
 		expect(
-			(await releaseAll(w.url, w.ctrl1, { holder: `${w.t1}/f1@term1`, reason: "flight session ended" })).status,
+			(await releaseAll(w.url, w.ctrl1, { flight_id: w.f1Id, reason: "flight session ended" })).status,
 		).toBe(200);
 		expect((await getInbox(w.url, w.ctrl1, w.t1)).body.updates.map(u => u.kind)).toEqual(["release_session_end"]);
 

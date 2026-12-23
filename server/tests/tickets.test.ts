@@ -420,8 +420,9 @@ describe("tickets lifecycle HTTP behaviour", () => {
 
 		const sse = await openSse(w.url, w.ctrl1, "ticket_updated");
 		try {
+			const f1Id = await flightId(w.url, w.ctrl1, w.t1, "f1");
 			const res = await api<ReleaseAllTicketsResponse>(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
-				holder: `${w.t1}/f1@term1`,
+				flight_id: f1Id,
 				reason: "session exited",
 			});
 			expect(res.status).toBe(200);
@@ -468,8 +469,8 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			tower_id: tA,
 			terminal_key: "ctrl-a",
 		});
-		await mkFlight(s.url, s.humanToken, tA, "f1", "p", "/work/demo-a");
-		await mkFlight(s.url, s.humanToken, tAB, "f1", "p", "/work/demo-ab");
+		const fA = await mkFlight(s.url, s.humanToken, tA, "f1", "p", "/work/demo-a");
+		const fAB = await mkFlight(s.url, s.humanToken, tAB, "f1", "p", "/work/demo-ab");
 		const pilotA = await mintToken(s.url, s.humanToken, {
 			role: "pilot",
 			tower_id: tA,
@@ -495,7 +496,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			"/api/v1/tickets/release-all",
 			"POST",
 			bearer(ctrlA),
-			{ holder: `${tAB}/f1@p`, reason: "cross-tower release" },
+			{ flight_id: fAB.id, reason: "cross-tower release" },
 		);
 		expect(crossRes.status).toBe(403);
 
@@ -511,7 +512,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			"/api/v1/tickets/release-all",
 			"POST",
 			bearer(ctrlA),
-			{ holder: `${tA}/f1@p`, reason: "own release" },
+			{ flight_id: fA.id, reason: "own release" },
 		);
 		expect(ownRes.status).toBe(200);
 		expect(ownRes.body.tickets.map(t => t.id)).toEqual([ticketA.id]);
@@ -612,10 +613,11 @@ describe("tickets lifecycle HTTP behaviour", () => {
 				})
 			).status,
 		).toBe(201);
+		const f1Id = await flightId(w.url, w.ctrl1, w.t1, "f1");
 		expect(
 			(
 				await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.pilot1a), {
-					holder: `${w.t1}/f1@term1`,
+					flight_id: f1Id,
 					reason: "nope",
 				})
 			).status,
@@ -623,7 +625,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(
 			(
 				await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl2), {
-					holder: `${w.t1}/f1@term1`,
+					flight_id: f1Id,
 					reason: "cross tower",
 				})
 			).status,
@@ -691,7 +693,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect(assignOwn.body.ticket.assigned_flight_id).toBe(f1Id);
 		// Release everything held by t1/f1@term1.
 		const relRes = await api<{ tickets: Ticket[] }>(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
-			holder: `${w.t1}/f1@term1`,
+			flight_id: f1Id,
 			reason: "session ended",
 		});
 		expect(relRes.status).toBe(200);
@@ -730,9 +732,10 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			expect(res.body.update.kind).toBe(expectedKind);
 			expect((await getListed(t.id)).latest_update?.kind).toBe(expectedKind);
 		};
+		const f1Id = await flightId(w.url, w.ctrl1, w.t1, "f1");
 		const releaseAll = async (tok: string, reason: string) => {
 			await post(w.pilot1a, { state: "claimed", text: "" }, "claim");
-			expect((await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(tok), { holder: `${w.t1}/f1@term1`, reason })).status).toBe(200);
+			expect((await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(tok), { flight_id: f1Id, reason })).status).toBe(200);
 			expect((await getListed(t.id)).latest_update?.kind).toBe("release_session_end");
 		};
 
@@ -742,7 +745,6 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		await post(w.ctrl1, { state: "ready", text: "context" }, "note");
 		await post(w.pilot1a, { state: "claimed", text: "" }, "claim");
 		await post(w.pilot1a, { state: "claimed", text: "progress" }, "note");
-		const f1Id = await flightId(w.url, w.ctrl1, w.t1, "f1");
 		const f2Id = await flightId(w.url, w.ctrl1, w.t1, "f2");
 		expect((await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), { flight_id: f2Id, seen_holder: `${w.t1}/f1@term1` })).status).toBe(200);
 		await post(w.pilot1b, { state: "claimed", text: "taking over" }, "takeover");

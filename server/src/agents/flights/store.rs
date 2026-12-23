@@ -2,7 +2,8 @@ use crate::agents::flights::contract::{
     FlightEffort, FlightEventData, FlightRecord, PlaceRef, UpsertFlightRequest, WorkingCopyRecord,
 };
 use crate::agents::identities::store::ensure_pilot_agent_tx;
-use crate::agents::sessions::store::{end_sessions_for_agents_tx, insert_presence_event};
+use crate::agents::sessions::log_store::end_sessions_for_agents_tx;
+use crate::agents::sessions::store::insert_presence_event;
 use crate::agents::towers::store::{require_active_tower, require_tower};
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::events::insert_event_tx;
@@ -114,11 +115,11 @@ pub(crate) fn list_flights_conn_filtered(
 ) -> Result<Vec<FlightRecord>, StoreError> {
     let sql = if include_closed {
         format!(
-            "{FLIGHT_SELECT} WHERE f.tower_id = ?1 ORDER BY fs.launched ASC, f.callsign ASC, f.id ASC"
+            "{FLIGHT_SELECT} WHERE f.tower_id = ?1 ORDER BY fs.launched ASC, f.callsign ASC, f.rowid ASC"
         )
     } else {
         format!(
-            "{FLIGHT_SELECT} WHERE f.tower_id = ?1 AND fs.status = 'open' ORDER BY fs.launched ASC, f.callsign ASC, f.id ASC"
+            "{FLIGHT_SELECT} WHERE f.tower_id = ?1 AND fs.status = 'open' ORDER BY fs.launched ASC, f.callsign ASC, f.rowid ASC"
         )
     };
     let mut stmt = conn.prepare(&sql).map_err(internal)?;

@@ -251,7 +251,7 @@ describe("single-place towers, cross-place controller access, and between-tower 
 		await api(w.url, `/api/v1/tickets/${tMain.id}/updates`, "POST", bearer(w.pilot1), { state: "claimed", text: "mine" });
 
 		const rel = await api<ReleaseAllTicketsResponse>(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
-			holder: `${w.t1}/f1@term1`,
+			flight_id: w.f1Id,
 			reason: "flight ended",
 		});
 		expect(rel.status).toBe(200);
@@ -356,7 +356,7 @@ describe("single-place towers, cross-place controller access, and between-tower 
 		const unheld = await mkTicket(w.url, w.ctrl1, { place_key: "/work/place-main", title: "Unheld" });
 
 		const rel = await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl2), {
-			holder: `${w.t1}/f1@term1`,
+			flight_id: w.f1Id,
 			reason: "cross tower",
 		});
 		expect(rel.status).toBe(403);

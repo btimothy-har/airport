@@ -334,7 +334,7 @@ impl Store {
             .prepare(&format!(
                 "{TOWER_SELECT} WHERE ts.ended_at IS NULL
                  AND (?1 IS NULL OR t.place_key = ?1) AND (?2 IS NULL OR ts.workspace_id = ?2)
-                 ORDER BY t.created_at ASC, t.id ASC"
+                 ORDER BY t.created_at ASC, t.rowid ASC"
             ))
             .map_err(internal)?;
         let rows = stmt
@@ -352,7 +352,7 @@ impl Store {
             .map_err(|e| StoreError::Internal(e.to_string()))?;
         let mut stmt = conn
             .prepare(&format!(
-                "{TOWER_SELECT} ORDER BY t.created_at ASC, t.id ASC"
+                "{TOWER_SELECT} ORDER BY t.created_at ASC, t.rowid ASC"
             ))
             .map_err(internal)?;
         let rows = stmt

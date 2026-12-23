@@ -1,4 +1,4 @@
-//! Thin compatibility facade and presence helpers delegating to `log_store`.
+//! Session presence helpers and SSE run checks.
 
 use crate::agents::flights::{FlightRecord, FlightView};
 use crate::agents::sessions::contract::{
@@ -14,11 +14,6 @@ use airport_protocol::{AgentKind, Tower};
 use rusqlite::{OptionalExtension, Transaction, params};
 use std::collections::HashMap;
 use tokio::sync::broadcast;
-
-pub use crate::agents::sessions::log_store::update_session;
-pub(crate) use crate::agents::sessions::log_store::{
-    end_sessions_for_agents_tx, mark_terminal_sessions_ended,
-};
 
 pub(crate) fn project_session_key(
     tower_id: &str,

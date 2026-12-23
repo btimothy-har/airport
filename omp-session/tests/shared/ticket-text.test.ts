@@ -345,8 +345,10 @@ describe("ticket: reading", () => {
 		const flight = await boot(SERVER_FLIGHT_ENV);
 		const ctrl = await asClient(flight, controllerOf(flight));
 		const holder = sessionOf(flight, "b", "t3");
+		await asClient(flight, holder);
 		const id = await claimTicket(flight, holder);
-		await ctrl.tickets.releaseAll({ holder, reason: "the flight could not be told: hc send failed\nsecond line\n\nlast" });
+		const flightId = (await flight.server!.admin.agents.listFlights(flight.space)).find(f => f.callsign === "b")!.id;
+		await ctrl.tickets.releaseAll({ flight_id: flightId, reason: "the flight could not be told: hc send failed\nsecond line\n\nlast" });
 		const lines = (await flight.run("ticket", { op: "read", ticket: id })).text.split("\n");
 		expect(lines.slice(-5)).toEqual([`claimed by ${holder}`, `released by ${controllerOf(flight)}: the flight could not be told: hc send failed`, "| second line", "| ", "| last"]);
 	});
@@ -362,7 +364,8 @@ describe("ticket: reading", () => {
 		await Bun.sleep(2);
 		await self.tickets.postUpdate(id, { state: "claimed", text: "a\u2028b" });
 		await Bun.sleep(2);
-		await ctrl.tickets.releaseAll({ holder: sessionOf(flight), reason: "first\u2029second" });
+		const flightId = (await flight.server!.admin.agents.listFlights(flight.space)).find(f => f.callsign === "a")!.id;
+		await ctrl.tickets.releaseAll({ flight_id: flightId, reason: "first\u2029second" });
 		const lines = (await flight.run("ticket", { op: "read", ticket: id })).text.split("\n");
 		expect(lines.slice(3, 12)).toEqual(["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"].map(word => `| ${word}`));
 		expect(lines.slice(-6)).toEqual([`claimed by ${sessionOf(flight)}`, `note by ${sessionOf(flight)}:`, "| a", "| b", `released by ${controllerOf(flight)}: first`, "| second"]);

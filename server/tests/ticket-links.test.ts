@@ -62,8 +62,16 @@ describe("ticket links and note state separation", () => {
 		await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "back to queue" });
 		await postUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "" });
 		const linkCountBefore = (await api<TicketView>(w.url, `/api/v1/tickets/${t.id}`, "GET", bearer(w.ctrl1))).body.links.length;
+		const f1Id = (
+			await api<{ flights: Array<{ id: string; callsign: string }> }>(
+				w.url,
+				`/api/v1/towers/${w.t1}/flights`,
+				"GET",
+				bearer(w.ctrl1),
+			)
+		).body.flights.find(f => f.callsign === "f1")!.id;
 		const relAll = await api<ReleaseAllTicketsResponse>(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
-			holder: `${w.t1}/f1@term1`,
+			flight_id: f1Id,
 			reason: "session ended",
 		});
 		expect(relAll.status).toBe(200);

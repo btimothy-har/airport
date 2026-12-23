@@ -74,7 +74,7 @@ describe("agents client", () => {
 			repo: { key: "repo-t1", label: "Example", main: "/tmp/t1" },
 			terminal: "p1",
 			launched: 1000,
-			copy: { path: "/tmp/wt/f1", branch: "work", base: "main" },
+			copy: { kind: "full" as const, path: "/tmp/wt/f1", branch: "work", base: "main" },
 		};
 		const saved = await agents.upsertFlight(towerId, "f1", base, { expectedTerminal: "none" });
 		expect(saved.id).toMatch(/^fl_[0-9a-f]{16}$/);
@@ -172,7 +172,7 @@ describe("agents client", () => {
 			repo: { key: "/tmp/t1", label: "t1", main: "/tmp/t1" },
 			terminal: "t7",
 			launched: 1_000,
-			copy: { path: "/tmp/wt-a", branch: "wt/a", base: "main" },
+			copy: { kind: "full", path: "/tmp/wt-a", branch: "wt/a", base: "main" },
 		});
 		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: tower.id, flight_id: flight.id });
 		const pilot = createClient({ baseUrl: srv.url, tokenFile: pilotMint.token_file });
@@ -212,7 +212,7 @@ describe("agents client", () => {
 			repo: { key: "/tmp/t1", label: "t1", main: "/tmp/t1" },
 			terminal: "t7",
 			launched: 1_000,
-			copy: { path: "/tmp/wt-a", branch: "wt/a", base: "main" },
+			copy: { kind: "full", path: "/tmp/wt-a", branch: "wt/a", base: "main" },
 		});
 		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: t1, flight_id: flight.id });
 		const pilot = createClient({ baseUrl: srv.url, tokenFile: pilotMint.token_file });

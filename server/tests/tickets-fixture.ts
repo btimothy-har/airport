@@ -92,7 +92,7 @@ export async function mkFlight(
 			effort: "med",
 			terminal,
 			launched: Date.now(),
-			copy: { path: "/tmp/wt", branch: "wt/a", base: "main" },
+			copy: { kind: "full", path: "/tmp/wt", branch: "wt/a", base: "main" },
 		},
 	);
 	expect(r.status).toBe(200);
