@@ -96,7 +96,7 @@ describe("the controller's pushed inbox notifier", () => {
 		await controller.delayed.at(-1)!.run();
 		expect(controller.sent).toEqual([[unreadLine(2), { attribution: "agent" }]]);
 
-		// Full flight updates read clears the armed timer directly via clearPending (even with the SSE stream closed / no zero push).
+		// Full flight updates read clears the armed timer directly via onRead (even with the SSE stream closed / no zero push).
 		controller.idle = () => false;
 		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Third", body: "b" });
 		await Bun.sleep(150); // Let SSE inbox_unread_updated(3) arrive while busy.
@@ -113,7 +113,7 @@ describe("the controller's pushed inbox notifier", () => {
 			return realFetch(input, init);
 		}) as typeof fetch;
 		try {
-			// Close the stream via a non-tui session_start? Simpler: shutdown closes stream, or verify clearPending ran synchronously on /inbox/read.
+			// Verify onRead cleared the armed timer synchronously on /inbox/read.
 			await controller.run("flight", { op: "updates" });
 			clearedBeforeReturn = armed2.cleared;
 		} finally {
@@ -145,7 +145,11 @@ describe("the controller's pushed inbox notifier", () => {
 		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Muted", body: "b" });
 		await Bun.sleep(150); // Confirm no push while muted.
 		expect(controller.sent).toEqual([]);
-
+		// Running flight updates and ending a turn while muted arms zero afterTurn timers.
+		await controller.run("flight", { op: "updates" });
+		await controller.fire("agent_end", { willContinue: false });
+		expect(controller.delayed.filter(t => !t.cleared)).toEqual([]);
+		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Muted 2", body: "b" });
 		// Re-enable with watch 5; unmuting immediately surfaces the already-unread item without waiting for another change.
 		expect(await controller.run("flight", { op: "watch", seconds: 5 })).toEqual({ text: "pushed notices are on" });
 		await waitFor(() => controller.sent.length === 1);
@@ -192,6 +196,7 @@ describe("the controller's pushed inbox notifier", () => {
 		controller.idle = () => true;
 		const sentBefore = controller.sent.length;
 		await controller.delayed.at(-1)!.run();
+		await waitFor(() => controller.sent.length > sentBefore);
 		expect(controller.sent[sentBefore]).toEqual([unreadLine(6), { attribution: "agent" }]);
 
 		// Reconnect: (a) unchanged 3-count tuple does not duplicate, (b) foreign tower_id sends nothing,
@@ -244,28 +249,316 @@ describe("the controller's pushed inbox notifier", () => {
 		expect(controller.sent).toEqual([]);
 	});
 
-	test("a rejected or thrown pi.sendUserMessage keeps pendingCount for retry on afterTurn without crashing", async () => {
+	test.each([
+		["throws synchronously", true],
+		["rejects asynchronously", false],
+	] as const)("a pi.sendUserMessage that %s keeps pendingCount for retry on afterTurn without crashing", async (_mode, syncThrow) => {
 		let failOnce = true;
 		const controller = await boot(CONTROLLER_ENV);
-		const origPush = controller.sent.push.bind(controller.sent);
-		controller.sent.push = ((...items: Parameters<typeof origPush>) => {
-			if (failOnce) {
-				failOnce = false;
-				throw new Error("omp busy");
-			}
-			return origPush(...items);
-		}) as typeof controller.sent.push;
+		if (syncThrow) {
+			const origPush = controller.sent.push.bind(controller.sent);
+			controller.sent.push = ((...items: Parameters<typeof origPush>) => {
+				if (failOnce) {
+					failOnce = false;
+					throw new Error("omp busy");
+				}
+				return origPush(...items);
+			}) as typeof controller.sent.push;
+		} else {
+			controller.deliver = () => {
+				if (failOnce) {
+					failOnce = false;
+					return Promise.reject(new Error("omp busy"));
+				}
+				return undefined;
+			};
+		}
 		await controller.fire("session_start");
 		await waitForLive(controller);
 		const pilot = await pilotClient(controller);
 		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Retry me", body: "b" });
 		await Bun.sleep(150);
-		expect(controller.sent).toEqual([]);
+		expect(controller.sent).toHaveLength(syncThrow ? 0 : 1);
 
 		const before = controller.delayed.length;
 		await controller.fire("agent_end", { willContinue: false });
 		expect(controller.delayed).toHaveLength(before + 1);
 		await controller.delayed.at(-1)!.run();
-		expect(controller.sent).toEqual([[unreadLine(1), { attribution: "agent" }]]);
+		expect(controller.sent.at(-1)).toEqual([unreadLine(1), { attribution: "agent" }]);
+		expect(controller.sent).toHaveLength(syncThrow ? 1 : 2);
+	});
+
+	test.each([
+		["just before a read", "before_read", 0],
+		["between fetch and mark", "between_fetch_and_mark", 1],
+		["just after mark, before the read response returns", "after_mark_before_response", 1],
+		["just after mark, when server coalescing emits no SSE", "after_mark_coalesced", 1],
+		["during the reply after the read", "during_reply", 1],
+		["just after agent_end, before the session becomes idle", "after_agent_end_before_idle", 1],
+		["just after the turn ends and the session is idle", "after_idle", 1],
+	] as const)("delivers unread count when a pilot message arrives %s", async (_label, moment, expectedAfterTurn) => {
+		const controller = await boot(CONTROLLER_ENV);
+		// Real omp resolves pi.sendUserMessage at agent_end of the turn it starts.
+		const pendingTurnResolvers: (() => void)[] = [];
+		controller.deliver = () => {
+			const { promise, resolve } = Promise.withResolvers<void>();
+			pendingTurnResolvers.push(resolve);
+			return promise;
+		};
+		const finishTurn = async () => {
+			await controller.fire("agent_end", { willContinue: false });
+			while (pendingTurnResolvers.length) pendingTurnResolvers.shift()!();
+			await Promise.resolve();
+			await Promise.resolve();
+		};
+
+		const realFetch = globalThis.fetch;
+		let dropSse = false;
+		const sseTotals: number[] = [];
+		const decoder = new TextDecoder();
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			const resp = await realFetch(input, init);
+			if (!url.includes("/api/v1/events") || !resp.body) return resp;
+			const filtered = resp.body.pipeThrough(
+				new TransformStream<Uint8Array, Uint8Array>({
+					transform(chunk, ctrl) {
+						if (!dropSse) {
+							const text = decoder.decode(chunk, { stream: true });
+							for (const m of text.matchAll(/"total":(\d+)/g)) sseTotals.push(Number(m[1]));
+							ctrl.enqueue(chunk);
+						}
+					},
+				}),
+			);
+			return new Response(filtered, { status: resp.status, headers: resp.headers });
+		}) as typeof fetch;
+
+		try {
+			await controller.fire("session_start");
+			await waitForLive(controller);
+			const pilot = await pilotClient(controller);
+			const postMsg = (body: string) => pilot.messageBoard.createTopic(controller.space, { title: "Update", text: body });
+			const waitSseTotal = async (expectedTotal: number, fromIndex: number) => {
+				await waitFor(() => sseTotals.slice(fromIndex).includes(expectedTotal));
+				// Allow the SSE stream reader loop to parse the enqueued chunk and invoke onUnreadCounts.
+				await new Promise(resolve => setImmediate(resolve));
+				await new Promise(resolve => setImmediate(resolve));
+			};
+			const postAndWaitSse = async (body: string, expectedTotal: number) => {
+				const from = sseTotals.length;
+				await postMsg(body);
+				await waitSseTotal(expectedTotal, from);
+			};
+			const runArmedTimers = async () => {
+				for (const timer of controller.delayed.filter(t => !t.cleared)) await timer.run();
+			};
+
+			if (moment === "after_agent_end_before_idle") {
+				// A turn with no updates read ends: agent_end fires while isIdle() is still false.
+				controller.idle = () => false;
+				await controller.fire("before_agent_start", { systemPrompt: [] });
+				await finishTurn();
+				await postAndWaitSse("secret-late-msg", 1);
+				expect(controller.sent).toEqual([]);
+				controller.idle = () => true;
+				await runArmedTimers();
+				expect(controller.sent).toEqual([[unreadLine(1), { attribution: "agent" }]]);
+				expect(controller.sent[0][0]).not.toContain("secret-late-msg");
+				return;
+			}
+
+			// Message 1 arrives while idle and starts turn 1.
+			await postMsg("secret-first-msg");
+			await waitFor(() => controller.sent.length === 1);
+			expect(controller.sent[0]).toEqual([unreadLine(1), { attribution: "agent" }]);
+			controller.idle = () => false;
+			await controller.fire("before_agent_start", { systemPrompt: [] });
+
+			const sseWrappedFetch = globalThis.fetch;
+			const interceptMark = (hook: (proceed: () => Promise<Response>) => Promise<Response>) => {
+				let intercepted = false;
+				globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+					const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+					if (!intercepted && url.includes("/inbox/read")) {
+						intercepted = true;
+						return hook(() => sseWrappedFetch(input, init));
+					}
+					return sseWrappedFetch(input, init);
+				}) as typeof fetch;
+			};
+
+			try {
+				if (moment === "before_read") {
+					await postAndWaitSse("secret-second-msg", 2);
+					await controller.run("flight", { op: "updates" });
+				} else if (moment === "between_fetch_and_mark") {
+					interceptMark(async proceed => {
+						await postAndWaitSse("secret-second-msg", 2);
+						const from = sseTotals.length;
+						const resp = await proceed();
+						await waitSseTotal(1, from);
+						return resp;
+					});
+					await controller.run("flight", { op: "updates" });
+				} else if (moment === "after_mark_before_response") {
+					interceptMark(async proceed => {
+						const from0 = sseTotals.length;
+						const resp = await proceed();
+						await waitSseTotal(0, from0);
+						await postAndWaitSse("secret-second-msg", 1);
+						return resp;
+					});
+					await controller.run("flight", { op: "updates" });
+				} else if (moment === "after_mark_coalesced") {
+					dropSse = true;
+					await controller.run("flight", { op: "updates" });
+					await postMsg("secret-second-msg");
+				} else if (moment === "during_reply") {
+					const from0 = sseTotals.length;
+					await controller.run("flight", { op: "updates" });
+					await waitSseTotal(0, from0);
+					await postAndWaitSse("secret-second-msg", 1);
+				} else if (moment === "after_idle") {
+					await controller.run("flight", { op: "updates" });
+				}
+			} finally {
+				globalThis.fetch = sseWrappedFetch;
+			}
+
+			// Nothing delivered mid-turn.
+			expect(controller.sent).toHaveLength(1);
+			await finishTurn();
+			controller.idle = () => true;
+			if (moment === "after_idle") {
+				await postMsg("secret-second-msg");
+				await waitFor(() => controller.sent.length === 2);
+				await runArmedTimers();
+			} else {
+				await runArmedTimers();
+				if (expectedAfterTurn > 0) await waitFor(() => controller.sent.length === 2, 500);
+			}
+
+			if (expectedAfterTurn === 0) {
+				expect(controller.sent).toHaveLength(1);
+			} else {
+				expect(controller.sent).toHaveLength(2);
+				expect(controller.sent[1]).toEqual([unreadLine(expectedAfterTurn), { attribution: "agent" }]);
+				expect(controller.sent[1][0]).not.toContain("secret-second-msg");
+			}
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
+
+	test("an idle delivery of a newer count clears any stale deferred count from an earlier busy push", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		await controller.fire("session_start");
+		await waitForLive(controller);
+		const pilot = await pilotClient(controller);
+		// Push 1 arrives while busy and is deferred in pendingCounts.
+		controller.idle = () => false;
+		await pilot.messageBoard.createTopic(controller.space, { title: "First", text: "body-1" });
+		await Bun.sleep(150);
+		expect(controller.sent).toEqual([]);
+
+		// Controller becomes idle and push 2 arrives, delivering unreadLine(2) immediately.
+		controller.idle = () => true;
+		await pilot.messageBoard.createTopic(controller.space, { title: "Second", text: "body-2" });
+		await waitFor(() => controller.sent.length === 1);
+		expect(controller.sent[0]).toEqual([unreadLine(2), { attribution: "agent" }]);
+
+		// Ending that turn must NOT deliver the stale deferred unreadLine(1).
+		controller.idle = () => false;
+		await controller.fire("agent_end", { willContinue: false });
+		controller.idle = () => true;
+		for (const timer of controller.delayed.filter(t => !t.cleared)) await timer.run();
+		expect(controller.sent).toEqual([[unreadLine(2), { attribution: "agent" }]]);
+	});
+
+	test("a slow GET /inbox refresh superseded by a newer SSE push is discarded", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		await controller.fire("session_start");
+		await waitForLive(controller);
+		const pilot = await pilotClient(controller);
+		await pilot.messageBoard.createTopic(controller.space, { title: "First", text: "body-1" });
+		await waitFor(() => controller.sent.length === 1);
+
+		controller.idle = () => false;
+		await controller.fire("before_agent_start", { systemPrompt: [] });
+		await controller.run("flight", { op: "updates" });
+		await pilot.messageBoard.createTopic(controller.space, { title: "Second", text: "body-2" });
+		await Bun.sleep(100);
+		await controller.fire("agent_end", { willContinue: false });
+
+		// Hold the post-read GET /inbox response (total=1) while a third message arrives via SSE (total=2).
+		const realFetch = globalThis.fetch;
+		const releaseInbox = Promise.withResolvers<void>();
+		const inboxEntered = Promise.withResolvers<void>();
+		let held = false;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (!held && url.endsWith("/inbox")) {
+				held = true;
+				const resp = await realFetch(input, init);
+				inboxEntered.resolve();
+				await releaseInbox.promise;
+				return resp;
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			controller.idle = () => true;
+			for (const timer of controller.delayed.filter(t => !t.cleared)) await timer.run();
+			await inboxEntered.promise;
+			await pilot.messageBoard.createTopic(controller.space, { title: "Third", text: "body-3" });
+			await waitFor(() => controller.sent.length === 2);
+			expect(controller.sent[1]).toEqual([unreadLine(2), { attribution: "agent" }]);
+			// Now release the stale GET /inbox (total=1); it must be discarded.
+			releaseInbox.resolve();
+			await Bun.sleep(100);
+			expect(controller.sent).toHaveLength(2);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
+
+	test("afterTurn refreshes authoritatively from /inbox instead of delivering a stale remaining count from /inbox/read", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		await controller.fire("session_start");
+		await waitForLive(controller);
+		const pilot = await pilotClient(controller);
+		await pilot.messageBoard.createTopic(controller.space, { title: "First", text: "body-1" });
+		await waitFor(() => controller.sent.length === 1);
+
+		controller.idle = () => false;
+		await controller.fire("before_agent_start", { systemPrompt: [] });
+		const realFetch = globalThis.fetch;
+		let intercepted = false;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (!intercepted && url.includes("/inbox/read")) {
+				intercepted = true;
+				// Msg 2 arrives before mark -> POST /inbox/read returns remaining=1.
+				await pilot.messageBoard.createTopic(controller.space, { title: "Second", text: "body-2" });
+				const resp = await realFetch(input, init);
+				// Msg 3 arrives after mark (server total=2) before HTTP response (remaining=1) returns to onRead.
+				await pilot.messageBoard.createTopic(controller.space, { title: "Third", text: "body-3" });
+				await Bun.sleep(150);
+				return resp;
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			await controller.run("flight", { op: "updates" });
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+
+		await controller.fire("agent_end", { willContinue: false });
+		controller.idle = () => true;
+		for (const timer of controller.delayed.filter(t => !t.cleared)) await timer.run();
+		await waitFor(() => controller.sent.length === 2);
+		expect(controller.sent[1]).toEqual([unreadLine(2), { attribution: "agent" }]);
 	});
 });

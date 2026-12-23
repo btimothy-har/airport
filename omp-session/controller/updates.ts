@@ -2,7 +2,7 @@
  * What `flight updates` tells the controller: the unread conditions, news and pilot messages from the server's inbox,
  * with optional tower status when asked, marked read through `/inbox/read`.
  */
-import type { InboxCondition, InboxConditionEntry, TowerStatusResponse } from "../../client/index.ts";
+import type { InboxCondition, InboxConditionEntry, InboxUnreadCounts, TowerStatusResponse } from "../../client/index.ts";
 import { AirportError } from "../../core/store/store.ts";
 import { scrub, since } from "../../core/format/text.ts";
 import { linesOf } from "../../core/store/tickets/entries.ts";
@@ -87,7 +87,7 @@ export async function updatesAnswer(
 	s: AirportSession,
 	signal: AbortSignal | undefined,
 	includeStatus = false,
-	onReadAll?: () => void,
+	onRead?: (remaining: InboxUnreadCounts) => void,
 ): Promise<string> {
 	const { space, store } = s;
 	const inbox = await store.inbox(space, { includeStatus });
@@ -141,7 +141,7 @@ export async function updatesAnswer(
 	const cursor = news.length === unreadNews.length ? inbox.cursor : unreadNews[news.length].id - 1;
 	const post_cursor = messages.length === unreadMessages.length ? inbox.post_cursor : (messages.at(-1)?.id ?? 0);
 	const remaining = await store.markInboxRead(space, { cursor, post_cursor, conditions: inbox.conditions });
-	if (remaining.total === 0) onReadAll?.();
+	onRead?.(remaining);
 
 	const shown = conditions.length + news.length + messages.length;
 	const left = unreadNews.length + unreadMessages.length - news.length - messages.length;

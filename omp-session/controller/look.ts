@@ -15,7 +15,8 @@ export interface Look {
 	onUnreadCounts: (ctx: ExtensionContext | undefined, counts: InboxUnreadCounts) => void;
 	refresh: (ctx: ExtensionContext | undefined, resetNotified?: boolean) => void;
 	setMuted: (ctx: ExtensionContext, muted: boolean) => void;
-	clearPending: (ctx?: ExtensionContext) => void;
+	onRead: (ctx: ExtensionContext | undefined, remaining: InboxUnreadCounts) => void;
+	onTurnStart: (ctx: ExtensionContext) => void;
 	stop: (ctx: ExtensionContext) => void;
 }
 
@@ -28,6 +29,9 @@ export function registerLook(s: AirportSession): Look {
 	let notifiedKey = "";
 	let afterTurn: Timer | undefined;
 	let afterTurnCtx: ExtensionContext | undefined;
+	let inboxSeq = 0;
+	let needsRefreshAfterTurn = false;
+	let postTurn = false;
 
 	const cancelTimer = (ctx?: ExtensionContext): void => {
 		if (!afterTurn) return;
@@ -40,28 +44,45 @@ export function registerLook(s: AirportSession): Look {
 		const key = countsKey(counts);
 		if (muted || counts.total <= 0 || key === notifiedKey || !ctx.isIdle()) return;
 		notifiedKey = key;
+		pendingCounts = undefined;
 		try {
 			void Promise.resolve(pi.sendUserMessage(unreadLine(counts.total), { attribution: "agent" })).then(
-				() => {
-					if (pendingCounts && countsKey(pendingCounts) === key) pendingCounts = undefined;
-				},
+				() => {},
 				() => {
 					if (notifiedKey === key) notifiedKey = "";
-					pendingCounts = counts;
+					if (!pendingCounts) pendingCounts = counts;
 				},
 			);
 		} catch {
 			if (notifiedKey === key) notifiedKey = "";
-			pendingCounts = counts;
+			if (!pendingCounts) pendingCounts = counts;
 		}
 	};
 
+	const armAfterTurn = (ctx: ExtensionContext): void => {
+		cancelTimer(ctx);
+		afterTurnCtx = ctx;
+		afterTurn = ctx.setTimeout(() => {
+			afterTurn = undefined;
+			afterTurnCtx = undefined;
+			postTurn = false;
+			if (muted || !ctx.isIdle()) return;
+			if (needsRefreshAfterTurn) {
+				needsRefreshAfterTurn = false;
+				refresh(ctx, true);
+			} else if (pendingCounts && pendingCounts.total > 0) {
+				deliver(ctx, pendingCounts);
+			}
+		}, AFTER_TURN_MS);
+	};
+
 	const onUnreadCounts = (ctx: ExtensionContext | undefined, counts: InboxUnreadCounts): void => {
+		inboxSeq++;
 		if (muted) return;
 		if (counts.total <= 0) {
 			pendingCounts = undefined;
 			notifiedKey = "";
-			cancelTimer(ctx);
+			if (!needsRefreshAfterTurn) cancelTimer(ctx);
 			return;
 		}
 		const key = countsKey(counts);
@@ -71,25 +92,34 @@ export function registerLook(s: AirportSession): Look {
 			return;
 		}
 		if (ctx.isIdle()) {
+			postTurn = false;
 			if (key === notifiedKey) return;
+			needsRefreshAfterTurn = false;
 			cancelTimer(ctx);
 			deliver(ctx, counts);
 		} else {
 			pendingCounts = counts;
+			if (postTurn) armAfterTurn(ctx);
 		}
 	};
 
 	const refresh = (ctx: ExtensionContext | undefined, resetNotified = false): void => {
 		if (resetNotified) {
+			inboxSeq++;
 			notifiedKey = "";
 			pendingCounts = undefined;
+			needsRefreshAfterTurn = false;
 			cancelTimer(ctx);
 		}
 		if (muted) return;
+		const reqSeq = inboxSeq;
 		void store.inbox(space).then(
-			res => onUnreadCounts(ctx, res.counts),
+			res => {
+				if (reqSeq !== inboxSeq) return;
+				onUnreadCounts(ctx, res.counts);
+			},
 			() => {
-				// Best-effort refresh on resync/switch/unmute; next server push still delivers.
+				// Best-effort refresh on resync/switch/unmute/post-read; next server push still delivers.
 			},
 		);
 	};
@@ -98,32 +128,49 @@ export function registerLook(s: AirportSession): Look {
 		const wasMuted = muted;
 		muted = next;
 		if (muted) {
+			inboxSeq++;
 			pendingCounts = undefined;
 			notifiedKey = "";
+			needsRefreshAfterTurn = false;
+			postTurn = false;
 			cancelTimer(ctx);
 		} else if (wasMuted) {
 			refresh(ctx);
 		}
 	};
 
-	const clearPending = (ctx?: ExtensionContext): void => {
-		pendingCounts = undefined;
+	const onRead = (ctx: ExtensionContext | undefined, remaining: InboxUnreadCounts): void => {
+		inboxSeq++;
 		notifiedKey = "";
-		cancelTimer(ctx);
+		if (remaining.total <= 0) {
+			pendingCounts = undefined;
+			cancelTimer(ctx);
+			if (!muted) needsRefreshAfterTurn = true;
+			return;
+		}
+		if (muted) return;
+		needsRefreshAfterTurn = true;
+		if (ctx && ctx.isIdle()) {
+			postTurn = false;
+			needsRefreshAfterTurn = false;
+			cancelTimer(ctx);
+			deliver(ctx, remaining);
+		} else {
+			pendingCounts = remaining;
+			if (ctx && postTurn) armAfterTurn(ctx);
+		}
 	};
 
+	const onTurnStart = (ctx: ExtensionContext): void => {
+		postTurn = false;
+		cancelTimer(ctx);
+	};
 	// omp clears its streaming state after the `agent_end` listeners return, so a deferred push sends one moment after the turn ends.
 	pi.on("agent_end", (event, ctx) => {
 		if (ctx.agent.kind !== "main" || !endsTurn(event)) return;
-		if (muted || !pendingCounts || pendingCounts.total <= 0) return;
-		cancelTimer(ctx);
-		afterTurnCtx = ctx;
-		afterTurn = ctx.setTimeout(() => {
-			afterTurn = undefined;
-			afterTurnCtx = undefined;
-			if (muted || !pendingCounts || pendingCounts.total <= 0 || !ctx.isIdle()) return;
-			deliver(ctx, pendingCounts);
-		}, AFTER_TURN_MS);
+		postTurn = true;
+		if (muted) return;
+		if ((pendingCounts && pendingCounts.total > 0) || needsRefreshAfterTurn) armAfterTurn(ctx);
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
@@ -141,9 +188,12 @@ export function registerLook(s: AirportSession): Look {
 	});
 
 	const stop = (ctx: ExtensionContext): void => {
+		inboxSeq++;
 		pendingCounts = undefined;
+		needsRefreshAfterTurn = false;
+		postTurn = false;
 		cancelTimer(ctx);
 	};
 
-	return { onUnreadCounts, refresh, setMuted, clearPending, stop };
+	return { onUnreadCounts, refresh, setMuted, onRead, onTurnStart, stop };
 }
