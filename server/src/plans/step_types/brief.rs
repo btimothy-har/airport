@@ -142,14 +142,14 @@ Judge whether the build step was completed satisfactorily against this step type
 This is the plan's last build: cover the plan's whole change against the base branch and run the full test suite.
 Classify items by kind, never by severity (no priority ranks):
 - blocking (at most 50): the step is not complete or the code does something wrong — a criterion does not hold on the current code (run each check it names), the tests or the full test run fail, the typecheck (or the project's equivalent) fails, a fault in behaviour exists in the change, or a required check could not be run.
-- suggestion (at most 5, the most useful): the code works and could be better — a fix to existing code has no test (or named existing check) that fails when that fix alone is reverted (verify by reverting one fix at a time in a scratch copy), or code, a file, an option, or a test in the change could be removed while the goal and criteria still hold."
+- suggestion (at most 5, the most useful): the code works and could be better — a fix to existing code has no test (or named existing check) that fails when that fix alone is reverted (verify by reverting one fix at a time here), or code, a file, an option, or a test in the change could be removed while the goal and criteria still hold."
             } else {
                 "\
 Judge whether the build step was completed satisfactorily against this step type's check text and the step's criteria, reading the step's own change (its patch is named below).
 Do not run the full test suite: run only the tests and typecheck for this step's change.
 Classify items by kind, never by severity (no priority ranks):
 - blocking (at most 50): the step is not complete or the code does something wrong — a criterion does not hold on the current code (run each check it names, leaving out any criterion that asks for the full suite), the tests the step wrote or changed fail, the typecheck (or the project's equivalent) fails, a fault in behaviour exists in the change, or a required check could not be run.
-- suggestion (at most 5, the most useful): the code works and could be better — a fix to existing code has no test (or named existing check) that fails when that fix alone is reverted (verify by reverting one fix at a time in a scratch copy), or code, a file, an option, or a test in the change could be removed while the goal and criteria still hold."
+- suggestion (at most 5, the most useful): the code works and could be better — a fix to existing code has no test (or named existing check) that fails when that fix alone is reverted (verify by reverting one fix at a time here), or code, a file, an option, or a test in the change could be removed while the goal and criteria still hold."
             }
         }
         (EffectiveStepType::Build, false) => {
@@ -172,14 +172,14 @@ Judge whether the build step held to a spec was completed satisfactorily against
 This is the plan's last build: cover the plan's whole change against the base branch and run the full test suite.
 Classify items by kind, never by severity (no priority ranks):
 - blocking (at most 50): the step is not complete or the code does something wrong — a spec sheet clause does not hold on the current code, a clause ID (`E`, `R`) has no test asserting its values (or its test passes on the base without the implementation, except clauses marked `(existing)`), the tests or the full test run fail, the typecheck (or the project's equivalent) fails, a fault in behaviour exists in the change, or a required check could not be run.
-- suggestion (at most 5, the most useful): the code works and could be better — a fix to existing code has no test (or named existing check) that fails when that fix alone is reverted (verify in a scratch copy), code, a file, an option, or a test in the change could be removed while the spec clauses still hold, or a clause ID appears in a test name or source file."
+- suggestion (at most 5, the most useful): the code works and could be better — a fix to existing code has no test (or named existing check) that fails when that fix alone is reverted (verify here), code, a file, an option, or a test in the change could be removed while the spec clauses still hold, or a clause ID appears in a test name or source file."
             } else {
                 "\
 Judge whether the build step held to a spec was completed satisfactorily against the spec sheet's clauses (the first file named under Spec), which take the place of the step's criteria, reading the step's own change (its patch is named below).
 Do not run the full test suite: run only the tests and typecheck for this step's change.
 Classify items by kind, never by severity (no priority ranks):
 - blocking (at most 50): the step is not complete or the code does something wrong — a spec sheet clause does not hold on the current code, a clause ID (`E`, `R`) has no test asserting its values (or its test passes on the base without the implementation, except clauses marked `(existing)`), the tests the step wrote or changed fail, the typecheck (or the project's equivalent) fails, a fault in behaviour exists in the change, or a required check could not be run.
-- suggestion (at most 5, the most useful): the code works and could be better — a fix to existing code has no test (or named existing check) that fails when that fix alone is reverted (verify in a scratch copy), code, a file, an option, or a test in the change could be removed while the spec clauses still hold, or a clause ID appears in a test name or source file."
+- suggestion (at most 5, the most useful): the code works and could be better — a fix to existing code has no test (or named existing check) that fails when that fix alone is reverted (verify here), code, a file, an option, or a test in the change could be removed while the spec clauses still hold, or a clause ID appears in a test name or source file."
             }
         }
         (EffectiveStepType::SpecBuild, false) => {
@@ -209,7 +209,6 @@ This is look #{look} (a later look) of this step:
     )
 }
 
-// The copy turns git's file monitor off: its daemon would outlive the copy.
 fn patch_lines(patches: &CheckPatches) -> String {
     let CheckPatches {
         step_file,
@@ -222,21 +221,20 @@ fn patch_lines(patches: &CheckPatches) -> String {
     } else {
         ""
     };
-    let quoted = whole_file.replace('\'', r"'\''");
     format!(
         "\
 The files of this check:
 - The step's own change{from}: {step_file}
-- The whole change from the plan's base (commit {base_commit}): {whole_file}
-- A scratch copy of the pilot's files: `d=$(mktemp -d) && git clone -q --local --no-hardlinks --no-checkout -c core.fsmonitor=false . \"$d\" && git -C \"$d\" checkout -q --detach {base_commit} && git -C \"$d\" apply --allow-empty --whitespace=nowarn '{quoted}'`"
+- The whole change from the plan's base (commit {base_commit}): {whole_file}"
     )
 }
 
 const PROCEDURE_AND_BOUNDARIES: &str = "\
 Procedure and boundaries:
-- You run in the pilot's own working copy. NEVER edit, write, or otherwise change any file in the pilot's working copy or its `.git` directory.
-- Anything created or changed in the working copy that git does not ignore counts as a changed file and discards your result: run every command that writes such files in a scratch copy.
-- For that, a revert-and-rerun or a base comparison, make a scratch copy with the command above: it holds the pilot's files as they are now, without those git ignores (installed packages, build output). Revert one fix at a time there and run its check, and remove it (`rm -rf \"$d\"`) before finishing.
+- This folder is your own disposable checkout of the pilot's exact files, removed when the check ends: run commands, build, edit, revert fixes, or detach to the base commit here freely.
+- The pilot's working copy is above this folder and is not yours to write: NEVER edit, write, or otherwise change any file in the pilot's working copy, and NEVER modify git state shared with the pilot's repository (branches, tags, remotes, refs, or git config). Any change to the pilot's files discards your result and names the changed files to the pilot.
+- Build in your own build folders here: NEVER point a build at the pilot's build output.
+- Run commands with standard input closed (for example `< /dev/null`) so unattended commands never wait for an answer; if a command asks a question or fails for want of input, report it as a failed command rather than answering it.
 - Run every check yourself and read the real exit status. Every claim must trace to a result you observed in this session; never pass on another agent's claim.
 - A command is ended at 300 seconds unless you set the bash tool's `timeout` parameter (up to 3600 seconds): set it for a test run or a build that may take longer. The whole check has a time limit too, 60 minutes by default, so leave time to report.
 - NEVER report while a command of yours still runs. One that moves to the background sends its result as your next turn: to wait for it, end your turn without a report.

@@ -96,6 +96,7 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 			expect(ctx.herdr.removed.length).toBeGreaterThanOrEqual(2);
 			expect(fs.existsSync(path.join(ctx.home, "plan-checks", `p${planId}-build-l1-a1`))).toBe(false);
 			expect(fs.existsSync(path.join(ctx.home, "plan-checks", `p${planId}-build-l1-a2`))).toBe(false);
+			expect(fs.existsSync(path.join(ctx.wt, ".airport-check"))).toBe(false);
 
 			const inbox = (await api<Inbox>(ctx.srv, ctx.ctrl, "GET", `/api/v1/towers/${ctx.towerId}/inbox`)).body;
 			expect(inbox.conditions.some(c => c.condition === "held" && c.hold_number === 1)).toBe(true);

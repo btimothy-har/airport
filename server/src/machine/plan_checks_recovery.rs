@@ -11,6 +11,7 @@ use tokio::sync::watch;
 
 use airport_machine::herdr::{HerdrError, RpcErrorKind};
 use airport_machine::host::ProcessEnv;
+use airport_machine::launch::new_run_id;
 use airport_machine::patch::base_commit;
 use airport_machine::run::SystemRunner;
 
@@ -18,6 +19,7 @@ use crate::machine::checker::{
     self, CHECKER_ID_KEY, CHECKER_ROLE_KEY, CHECKER_ROLE_VAL, CheckHandle, CheckRequest,
     CheckerError,
 };
+use crate::machine::checker_checkout;
 use crate::machine::plan_checks::{
     CHECKER_TOOLS, CheckKey, LABEL_PLAN_ATTEMPT, LABEL_PLAN_ID, LABEL_PLAN_LOOK, LABEL_PLAN_STEP,
     PlanCheckCoordinator,
@@ -92,6 +94,9 @@ impl PlanCheckCoordinator {
             let Ok(rec) = get_plan(&self.store, plan_id) else {
                 continue;
             };
+            let wt = rec
+                .as_ref()
+                .and_then(|r| self.flight_worktree(&r.owner).ok());
             let open = rec
                 .map(|r| r.plan)
                 .filter(|p| !matches!(p.state, PlanState::Complete | PlanState::Ended));
@@ -109,7 +114,8 @@ impl PlanCheckCoordinator {
                 })
             });
             if !being_checked {
-                self.end_checkers(&client, entries(&path)).await;
+                self.end_checkers(&client, entries(&path), wt.as_deref())
+                    .await;
                 let _ = fs::remove_dir(path);
             }
         }
@@ -140,6 +146,7 @@ impl PlanCheckCoordinator {
         &self,
         client: &airport_machine::HerdrClient,
         checks: Vec<PathBuf>,
+        worktree: Option<&Path>,
     ) {
         for check in checks {
             let check_id = check
@@ -164,6 +171,9 @@ impl PlanCheckCoordinator {
             };
             if gone {
                 let _ = fs::remove_dir_all(&check);
+                if let (Some(wt), Some(id)) = (worktree, check_id) {
+                    checker_checkout::remove_checkout(wt.to_path_buf(), id.to_string()).await;
+                }
                 if let Some(run_dir) = check.parent() {
                     let _ = fs::remove_dir(run_dir);
                 }
@@ -245,7 +255,12 @@ impl PlanCheckCoordinator {
 
         let step_file = key.patch_file(&self.machine.server_home);
         let whole_file = key.whole_patch_file(&self.machine.server_home);
-        if cs.tree.is_none() {
+        let tree_oid = if let Some(tree) = cs.tree.clone() {
+            tree
+        } else {
+            checker_checkout::ensure_exclude(worktree.to_path_buf())
+                .await
+                .map_err(StartError::Failed)?;
             let (captured_patch, captured_tree, fb) = self
                 .capture_step_patch(
                     worktree.to_path_buf(),
@@ -275,7 +290,8 @@ impl PlanCheckCoordinator {
             if let Some(notice) = notice.as_ref() {
                 post_size_notice(&self.store, &self.events_tx, &rec.owner, notice);
             }
-        }
+            captured_tree
+        };
         let base_commit = {
             let (wt, base) = (worktree.to_path_buf(), plan.base.clone());
             tokio::task::spawn_blocking(move || base_commit(&wt, &base, &SystemRunner))
@@ -300,9 +316,19 @@ impl PlanCheckCoordinator {
             (LABEL_PLAN_LOOK.into(), key.look.to_string()),
             (LABEL_PLAN_ATTEMPT.into(), key.attempt.to_string()),
         ]);
-        let req = CheckRequest {
-            worktree: worktree.to_path_buf(),
+        let mut check_id = new_run_id().map_err(StartError::Failed)?;
+        let checkout_dir = checker_checkout::prepare_checkout(
+            worktree.to_path_buf(),
+            check_id.clone(),
+            tree_oid.clone(),
+            checker_checkout::pending_leftover_names(&self.machine.server_home, plan.id),
+        )
+        .await
+        .map_err(StartError::Failed)?;
+        let mut req = CheckRequest {
+            worktree: checkout_dir,
             run_dir: run_dir.to_path_buf(),
+            check_id: Some(check_id.clone()),
             instructions: spec.instructions,
             schema: spec.output_schema,
             model: None,
@@ -320,9 +346,11 @@ impl PlanCheckCoordinator {
             if let Some(r) = get_plan(&self.store, key.plan_id).ok().flatten()
                 && self.answer_waiter_if_not_current(key, &r.plan)
             {
+                checker_checkout::remove_checkout(worktree.to_path_buf(), check_id).await;
                 return Ok(None);
             }
             if now_ms() >= deadline_ms {
+                checker_checkout::remove_checkout(worktree.to_path_buf(), check_id).await;
                 return Err(StartError::HerdrUnreachable);
             }
             match checker::start_check(client, &req, &ProcessEnv).await {
@@ -343,14 +371,22 @@ impl PlanCheckCoordinator {
                         if let Some(r) = get_plan(&self.store, key.plan_id).ok().flatten()
                             && check_current_key(&r.plan, key).is_err()
                         {
-                            if let Some((term, _)) = self.find_herdr_checker(key) {
-                                end_if_present(
-                                    client,
-                                    &term,
-                                    &self.shutdown_tx,
-                                    self.poll_interval,
-                                )
-                                .await;
+                            let ended = match self.find_herdr_checker(key) {
+                                Some((term, _)) => {
+                                    end_if_present(
+                                        client,
+                                        &term,
+                                        &self.shutdown_tx,
+                                        self.poll_interval,
+                                    )
+                                    .await
+                                }
+                                None => true,
+                            };
+                            if ended {
+                                let _ = fs::remove_dir_all(&per_run_dir);
+                                checker_checkout::remove_checkout(worktree.to_path_buf(), check_id)
+                                    .await;
                             }
                             self.answer_waiter_if_not_current(key, &r.plan);
                             return Ok(None);
@@ -370,6 +406,22 @@ impl PlanCheckCoordinator {
                             let since = *connected_since.get_or_insert(now);
                             if now.saturating_sub(since) >= grace_ms {
                                 let _ = fs::remove_dir_all(&per_run_dir);
+                                checker_checkout::remove_checkout(worktree.to_path_buf(), check_id)
+                                    .await;
+                                check_id = new_run_id().map_err(StartError::Failed)?;
+                                let checkout_dir = checker_checkout::prepare_checkout(
+                                    worktree.to_path_buf(),
+                                    check_id.clone(),
+                                    tree_oid.clone(),
+                                    checker_checkout::pending_leftover_names(
+                                        &self.machine.server_home,
+                                        plan.id,
+                                    ),
+                                )
+                                .await
+                                .map_err(StartError::Failed)?;
+                                req.worktree = checkout_dir;
+                                req.check_id = Some(check_id.clone());
                                 continue 'start;
                             }
                         } else {
@@ -382,6 +434,7 @@ impl PlanCheckCoordinator {
                     }
                 }
                 Err(e) => {
+                    checker_checkout::remove_checkout(worktree.to_path_buf(), check_id).await;
                     return Err(StartError::Failed(clean_detail(&e.to_string())));
                 }
             }

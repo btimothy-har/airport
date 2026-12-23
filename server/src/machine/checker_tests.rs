@@ -29,6 +29,7 @@ pub(super) fn sample_request(worktree: PathBuf, run_dir: PathBuf) -> CheckReques
     CheckRequest {
         worktree,
         run_dir,
+        check_id: None,
         instructions: "check the repo".into(),
         schema: sample_schema(),
         tools: vec!["read".into(), "bash".into()],
@@ -123,6 +124,20 @@ async fn start_check_rejects_invalid_inputs_including_symlink_containment_before
             mutate(|r| r.tools = vec!["read ".into()]),
         ),
         ("blank model", mutate(|r| r.model = Some("  ".into()))),
+        ("empty check_id", mutate(|r| r.check_id = Some("".into()))),
+        ("dot check_id", mutate(|r| r.check_id = Some(".".into()))),
+        (
+            "parent check_id",
+            mutate(|r| r.check_id = Some("..".into())),
+        ),
+        (
+            "slash check_id",
+            mutate(|r| r.check_id = Some("a/b".into())),
+        ),
+        (
+            "space check_id",
+            mutate(|r| r.check_id = Some("bad id".into())),
+        ),
     ];
     #[cfg(unix)]
     {
@@ -235,6 +250,43 @@ async fn start_check_launches_login_shell_with_ownership_labels_mode_0700_and_fi
         fs::read_to_string(argv[5].as_str().unwrap()).unwrap(),
         "check the repo"
     );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn start_check_uses_explicit_check_id_for_folder_handle_and_label() {
+    let dir = unique_temp_dir("checker-explicit-id");
+    let wt = dir.join("wt");
+    let runs = dir.join("runs");
+    fs::create_dir_all(&wt).unwrap();
+
+    let (client, log) = spawn_herdr(&dir, |method, _| {
+        assert_eq!(method, "terminal.run");
+        json!({"result": wire_terminal("t77")})
+    })
+    .await;
+
+    let fake_omp = write_fake_omp(&dir.join("bin"));
+    let shell = user_shell(&ProcessEnv);
+    let server_env = env_of(&[
+        ("PATH", fake_omp.parent().unwrap().to_str().unwrap()),
+        ("SHELL", &shell),
+    ]);
+    let mut req = sample_request(wt.clone(), runs.clone());
+    req.check_id = Some("valid-id".into());
+    let handle = start_check(&client, &req, &server_env).await.unwrap();
+
+    assert_eq!(handle.check_id, "valid-id");
+    assert_eq!(
+        handle.result_file,
+        fs::canonicalize(&runs)
+            .unwrap()
+            .join("check-valid-id")
+            .join("result.json")
+    );
+    assert!(handle.result_file.parent().unwrap().is_dir());
+    let calls = log.lock().unwrap();
+    assert_eq!(calls[0].1["labels"]["airport.check"], "valid-id");
     let _ = fs::remove_dir_all(&dir);
 }
 

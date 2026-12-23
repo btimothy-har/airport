@@ -47,6 +47,8 @@ pub struct CheckRequest {
     pub worktree: PathBuf,
     /// Parent directory outside `worktree` under which each run gets a private `check-<id>/` folder.
     pub run_dir: PathBuf,
+    /// Optional caller-supplied check ID; generated with `new_run_id()` when `None`.
+    pub check_id: Option<String>,
     pub instructions: String,
     pub schema: Value,
     pub tools: Vec<String>,
@@ -200,6 +202,18 @@ fn validate_request(req: &CheckRequest) -> Result<PathBuf, CheckerError> {
     if req.model.as_deref().is_some_and(|m| m.trim().is_empty()) {
         return Err(CheckerError::InvalidInput("model must not be blank".into()));
     }
+    if let Some(id) = req.check_id.as_deref()
+        && (id.is_empty()
+            || id == "."
+            || id == ".."
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')))
+    {
+        return Err(CheckerError::InvalidInput(format!(
+            "invalid check_id: {id:?}"
+        )));
+    }
     for tool in &req.tools {
         if tool.is_empty() || tool.chars().any(|c| c.is_whitespace() || c == ',') {
             return Err(CheckerError::InvalidInput(format!(
@@ -250,7 +264,10 @@ pub async fn start_check(
     }
     let server_path = server_path_with_omp(env).ok_or(CheckerError::OmpNotFound)?;
 
-    let check_id = new_run_id().map_err(CheckerError::Io)?;
+    let check_id = match &req.check_id {
+        Some(id) => id.clone(),
+        None => new_run_id().map_err(CheckerError::Io)?,
+    };
     let per_run_dir = canon_run_dir.join(format!("check-{check_id}"));
     create_private_dir(&per_run_dir)?;
 

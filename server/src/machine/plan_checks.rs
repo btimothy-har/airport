@@ -16,6 +16,7 @@ use airport_machine::run::SystemRunner;
 
 use crate::agents::flights::store as flights_store;
 use crate::contract::ServerEvent;
+use crate::machine::checker_checkout;
 use crate::machine::plan_notices::{build_end_response, plan_check_delivery, post_size_notice};
 use crate::machine::{HerdrFeed, MachineRuntime};
 use crate::plans::checks::record_check_tree;
@@ -368,6 +369,14 @@ impl PlanCheckCoordinator {
         )?;
 
         let worktree = self.flight_worktree(&owner)?;
+        checker_checkout::cleanup_leftovers(
+            worktree.clone(),
+            checker_checkout::pending_leftover_names(&self.machine.server_home, plan_id),
+        )
+        .await;
+        checker_checkout::ensure_exclude(worktree.clone())
+            .await
+            .map_err(StoreError::Internal)?;
         let next_look = step_meta.looks.unwrap_or(0) + 1;
         let tmp_key = CheckKey::new(plan_id, &step_id, next_look, 1);
         let (captured_patch, captured_tree, fell_back_to_base) = self
