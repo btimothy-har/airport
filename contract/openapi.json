@@ -6015,10 +6015,34 @@
           "role"
         ],
         "properties": {
+          "agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
+          "flight_callsign": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Callsign"
+              }
+            ]
+          },
           "flight_id": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
             ]
           },
           "role": {
@@ -8066,20 +8090,28 @@
           "role"
         ],
         "properties": {
+          "agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
           "flight_id": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
             ]
           },
           "role": {
             "$ref": "#/components/schemas/TokenRole"
-          },
-          "terminal_key": {
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "tower_id": {
             "type": [
@@ -8087,7 +8119,8 @@
               "null"
             ]
           }
-        }
+        },
+        "additionalProperties": false
       },
       "MintTokenResponse": {
         "type": "object",
@@ -8097,6 +8130,16 @@
           "role"
         ],
         "properties": {
+          "agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
           "role": {
             "$ref": "#/components/schemas/TokenRole"
           },
@@ -10713,14 +10756,38 @@
           "created_at"
         ],
         "properties": {
+          "agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
           "created_at": {
             "type": "integer",
             "format": "int64"
           },
+          "flight_callsign": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Callsign"
+              }
+            ]
+          },
           "flight_id": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
             ]
           },
           "role": {

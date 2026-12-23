@@ -62,7 +62,7 @@ export async function putTestFlight(
 	towerId: string,
 	id: string,
 	opts: { title?: string; terminal?: string } = {},
-): Promise<void> {
+): Promise<string> {
 	const res = await fetch(`${baseUrl}/api/v1/towers/${towerId}/flights/${id}`, {
 		method: "PUT",
 		headers: authHeaders(token),
@@ -78,6 +78,8 @@ export async function putTestFlight(
 		}),
 	});
 	expect(res.status).toBe(200);
+	const body = (await res.json()) as { id: string };
+	return body.id;
 }
 
 export async function sendDirectMessage(
@@ -184,16 +186,12 @@ export async function setupMessageTower(herdr?: FakeTerm[]) {
 	const towerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: place, folder: place });
 	expect(towerRes.status).toBe(201);
 	const towerId = towerRes.body.id;
-	const mint = (role: "controller" | "pilot", tower_id: string, flight_id: string | null, terminal_key: string) =>
-		mintTokenFile(srv, { role, tower_id, flight_id, terminal_key }).then(r => r.token);
-	const [ctrl, pilotA, pilotB] = await Promise.all([
-		mint("controller", towerId, null, `controller:${towerId}`),
-		mint("pilot", towerId, "owl-1", "t1"),
-		mint("pilot", towerId, "wren-2", "t2"),
-	]);
+	const mint = (role: "controller" | "pilot", tower_id: string, flight_id: string | null, _terminal_key?: string) =>
+		mintTokenFile(srv, { role, tower_id, flight_id }).then(r => r.token);
+	const ctrl = await mint("controller", towerId, null);
 	const putFlight = async (id: string, terminal: string, launched = Date.now()) => {
 		setLabels?.(terminal, { "airport.tower": towerId, "airport.flight": id });
-		const r = await api(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/${id}`, {
+		const r = await api<{ id: string }>(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/${id}`, {
 			callsign: id,
 			title: id,
 			charter: "work",
@@ -204,7 +202,13 @@ export async function setupMessageTower(herdr?: FakeTerm[]) {
 			copy: { kind: "full", path: path.join(place, `wt-${id}`), branch: `wt/${id}`, base: "origin/main" },
 		});
 		expect(r.status).toBe(200);
+		return r.body.id;
 	};
+	const [flA, flB] = await Promise.all([putFlight("owl-1", "t1"), putFlight("wren-2", "t2")]);
+	const [pilotA, pilotB] = await Promise.all([
+		mint("pilot", towerId, flA),
+		mint("pilot", towerId, flB),
+	]);
 	return { home, srv, towerId, place, ctrl, pilotA, pilotB, mint, putFlight };
 }
 

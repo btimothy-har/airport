@@ -99,7 +99,13 @@ pub async fn delete_flight(
         &flight_id,
         query.expected_terminal.as_deref(),
     ) {
-        Ok(ended_plan) => {
+        Ok((ended_plan, revoked_tokens)) => {
+            for (tok_id, tok_file) in revoked_tokens {
+                state.connections.close_token(&tok_id);
+                if let Some(path) = tok_file {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
             if let Some(plan_id) = ended_plan {
                 state.plan_checks.cleanup_closed_plan(plan_id);
             }

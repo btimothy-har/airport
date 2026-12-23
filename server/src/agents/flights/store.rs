@@ -422,14 +422,14 @@ pub fn upsert_flight(
     })
 }
 
-/// Deletes the flight and ends its open plan; returns the id of the plan it ended.
+/// Deletes the flight, revokes its pilot tokens, and ends its open plan.
 pub fn delete_flight(
     store: &Store,
     events_tx: &broadcast::Sender<ServerEvent>,
     tower_id: &str,
     flight_id: &str,
     expected_terminal: Option<&str>,
-) -> Result<Option<i64>, StoreError> {
+) -> Result<(Option<i64>, crate::auth::store::RevokedTokens), StoreError> {
     let expected = parse_expected_terminal(expected_terminal)?;
     let cfg = store.cfg();
     let at = now_ms();
@@ -481,6 +481,7 @@ pub fn delete_flight(
         for row in &ended_sessions {
             presence_events.push(insert_presence_event(&tx, cfg, tower_id, row, at)?);
         }
+        let revoked_tokens = crate::auth::store::revoke_flight_tokens_tx(&tx, &existing.id, at)?;
         let ended_plan =
             end_plan_of_closed_flight_tx(&tx, cfg, tower_id, existing.callsign.as_str(), at)?;
         tx.execute(
@@ -515,6 +516,6 @@ pub fn delete_flight(
             plan_id
         });
         let _ = events_tx.send(event);
-        Ok(ended_plan_id)
+        Ok((ended_plan_id, revoked_tokens))
     })
 }

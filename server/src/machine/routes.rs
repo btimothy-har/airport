@@ -54,7 +54,7 @@ pub fn routes() -> Router<AppState> {
 pub(super) fn require_human_or_own_flight(
     auth: &AuthUser,
     tower_id: &str,
-    flight_id: &str,
+    flight_id: &airport_protocol::FlightId,
 ) -> Result<(), Response> {
     if auth.identity.role == TokenRole::Controller {
         return Err(api_error(
@@ -64,8 +64,7 @@ pub(super) fn require_human_or_own_flight(
         ));
     }
     require_tower_access(auth, tower_id, true)?;
-    if auth.identity.role == TokenRole::Pilot
-        && auth.identity.flight_id.as_deref() != Some(flight_id)
+    if auth.identity.role == TokenRole::Pilot && auth.identity.flight_id.as_ref() != Some(flight_id)
     {
         return Err(api_error(
             StatusCode::FORBIDDEN,

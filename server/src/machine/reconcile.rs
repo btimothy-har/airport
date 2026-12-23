@@ -3,12 +3,11 @@
 use std::sync::Arc;
 
 use airport_protocol::{AgentId, AgentKind};
-use rusqlite::{Transaction, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use tokio::sync::broadcast;
 
 use crate::agents::sessions::store::{
-    find_live_session_by_key_tx, insert_presence_event, mark_terminal_sessions_ended,
-    project_session_key,
+    insert_presence_event, mark_terminal_sessions_ended, project_session_key,
 };
 use crate::agents::towers::store::require_active_tower;
 use crate::connections::ConnectionRegistry;
@@ -241,14 +240,22 @@ pub(crate) fn end_session_and_release(
             return Ok(None);
         };
         let mut events = vec![insert_presence_event(&tx, cfg, tower_id, &updated, now)?];
-        let released_ids =
-            if let Some(target) = release_target_for_agent_tx(&tx, &updated.agent_id)? {
-                let (ids, ticket_evs) = release_tx(&tx, cfg, &target, tower_id, now)?;
-                events.extend(ticket_evs);
-                ids
-            } else {
-                Vec::new()
-            };
+        let has_other_live: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sessions WHERE agent_id = ?1 AND ended_at IS NULL)",
+                params![updated.agent_id.as_str()],
+                |r| r.get(0),
+            )
+            .map_err(internal)?;
+        let released_ids = if !has_other_live
+            && let Some(target) = release_target_for_agent_tx(&tx, &updated.agent_id)?
+        {
+            let (ids, ticket_evs) = release_tx(&tx, cfg, &target, tower_id, now)?;
+            events.extend(ticket_evs);
+            ids
+        } else {
+            Vec::new()
+        };
         tx.commit().map_err(internal)?;
         Ok(Some((released_ids, events)))
     })?;
@@ -293,14 +300,26 @@ pub(crate) fn release_orphan_holder(
         {
             return Ok(None);
         }
-        let live = find_live_session_by_key_tx(&tx, tower_id, holder)?;
-        if let Some((Some(active_term), started_at)) = live
-            && (!deps
-                .feed
-                .is_session_terminal_gone(tower_id, holder, &active_term)
-                || snapshot_at.is_some_and(|snap| started_at > snap))
-        {
-            return Ok(None);
+        let live: Option<(Option<String>, i64)> = tx
+            .query_row(
+                "SELECT s.terminal, s.started_at
+                 FROM sessions s
+                 JOIN agents a ON a.id = s.agent_id
+                 WHERE a.flight_id = ?1 AND a.kind = 'pilot' AND s.ended_at IS NULL
+                 ORDER BY s.started_at DESC, s.id DESC
+                 LIMIT 1",
+                params![flight_id.as_str()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(internal)?;
+        if let Some((active_term, started_at)) = live {
+            let term_live = active_term
+                .as_deref()
+                .is_none_or(|t| !deps.feed.is_session_terminal_gone(tower_id, holder, t));
+            if term_live || snapshot_at.is_some_and(|snap| started_at > snap) {
+                return Ok(None);
+            }
         }
         let (released_ids, events) = release_tx(
             &tx,

@@ -3,7 +3,7 @@
  */
 import { createClient, type AirportClient, type MintTokenRequest } from "../client/index.ts";
 import { mintTokenFile } from "./server.ts";
-import { NOW, SERVER_FLIGHT_ENV, type Rig, boot } from "./extension-rig.ts";
+import { ALPHA, NOW, SERVER_FLIGHT_ENV, type Rig, boot } from "./extension-rig.ts";
 
 /** The message omp is handed for a row of the controller. */
 export const MESSAGE = (nonce: string, text: string): string => `[from the controller (message ${nonce})]\n${text}\n[end of message ${nonce}]`;
@@ -25,7 +25,18 @@ const mintClient = async (rig: Rig, req: MintTokenRequest): Promise<AirportClien
 };
 /** Mints a controller client on `rig`'s running test server for `rig.space`. */
 export const mintController = (rig: Rig): Promise<AirportClient> =>
-	mintClient(rig, { role: "controller", tower_id: rig.space, flight_id: null, terminal_key: `controller:${rig.space}` });
+	mintClient(rig, { role: "controller", tower_id: rig.space, flight_id: null });
 /** Mints a peer pilot client on `rig`'s running test server. */
-export const mintPeer = (rig: Rig, flightId: string, terminal: string): Promise<AirportClient> =>
-	mintClient(rig, { role: "pilot", tower_id: rig.space, flight_id: flightId, terminal_key: terminal });
+export const mintPeer = async (rig: Rig, flightId: string, terminal: string): Promise<AirportClient> => {
+	const flight = await rig.server!.admin.agents.upsertFlight(rig.space, flightId, {
+		callsign: flightId,
+		title: `Flight ${flightId}`,
+		charter: "Work",
+		repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+		effort: "med",
+		terminal,
+		launched: NOW,
+		copy: { kind: "full", path: `/work/wt/${flightId}`, branch: `wt/${flightId}`, base: "main" },
+	});
+	return mintClient(rig, { role: "pilot", tower_id: rig.space, flight_id: flight.id });
+};

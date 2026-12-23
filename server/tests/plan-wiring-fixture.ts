@@ -173,10 +173,8 @@ export async function setupFlight(
 		folder: repo,
 		controller_terminal_key: "controller:tw",
 	})).body;
-	const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null, terminal_key: "controller:tw" })).token;
-	const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "owl-1", terminal_key: "t1" })).token;
-
-	expect((await api(srv, ctrl, "PUT", `/api/v1/towers/${tower.id}/flights/owl-1`, {
+	const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null })).token;
+	const putFl = await api<{ id: string }>(srv, ctrl, "PUT", `/api/v1/towers/${tower.id}/flights/owl-1`, {
 		callsign: "owl-1",
 		title: "owl-1",
 		charter: "work",
@@ -185,7 +183,9 @@ export async function setupFlight(
 		terminal: "t1",
 		launched: Date.now(),
 		copy: { kind: "full", path: wt, branch: "wt/owl-1", base: "main" },
-	})).status).toBe(200);
+	});
+	expect(putFl.status).toBe(200);
+	const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: putFl.body.id })).token;
 	expect((await api(srv, pilot, "POST", `/api/v1/towers/${tower.id}/sessions`, {
 		key: `${tower.id}/owl-1@t1`,
 		terminal: "t1",
@@ -193,7 +193,7 @@ export async function setupFlight(
 		omp_session_id: "omp-owl-1",
 	})).status).toBe(201);
 
-	return { home, repo, wt, herdr, env, srv, towerId: tower.id, ctrl, pilot };
+	return { home, repo, wt, herdr, env, srv, towerId: tower.id, flightId: putFl.body.id, ctrl, pilot };
 }
 
 export async function waitPendingDelivery(srv: RunningServer, token: string, term: string, kind?: string) {

@@ -10,13 +10,15 @@ import { ALPHA, CONTROLLER_ENV, boot, closeRigs, type Rig } from "../../../testi
 
 afterEach(closeRigs);
 afterAll(closeRigs);
-const pilotClient = async (rig: Rig, flightId = "a", terminal = "t7", space = rig.space) => {
+const pilotClient = async (rig: Rig, flightId = "a", _terminal = "t7", space = rig.space) => {
 	const srv = rig.server!;
-	const flights = await srv.admin.agents.listFlights(space);
-	if (!flights.some(f => f.callsign === flightId)) {
+	let flight = (await srv.admin.agents.listFlights(space)).find(f => f.callsign === flightId);
+	if (!flight) {
 		await addFlight(rig, flightId, `Work on ${flightId}`, terminal);
+		flight = (await srv.admin.agents.listFlights(space)).find(f => f.callsign === flightId);
 	}
-	const mint = await srv.admin.http.mintToken({ role: "pilot", tower_id: space, flight_id: flightId, terminal_key: terminal });
+	if (!flight) throw new Error(`flight ${flightId} not found in tower ${space}`);
+	const mint = await srv.admin.http.mintToken({ role: "pilot", tower_id: space, flight_id: flight.id });
 	return createClient({ baseUrl: srv.running.url, tokenFile: mint.token_file });
 };
 
@@ -145,6 +147,7 @@ describe("server-backed flight updates", () => {
 
 	test("caps partial pulls at PULL_COUNT and advances cursors only past shown items", async () => {
 		const controller = await boot(CONTROLLER_ENV);
+		await addFlight(controller, "a");
 		const pilot = await pilotClient(controller);
 		for (let i = 1; i <= PULL_COUNT + 2; i++) {
 			await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: `Task ${i}`, body: "b" });
@@ -274,6 +277,7 @@ describe("server-backed flight updates", () => {
 
 	test("an aborted flight updates call throws without marking anything read", async () => {
 		const controller = await boot(CONTROLLER_ENV);
+		await addFlight(controller, "a");
 		const pilot = await pilotClient(controller);
 		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Keep unread", body: "b" });
 

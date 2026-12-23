@@ -29,8 +29,34 @@ export async function api<T>(
 	return { status: res.status, body: (res.status === 204 ? undefined : await res.json()) as T };
 }
 
+export async function setFlightTerminal(
+	url: string,
+	adminTok: string,
+	towerId: string,
+	flightId: string,
+	terminal: string,
+): Promise<string> {
+	const fl = await api<{ id: string }>(url, `/api/v1/towers/${towerId}/flights/${flightId}`, "PUT", bearer(adminTok), {
+		callsign: flightId,
+		title: flightId,
+		charter: "c",
+		terminal,
+		launched: Date.now(),
+		repo: { key: `/work/repo-${towerId}`, label: "repo", main: `/work/repo-${towerId}` },
+		copy: { kind: "full", path: `/tmp/wt-${flightId}`, branch: `wt/${flightId}`, base: "main" },
+	});
+	expect(fl.status).toBe(200);
+	return fl.body.id;
+}
+
 export async function mintToken(url: string, adminTok: string, body: Record<string, unknown>): Promise<string> {
-	const r = await api<MintResp>(url, "/api/v1/tokens", "POST", bearer(adminTok), body);
+	const { terminal_key, ...reqBody } = body;
+	if (reqBody.role === "pilot" && typeof reqBody.tower_id === "string" && typeof reqBody.flight_id === "string" && !reqBody.flight_id.startsWith("fl_")) {
+		const list = await api<{ flights: Array<{ id: string; callsign: string; status: string }> }>(url, `/api/v1/towers/${reqBody.tower_id}/flights`, "GET", bearer(adminTok));
+		const existing = list.status === 200 ? list.body.flights.find(f => f.callsign === reqBody.flight_id && f.status === "open") : undefined;
+		reqBody.flight_id = existing ? existing.id : await setFlightTerminal(url, adminTok, reqBody.tower_id, reqBody.flight_id, typeof terminal_key === "string" ? terminal_key : "p1");
+	}
+	const r = await api<MintResp>(url, "/api/v1/tokens", "POST", bearer(adminTok), reqBody);
 	expect(r.status).toBe(201);
 	return fs.readFileSync(r.body.token_file, "utf8").trim();
 }
@@ -152,8 +178,6 @@ export function createTicketHarness(prefix: string) {
 			tower_id: t1,
 			terminal_key: "ctrl1",
 		});
-		await mkFlight(s.url, ctrl1, t1, "f1", "term1", "/work/repo-t1");
-		await mkFlight(s.url, ctrl1, t1, "f2", "term2", "/work/repo-t1");
 		const pilot1a = await mintToken(s.url, s.humanToken, {
 			role: "pilot",
 			tower_id: t1,

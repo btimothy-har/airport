@@ -369,9 +369,9 @@ async fn external_post_deliveries_refuses_plan_check_for_all_roles() {
         &state.store,
         MintTokenRequest {
             role: TokenRole::Controller,
+            agent_id: None,
             tower_id: Some(tower.id.clone()),
             flight_id: None,
-            terminal_key: Some("controller:tw".into()),
         },
     )
     .unwrap();
@@ -379,13 +379,42 @@ async fn external_post_deliveries_refuses_plan_check_for_all_roles() {
         .unwrap()
         .trim()
         .to_string();
+    let seeded = flights_store::upsert_flight(
+        &state.store,
+        &state.events_tx,
+        &tower.id,
+        "bird-1",
+        UpsertFlightRequest {
+            callsign: Callsign::new("bird-1"),
+            title: "Check bird".into(),
+            charter: "Work".into(),
+            effort: None,
+            terminal: "term-1".into(),
+            launched: 1000,
+            repo: PlaceRef {
+                key: "/repo".into(),
+                label: "repo".into(),
+                main: "/repo".into(),
+                folder: None,
+            },
+            copy: WorkingCopyRecord {
+                kind: WorkingCopyKind::Full,
+                path: "/repo".into(),
+                branch: "wt/bird-1".into(),
+                base: "main".into(),
+                subfolder: None,
+            },
+        },
+        None,
+    )
+    .unwrap();
     let pilot_resp = auth_store::mint_token(
         &state.store,
         MintTokenRequest {
             role: TokenRole::Pilot,
+            agent_id: None,
             tower_id: Some(tower.id.clone()),
-            flight_id: Some("bird-1".into()),
-            terminal_key: Some("term-1".into()),
+            flight_id: Some(seeded.id),
         },
     )
     .unwrap();

@@ -157,7 +157,9 @@ pub async fn launch_flight<F>(
     record: F,
 ) -> Result<String, LaunchError>
 where
-    F: FnOnce(&airport_protocol::UpsertFlightRequest) -> Result<(), String> + Send + 'static,
+    F: FnOnce(&airport_protocol::UpsertFlightRequest) -> Result<airport_protocol::FlightId, String>
+        + Send
+        + 'static,
 {
     let run_id = new_run_id().map_err(LaunchError::internal)?;
 
@@ -248,13 +250,17 @@ where
         let session = flight_session_key(&tower_owned.id, &flight_owned.callsign, &address);
         let mut exited = false;
         let outcome: Result<(), (LaunchErrorKind, String)> = async {
+            let mut next = flight_owned.clone();
+            next.terminal = address.clone();
+            next.launched = now_ms();
+            let recorded_id = record(&next).map_err(|m| (LaunchErrorKind::Launch, m))?;
             mint_flight_token(
                 &state_owned.store,
                 &state_owned.connections,
                 home,
                 &tower_owned.id,
+                &recorded_id,
                 &flight_owned.callsign,
-                &address,
             )
             .map_err(|m| (LaunchErrorKind::Internal, m))?;
             let waited = client_owned
@@ -327,13 +333,9 @@ where
                     }
                 }
             }
-            let mut next = flight_owned.clone();
-            next.terminal = address.clone();
-            next.launched = now_ms();
-            record(&next).map_err(|m| (LaunchErrorKind::Launch, m))
+            Ok(())
         }
         .await;
-
         if let Err((err_kind, err_msg)) = outcome {
             let left = client_owned.end_terminal(&address, END_WAIT).await.err();
             let revoke_err = revoke_flight_token(

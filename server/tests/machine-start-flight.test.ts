@@ -33,9 +33,11 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		const srv = await startServer(home, isolatedEnv(home));
 		const human = srv.humanToken;
 		const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
-		await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
-		const pilotTok = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "hawk-1", terminal_key: "t1" })).token;
-		const otherCtrl = (await mintTokenFile(srv, { role: "controller", tower_id: "tw2", flight_id: null, terminal_key: "controller:tw2" })).token;
+		const hawkId = await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
+		const pilotTok = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: hawkId })).token;
+		const otherRepo = fs.mkdtempSync(path.join(home, "other-"));
+		const twOther = await createTower(srv, human, { place_key: otherRepo, folder: otherRepo });
+		const otherCtrl = (await mintTokenFile(srv, { role: "controller", tower_id: twOther, flight_id: null })).token;
 
 		const url = `${srv.url}/api/v1/machine/towers/${tw1}/flights/hawk-1/start`;
 		expect((await fetch(url, { method: "POST" })).status).toBe(401);
@@ -107,12 +109,17 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		const human = srv.humanToken;
 		const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
 		const tw2 = await createTower(srv, human, { place_key: otherRepo, folder: otherRepo });
+		const hawkId1 = await putFlight(srv, tw1, repo, "hawk-1", "t0", wt);
+		const hawkId2 = await putFlight(srv, tw2, otherRepo, "hawk-1", "t1", wt);
+		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null })).token;
+		const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: hawkId1 })).token;
+		const otherTowerPilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tw2, flight_id: hawkId2 })).token;
+
+		const earlierHeld = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "earlier", body: "b" }));
+		await post(`${srv.url}/api/v1/tickets/${earlierHeld.id}/updates`, human, { state: "ready", text: "go" });
+		await post(`${srv.url}/api/v1/tickets/${earlierHeld.id}/updates`, pilot, { state: "claimed", text: "earlier" });
+
 		await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
-		await putFlight(srv, tw2, otherRepo, "hawk-1", "t2", otherRepo);
-		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null, terminal_key: `controller:${tw1}` })).token;
-		const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "hawk-1", terminal_key: "t1" })).token;
-		const earlierPilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "hawk-1", terminal_key: "t0" })).token;
-		const otherTowerPilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tw2, flight_id: "hawk-1", terminal_key: "t2" })).token;
 		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/hawk-1@t1`, terminal: "t1", run_id: "r1", worktree: wt });
 
 		const held = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "held", body: "b" }));
@@ -123,10 +130,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		await post(`${srv.url}/api/v1/tickets/${blocked.id}/updates`, human, { state: "ready", text: "go" });
 		await post(`${srv.url}/api/v1/tickets/${blocked.id}/updates`, pilot, { state: "claimed", text: "mine" });
 		await post(`${srv.url}/api/v1/tickets/${blocked.id}/updates`, pilot, { state: "blocked", text: "waiting" });
-
-		const earlierHeld = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "earlier", body: "b" }));
-		await post(`${srv.url}/api/v1/tickets/${earlierHeld.id}/updates`, human, { state: "ready", text: "go" });
-		await post(`${srv.url}/api/v1/tickets/${earlierHeld.id}/updates`, earlierPilot, { state: "claimed", text: "earlier" });
 
 		const otherHeld = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: otherRepo, place_label: "o", title: "other", body: "b" }));
 		await post(`${srv.url}/api/v1/tickets/${otherHeld.id}/updates`, human, { state: "ready", text: "go" });
@@ -206,8 +209,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 
 		const brokenRepo = path.join(home, "not-a-repo");
 		fs.mkdirSync(brokenRepo, { recursive: true });
-		await putFlight(srv, tw1, brokenRepo, "wren-2", "t2", path.join(home, "missing-wt"));
-		const wrenTok = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "wren-2", terminal_key: "t2" })).token;
+		const wrenId = await putFlight(srv, tw1, brokenRepo, "wren-2", "t2", path.join(home, "missing-wt"));
+		const wrenTok = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: wrenId })).token;
 		const tk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "keep", body: "b" }));
 		await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, human, { state: "ready", text: "go" });
 		await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, wrenTok, { state: "claimed", text: "mine" });
@@ -241,7 +244,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
 		await putFlight(srv, tw1, repo, "owl-2", "t2", wt);
 		await putFlight(srv, tw2, repoOther, "jay-3", "t3", wt);
-		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null, terminal_key: `controller:${tw1}` })).token;
+		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null })).token;
 
 		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/owl-2@t2`, terminal: "t2", run_id: "r2", worktree: wt });
 		const sameTowerRes = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/hawk-1/start`, ctrl);
@@ -299,7 +302,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 			const human = srv.humanToken;
 			const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
 			await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
-			const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null, terminal_key: `controller:${tw1}` })).token;
+			const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null })).token;
 
 			const res = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/hawk-1/start`, ctrl);
 			expect(res.status).toBe(200);
@@ -339,7 +342,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		await standIn.waitConnected();
 		tw1 = await createTower(srv, srv.humanToken, { place_key: repo, folder: repo });
 		await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
-		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null, terminal_key: `controller:${tw1}` })).token;
+		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null })).token;
 
 		const res = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/hawk-1/start`, ctrl);
 		expect(regStatus).toBe(201);

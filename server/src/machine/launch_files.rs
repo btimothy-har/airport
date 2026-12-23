@@ -8,19 +8,22 @@ use airport_machine::host::{atomic_symlink, write_file_0600};
 use airport_machine::launch::{
     FLIGHT_TEMPLATE, flight_role, flight_role_path, flight_token_id_path, flight_token_path,
 };
-use airport_protocol::{Callsign, MintTokenRequest, TokenRole};
+use airport_protocol::{Callsign, FlightId, FlightRecord, MintTokenRequest, TokenRole};
 
 use crate::auth::AuthIdentity;
 use crate::auth::routes::revoke_and_close;
 use crate::auth::store::{RevokeOutcome, mint_token};
 use crate::connections::ConnectionRegistry;
+use crate::routes::AppState;
 use crate::store::Store;
 
 fn tower_controller_identity(space: &str) -> AuthIdentity {
     AuthIdentity {
         role: TokenRole::Controller,
+        agent_id: None,
         tower_id: Some(space.into()),
         flight_id: None,
+        flight_callsign: None,
         terminal_key: None,
     }
 }
@@ -85,16 +88,16 @@ pub fn mint_flight_token(
     connections: &ConnectionRegistry,
     airport_home: &Path,
     space: &str,
+    flight_id: &FlightId,
     callsign: &Callsign,
-    terminal: &str,
 ) -> Result<(), String> {
     let minted = mint_token(
         store,
         MintTokenRequest {
             role: TokenRole::Pilot,
+            agent_id: None,
             tower_id: Some(space.into()),
-            flight_id: Some(callsign.as_str().into()),
-            terminal_key: Some(terminal.into()),
+            flight_id: Some(flight_id.clone()),
         },
     )
     .map_err(|e| format!("cannot mint pilot token: {e:?}"))?;
@@ -129,6 +132,49 @@ pub fn mint_flight_token(
         return Err(err);
     }
     Ok(())
+}
+
+pub(super) fn close_failed_new_flight(
+    state: &AppState,
+    tower_id: &str,
+    created: &FlightRecord,
+    still_running: bool,
+) -> Option<String> {
+    if still_running {
+        return Some(format!(
+            "; flight {} stays open on {} and must be closed",
+            created.callsign, created.terminal
+        ));
+    }
+    match crate::agents::flights::close_store::settle_and_delete_flight(
+        &state.store,
+        tower_id,
+        &created.id,
+        &created.callsign,
+        &created.terminal,
+    ) {
+        Ok(settlement) => {
+            for (tok_id, tok_file) in settlement.revoked_tokens {
+                state.connections.close_token(&tok_id);
+                if let Some(path) = tok_file {
+                    let _ = fs::remove_file(path);
+                }
+            }
+            for (sk, rid) in settlement.ended_sessions {
+                state.connections.close_session_run(tower_id, &sk, &rid);
+            }
+            for ev in settlement.events {
+                let _ = state.events_tx.send(ev);
+            }
+            None
+        }
+        Err(err) => Some(format!(
+            "; flight {} stays open on {} and must be closed (close failed: {})",
+            created.callsign,
+            created.terminal,
+            err.message()
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -217,14 +263,23 @@ mod tests {
             .with_conn(|c| {
                 c.execute_batch(
                     "INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('tw_1', '/repo', '/repo', '', 1000);
-                     INSERT INTO tower_state (tower_id, ended_at) VALUES ('tw_1', NULL);",
+                     INSERT INTO tower_state (tower_id, ended_at) VALUES ('tw_1', NULL);
+                     INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, created_at)
+                       VALUES ('fl_0000000000000010', 'tw_1', 'falcon-10', 'Build launch', 'Ship it', '{\"key\":\"/repo\",\"label\":\"repo-a\",\"main\":\"/repo\"}', 1000);
+                     INSERT INTO flight_state (flight_id, status, copy_json, launched)
+                       VALUES ('fl_0000000000000010', 'open', '{\"kind\":\"full\",\"path\":\"/repo-wt\",\"branch\":\"flight/falcon-10\",\"base\":\"main\"}', 1000);
+                     INSERT INTO agents (id, tower_id, flight_id, kind, created_at)
+                       VALUES ('ag_0000000000000010', 'tw_1', 'fl_0000000000000010', 'pilot', 1000);
+                     INSERT INTO agent_state (agent_id, present, since, terminal)
+                       VALUES ('ag_0000000000000010', 0, 1000, 't_new');",
                 )
                 .map_err(internal)
             })
             .unwrap();
         let connections = ConnectionRegistry::new();
         let cs = Callsign::new("falcon-10");
-        mint_flight_token(&store, &connections, &ap_home, "tw_1", &cs, "t_new").unwrap();
+        let fid = FlightId::new("fl_0000000000000010");
+        mint_flight_token(&store, &connections, &ap_home, "tw_1", &fid, &cs).unwrap();
         let id_file = flight_token_id_path(&ap_home, "tw_1", &cs);
         let link = flight_token_path(&ap_home, "tw_1", &cs);
         assert_eq!(
@@ -254,8 +309,10 @@ mod tests {
 
         let pilot_id = AuthIdentity {
             role: TokenRole::Pilot,
+            agent_id: Some(airport_protocol::AgentId::new("ag_0000000000000010")),
             tower_id: Some("tw_1".into()),
-            flight_id: Some("falcon-10".into()),
+            flight_id: Some(airport_protocol::FlightId::new("fl_0000000000000010")),
+            flight_callsign: Some(Callsign::new("falcon-10")),
             terminal_key: Some("t_new".into()),
         };
         let (_conn_guard, close_rx) = connections.register(&token_id, &pilot_id, None, None);
@@ -284,12 +341,12 @@ mod tests {
 
         // Rollback when symlink rename fails (existing directory at link path): revokes token and removes id file.
         fs::create_dir_all(&link).unwrap();
-        assert!(mint_flight_token(&store, &connections, &ap_home, "tw_1", &cs, "t_fail").is_err());
+        assert!(mint_flight_token(&store, &connections, &ap_home, "tw_1", &fid, &cs).is_err());
         assert!(!id_file.exists());
         let live_count: i64 = store
             .with_conn(|c| {
                 c.query_row(
-                    "SELECT COUNT(*) FROM tokens WHERE flight_id = 'falcon-10' AND revoked_at IS NULL",
+                    "SELECT COUNT(*) FROM tokens WHERE agent_id = 'ag_0000000000000010' AND revoked_at IS NULL",
                     [],
                     |r| r.get(0),
                 )

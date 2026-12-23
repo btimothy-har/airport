@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { testServerEnv } from "../../testing/server.ts";
+import { setFlightTerminal } from "./tickets-fixture.ts";
 import type { components } from "../../client/schema.d.ts";
 import { mkFlight } from "./tickets-fixture.ts";
 
@@ -84,7 +85,13 @@ async function api<T>(url: string, p: string, method = "GET", headers: Record<st
 }
 
 async function mintToken(url: string, adminTok: string, body: Record<string, unknown>): Promise<string> {
-	const r = await api<MintResp>(url, "/api/v1/tokens", "POST", bearer(adminTok), body);
+	const { terminal_key, ...reqBody } = body;
+	if (reqBody.role === "pilot" && typeof reqBody.tower_id === "string" && typeof reqBody.flight_id === "string" && !reqBody.flight_id.startsWith("fl_")) {
+		const list = await api<{ flights: Array<{ id: string; callsign: string; status: string }> }>(url, `/api/v1/towers/${reqBody.tower_id}/flights`, "GET", bearer(adminTok));
+		const existing = list.status === 200 ? list.body.flights.find(f => f.callsign === reqBody.flight_id && f.status === "open") : undefined;
+		reqBody.flight_id = existing ? existing.id : await setFlightTerminal(url, adminTok, reqBody.tower_id, reqBody.flight_id, typeof terminal_key === "string" ? terminal_key : "p1");
+	}
+	const r = await api<MintResp>(url, "/api/v1/tokens", "POST", bearer(adminTok), reqBody);
 	expect(r.status).toBe(201);
 	return fs.readFileSync(r.body.token_file, "utf8").trim();
 }
@@ -174,9 +181,24 @@ async function setupWorld() {
 	const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t1, terminal_key: "ctrl1" });
 	const f1 = await mkFlight(s.url, ctrl1, t1, "f1", "term1", "/work/repo-t1");
 	const f2 = await mkFlight(s.url, ctrl1, t1, "f2", "term2", "/work/repo-t1");
-	const pilot1a = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term1" });
-	const pilot1a2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term1b" });
-	const pilot1b = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f2", terminal_key: "term2" });
+	const pilot1a = await mintToken(s.url, s.humanToken, {
+		role: "pilot",
+		tower_id: t1,
+		flight_id: "f1",
+		terminal_key: "term1",
+	});
+	const pilot1a2 = await mintToken(s.url, s.humanToken, {
+		role: "pilot",
+		tower_id: t1,
+		flight_id: "f1",
+		terminal_key: "term1b",
+	});
+	const pilot1b = await mintToken(s.url, s.humanToken, {
+		role: "pilot",
+		tower_id: t1,
+		flight_id: "f2",
+		terminal_key: "term2",
+	});
 	const ctrl2 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t2, terminal_key: "ctrl2" });
 	await mkFlight(s.url, ctrl2, t2, "f9", "term9", "/work/repo-t2");
 	const pilot2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t2, flight_id: "f9", terminal_key: "term9" });
@@ -207,7 +229,8 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			expect(first.body.waits_for.map(x => x.id)).toEqual([p1.id]);
 			expect(first.body.labels.map(l => l.name)).toEqual(["ops"]);
 			expect(first.body.updates).toHaveLength(3);
-			const ev = await sse.nextEvent();
+			let ev = await sse.nextEvent();
+			while (ev.type === "inbox_unread_updated") ev = await sse.nextEvent();
 			expect(ev.type).toBe("ticket_metadata_updated");
 			expect(ev.tower_id).toBe(w.t1);
 			expect(ev.data as TicketMetadataUpdatedEventData).toEqual({ ticket_id: t2.id });
@@ -334,7 +357,8 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			expect(assigned.body.delivery_id).toBe(did);
 			expect(assigned.body.delivery_outcome).toBe("idle_started");
 
-			const assignedEv = await ctrlSse.nextEvent();
+			let assignedEv = await ctrlSse.nextEvent();
+			while (assignedEv.type === "inbox_unread_updated") assignedEv = await ctrlSse.nextEvent();
 			expect(assignedEv.type).toBe("ticket_assigned");
 			expect(assignedEv.data as TicketAssignedEventData).toEqual({ ticket_id: t1.id, assigned_to: "term1", flight_id: w.f1Id, callsign: "f1" });
 
