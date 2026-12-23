@@ -2,8 +2,8 @@
 
 use crate::agents::flights::{FlightRecord, FlightView};
 use crate::agents::sessions::contract::{
-    AgentId, RegisterSessionRequest, SessionEndedReason, SessionId, SessionPresence,
-    SessionPresenceEventData, SessionView,
+    AgentId, RegisterSessionRequest, SessionEndedReason, SessionPresence, SessionPresenceEventData,
+    SessionView,
 };
 use crate::agents::sessions::{log_store, register, resolve};
 use crate::agents::towers::TowerView;

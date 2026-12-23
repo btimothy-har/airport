@@ -301,14 +301,26 @@ pub(crate) fn release_orphan_holder(
         {
             return Ok(None);
         }
-        let live = find_live_session_by_key_tx(&tx, tower_id, holder)?;
-        if let Some((Some(active_term), started_at)) = live
-            && (!deps
-                .feed
-                .is_session_terminal_gone(tower_id, holder, &active_term)
-                || snapshot_at.is_some_and(|snap| started_at > snap))
-        {
-            return Ok(None);
+        let live: Option<(Option<String>, i64)> = tx
+            .query_row(
+                "SELECT s.terminal, s.started_at
+                 FROM sessions s
+                 JOIN agents a ON a.id = s.agent_id
+                 WHERE a.flight_id = ?1 AND a.kind = 'pilot' AND s.ended_at IS NULL
+                 ORDER BY s.started_at DESC, s.id DESC
+                 LIMIT 1",
+                params![flight_id.as_str()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(internal)?;
+        if let Some((active_term, started_at)) = live {
+            let term_live = active_term
+                .as_deref()
+                .is_none_or(|t| !deps.feed.is_session_terminal_gone(tower_id, holder, t));
+            if term_live || snapshot_at.is_some_and(|snap| started_at > snap) {
+                return Ok(None);
+            }
         }
         let (released_ids, events) = release_tx(
             &tx,
