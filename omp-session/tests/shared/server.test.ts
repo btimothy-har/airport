@@ -175,10 +175,19 @@ describe("omp-session against the server", () => {
 		flight.sessionId = "omp-2";
 		await flight.fire("session_switch", {}, flight.ctx({ cwd: moved }));
 
-		// Register a prefix-matching sibling after `<space>/a@t7` so it lists first (newest first); sessionRow must still match exact key.
-		await flight.server!.admin.agents.registerSession(flight.space, { key: `${sessionName}0`, terminal: "t70" });
-		await flight.server!.admin.agents.updateSession(flight.space, `${sessionName}0`, { terminal: "t70", omp_session_id: "omp-sibling" });
-
+		// Register a second flight `<space>/a0@t70` so both sessions exist; sessionRow must match exact key.
+		await flight.server!.admin.agents.upsertFlight(flight.space, "a0", {
+			callsign: "a0",
+			title: "Flight a0",
+			charter: "work",
+			repo: { key: ALPHA.main, label: ALPHA.label, main: ALPHA.main, folder: null },
+			effort: "med",
+			terminal: "t70",
+			launched: Date.now(),
+			copy: { kind: "full", path: moved, branch: "wt/a0", base: "refs/remotes/origin/main" },
+		});
+		await flight.server!.admin.agents.registerSession(flight.space, { key: `${flight.space}/a0@t70`, terminal: "t70" });
+		await flight.server!.admin.agents.updateSession(flight.space, `${flight.space}/a0@t70`, { terminal: "t70", omp_session_id: "omp-sibling" });
 		const store = openSessionStore({ [SERVER_URL_FILE_ENV]: flight.server!.running.urlFile, [TOKEN_FILE_ENV]: flight.server!.tokenFile });
 		expect(await store.sessionRow(flight.space, sessionName)).toEqual({
 			key: sessionName,
