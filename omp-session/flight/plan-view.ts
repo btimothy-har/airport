@@ -6,7 +6,7 @@
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { fit, scrub, stamp, wrap, writer } from "../../core/format/text.ts";
 import { linesOf } from "../../core/store/tickets/entries.ts";
-import { duration, stepName, type Check, type Plan, type Step } from "../../core/store/plans.ts";
+import { duration, stepName, type Item, type Plan, type Step } from "../../core/store/plans.ts";
 import { viewKeys, type ViewKeyId, type ViewTheme } from "../controller/scratchpad-show.ts";
 import { counters, headerText, holdLines, timeline, treeRows, type TimelineEvent, type TreeRow } from "./plan-view-model.ts";
 
@@ -149,14 +149,13 @@ function planPanel(plan: Plan, cursor: string | undefined, theme: ViewTheme, wid
 	return { rows: out, anchors };
 }
 
-/** A step's panel: its goal, criteria, hold, the timeline (with the item cursor on `cursor`), and its result. */
+/** A step's panel: its goal, criteria, hold, items, timeline (with the item cursor on `cursor`), and its result. */
 function stepPanel(plan: Plan, step: Step, cursor: string | undefined, theme: ViewTheme, width: number, now: number): PanelContent {
 	const out: string[] = [];
 	const anchors = new Map<string, number>();
-	const held = plan.hold?.step === step.id;
+	const held = plan.hold?.step === step.id || step.state === "held";
 	const worked = step.started === undefined ? "" : ` · ${duration((step.finished ?? plan.closed ?? now) - step.started)}`;
-	const fails = step.fails === 0 ? "" : ` · ${step.fails} failed`;
-	heading(out, width, theme, `${stepName(step.kind, step.id)} · ${held ? "HELD" : step.state}${worked}${fails}`);
+	heading(out, width, theme, `${stepName(step.kind, step.id)} · ${held ? "HELD" : step.state}${worked}`);
 	gap(out);
 	heading(out, width, theme, "Goal");
 	putLines(out, width, step.goal);
@@ -169,10 +168,22 @@ function stepPanel(plan: Plan, step: Step, cursor: string | undefined, theme: Vi
 		heading(out, width, theme, "Spec");
 		putLines(out, width, step.spec);
 	}
-	if (held) {
+	if (held && plan.hold?.step === step.id) {
 		gap(out);
 		heading(out, width, theme, "Hold");
 		for (const line of holdLines(plan, now)) put(out, width, line);
+	}
+	const items = step.items ?? [];
+	if (items.length > 0) {
+		gap(out);
+		heading(out, width, theme, "Items");
+		for (const item of items) {
+			const key = `item:${item.id}`;
+			anchors.set(key, out.length);
+			const dup = item.duplicateOf ? ` -> ${item.duplicateOf}` : "";
+			const style = item.kind === "blocking" && (item.state === "open" || item.state === "still_standing") ? (row: string) => theme.fg("error", row) : plain;
+			hang(out, width, cursor === key ? "▸ " : "  ", `${item.id} [${item.kind}, ${item.state}] ${item.title}${dup}`, style);
+		}
 	}
 	const events = timeline(plan, step.id);
 	if (events.length > 0) {
@@ -188,37 +199,30 @@ function stepPanel(plan: Plan, step: Step, cursor: string | undefined, theme: Vi
 	return { rows: out, anchors };
 }
 
-/** The panel of one check's findings: its verdict, why, the commits, each finding with its evidence in full, and the gaps the checker noted. */
-function findingsPanel(step: Step, check: Check, theme: ViewTheme, width: number): PanelContent {
+/** The detail panel of one item: its kind, state, title, full evidence, duplicate target, and history. */
+function itemPanel(plan: Plan, step: Step, item: Item, theme: ViewTheme, width: number): PanelContent {
 	const out: string[] = [];
-	heading(out, width, theme, `${stepName(step.kind, step.id)} · check ${check.n} · ${check.verdict === "pass" ? "PASS" : "FAIL"}`);
-	if (check.explanation !== undefined && check.explanation.trim() !== "") {
+	heading(out, width, theme, `${stepName(step.kind, step.id)} · ${item.id} · ${item.kind} · ${item.state}`);
+	gap(out);
+	putLines(out, width, item.title);
+	if (item.duplicateOf !== undefined) {
 		gap(out);
-		heading(out, width, theme, "Why");
-		putLines(out, width, check.explanation);
-	}
-	if (check.commits.length > 0) {
-		gap(out);
-		heading(out, width, theme, "Commits");
-		put(out, width, check.commits.join(", "));
+		heading(out, width, theme, "Duplicate of");
+		putLines(out, width, item.duplicateOf);
 	}
 	gap(out);
-	if (check.findings.length === 0) put(out, width, "No findings.");
-	for (const finding of check.findings) {
-		putLines(out, width, `${finding.priority}  ${finding.title}`);
-		putLines(out, width, finding.evidence, 4);
-		if (finding.answer !== undefined) {
-			const answerLine = finding.answer.reason === undefined ? `answer: ${finding.answer.disposition}` : `answer: ${finding.answer.disposition} — ${finding.answer.reason}`;
-			putLines(out, width, answerLine, 4);
-		}
-		out.push("");
-	}
-	if (check.corrections.length > 0) {
+	heading(out, width, theme, "Evidence");
+	putLines(out, width, item.evidence);
+	if (item.history.length > 0) {
 		gap(out);
-		heading(out, width, theme, "Gaps the checker noted");
-		for (const line of check.corrections) bullet(out, width, line);
+		heading(out, width, theme, "History");
+		for (const entry of item.history) {
+			const time = clock(entry.at, plan.filed);
+			const look = entry.look !== undefined ? ` (look ${entry.look})` : "";
+			const text = entry.text ? `: ${entry.text}` : "";
+			hang(out, width, `${time}  `, `${entry.event} by ${entry.by}${look}${text}`);
+		}
 	}
-	while (out.at(-1) === "") out.pop();
 	return { rows: out, anchors: new Map() };
 }
 
@@ -262,7 +266,7 @@ export class PlanView {
 	private itemKey: string | undefined;
 	private treeOffset = 0;
 	private panelOffset = 0;
-	private findings: Check | undefined;
+	private detailItem: Item | undefined;
 	private revealItem = true;
 	private width = 80;
 	private closed = false;
@@ -302,9 +306,11 @@ export class PlanView {
 		return this.plan.steps.find(step => step.id === this.selected);
 	}
 
-	/** The events the item cursor moves over: the selected step's, or the plan's own on the Plan row. */
-	private events(): TimelineEvent[] {
-		return timeline(this.plan, this.selectedStep()?.id);
+	/** The selectable keys in the right panel: step items (if on a step), then timeline events. */
+	private panelKeys(): string[] {
+		const step = this.selectedStep();
+		const itemKeys = (step?.items ?? []).map(item => `item:${item.id}`);
+		return [...itemKeys, ...timeline(this.plan, step?.id).map(event => event.key)];
 	}
 
 	/** The key the item cursor is on: the remembered one while it exists, else the first item. */
@@ -315,15 +321,15 @@ export class PlanView {
 	private panelContent(width: number, now: number): PanelContent {
 		const { theme } = this.options;
 		const step = this.selectedStep();
-		if (step !== undefined && this.findings !== undefined) return findingsPanel(step, this.findings, theme, width);
-		const cursor = this.cursor(this.events().map(event => event.key));
+		if (step !== undefined && this.detailItem !== undefined) return itemPanel(this.plan, step, this.detailItem, theme, width);
+		const cursor = this.cursor(this.panelKeys());
 		return step === undefined ? planPanel(this.plan, cursor, theme, width, now) : stepPanel(this.plan, step, cursor, theme, width, now);
 	}
 
 	private hint(wide: boolean): string {
 		if (this.focus === "tree") return "tree  ↑↓ select  Enter/Tab panel  q close";
-		if (this.findings !== undefined) return "findings  Esc back  ↑↓ PgUp/PgDn g/G scroll  q close";
-		return `panel  ↑↓ item  Enter findings  PgUp/PgDn g/G scroll  Tab tree  ${wide ? "Esc close" : "Esc back"}  q close`;
+		if (this.detailItem !== undefined) return "item  Esc back  ↑↓ PgUp/PgDn g/G scroll  q close";
+		return `panel  ↑↓ item  Enter details  PgUp/PgDn g/G scroll  Tab tree  ${wide ? "Esc close" : "Esc back"}  q close`;
 	}
 
 	private treePane(layout: Layout): string[] {
@@ -339,8 +345,8 @@ export class PlanView {
 	private panelPane(layout: Layout): string[] {
 		const { theme } = this.options;
 		const content = this.panelContent(layout.right, layout.now);
-		if (this.revealItem && this.findings === undefined) {
-			const anchor = content.anchors.get(this.cursor(this.events().map(event => event.key)) ?? "");
+		if (this.revealItem && this.detailItem === undefined) {
+			const anchor = content.anchors.get(this.cursor(this.panelKeys()) ?? "");
 			if (anchor !== undefined) this.panelOffset = reveal(this.panelOffset, anchor, anchor + 1, layout.window);
 			this.revealItem = false;
 		}
@@ -371,11 +377,11 @@ export class PlanView {
 		this.options.done();
 	}
 
-	/** Selects the tree row `key`: its panel starts at the top, on its first item, with no findings open. */
+	/** Selects the tree row `key`: its panel starts at the top, on its first item, with no item detail open. */
 	private select(key: string): void {
 		this.selected = key;
 		this.itemKey = undefined;
-		this.findings = undefined;
+		this.detailItem = undefined;
 		this.panelOffset = 0;
 		this.revealItem = true;
 	}
@@ -395,9 +401,9 @@ export class PlanView {
 		this.panelOffset = Math.min(Math.max(to(Math.min(this.panelOffset, max), max, Math.max(1, layout.window - 2)), 0), max);
 	}
 
-	/** Up or down in the panel: the item cursor while findings are not open, else a row of scroll. */
+	/** Up or down in the panel: the item cursor while item detail is not open, else a row of scroll. */
 	private moveInPanel(step: number): void {
-		const keys = this.findings === undefined ? this.events().map(event => event.key) : [];
+		const keys = this.detailItem === undefined ? this.panelKeys() : [];
 		if (keys.length === 0) {
 			this.scrollPanel(offset => offset + step);
 			return;
@@ -414,18 +420,20 @@ export class PlanView {
 			this.revealItem = true;
 			return;
 		}
-		if (this.findings !== undefined) return;
-		const events = this.events();
-		const event = events.find(candidate => candidate.key === this.cursor(events.map(item => item.key)));
-		if (event?.check === undefined) return;
-		this.findings = event.check;
-		this.itemKey = event.key;
+		if (this.detailItem !== undefined) return;
+		const step = this.selectedStep();
+		const key = this.cursor(this.panelKeys());
+		if (step === undefined || key === undefined || !key.startsWith("item:")) return;
+		const found = (step.items ?? []).find(item => `item:${item.id}` === key);
+		if (found === undefined) return;
+		this.detailItem = found;
+		this.itemKey = key;
 		this.panelOffset = 0;
 	}
 
 	private escape(): void {
-		if (this.findings !== undefined) {
-			this.findings = undefined;
+		if (this.detailItem !== undefined) {
+			this.detailItem = undefined;
 			this.revealItem = true;
 		} else if (this.width < WIDE && this.focus === "panel") this.focus = "tree";
 		else this.close();

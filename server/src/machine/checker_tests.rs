@@ -24,7 +24,7 @@ pub(super) fn sample_schema() -> Value {
     })
 }
 
-fn sample_request(worktree: PathBuf, run_dir: PathBuf) -> CheckRequest {
+pub(super) fn sample_request(worktree: PathBuf, run_dir: PathBuf) -> CheckRequest {
     CheckRequest {
         worktree,
         run_dir,

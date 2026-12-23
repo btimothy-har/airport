@@ -67,20 +67,27 @@ pub(crate) fn build_test_app_state(
     AppState {
         store: Arc::clone(&store),
         events_tx: events_tx.clone(),
-        shutdown_tx,
+        shutdown_tx: shutdown_tx.clone(),
         on_delivery_acked: None,
         request_log: RequestLog::noop(),
         in_flight: InFlightTracker::new(),
         connections: ConnectionRegistry::new(),
         inbox_notifier: Arc::new(crate::agents::towers::InboxNotifier::new(
-            store,
-            events_tx,
+            Arc::clone(&store),
+            events_tx.clone(),
             crate::agents::towers::store::ClockConfig::default(),
             HerdrFeed::new(),
         )),
         clock: crate::agents::towers::store::ClockConfig::default(),
         herdr: HerdrFeed::new(),
-        machine,
+        machine: Arc::clone(&machine),
+        plan_checks: crate::machine::plan_checks::PlanCheckCoordinator::new(
+            store,
+            events_tx,
+            shutdown_tx,
+            HerdrFeed::new(),
+            machine,
+        ),
     }
 }
 
@@ -291,6 +298,24 @@ impl Drop for LaunchHarness {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
     }
+}
+
+/// Makes `dir` a git repository and records its files as a check records them.
+pub(crate) fn recorded_tree(dir: &Path) -> String {
+    // The person's own git settings stay out: a file monitor's daemon would outlive the folder.
+    for args in [
+        &["init", "-q"][..],
+        &["config", "core.fsmonitor", "false"][..],
+    ] {
+        let made = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .status();
+        assert!(made.unwrap().success());
+    }
+    airport_machine::patch::capture_tree(dir, &airport_machine::run::SystemRunner).unwrap()
 }
 
 #[test]

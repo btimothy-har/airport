@@ -56,9 +56,9 @@ export function registerFlightTool(s: AirportSession, look: Look): void {
 			const plans = new Map<string, Plan>();
 			await Promise.all(
 				view.flights.map(async found => {
-					if (!found.plan || !found.omp_session_id) return;
-					const plan = await store.planCurrent(space, found.omp_session_id);
-					if (plan) plans.set(found.omp_session_id, plan);
+					if (!found.plan) return;
+					const plan = await store.planByFlight(space, found.id);
+					if (plan) plans.set(found.id, plan);
 				}),
 			);
 			return formatControllerStatus(view, { version: buildText(readBuild(install)), plans, now: Date.now() });

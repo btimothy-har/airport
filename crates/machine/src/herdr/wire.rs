@@ -229,6 +229,9 @@ pub(crate) fn parse_notification(line: &str) -> Result<ParsedNotification, Herdr
                     terminal: req_term("lost")?,
                     end: parse_data::<WireEndData>("lost", p.data)?.into(),
                 },
+                "removed" => StreamEvent::TerminalRemoved {
+                    terminal: req_term("removed")?,
+                },
                 "restarted" => StreamEvent::TerminalRestarted(
                     parse_data::<WireTerminal>("restarted", p.data)?.into(),
                 ),

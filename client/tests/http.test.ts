@@ -212,7 +212,7 @@ describe("http client", () => {
 		["tickets -> TicketError", (c: AirportClient) => c.tickets.list(), TicketError],
 		["messageBoard -> MessageBoardError", (c: AirportClient) => c.messageBoard.getTopic(1), MessageBoardError],
 		["scratchpad -> ScratchpadError", (c: AirportClient) => c.scratchpad.list("t1"), ScratchpadError],
-		["plans -> PlanError", (c: AirportClient) => c.plans.get(1), PlanError],
+		["plans -> PlanError", (c: AirportClient) => c.plans.getByFlight("f1"), PlanError],
 	])("maps non-501 errors to domain subclass (%s)", async (_name, call, ExpectedError) => {
 		const client = createClient({
 			baseUrl: "http://127.0.0.1:1",
@@ -490,4 +490,79 @@ describe("http client", () => {
 			message: "server request timed out",
 		});
 	});
+
+	test("PlansClient.endStep disables the client default timeout while still honoring caller AbortSignal", async () => {
+		// Exercises real AbortSignal.timeout(20) against the platform clock to prove endStep passes timeoutMs: null.
+		const responsePayload = {
+			plan: { id: 1, omp_session_id: "s1", flight_id: "a", state: "complete", base: "main", filed: 1000, holds: 0, objectives: ["Ship"], tickets: [], steps: [], log: [] },
+			outcome: "completed",
+			blocking: [],
+			suggestions: [],
+		};
+		const slowFetch: FetchLike = (_input, init) => {
+			const { promise, resolve, reject } = Promise.withResolvers<Response>();
+			const timer = setTimeout(
+				() => resolve(new Response(JSON.stringify(responsePayload), { status: 200, headers: { "content-type": "application/json" } })),
+				60,
+			);
+			init?.signal?.addEventListener(
+				"abort",
+				() => {
+					clearTimeout(timer);
+					reject(init.signal!.reason);
+				},
+				{ once: true },
+			);
+			return promise;
+		};
+
+		const client = createClient({
+			baseUrl: "http://127.0.0.1:7420",
+			token: "tok",
+			timeoutMs: 20,
+			fetch: slowFetch,
+		});
+
+		await expect(client.plans.endStep(1, "build", { result: "done" })).resolves.toMatchObject({ outcome: "completed" });
+
+		const ac = new AbortController();
+		const pending = client.plans.endStep(1, "build", { result: "done" }, { signal: ac.signal });
+		ac.abort();
+		await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+	});
+
+	test("endStep still gets its answer once the runtime's own idle limit has cut another waiting request", async () => {
+		// The idle limit is read when a process starts, so a child process runs with it lowered. The server
+		// answers endStep only after the plain request beside it was cut, so the wait is known to pass the limit.
+		const script = `
+			import { createClient } from ${JSON.stringify(path.resolve(import.meta.dir, "../index.ts"))};
+			const cut = Promise.withResolvers();
+			const ended = Promise.withResolvers();
+			const server = Bun.serve({
+				port: 0,
+				hostname: "127.0.0.1",
+				idleTimeout: 0,
+				async fetch(request) {
+					if (!request.url.endsWith("/end")) return await new Promise(() => {});
+					ended.resolve();
+					await cut.promise;
+					return Response.json({ outcome: "completed" });
+				},
+			});
+			const client = createClient({ baseUrl: server.url.href, token: "tok" });
+			const end = client.plans.endStep(1, "build", { result: "done" }).then(r => r.outcome, e => e.message);
+			await ended.promise;
+			const plain = await fetch(server.url).catch(e => e.name);
+			cut.resolve();
+			console.log(JSON.stringify({ plain, end: await end }));
+			process.exit(0);
+		`;
+		const child = Bun.spawn([process.execPath, "-e", script], {
+			env: { ...process.env, BUN_CONFIG_HTTP_IDLE_TIMEOUT: "1" },
+			stdout: "pipe",
+			stderr: "inherit",
+		});
+
+		expect(JSON.parse(await new Response(child.stdout).text())).toEqual({ plain: "TimeoutError", end: "completed" });
+	}, 60_000);
 });

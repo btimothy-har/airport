@@ -1,181 +1,142 @@
 import { describe, expect, test } from "bun:test";
-import type { Check, Finding, Plan, Step } from "../../../core/store/plans.ts";
+import type { Item, Plan, Step } from "../../../core/store/plans.ts";
 import { counters, headerText, holdLines, timeline, treeRows } from "../../flight/plan-view-model.ts";
 
 const MIN = 60_000;
 const T0 = Date.UTC(2026, 10, 20, 12, 0);
-const FINDINGS: Finding[] = [
-	{ priority: "P1", title: "Handle zero", evidence: "src/a.ts:3" },
-	{ priority: "P1", title: "Name the unit", evidence: "src/b.ts:9" },
-	{ priority: "P3", title: "Typo", evidence: "README" },
-];
-
 const at = (minutes: number): number => T0 + minutes * MIN;
-const step = (id: string, kind: Step["kind"]): Step => ({ id, kind, goal: `${id} goal`, criteria: [`${id} works`], state: "planned", fails: 0, holdsAt: 2, checks: [] });
-const PARSER: Step = { ...step("parser", "build"), state: "open", started: at(1) };
-const REVIEW = step("review", "review");
+
+const B1: Item = {
+	id: "B1",
+	kind: "blocking",
+	title: "Fix crash",
+	evidence: "stack trace line 42",
+	state: "open",
+	history: [{ at: at(2), by: "checker", event: "raised", look: 1 }],
+};
+const B2: Item = {
+	id: "B2",
+	kind: "blocking",
+	title: "Handle empty input",
+	evidence: "src/b.ts:9",
+	state: "still_standing",
+	history: [{ at: at(2), by: "checker", event: "raised", look: 1 }],
+};
+const S1: Item = {
+	id: "S1",
+	kind: "suggestion",
+	title: "Rename foo",
+	evidence: "foo is vague",
+	state: "ignored",
+	history: [],
+};
+
+const step = (id: string, kind: Step["kind"], over: Partial<Step> = {}): Step => ({
+	id,
+	kind,
+	goal: `${id} goal`,
+	criteria: [`${id} works`],
+	state: "planned",
+	items: [],
+	...over,
+});
+
 const FILED: Plan = {
-	id: 0, session: "s1", state: "active", base: "main", filed: T0, holds: 0,
-	objectives: ["support minutes"], tickets: [7], steps: [step("parser", "build"), REVIEW],
+	id: 0,
+	flightId: "flight-a",
+	state: "active",
+	base: "main",
+	filed: T0,
+	holds: 0,
+	objectives: ["support minutes"],
+	tickets: [],
+	steps: [step("build", "build")],
 	log: [{ seq: 1, at: T0, who: "pilot", what: "filed", text: "support minutes" }],
 };
-const OPEN: Plan = {
+
+const WITH_ITEMS: Plan = {
 	...FILED,
-	steps: [PARSER, REVIEW],
-	log: [...FILED.log, { seq: 2, at: at(1), who: "pilot", what: "started", step: "parser", text: "" }],
+	steps: [step("build", "build", { state: "open", started: at(1), items: [B1, S1] })],
+	log: [
+		...FILED.log,
+		{ seq: 2, at: at(1), who: "pilot", what: "started", step: "build", text: "" },
+	],
 };
-const FIRST_CHECK: Check = { n: 1, started: at(2), commits: ["abc123"], findings: [], corrections: [] };
-const CHECKING: Plan = {
-	...OPEN,
-	steps: [{ ...PARSER, state: "checking", result: "built it", checks: [FIRST_CHECK] }, REVIEW],
-	log: [...OPEN.log, { seq: 3, at: at(2), who: "pilot", what: "checking", step: "parser", text: "built it" }],
-};
-const FIRST_FAILED: Check = {
-	...FIRST_CHECK, verdict: "fail", at: at(3), explanation: "", checker: "c1",
-	findings: FINDINGS.map(finding => ({ ...finding, answer: { disposition: "fixed" } })),
-};
-const SECOND_CHECK: Check = { ...FIRST_CHECK, n: 2, started: at(4), at: at(5), checker: "c1" };
-const RETRY_LOG: Plan["log"] = [
-	...CHECKING.log,
-	{ seq: 4, at: at(3), who: "pilot", what: "failed", step: "parser", text: "" },
-	{ seq: 5, at: at(4), who: "pilot", what: "checking", step: "parser", text: "built it" },
-];
-/** The parser failed one check and passed the second; the review is planned. */
-const PASSED: Plan = {
-	...FILED,
-	steps: [{ ...PARSER, state: "completed", result: "built it", finished: at(5), fails: 1, checks: [FIRST_FAILED, { ...SECOND_CHECK, verdict: "pass", explanation: "all good" }] }, REVIEW],
-	log: [...RETRY_LOG, { seq: 6, at: at(5), who: "pilot", what: "passed", step: "parser", text: "all good" }],
-};
-/** The parser's second failed check holds the plan. */
+
 const HELD: Plan = {
 	...FILED,
-	state: "held", holds: 1,
-	hold: { reason: "failed", step: "parser", since: at(5), text: "failed checks included a failing command, a P0/P1 finding, or no findings" },
-	steps: [{ ...PARSER, result: "built it", fails: 2, checks: [FIRST_FAILED, { ...SECOND_CHECK, verdict: "fail", explanation: "", findings: FINDINGS }] }, REVIEW],
-	log: [...RETRY_LOG, { seq: 6, at: at(5), who: "pilot", what: "held", step: "parser", text: "" }],
+	state: "held",
+	holds: 1,
+	hold: { reason: "blocking_standing", step: "build", text: "still open", since: at(5) },
+	steps: [step("build", "build", { state: "held", started: at(1), items: [B1, B2, S1] })],
+	log: [
+		...FILED.log,
+		{ seq: 2, at: at(1), who: "pilot", what: "started", step: "build", text: "" },
+		{ seq: 3, at: at(5), who: "checker", what: "held", step: "build", text: "still open" },
+	],
 };
+
 const DROPPED: Plan = {
 	...FILED,
-	steps: [{ ...step("notes", "research"), state: "dropped", dropped: "no need", finished: at(1) }, ...FILED.steps],
-	log: [...FILED.log, { seq: 2, at: at(1), who: "pilot", what: "dropped", step: "notes", text: "no need" }],
-};
-const REQUESTED: Plan = {
-	...PASSED,
-	state: "held", holds: 1,
-	hold: { reason: "objective", since: at(6), text: "scope grew", value: ["support hours"] },
-	log: [...PASSED.log, { seq: 7, at: at(6), who: "pilot", what: "asked", text: "scope grew" }],
-};
-const ENDED: Plan = {
-	...PASSED,
-	state: "ended", closed: at(6), ended: { by: "person", reason: "enough" },
-	log: [...PASSED.log, { seq: 7, at: at(6), who: "person", what: "stopped", text: "enough" }],
+	steps: [step("design", "design", { state: "dropped", dropped: "not needed\nsecond line" }), step("build", "build", { state: "open", started: at(2) })],
 };
 
 describe("treeRows", () => {
-	test("a plan row, then each step with its mark, name, meter and what is now", () => {
-		const rows = treeRows(PASSED, T0 + 10 * MIN).map(row => [row.key, row.mark, row.label, row.current, row.meta]);
+	test("formats duration and exact item counts with no P0-P3 ranks", () => {
+		const rows = treeRows(WITH_ITEMS, at(6));
 		expect(rows).toEqual([
-			["plan", "◆", "Plan", false, ""],
-			["parser", "✓", "build:parser", false, "4m · 2 checks"],
-			["review", "○", "review", true, "not started"],
+			{ key: "plan", mark: "◆", label: "Plan", current: false, meta: "", extra: [] },
+			{ key: "build", mark: "▶", label: "build", current: true, meta: "5m · 1 blocking, 1 suggestion", extra: [] },
 		]);
+		expect(JSON.stringify(rows)).not.toMatch(/P[0-3]/);
 	});
 
-	test.each([
-		["open", OPEN, "▶", "9m · 0 checks"],
-		["checking", CHECKING, "◐", "9m · 1 check"],
-		["held", HELD, "⊘", "9m · 2 checks"],
-		["dropped", DROPPED, "–", "dropped: no need"],
-	])("a %s step", (_name, plan, mark, meta) => {
-		const row = treeRows(plan, T0 + 10 * MIN).find(candidate => candidate.key === (plan === DROPPED ? "notes" : "parser"))!;
-		expect([row.mark, row.meta]).toEqual([mark, meta]);
-	});
+	test("handles 0 items, blocking-only, suggestions-only, dropped, and held blocking extras", () => {
+		const zero = treeRows(
+			{ ...FILED, steps: [step("build", "build", { state: "open", started: at(1), items: [] })] },
+			at(4),
+		);
+		expect(zero[1]!.meta).toBe("3m · 0 items");
 
-	test("a step held on failed checks shows the first two findings of its last check", () => {
-		expect(treeRows(HELD, T0 + 10 * MIN)[1].extra).toEqual(["Handle zero", "Name the unit"]);
-	});
+		const blockingOnly = treeRows(
+			{ ...FILED, steps: [step("build", "build", { state: "open", started: at(1), items: [B1, B2] })] },
+			at(4),
+		);
+		expect(blockingOnly[1]!.meta).toBe("3m · 2 blocking");
 
-	test("nothing is now once the plan is closed, and a started step stops counting", () => {
-		const ended: Plan = {
-			...OPEN,
-			state: "ended", closed: at(4), ended: { by: "person", reason: "enough" },
-			log: [...OPEN.log, { seq: 3, at: at(4), who: "person", what: "stopped", text: "enough" }],
-		};
-		const rows = treeRows(ended, T0 + 60 * MIN);
-		expect([rows[1].current, rows[1].meta]).toEqual([false, "3m · 0 checks"]);
+		const suggestionsOnly = treeRows(
+			{ ...FILED, steps: [step("build", "build", { state: "open", started: at(1), items: [S1, { ...S1, id: "S2" }] })] },
+			at(4),
+		);
+		expect(suggestionsOnly[1]!.meta).toBe("3m · 2 suggestions");
+
+		const droppedRows = treeRows(DROPPED, at(6));
+		expect(droppedRows[1]!.meta).toBe("dropped: not needed");
+
+		const heldRows = treeRows(HELD, at(8));
+		expect(heldRows[1]!.mark).toBe("⊘");
+		expect(heldRows[1]!.extra).toEqual(["B1 Fix crash", "B2 Handle empty input"]);
 	});
 });
 
-describe("timeline", () => {
-	test("a step's events in the log's order, a check's verdict beside the entry that reports it", () => {
-		const events = timeline(PASSED, "parser").map(event => [event.title, event.mark, event.tone, event.body, event.check?.n]);
-		expect(events).toEqual([
-			["started", "▶", "plain", [], undefined],
-			["ended: check 1", "·", "plain", ["built it", "commits: abc123"], undefined],
-			["check 1 failed", "✗", "bad", ["- Handle zero", "- Name the unit", "- Typo", "P1 ×2, P3 ×1"], 1],
-			["ended: check 2", "·", "plain", ["built it", "commits: abc123"], undefined],
-			["check 2 passed", "✓", "ok", ["all good"], 2],
-		]);
-	});
-
-	test("a check still running shows as running", () => {
-		const running = CHECKING;
-		expect(timeline(running, "parser").at(-1)).toMatchObject({ title: "ended: check 1", mark: "◐" });
-	});
-
-	test("the check that holds the plan is said so, and the controller's answer names who gave it", () => {
-		const answered: Plan = {
-			...HELD,
-			state: "active", hold: undefined,
-			steps: [{ ...HELD.steps[0]!, holdsAt: 3 }, REVIEW],
-			log: [...HELD.log, { seq: 7, at: at(6), who: "controller", what: "continued", step: "parser", text: "try the other parser" }],
-		};
-		const events = timeline(answered, "parser").slice(-2).map(event => [event.title, event.body]);
-		expect(events).toEqual([
-			["check 2 failed: the plan is held", ["- Handle zero", "- Name the unit", "- Typo", "P1 ×2, P3 ×1"]],
-			["continued by controller", ["try the other parser"]],
-		]);
-	});
-
-	test("the plan's own events leave out every step's", () => {
-		const asked: Plan = {
-			...REQUESTED,
-			state: "ended", hold: undefined, closed: at(8), ended: { by: "person", reason: "enough" },
-			log: [
-				...REQUESTED.log,
-				{ seq: 8, at: at(7), who: "controller", what: "refused", text: "no" },
-				{ seq: 9, at: at(8), who: "person", what: "stopped", text: "enough" },
-			],
-		};
-		expect(timeline(asked).map(event => [event.title, event.body])).toEqual([
-			["filed", ["support minutes"]],
-			["asked", ["scope grew"]],
-			["refused by controller", ["no"]],
-			["stopped by person", ["enough"]],
-		]);
+describe("counters and headerText", () => {
+	test("counters report steps, blocking/suggestion totals with open count, and holds", () => {
+		expect(counters(WITH_ITEMS)).toEqual(["steps 0/1", "items 1 blocking, 1 suggestion (1 open)", "holds 0"]);
+		expect(counters(FILED)).toEqual(["steps 0/1", "items 0 blocking, 0 suggestions (0 open)", "holds 0"]);
+		expect(headerText(WITH_ITEMS, at(6))).toBe("flight plan 0 · active · 6m · current build · steps 0/1 · items 1 blocking, 1 suggestion (1 open) · holds 0");
 	});
 });
 
-describe("holdLines", () => {
-	test.each([
-		["failed checks", HELD, ["the step failed its checks: parser · waiting 5m", "failed checks included a failing command, a P0/P1 finding, or no findings"]],
-		["a request", REQUESTED, ["the pilot asks to change the objective · waiting 4m", "scope grew", "proposed:", "- support hours"]],
-		["no hold", PASSED, []],
-	])("%s", (_name, plan, lines) => {
-		expect(holdLines(plan, T0 + 10 * MIN)).toEqual(lines);
-	});
-});
-
-describe("headerText", () => {
-	test.each([
-		["active", PASSED, "flight plan 0 · active · 10m · current review · steps 1/2 · checks 2 (1 failed) · holds 0"],
-		["held", HELD, "flight plan 0 · HELD · 10m · current build:parser · steps 0/2 · checks 2 (2 failed) · holds 1"],
-		["ended", ENDED, "flight plan 0 · ended by person · 6m · steps 1/2 · checks 2 (1 failed) · holds 0"],
-	])("a plan that is %s", (_name, plan, line) => {
-		expect(headerText({ ...plan, id: 0 }, T0 + 10 * MIN)).toBe(line);
+describe("timeline and holdLines", () => {
+	test("timeline returns step log entries without Check or priority coupling", () => {
+		const events = timeline(HELD, "build");
+		expect(events.map(e => [e.key, e.title, e.mark, e.tone])).toEqual([
+			["log:2", "started", "▶", "plain"],
+			["log:3", "held by checker", "⊘", "warn"],
+		]);
 	});
 
-	test("counters count the dropped steps as done", () => {
-		expect(counters(DROPPED)[0]).toBe("steps 1/3");
+	test("holdLines describes new hold reasons and wait time", () => {
+		expect(holdLines(HELD, at(8))).toEqual(["blocking items remain after 3 or more looks: build · waiting 3m", "still open"]);
 	});
 });

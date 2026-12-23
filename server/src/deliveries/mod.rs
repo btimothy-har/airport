@@ -1,4 +1,5 @@
 pub mod contract;
+pub(crate) mod moves;
 pub mod routes;
 pub mod store;
 pub use contract::*;

@@ -21,6 +21,14 @@ Daily request log files are pruned by recency on startup and on daily rollover (
 
 Log writes run asynchronously through `tracing-appender`'s lossy non-blocking writer, dropping lines on I/O errors or queue saturation so logging never fails or slows requests; the writer guard is held until after the `stop` line and flushed on graceful shutdown.
 
+## Flight plan checks
+
+A checker has 60 minutes; its files lie in `<home>/plan-checks/` ([Where files are kept](../docs/where-files-are-kept.md)). Three settings exist for the tests only, each in milliseconds:
+
+- `AIRPORT_CHECK_TIMEOUT_MS`: a check's time limit (default `3600000`).
+- `AIRPORT_CHECK_POLL_MS`: how often the server looks whether a checker finished (default `200`).
+- `AIRPORT_START_UNCERTAIN_GRACE_MS`: how long a checker whose start Herdr did not confirm, or Herdr itself after a late server start, may take to show (default `30000`).
+
 ## Authentication and threat model
 
 - The server mints 32-byte random tokens per client (`human`, `controller`, `pilot`), stores only SHA-256 digests in SQLite (`airport.db`), and writes raw tokens only to mode `0600` files: the bootstrap person token at `$AIRPORT_ADMIN_TOKEN_FILE`, else `$XDG_CONFIG_HOME/airport/human-token`, else `~/.config/airport/human-token` (in a mode `0700` folder, never under `$AIRPORT_SERVER_HOME`), and minted tokens at `$AIRPORT_SERVER_HOME/tokens/<id>.tok`, never on a command line or in JSON responses.

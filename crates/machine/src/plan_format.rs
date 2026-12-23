@@ -2,8 +2,7 @@
 
 use crate::text::{is_js_ws, trim_js};
 use airport_protocol::{
-    Plan, PlanFindingDisposition, PlanHoldReason, PlanLogWhat, PlanState, PlanStep, PlanStepKind,
-    PlanStepState,
+    Plan, PlanHoldReason, PlanLogWhat, PlanState, PlanStep, PlanStepKind, PlanStepState,
 };
 use serde::Serialize;
 
@@ -63,13 +62,17 @@ fn hold_text(plan: &Plan) -> String {
     };
     let sid = hold.step.as_deref().unwrap_or("");
     let base = match hold.reason {
-        PlanHoldReason::Failed => {
-            let fails = plan
-                .steps
-                .iter()
-                .find(|s| s.id == sid)
-                .map_or(0, |s| s.fails);
-            format!("step {sid} failed {fails} checks")
+        PlanHoldReason::Declined => {
+            format!(
+                "the pilot declined a blocking item on step {sid}: {}",
+                quote(&hold.text)
+            )
+        }
+        PlanHoldReason::BlockingStanding => {
+            format!("step {sid} still has blocking items after 3 or more looks")
+        }
+        PlanHoldReason::CheckerFailed => {
+            format!("the checker for step {sid} failed: {}", quote(&hold.text))
         }
         PlanHoldReason::Drop => {
             format!("the pilot asked to drop step {sid}: {}", quote(&hold.text))
@@ -107,7 +110,10 @@ pub fn next_text(plan: &Plan) -> String {
     match step.state {
         PlanStepState::Planned => format!("start {name}"),
         PlanStepState::Open => format!("end {name}"),
-        _ => format!("wait for the verdict on {name}"),
+        PlanStepState::Held => format!("answer the blocking items and end {name}"),
+        PlanStepState::Checking | PlanStepState::Completed | PlanStepState::Dropped => {
+            format!("wait for the check of {name}")
+        }
     }
 }
 
@@ -120,36 +126,6 @@ fn continues_count(plan: &Plan, step: Option<&str>) -> usize {
 
 fn times(count: usize) -> String {
     format!("{count} {}", if count == 1 { "time" } else { "times" })
-}
-
-pub fn declined_section(plan: &Plan) -> String {
-    let mut lines = Vec::new();
-    for step in &plan.steps {
-        for check in &step.checks {
-            for f in &check.findings {
-                if let Some(ans) = &f.answer
-                    && ans.disposition == PlanFindingDisposition::Declined
-                {
-                    lines.push(format!(
-                        "- {}#{} {} {} — {}",
-                        step.id,
-                        check.n,
-                        wire_str(f.priority),
-                        f.title,
-                        ans.reason.as_deref().unwrap_or("")
-                    ));
-                }
-            }
-        }
-    }
-    if lines.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "\nDeclined findings (include in your done report):\n{}",
-            lines.join("\n")
-        )
-    }
 }
 
 pub fn continued_text(plan: &Plan, step: &str) -> String {
@@ -169,12 +145,12 @@ pub fn continued_text(plan: &Plan, step: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airport_protocol::{PlanActor, PlanFinding, PlanFindingAnswer, PlanLogEntry, PlanPriority};
+    use airport_protocol::{PlanActor, PlanLogEntry};
 
-    fn sample_plan(log: Vec<PlanLogEntry>, findings: Vec<PlanFinding>) -> Plan {
+    fn sample_plan(log: Vec<PlanLogEntry>) -> Plan {
         let mut plan: Plan = serde_json::from_value(serde_json::json!({
             "id": 1,
-            "omp_session_id": "omp-1",
+            "flight_id": "owl-1",
             "base": "main",
             "filed": 1000,
             "closed": null,
@@ -190,26 +166,12 @@ mod tests {
                 "goal": "Write parser",
                 "state": "open",
                 "criteria": ["tests pass"],
-                "checks": [{
-                    "n": 1,
-                    "started": 900,
-                    "commits": ["abc1234"],
-                    "verdict": "fail",
-                    "explanation": "issues",
-                    "at": 1000,
-                    "corrections": [],
-                    "commands": [],
-                    "findings": []
-                }],
-                "fails": 1,
-                "holds_at": 2,
                 "result": "tried",
                 "dropped": null
             }],
             "log": []
         }))
         .unwrap();
-        plan.steps[0].checks[0].findings = findings;
         plan.log = log;
         plan
     }
@@ -221,52 +183,19 @@ mod tests {
             what: PlanLogWhat::Continued,
             who: PlanActor::Controller,
             step: Some("build".into()),
+            look: None,
             text: text.into(),
             at: 1500 + seq,
         };
-        let once = sample_plan(vec![entry(1, "first")], vec![]);
+        let once = sample_plan(vec![entry(1, "first")]);
         assert_eq!(
             continued_text(&once, "build"),
             "Step build has now been continued 1 time. Its next failed check holds the plan again; when it does, bring the step to the user instead of continuing it again."
         );
-        let twice = sample_plan(vec![entry(1, "first"), entry(2, "second")], vec![]);
+        let twice = sample_plan(vec![entry(1, "first"), entry(2, "second")]);
         assert_eq!(
             continued_text(&twice, "build"),
             "Step build has now been continued 2 times and keeps failing: stop. Bring it to the user now with what failed on each try and what you would do; do not continue it again."
-        );
-    }
-
-    #[test]
-    fn declined_section_lists_declined_findings_only() {
-        let none = sample_plan(
-            vec![],
-            vec![PlanFinding {
-                priority: PlanPriority::P1,
-                title: "bug".into(),
-                evidence: "a:1".into(),
-                answer: Some(PlanFindingAnswer {
-                    disposition: PlanFindingDisposition::Fixed,
-                    reason: None,
-                }),
-            }],
-        );
-        assert_eq!(declined_section(&none), "");
-
-        let declined = sample_plan(
-            vec![],
-            vec![PlanFinding {
-                priority: PlanPriority::P2,
-                title: "style".into(),
-                evidence: "a:2".into(),
-                answer: Some(PlanFindingAnswer {
-                    disposition: PlanFindingDisposition::Declined,
-                    reason: Some("out of scope".into()),
-                }),
-            }],
-        );
-        assert_eq!(
-            declined_section(&declined),
-            "\nDeclined findings (include in your done report):\n- build#1 P2 style — out of scope"
         );
     }
 }

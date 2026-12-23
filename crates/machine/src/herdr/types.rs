@@ -291,6 +291,9 @@ pub enum StreamEvent {
         terminal: String,
         end: TerminalEnd,
     },
+    TerminalRemoved {
+        terminal: String,
+    },
     TerminalRestarted(Terminal),
     ForegroundChanged {
         terminal: String,

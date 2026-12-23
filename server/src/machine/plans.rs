@@ -1,20 +1,21 @@
 use crate::agents::flights::store as flights_store;
 use crate::agents::require_tower_access;
-use crate::agents::sessions::store as sessions_store;
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
 use crate::deliveries::routes::create_delivery_op;
 use crate::machine::live::{conflict, flight_of, load_active_tower};
-use crate::plans::routes::authorize_act;
-use crate::plans::store as plans_store;
+use crate::machine::plan_checks::CheckKey;
+use crate::plans::flight_store::{get_plan_by_flight, update_flight_plan};
+use crate::plans::rules::answer_flight_hold;
+use crate::plans::seams::HoldAnswerDecision;
 use crate::routes::{AppState, map_err};
 use crate::store::StoreError;
-use airport_machine::flight_state::{DELIVERY_MS, flight_session_key, is_delivered};
-use airport_machine::plan_format::{continued_text, declined_section, next_text};
+use airport_machine::flight_state::{DELIVERY_MS, is_delivered};
+use airport_machine::plan_format::{continued_text, next_text};
 use airport_machine::text::{CONTROLLER_SENDER, check_text, scrub};
 use airport_protocol::{
-    AnswerPlanRequest, AnswerPlanResponse, CreateDeliveryRequest, DeliveryKind, Plan, PlanAct,
-    PlanActRequest, PlanActor, PlanAnswerAction, PlanState,
+    AnswerPlanRequest, AnswerPlanResponse, CreateDeliveryRequest, DeliveryKind, Plan, PlanActor,
+    PlanAnswerAction, PlanState,
 };
 use axum::Json;
 use axum::extract::{Path, State, rejection::JsonRejection};
@@ -41,6 +42,47 @@ fn format_answer_output(
     } else {
         told
     }
+}
+
+/// Single hold-answer entry point for flight-keyed plans, shared by the controller machine route
+/// and the person-only `/api/v1/plans/{id}/act` answer path.
+pub fn answer_flight_plan_hold(
+    state: &AppState,
+    plan_id: i64,
+    by: PlanActor,
+    action: PlanAnswerAction,
+    words: String,
+    holds: i64,
+) -> Result<airport_protocol::Plan, StoreError> {
+    let (answered, pending_check) = update_flight_plan(
+        &state.store,
+        &state.events_tx,
+        plan_id,
+        |_| Ok(()),
+        |plan, at| {
+            let decision = answer_flight_hold(plan, by, action, words.clone(), holds, at)?;
+            match decision {
+                HoldAnswerDecision::StartCheck { plan, info } => Ok((
+                    Some(plan),
+                    Some(CheckKey::new(
+                        plan_id,
+                        info.step_id,
+                        info.look,
+                        info.attempt,
+                    )),
+                )),
+                HoldAnswerDecision::Active { plan }
+                | HoldAnswerDecision::ReturnToPilot { plan }
+                | HoldAnswerDecision::Completed { plan } => Ok((Some(plan), None)),
+            }
+        },
+    )?;
+    if let Some(key) = pending_check {
+        state.plan_checks.take_up_check(key, true);
+    } else if matches!(answered.state, PlanState::Complete | PlanState::Ended) {
+        state.plan_checks.cleanup_closed_plan(plan_id);
+    }
+    Ok(answered)
 }
 
 pub async fn answer_plan(
@@ -74,29 +116,16 @@ pub async fn answer_plan(
         Ok(f) => f,
         Err(resp) => return resp,
     };
-    let key = flight_session_key(&tower_id, &flight.id, &flight.terminal);
-    let sessions = match sessions_store::list_sessions(&state.store, &tower_id, Some(&key)) {
-        Ok(s) => s,
+    let record = match get_plan_by_flight(&state.store, Some(&tower_id), &flight_id) {
+        Ok(Some(rec)) => rec,
+        Ok(None) => {
+            return api_error(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                format!("flight {flight_id} has no flight plan"),
+            );
+        }
         Err(e) => return map_err(e),
-    };
-    let omp = sessions
-        .into_iter()
-        .find(|s| s.key == key)
-        .and_then(|s| s.omp_session_id);
-    let record = match omp
-        .as_deref()
-        .map(|id| plans_store::get_plan_by_session(&state.store, id))
-        .transpose()
-    {
-        Ok(r) => r.flatten(),
-        Err(e) => return map_err(e),
-    };
-    let Some(record) = record else {
-        return api_error(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            format!("flight {flight_id} has no flight plan"),
-        );
     };
     if !matches!(record.plan.state, PlanState::Active | PlanState::Held) {
         return conflict(next_text(&record.plan));
@@ -134,20 +163,13 @@ pub async fn answer_plan(
         TokenRole::Human => PlanActor::Person,
         _ => PlanActor::Controller,
     };
-    let act_req = PlanActRequest {
-        by,
-        act: PlanAct::Answer {
-            action: req.action,
-            words: words.clone(),
-            holds: req.holds,
-        },
-    };
-    let answered = match plans_store::act_on_plan(
-        &state.store,
-        &state.events_tx,
+    let answered = match answer_flight_plan_hold(
+        &state,
         record.plan.id,
-        act_req,
-        |owner, r| authorize_act(owner, &auth.identity, r),
+        by,
+        req.action,
+        words.clone(),
+        req.holds,
     ) {
         Ok(p) => p,
         Err(StoreError::BadRequest(m)) => {
@@ -156,23 +178,17 @@ pub async fn answer_plan(
         Err(StoreError::Conflict(m)) => return conflict(scrub(&m)),
         Err(e) => return map_err(e),
     };
-
     let suffix = if words.is_empty() {
         String::new()
     } else {
         format!(": {words}")
-    };
-    let declined = if answered.state == PlanState::Complete {
-        declined_section(&answered)
-    } else {
-        String::new()
     };
     let (actor_label, sender) = match by {
         PlanActor::Person => ("The person", "human"),
         _ => ("The controller", CONTROLLER_SENDER),
     };
     let deliv_text = format!(
-        "{actor_label} {verb}{suffix}\nNext: {}{declined}",
+        "{actor_label} {verb}{suffix}\nNext: {}",
         next_text(&answered)
     );
     let deliv_req = CreateDeliveryRequest {

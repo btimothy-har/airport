@@ -8,9 +8,10 @@ use airport_machine::run::{CommandOutput, CommandRunner, RunOptions, SystemRunne
 use airport_machine::{HerdrClient, HerdrEndpoint, HerdrError};
 use serde_json::json;
 
-use super::tests::{checker_terminal, finished_terminal};
+use super::tests::{checker_terminal, finished_terminal, sample_request};
 use super::{
-    CheckHandle, CheckOutcome, CheckerError, collect_check, files_unchanged, snapshot_worktree,
+    CheckHandle, CheckOutcome, CheckerError, changed_files, collect_check, snapshot_worktree,
+    start_check,
 };
 use crate::machine::test_support::{spawn_herdr, unique_temp_dir};
 
@@ -173,6 +174,7 @@ async fn collect_check_handles_live_starting_label_mismatches_and_valid_report()
 async fn collect_check_handles_failure_scenarios_in_one_table() {
     let dir = unique_temp_dir("checker-fail-table");
     let valid_json = "{\"verdict\":\"pass\",\"summary\":\"stale\"}";
+    let too_large = json!({ "summary": "x".repeat(256 * 1024) }).to_string();
     let long_tail = format!("Working...\n{}<hc>TAIL_END_MARKER", "x".repeat(350));
 
     struct FailCase<'a> {
@@ -251,6 +253,17 @@ async fn collect_check_handles_failure_scenarios_in_one_table() {
             file_content: Some("{not json"),
             term_text: String::new(),
             must_contain: &["unreadable JSON"],
+            must_not_contain: &[],
+            max_len: None,
+        },
+        FailCase {
+            label: "report_too_large",
+            fin_reason: "exited",
+            exit_code: Some(0),
+            signal: None,
+            file_content: Some(&too_large),
+            term_text: String::new(),
+            must_contain: &["over 256 KB"],
             must_not_contain: &[],
             max_len: None,
         },
@@ -385,7 +398,7 @@ async fn collect_check_collects_twice_and_when_terminal_is_already_gone() {
 }
 
 #[test]
-fn files_unchanged_compares_dirty_baseline_including_whitespace_reverts_and_untracked_files() {
+fn changed_files_names_edits_reverts_and_untracked_files_against_a_dirty_baseline() {
     let dir = unique_temp_dir("checker-dirty-snap");
     let repo = dir.join("repo");
     fs::create_dir_all(&repo).unwrap();
@@ -400,25 +413,47 @@ fn files_unchanged_compares_dirty_baseline_including_whitespace_reverts_and_untr
     let before = snapshot_worktree(&repo, &SandboxRunner).unwrap();
     assert!(!before.tree.is_empty());
 
-    // Unchanged dirty tree -> true.
-    assert!(files_unchanged(&repo, &before, &SandboxRunner).unwrap());
+    let changed = || changed_files(&repo, &before, &SandboxRunner).unwrap();
+    assert!(changed().is_empty());
 
-    // Whitespace-only re-indent on an already-changed line -> false (exact tree OID catches it).
+    // Whitespace-only re-indent on an already-changed line counts.
     fs::write(repo.join("app.txt"), "line1\n    pilot_line\n").unwrap();
-    assert!(!files_unchanged(&repo, &before, &SandboxRunner).unwrap());
+    assert_eq!(changed(), ["app.txt"]);
 
-    // Restore, then revert pre-existing edit -> false.
+    // Restore, then revert pre-existing edit.
     fs::write(repo.join("app.txt"), "line1\n").unwrap();
-    assert!(!files_unchanged(&repo, &before, &SandboxRunner).unwrap());
+    assert_eq!(changed(), ["app.txt"]);
 
-    // Restore tracked edit, then delete untracked file -> false.
+    // Restore tracked edit, then delete untracked file.
     fs::write(repo.join("app.txt"), "line1\n  pilot_line\n").unwrap();
     fs::remove_file(repo.join("added.txt")).unwrap();
-    assert!(!files_unchanged(&repo, &before, &SandboxRunner).unwrap());
+    assert_eq!(changed(), ["added.txt"]);
 
-    // Restoring both returns to true.
+    // Restoring both leaves no changed file.
     fs::write(repo.join("added.txt"), "new\n").unwrap();
-    assert!(files_unchanged(&repo, &before, &SandboxRunner).unwrap());
+    assert!(changed().is_empty());
 
+    // A renamed file is named by both its names.
+    fs::rename(repo.join("app.txt"), repo.join("moved.txt")).unwrap();
+    assert_eq!(changed(), ["app.txt", "moved.txt"]);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_check_folder_that_cannot_be_made_is_reported_without_its_path() {
+    let dir = unique_temp_dir("checker-no-folder");
+    let wt = dir.join("wt");
+    fs::create_dir_all(&wt).unwrap();
+    fs::write(dir.join("plain.txt"), "x").unwrap();
+    let (client, _) = spawn_herdr(&dir, |_, _| json!({"result": {}})).await;
+
+    let err = start_check(&client, &sample_request(wt, dir.join("plain.txt/run")))
+        .await
+        .expect_err("a file is in the way")
+        .to_string();
+
+    assert!(err.contains("cannot create the check's folder"), "{err}");
+    assert!(!err.contains("plain.txt"), "{err}");
     let _ = fs::remove_dir_all(&dir);
 }

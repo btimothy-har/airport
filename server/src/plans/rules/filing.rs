@@ -1,9 +1,9 @@
 use crate::plans::contract::{
-    CreatePlanRequest, Plan, PlanAct, PlanActor, PlanLogEntry, PlanLogWhat, PlanState, PlanText,
+    CreateFlightPlanRequest, Plan, PlanActor, PlanLogEntry, PlanLogWhat, PlanState, PlanText,
 };
-use crate::plans::rules::amend::ends_in_review;
 use crate::plans::rules::{
-    HEADLINE_MAX, MAX_TEXT, filled_texts, is_valid_step_id, planned_step, step_name,
+    HEADLINE_MAX, MAX_TEXT, PlanChange, filled_texts, is_valid_step_id, planned_flight_step,
+    step_name,
 };
 use crate::store::StoreError;
 use std::collections::HashSet;
@@ -14,6 +14,7 @@ fn actor_to_str(a: PlanActor) -> &'static str {
         PlanActor::Checker => "checker",
         PlanActor::Controller => "controller",
         PlanActor::Person => "person",
+        PlanActor::Program => "program",
     }
 }
 
@@ -61,22 +62,13 @@ pub fn headline(text: &str) -> String {
     format!("{prefix}…")
 }
 
-pub fn new_plan(req: CreatePlanRequest, at: i64) -> Result<Plan, StoreError> {
-    const MAX_IMPORT_ID: i64 = (1_i64 << 53) - 1;
-    if let Some(id) = req.id
-        && !(1..=MAX_IMPORT_ID).contains(&id)
-    {
-        return Err(StoreError::BadRequest(format!(
-            "plan id must be between 1 and {MAX_IMPORT_ID}"
-        )));
+/// Files a flight-keyed plan: 1+ steps (single `build` allowed), no `review` step, no 2-step minimum.
+pub fn new_flight_plan(req: CreateFlightPlanRequest, at: i64) -> Result<Plan, StoreError> {
+    let flight_id = req.flight_id.trim().to_string();
+    if flight_id.is_empty() {
+        return Err(StoreError::BadRequest("flight_id must be non-empty".into()));
     }
-    let session = req.omp_session_id.trim().to_string();
-    if session.is_empty() {
-        return Err(StoreError::BadRequest(
-            "omp_session_id must be non-empty".into(),
-        ));
-    }
-    check_len(&session, "omp_session_id")?;
+    check_len(&flight_id, "flight_id")?;
     check_len(&req.base, "base")?;
     check_texts_len(&req.objectives, "objectives")?;
     let objectives = filled_texts(req.objectives);
@@ -85,9 +77,9 @@ pub fn new_plan(req: CreatePlanRequest, at: i64) -> Result<Plan, StoreError> {
             "file needs objectives: the work you were given, one or more".into(),
         ));
     }
-    if req.steps.len() < 2 {
+    if req.steps.is_empty() {
         return Err(StoreError::BadRequest(
-            "a plan needs at least two steps; the smallest plan is a build and its review".into(),
+            "a plan needs at least one step".into(),
         ));
     }
     let mut seen = HashSet::new();
@@ -114,12 +106,15 @@ pub fn new_plan(req: CreatePlanRequest, at: i64) -> Result<Plan, StoreError> {
             )));
         }
         check_texts_len(&step.criteria, "criteria")?;
-        steps.push(planned_step(step));
-    }
-    if !ends_in_review(&steps) {
-        return Err(StoreError::BadRequest(
-            "a plan ends with a review: file a review as the last step, e.g. build, review or design, build, review".into(),
-        ));
+        if let Some(est) = step.estimate_lines
+            && est < 1
+        {
+            return Err(StoreError::BadRequest(format!(
+                "estimate_lines for step {} must be positive",
+                step.id
+            )));
+        }
+        steps.push(planned_flight_step(step));
     }
     let log = vec![PlanLogEntry {
         seq: 1,
@@ -127,11 +122,12 @@ pub fn new_plan(req: CreatePlanRequest, at: i64) -> Result<Plan, StoreError> {
         who: PlanActor::Pilot,
         what: PlanLogWhat::Filed,
         step: None,
+        look: None,
         text: headline(&objectives[0].0),
     }];
     Ok(Plan {
-        id: req.id.unwrap_or(0),
-        omp_session_id: session,
+        id: 0,
+        flight_id: Some(flight_id),
         state: PlanState::Active,
         base: req.base,
         filed: at,
@@ -146,61 +142,9 @@ pub fn new_plan(req: CreatePlanRequest, at: i64) -> Result<Plan, StoreError> {
     })
 }
 
-pub(super) fn check_act_lengths(act: &PlanAct) -> Result<(), StoreError> {
-    match act {
-        PlanAct::Start {
-            id,
-            spec,
-            base_commit,
-        } => {
-            check_len(id, "id")?;
-            if let Some(s) = spec {
-                check_len(s, "spec")?;
-            }
-            if let Some(b) = base_commit {
-                check_len(b, "base_commit")?;
-            }
-        }
-        PlanAct::End {
-            id,
-            result,
-            commits,
-            answers,
-        } => {
-            check_len(id, "id")?;
-            check_len(result, "result")?;
-            check_texts_len(commits, "commits")?;
-            for answer in answers {
-                if let Some(reason) = &answer.reason {
-                    check_len(reason, "reason")?;
-                }
-            }
-        }
-        PlanAct::Add {
-            step,
-            after,
-            reason,
-        } => {
-            check_len(&step.id, "id")?;
-            check_len(&step.goal, "goal")?;
-            check_texts_len(&step.criteria, "criteria")?;
-            if let Some(a) = after {
-                check_len(a, "after")?;
-            }
-            check_len(reason, "reason")?;
-        }
-        PlanAct::Move { id, after, reason } => {
-            check_len(id, "id")?;
-            if let Some(a) = after {
-                check_len(a, "after")?;
-            }
-            check_len(reason, "reason")?;
-        }
-        PlanAct::Drop { id, reason } => {
-            check_len(id, "id")?;
-            check_len(reason, "reason")?;
-        }
-        PlanAct::Criteria {
+pub(super) fn check_change_lengths(change: &PlanChange) -> Result<(), StoreError> {
+    match change {
+        PlanChange::Criteria {
             id,
             criteria,
             reason,
@@ -209,23 +153,18 @@ pub(super) fn check_act_lengths(act: &PlanAct) -> Result<(), StoreError> {
             check_texts_len(criteria, "criteria")?;
             check_len(reason, "reason")?;
         }
-        PlanAct::Objective { objectives, reason } => {
+        PlanChange::Objective { objectives, reason } => {
             check_texts_len(objectives, "objectives")?;
             check_len(reason, "reason")?;
         }
-        // A checker's verdict is never refused for length: the pilot would wait on a check that cannot close.
-        PlanAct::Verdict { .. } => {}
-        PlanAct::Answer { words, .. } => {
-            check_len(words, "words")?;
-        }
-        PlanAct::Stop { reason } => {
+        PlanChange::Stop { reason } => {
             check_len(reason, "reason")?;
         }
     }
     Ok(())
 }
 
-pub(super) fn check_plan_state_allows(plan: &Plan, act: &PlanAct) -> Result<(), StoreError> {
+pub(super) fn check_plan_state_allows(plan: &Plan, change: &PlanChange) -> Result<(), StoreError> {
     if let Some(ended) = &plan.ended {
         return Err(StoreError::Conflict(format!(
             "the plan was ended by {}: {:?}",
@@ -236,9 +175,9 @@ pub(super) fn check_plan_state_allows(plan: &Plan, act: &PlanAct) -> Result<(), 
     match plan.state {
         PlanState::Complete => Err(StoreError::Conflict("the plan is complete".into())),
         PlanState::Ended => Err(StoreError::Conflict("the plan is ended".into())),
-        PlanState::Held if !matches!(act, PlanAct::Answer { .. } | PlanAct::Stop { .. }) => Err(
-            StoreError::Conflict("the plan is held: answer the hold or stop the plan".into()),
-        ),
+        PlanState::Held if !matches!(change, PlanChange::Stop { .. }) => Err(StoreError::Conflict(
+            "the plan is held: answer the hold or stop the plan".into(),
+        )),
         _ => Ok(()),
     }
 }

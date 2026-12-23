@@ -137,6 +137,9 @@ pub async fn close_flight(
     for ev in settled.events {
         let _ = state.events_tx.send(ev);
     }
+    if let Some(plan_id) = settled.ended_plan {
+        state.plan_checks.cleanup_closed_plan(plan_id);
+    }
     let released_tickets = settled.released_tickets;
     drop(settling_guard);
 

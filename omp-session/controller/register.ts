@@ -23,7 +23,7 @@ const READ_ONLY_AGENT = /`([\w-]+)`(?: \(configured models: [^)\n]*\))? \(read-o
 /** An agent the description of omp's `task` tool lists, read-only or not. */
 const LISTED_AGENT = /^- `([\w-]+)`/gm;
 /** Agents a controller may send though omp does not mark them read-only: they have a shell but no edit tool, and read and check a change without making one. */
-const CHECKING_AGENTS = ["flight-reviewer", "flight-validator"];
+const CHECKING_AGENTS = ["flight-reviewer"];
 
 /** The lines of this file that name the `report` tool, trimmed: what a prompt loses while reporting is off. */
 function reportLines(file: string): Set<string> {

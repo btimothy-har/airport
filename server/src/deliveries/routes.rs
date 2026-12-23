@@ -418,9 +418,9 @@ mod tests {
             crate::machine::HerdrFeed::new(),
         ));
         let state = AppState {
-            store,
-            events_tx,
-            shutdown_tx,
+            store: Arc::clone(&store),
+            events_tx: events_tx.clone(),
+            shutdown_tx: shutdown_tx.clone(),
             on_delivery_acked: Some(Arc::new(move |_store, d| {
                 calls_ref.lock().unwrap().push((d.id, d.ack_mode));
             })),
@@ -431,6 +431,13 @@ mod tests {
             clock: crate::agents::towers::store::ClockConfig::default(),
             herdr: crate::machine::HerdrFeed::new(),
             machine: Arc::new(crate::machine::MachineRuntime::for_tests()),
+            plan_checks: crate::machine::plan_checks::PlanCheckCoordinator::new(
+                Arc::clone(&store),
+                events_tx.clone(),
+                shutdown_tx.clone(),
+                crate::machine::HerdrFeed::new(),
+                Arc::new(crate::machine::MachineRuntime::for_tests()),
+            ),
         };
         let ctrl = AuthUser {
             token_id: "tok_ctrl".into(),

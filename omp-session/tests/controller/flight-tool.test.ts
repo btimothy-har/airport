@@ -326,7 +326,7 @@ describe("flight", () => {
 					{ status: 200, headers: { "content-type": "application/json" } },
 				);
 			}
-			if (url.endsWith("/api/v1/plans/by-session/omp-err")) {
+			if (url.endsWith("/api/v1/plans/by-flight/a")) {
 				return new Response(JSON.stringify({ error: "internal_error", message: "boom" }), { status: 500, headers: { "content-type": "application/json" } });
 			}
 			return realFetch(input, init);

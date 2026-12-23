@@ -20,7 +20,7 @@ import type {
 	TowerStatusResponse,
 } from "../../client/index.ts";
 import { serverConfigOf } from "../../core/host/server-env.ts";
-import type { Act, FileInput, Plan, Who } from "../../core/store/plans.ts";
+import { type Act, type EndStepResult, type FileInput, type Item, type ItemAnswer, type Plan, PlanError, type StartStepResult, type Who } from "../../core/store/plans.ts";
 import type { Entry as PadEntry, Found } from "../../core/store/scratchpad.ts";
 import { AirportError, type Tower } from "../../core/store/store.ts";
 import type { CloseReason, FileTicketInput, Label, LabelColour, LabelInUse, ListedTicket, LogEntry, LogKind, Message, Note, SessionRow, Ticket, TicketDetail, TicketState, WaitRef } from "../../core/store/tickets/types.ts";
@@ -46,6 +46,33 @@ export interface SessionStoreOptions {
 	timeoutMs?: number;
 }
 
+export type PlanEndInterruptionKind = "aborted" | "lost_connection" | "server_error";
+export type PlanEndDelivery = "accepted" | "indeterminate";
+
+/** Thrown by `planEndStep` when a checked step's end request was accepted or possibly sent and waiting was interrupted before a reply arrived. */
+export class PlanEndInterruptedError extends PlanError {
+	constructor(
+		readonly stepId: string,
+		readonly kind: PlanEndInterruptionKind,
+		readonly delivery: PlanEndDelivery,
+		options?: ErrorOptions,
+	) {
+		super(
+			delivery === "accepted"
+				? kind === "aborted"
+					? `waiting for the check on ${stepId} was cancelled`
+					: `lost connection while waiting for the check on ${stepId}`
+				: kind === "aborted"
+					? `ending ${stepId} was cancelled before a server response arrived`
+					: kind === "lost_connection"
+						? `lost connection while ending ${stepId} before a server response arrived`
+						: `the airport server returned an error while ending ${stepId}`,
+			options,
+		);
+		this.name = "PlanEndInterruptedError";
+	}
+}
+
 export interface SessionStore {
 	// Towers & sessions
 	loadTower(space: string): Promise<Tower | undefined>;
@@ -60,10 +87,12 @@ export interface SessionStore {
 	serverCommit(): Promise<string | undefined>;
 
 	// Plans
-	planCurrent(space: string, ompSessionId: string): Promise<Plan | undefined>;
-	planFile(space: string, ompSessionId: string, input: FileInput): Promise<{ plan: Plan } | { why: string }>;
-	planAct(space: string, ompSessionId: string, act: Act, who: Who): Promise<{ plan: Plan } | { why: string }>;
-
+	planByFlight(space: string, flightId: string): Promise<Plan | undefined>;
+	planFileFlight(space: string, flightId: string, input: FileInput): Promise<{ plan: Plan } | { why: string }>;
+	planStartStep(space: string, flightId: string, stepId: string, spec?: string): Promise<StartStepResult | { why: string }>;
+	planEndStep(space: string, flightId: string, stepId: string, result: string, answers?: ItemAnswer[], signal?: AbortSignal): Promise<EndStepResult | { why: string }>;
+	planItem(space: string, flightId: string, stepId: string, itemId: string): Promise<{ item: Item } | { why: string }>;
+	planActFlight(space: string, flightId: string, act: Act, who: Who): Promise<{ plan: Plan } | { why: string }>;
 	// Scratchpad
 	writeScratchpad(space: string, text: string, standingRule: boolean, evidence?: string): Promise<PadEntry>;
 	findScratchpad(space: string, query: { text?: string; standingRule?: boolean; struck?: boolean; limit?: number }): Promise<Found>;

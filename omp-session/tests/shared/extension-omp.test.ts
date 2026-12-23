@@ -214,7 +214,7 @@ describe("an omp of the pinned release", () => {
 		// Only those go: every other tool a plain omp has stays.
 		expect(controller.names).toEqual(expect.arrayContaining(plain.names.filter(name => !WORK_TOOLS.includes(name))));
 		// The mark the extension reads to tell which agents a controller may send (`scout`, which the coordinating skill names for reading an earlier session's file),
-		// and the shape it reads to find `flight-reviewer` and `flight-validator` when installed: one line per agent, starting with its name.
+		// and the shape it reads to find `flight-reviewer` when installed: one line per agent, starting with its name.
 		const taskDescription = controller.tools.find(tool => tool.name === "task")?.description;
 		expect(taskDescription).toMatch(/^- `scout`(?: \(configured models: [^)\n]*\))? \(read-only, no edits\)/m);
 		expect(taskDescription).toMatch(/^- `task`:/m);
@@ -426,7 +426,7 @@ export default function (pi) {
 		expect(on.names).toContain("report");
 	}, 120_000);
 
-	test("started with the plugin folders of their commands, a controller and a flight each list the flight-reviewer and flight-validator agents and the flight-review, planning-flights, flightplan, piloting and writing-tests skills, and the controller alone lists the coordinating-flights and thinking-with-the-user skills", async () => {
+	test("started with the plugin folders of their commands, a controller and a flight each list the flight-reviewer agent and the flight-review, planning-flights, flightplan, piloting and writing-tests skills, and the controller alone lists the coordinating-flights and thinking-with-the-user skills", async () => {
 		const dir = scratch();
 		const home = path.join(dir, "home");
 		const role = path.join(dir, "controller.md");
@@ -445,7 +445,8 @@ export default function (pi) {
 		const agents = (request: typeof controller): string[] => [...(request.tools.find(tool => tool.name === "task")?.description ?? "").matchAll(/^- `([\w-]+)`/gm)].map(match => match[1]);
 		for (const request of [controller, flight]) {
 			expect(skills(request.system)).toEqual(expect.arrayContaining(["flight-review", "planning-flights", "flightplan", "piloting", "writing-tests"]));
-			expect(agents(request)).toEqual(expect.arrayContaining(["flight-reviewer", "flight-validator"]));
+			expect(agents(request)).toEqual(expect.arrayContaining(["flight-reviewer"]));
+			expect(agents(request)).not.toContain("flight-validator");
 		}
 		expect(skills(controller.system)).toEqual(expect.arrayContaining(["coordinating-flights", "thinking-with-the-user"]));
 		for (const skill of ["coordinating-flights", "thinking-with-the-user"]) expect(flight.system).not.toContain(skill);

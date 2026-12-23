@@ -1,22 +1,16 @@
 import * as path from "node:path";
-import {
-	type AirportClient,
-	ClientError,
-	type FlightRecord,
-	type ListedTicket as ServerListedTicket,
-	type Plan as ServerPlan,
-	type PlanAct as ServerPlanAct,
-	type PlanActor,
-	type ScratchpadEntry as ServerScratchpadEntry,
-	type SessionRecord,
-	type Ticket as ServerTicket,
-	type TicketUpdate as ServerTicketUpdate,
-	type TicketUpdateKind as ServerTicketUpdateKind,
-	type TicketView as ServerTicketView,
-	type Tower as ServerTower,
+import type {
+	FlightRecord,
+	ListedTicket as ServerListedTicket,
+	ScratchpadEntry as ServerScratchpadEntry,
+	SessionRecord,
+	Ticket as ServerTicket,
+	TicketUpdate as ServerTicketUpdate,
+	TicketUpdateKind as ServerTicketUpdateKind,
+	TicketView as ServerTicketView,
+	Tower as ServerTower,
 } from "../../client/index.ts";
-import { SERVER_OLDER_MESSAGE, scrub } from "../format/text.ts";
-import type { Act as PlanAct, Plan } from "./plans.ts";
+import { SERVER_OLDER_MESSAGE } from "../format/text.ts";
 import type { Entry as ScratchpadEntry } from "./scratchpad.ts";
 import { AirportError, type Flight, type Tower } from "./store.ts";
 import type { ListedTicket, LogEntry, LogKind, Note, SessionRow, Ticket, TicketDetail } from "./tickets/types.ts";
@@ -191,62 +185,6 @@ export function toTicketView(view: ServerTicketView): TicketDetail {
 	};
 }
 
-export function toPlan(p: ServerPlan): Plan {
-	return {
-		id: p.id,
-		session: p.omp_session_id,
-		state: p.state,
-		objectives: p.objectives,
-		tickets: p.tickets,
-		base: p.base,
-		filed: p.filed,
-		holds: p.holds,
-		steps: p.steps.map(
-			(s): Plan["steps"][number] => ({
-				id: s.id,
-				kind: s.kind,
-				goal: s.goal,
-				criteria: s.criteria,
-				state: s.state,
-				fails: s.fails,
-				holdsAt: s.holds_at,
-				checks: s.checks.map(c => ({
-					n: c.n,
-					started: c.started,
-					commits: c.commits,
-					...(c.at !== undefined && c.at !== null ? { at: c.at } : {}),
-					...(c.verdict ? { verdict: c.verdict } : {}),
-					...(c.explanation ? { explanation: c.explanation } : {}),
-					...(c.checker ? { checker: c.checker } : {}),
-					findings: c.findings.map(f => ({
-						priority: f.priority,
-						title: f.title,
-						evidence: f.evidence,
-						...(f.answer ? { answer: { disposition: f.answer.disposition, ...(f.answer.reason ? { reason: f.answer.reason } : {}) } } : {}),
-					})),
-					corrections: c.corrections,
-				})),
-				...(s.spec ? { spec: s.spec } : {}),
-				...(s.started !== undefined && s.started !== null ? { started: s.started } : {}),
-				...(s.finished !== undefined && s.finished !== null ? { finished: s.finished } : {}),
-				...(s.result ? { result: s.result } : {}),
-				...(s.dropped ? { dropped: s.dropped } : {}),
-			}),
-		),
-		...(p.hold ? { hold: { reason: p.hold.reason, text: p.hold.text, since: p.hold.since, ...(p.hold.step ? { step: p.hold.step } : {}), ...(p.hold.value !== undefined && p.hold.value !== null ? { value: p.hold.value } : {}) } } : {}),
-		...(p.ended ? { ended: p.ended } : {}),
-		...(p.closed !== undefined && p.closed !== null ? { closed: p.closed } : {}),
-		log: p.log.map(entry => ({
-			seq: entry.seq,
-			at: entry.at,
-			who: entry.who,
-			what: entry.what,
-			...(entry.step ? { step: entry.step } : {}),
-			text: entry.text,
-		})),
-	};
-}
-
 export function toScratchpadEntry(entry: ServerScratchpadEntry): ScratchpadEntry {
 	return {
 		id: entry.id,
@@ -258,63 +196,6 @@ export function toScratchpadEntry(entry: ServerScratchpadEntry): ScratchpadEntry
 		reason: entry.reason ?? null,
 		evidence: entry.evidence ?? null,
 	};
-}
-
-export function fromPlanAct(act: PlanAct): ServerPlanAct {
-	switch (act.do) {
-		case "start":
-			return { op: "start", id: act.id, spec: act.spec };
-		case "end":
-			return { op: "end", id: act.id, result: act.result, commits: act.commits, answers: act.answers };
-		case "add":
-			return { op: "add", step: act.step, after: act.after, reason: act.reason };
-		case "move":
-			return { op: "move", id: act.id, after: act.after, reason: act.reason };
-		case "drop":
-			return { op: "drop", id: act.id, reason: act.reason };
-		case "criteria":
-			return { op: "criteria", id: act.id, criteria: act.criteria, reason: act.reason };
-		case "objective":
-			return { op: "objective", objectives: act.objectives, reason: act.reason };
-		case "verdict":
-			return {
-				op: "verdict",
-				id: act.id,
-				n: act.n,
-				verdict: act.verdict,
-				explanation: act.explanation,
-				findings: act.findings,
-				corrections: act.corrections,
-				checker: act.checker,
-			};
-		case "answer":
-			return { op: "answer", action: act.action, words: act.words, holds: act.holds };
-		case "stop":
-			return { op: "stop", reason: act.reason };
-		case "file":
-			throw new AirportError("file is not a plan act");
-	}
-}
-
-/** Looks up the plan for `ompSessionId` (optionally through a tower-scoped `lookup` client), applies `act` as `by`, and maps 400/409 refusals to a scrubbed `{ why }`. */
-export async function actOnServerPlan(
-	client: AirportClient,
-	ompSessionId: string,
-	by: PlanActor,
-	act: PlanAct,
-	options: { lookup?: AirportClient; onError: (error: unknown) => never },
-): Promise<{ plan: Plan } | { why: string }> {
-	try {
-		const existing = await (options.lookup ?? client).plans.getBySession(ompSessionId);
-		if (!existing) return { why: "no open flight plan; file one" };
-		const updated = await client.plans.act(existing.id, { by, act: fromPlanAct(act) });
-		return { plan: toPlan(updated) };
-	} catch (error) {
-		if (error instanceof ClientError && (error.status === 400 || error.status === 409)) {
-			return { why: scrub(error.message) };
-		}
-		options.onError(error);
-	}
 }
 
 /** Maps a server controller-news ticket update to a local `LogEntry` with its id. */

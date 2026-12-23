@@ -1,0 +1,272 @@
+import { Database } from "bun:sqlite";
+import { afterEach, describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { startHerdrStandIn } from "../../testing/herdr-standin.ts";
+import { type RunningServer, startServer } from "../../testing/server.ts";
+import {
+	api,
+	type CheckerAction,
+	cleanupWiringTests,
+	type Deliveries,
+	type EndRes,
+	mutatePlanDoc,
+	type Plan,
+	setupFlight,
+	type TopicList,
+	waitPendingDelivery,
+} from "./plan-wiring-fixture.ts";
+
+afterEach(cleanupWiringTests);
+
+type FlightCtx = { srv: RunningServer; pilot: string; ctrl: string; towerId: string };
+type CheckState = Record<string, unknown>;
+
+const PASS = { summary: "All clear", items: [] };
+const reportOf = (report: object): CheckerAction => ({ resultFile, finish }) => {
+	fs.writeFileSync(resultFile, JSON.stringify(report));
+	finish(0);
+};
+
+async function startBuild(ctx: FlightCtx, step: object = {}): Promise<number> {
+	const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
+		flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+		steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"], ...step }],
+	})).body.id;
+	await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
+	return planId;
+}
+
+const endBuild = (ctx: FlightCtx, planId: number, item_answers: object[] = []) =>
+	api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "built", item_answers });
+
+const topics = async (ctx: FlightCtx) =>
+	((await api<TopicList>(ctx.srv, ctx.ctrl, "GET", `/api/v1/towers/${ctx.towerId}/message-board/topics`)).body.topics ?? []).map(t => t.title);
+
+const checkState = (doc: Record<string, unknown>): CheckState => (doc.steps as Array<{ check_state: CheckState }>)[0]!.check_state;
+
+describe("results of program-run checks", () => {
+	test.each([
+		["Herdr is back", false],
+		["Herdr stays unreachable", true],
+	])("a checker that finished while the server was stopped past the time limit has its report applied: %s", async (_case, herdrGone) => {
+		let finishChecker!: () => void;
+		const ctx = await setupFlight(run => { finishChecker = () => void reportOf(PASS)(run); }, {
+			timeoutMs: 60_000,
+			extraEnv: { AIRPORT_START_UNCERTAIN_GRACE_MS: "200" },
+		});
+		const planId = await startBuild(ctx);
+		const cut = endBuild(ctx, planId).catch(() => null); // the wait breaks when the server stops
+		while (ctx.herdr.runs.length === 0) await Bun.sleep(15);
+		await Bun.sleep(50); // the server records the terminal right after the run
+		await ctx.srv.stop();
+		await cut;
+
+		finishChecker();
+		mutatePlanDoc(ctx.home, planId, doc => { checkState(doc).started_at = Date.now() - 120_000; });
+		if (herdrGone) await ctx.herdr.standIn.close();
+		const srv = await startServer(ctx.home, ctx.env);
+
+		const late = await waitPendingDelivery(srv, ctx.pilot, "t1", "plan_check");
+		expect(late.payload).toMatchObject({ outcome: "completed", summary: "All clear" });
+		expect(ctx.herdr.runs.length).toBe(1);
+		// Without Herdr nobody knows whether the checker has ended: its folder stays.
+		if (herdrGone) {
+			await Bun.sleep(50); // the folder is put aside right after the message is stored
+			expect(fs.readdirSync(path.join(ctx.home, "plan-checks"))).toEqual([expect.stringContaining("-left-")]);
+		}
+	});
+
+	test("a check that got no checker before the server stopped past the time limit gets one after the restart", async () => {
+		let refuse = 999;
+		const { promise: refused, resolve: onFailRun } = Promise.withResolvers<void>();
+		const ctx = await setupFlight(reportOf(PASS), { timeoutMs: 60_000, herdrOpts: { failRunRemaining: () => refuse, onFailRun } });
+		const planId = await startBuild(ctx);
+		const cut = endBuild(ctx, planId).catch(() => null); // the wait breaks when the server stops
+		await refused;
+		await ctx.srv.stop();
+		await cut;
+
+		refuse = 0;
+		mutatePlanDoc(ctx.home, planId, doc => { checkState(doc).started_at = Date.now() - 120_000; });
+		const srv = await startServer(ctx.home, ctx.env);
+
+		expect((await waitPendingDelivery(srv, ctx.pilot, "t1", "plan_check")).payload).toMatchObject({ outcome: "completed" });
+	});
+
+	test("a report written by a checker that still runs at the time limit is applied", async () => {
+		const ctx = await setupFlight(({ resultFile }) => fs.writeFileSync(resultFile, JSON.stringify(PASS)), { timeoutMs: 1000 });
+
+		const ended = await endBuild(ctx, await startBuild(ctx));
+
+		expect(ended.body).toMatchObject({ outcome: "completed", summary: "All clear" });
+		expect(ctx.herdr.runs.length).toBe(1);
+	});
+
+	test("a checker that could not be ended at the time limit before the server stopped is taken up by the next start", async () => {
+		let refusing = true;
+		let finishChecker!: () => void;
+		const { promise: refused, resolve: onRefusedEnd } = Promise.withResolvers<void>();
+		const ctx = await setupFlight(run => { finishChecker = () => void reportOf(PASS)(run); }, {
+			timeoutMs: 1000,
+			herdrOpts: { refuseEnd: () => refusing, onRefusedEnd },
+		});
+		const planId = await startBuild(ctx);
+		const cut = endBuild(ctx, planId).catch(() => null); // the wait breaks when the server stops
+		await refused;
+		await ctx.srv.stop();
+		await cut;
+
+		expect(fs.existsSync(ctx.herdr.runs[0]!.resultFile.replace("result.json", "prompt.txt"))).toBe(true);
+		refusing = false;
+		finishChecker();
+		const srv = await startServer(ctx.home, ctx.env);
+
+		const late = await waitPendingDelivery(srv, ctx.pilot, "t1", "plan_check");
+		expect(late.payload).toMatchObject({ outcome: "completed", summary: "All clear" });
+		expect(ctx.herdr.runs.length).toBe(1);
+	});
+
+	test("Herdr calls that fail for a moment at the time limit leave the check its second try", async () => {
+		let ran = 0;
+		const ctx = await setupFlight(run => {
+			if (run.runIndex === 1) ran = Date.now();
+			else return reportOf(PASS)(run);
+		}, {
+			timeoutMs: 1000,
+			herdrOpts: { failGetRemaining: () => (Date.now() - ran > 300 && Date.now() - ran < 1500 ? 1 : 0) },
+		});
+
+		const ended = await endBuild(ctx, await startBuild(ctx));
+
+		expect(ended.body.outcome).toBe("completed");
+		expect(ended.body.summary).toContain("try 1: checker did not report within the time limit");
+		expect(ctx.herdr.runs.length).toBe(2);
+	});
+
+	test("a check whose Herdr stays away past the time limit holds the plan and says so", async () => {
+		const ctx = await setupFlight(() => {}, { timeoutMs: 1000, extraEnv: { AIRPORT_START_UNCERTAIN_GRACE_MS: "200" } });
+		const end = endBuild(ctx, await startBuild(ctx));
+		while (ctx.herdr.runs.length === 0) await Bun.sleep(15); // polling the live server until its checker runs
+		await Bun.sleep(50); // the server records the terminal right after the run
+
+		await ctx.herdr.standIn.close();
+
+		const held = (await end).body;
+		expect(held.outcome).toBe("held_for_controller");
+		expect(held.plan.hold?.text).toContain("try 1: checker did not report within the time limit: Herdr unreachable");
+	});
+
+	test("a checker whose try was settled without Herdr is ended once Herdr is back", async () => {
+		const ctx = await setupFlight(() => {}, { timeoutMs: 1000, extraEnv: { AIRPORT_START_UNCERTAIN_GRACE_MS: "200" } });
+		const end = endBuild(ctx, await startBuild(ctx));
+		while (ctx.herdr.runs.length === 0) await Bun.sleep(15); // polling the live server until its checker runs
+		await Bun.sleep(50); // the server records the terminal right after the run
+		await ctx.herdr.standIn.close();
+		expect((await end).body.outcome).toBe("held_for_controller");
+
+		const { address, labels } = ctx.herdr.runs[0]!;
+		const removed: unknown[] = [];
+		const back = await startHerdrStandIn(ctx.home, [{ address, labels, state: "live" }], (req, reply) => {
+			if (req.method === "terminal.rm") {
+				removed.push(req.params?.terminal);
+				reply({ removed: address });
+			} else if (req.method === "terminal.wait") {
+				reply({ terminal: address, ended: true, reason: "exit", exit_code: 0, signal: null, status: null, turn: 0 });
+			} else reply({ address, state: "finished", labels, argv: [], cwd: ctx.wt });
+		});
+
+		const runs = () => fs.readdirSync(path.join(ctx.home, "plan-checks")).filter(name => !name.endsWith(".patch"));
+		while (runs().length > 0) await Bun.sleep(15); // polling the live server's clean-up
+		expect(removed).toContain(address);
+		await back.close();
+	}, 20_000);
+
+	test("a result the waiting end returns is never stored as a message", async () => {
+		const ctx = await setupFlight(reportOf(PASS));
+		const ended = await endBuild(ctx, await startBuild(ctx));
+
+		expect(ended.body.outcome).toBe("completed");
+		const all = (await api<Deliveries>(ctx.srv, ctx.pilot, "GET", "/api/v1/deliveries?terminal_key=t1")).body.deliveries ?? [];
+		expect(all.filter(d => d.kind === "plan_check")).toEqual([]);
+	});
+
+	test("a report after files changed during the earlier try names the changed files", async () => {
+		const ctx = await setupFlight(run => {
+			if (run.runIndex === 1) {
+				fs.writeFileSync(path.join(run.wt, "edited.txt"), "by the pilot\n");
+				fs.mkdirSync(path.join(run.wt, "made"));
+				fs.writeFileSync(path.join(run.wt, "made", "new.txt"), "new\n");
+			}
+			return reportOf(PASS)(run);
+		});
+		fs.writeFileSync(path.join(ctx.wt, "edited.txt"), "before\n");
+
+		const ended = await endBuild(ctx, await startBuild(ctx));
+
+		expect(ended.body.outcome).toBe("completed");
+		expect(ended.body.summary).toBe("All clear\nNote: try 1: files in the working copy changed during the check: edited.txt, made/new.txt");
+	});
+
+	test("the size notice is posted once, on the first end whose change crosses the line", async () => {
+		const ctx = await setupFlight(run =>
+			reportOf(run.runIndex === 1
+				? { summary: "One fault", items: [{ kind: "blocking", title: "Fault", evidence: "seen" }] }
+				: { summary: "Still", statuses: [{ id: "B1", status: "still_standing", evidence: "seen" }], new_blocking: [] })(run));
+		const planId = await startBuild(ctx, { estimate_lines: 100 });
+		const lines = (n: number) => fs.writeFileSync(path.join(ctx.wt, "app.txt"), "line\n".repeat(n));
+		const fixed = [{ id: "B1", disposition: "fixed" }];
+
+		lines(10);
+		await endBuild(ctx, planId);
+		expect(await topics(ctx)).toEqual([]);
+		lines(300);
+		await endBuild(ctx, planId, fixed);
+		lines(400);
+		await endBuild(ctx, planId, fixed);
+
+		expect(await topics(ctx)).toEqual(["Size notice for owl-1 (build)"]);
+	});
+
+	test.each([
+		["a declined item", "blocking", "declined", "held_for_controller" as const],
+		["the last suggestion answered", "suggestion", "actioned", "completed" as const],
+	])("the size notice is posted on an end that starts no check: %s", async (_case, kind, disposition, outcome) => {
+		const ctx = await setupFlight(reportOf({ summary: "One item", items: [{ kind, title: "Item", evidence: "seen" }] }));
+		const planId = await startBuild(ctx, { estimate_lines: 100 });
+		await endBuild(ctx, planId);
+		fs.writeFileSync(path.join(ctx.wt, "app.txt"), "line\n".repeat(300));
+
+		const ended = await endBuild(ctx, planId, [{ id: kind === "blocking" ? "B1" : "S1", disposition, reason: "as meant" }]);
+
+		expect(ended.body.outcome).toBe(outcome);
+		expect(await topics(ctx)).toEqual(["Size notice for owl-1 (build)"]);
+	});
+
+	test("the size notice is posted when the change crosses the line during the earlier try", async () => {
+		const ctx = await setupFlight(run => {
+			if (run.runIndex === 1) fs.writeFileSync(path.join(run.wt, "app.txt"), "line\n".repeat(300));
+			return reportOf(PASS)(run);
+		});
+
+		await endBuild(ctx, await startBuild(ctx, { estimate_lines: 100 }));
+
+		expect(await topics(ctx)).toEqual(["Size notice for owl-1 (build)"]);
+	});
+
+	test("a check whose files could not be recorded is not started", async () => {
+		const ctx = await setupFlight(({ finish }) => finish(1));
+		const planId = await startBuild(ctx);
+		const db = new Database(path.join(ctx.home, "airport.db"));
+		db.exec(`CREATE TRIGGER refuse_second_tree BEFORE UPDATE ON flight_plans
+			WHEN json_extract(NEW.doc, '$.steps[0].check_state.attempt') = 2 AND json_extract(NEW.doc, '$.steps[0].check_state.tree') IS NOT NULL
+			BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+		db.close();
+
+		const held = await endBuild(ctx, planId);
+
+		expect(held.body.outcome).toBe("held_for_controller");
+		expect(held.body.plan.hold?.text).toContain("try 2: checker could not be started: disk full");
+		expect(ctx.herdr.runs.length).toBe(1);
+	});
+});

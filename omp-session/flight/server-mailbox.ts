@@ -9,6 +9,7 @@ import { ACCEPT_MS, LINGER_MS } from "../../core/store/deliveries.ts";
 import { AirportError } from "../../core/store/store.ts";
 import type { AirportSession } from "../shared/session.ts";
 import { BUSY_DELIVERY } from "../shared/turns.ts";
+import { planCheckReport } from "./plan-check-message.ts";
 
 export type RenderResult = { ok: true; message: string } | { ok: false; reason: string };
 
@@ -23,6 +24,13 @@ export function renderDelivery(delivery: Delivery): RenderResult {
 		return { ok: false, reason: "with a nonce it does not know" };
 	}
 	switch (delivery.kind) {
+		case "plan_check": {
+			const report = planCheckReport(delivery);
+			if (!report.ok) return report;
+			const fault = textFault(report.text);
+			if (fault) return { ok: false, reason: fault };
+			return { ok: true, message: `[flight plan check (message ${delivery.nonce})]\n${report.text}\n[end of message ${delivery.nonce}]` };
+		}
 		case "direct":
 		case "plan_hold": {
 			const badSender =

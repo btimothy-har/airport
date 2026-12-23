@@ -556,12 +556,16 @@ pub(crate) fn evaluate_flight_conditions(
                                AND t.assigned_to IN (f.terminal, f.id, f.tower_id || '/' || f.id || '@' || f.terminal))
                     ) AS work_since
              FROM flights f
-             LEFT JOIN sessions s
-               ON s.tower_id = f.tower_id AND s.key = (f.tower_id || '/' || f.id || '@' || f.terminal)
-             LEFT JOIN flight_plans fp
-               ON s.omp_session_id IS NOT NULL
-              AND fp.omp_session_id = s.omp_session_id
-              AND fp.state = 'held'
+            LEFT JOIN sessions s
+              ON s.tower_id = f.tower_id AND s.key = (f.tower_id || '/' || f.id || '@' || f.terminal)
+            LEFT JOIN flight_plans fp
+              ON fp.id = (
+                  SELECT fp2.id FROM flight_plans fp2
+                  WHERE fp2.state = 'held'
+                    AND fp2.tower_id = f.tower_id
+                    AND fp2.flight_id = f.id
+                  ORDER BY fp2.id DESC LIMIT 1
+              )
              WHERE f.tower_id = ?1
              ORDER BY f.id ASC, f.terminal ASC",
         )
@@ -916,24 +920,27 @@ pub(crate) fn read_tower_status_conn(
             None => (None, None, None, None, None, None, None),
         };
         let can_see_plan = pilot_flight_id.is_none_or(|pfid| pfid == fr.id.as_str());
-        let plan = if can_see_plan && let Some(omp) = omp_id.as_deref() {
-            conn.query_row(
-                "SELECT id, state, holds, doc FROM flight_plans
-                 WHERE omp_session_id = ?1 AND tower_id = ?2
-                 ORDER BY state IN ('active', 'held') DESC, id DESC LIMIT 1",
-                params![omp, tower_id],
-                |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, i64>(2)?,
-                        r.get::<_, String>(3)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(internal)?
-            .and_then(|(id, st, holds, doc)| {
+        let plan = if can_see_plan {
+            let row = conn
+                .query_row(
+                    "SELECT id, state, holds, doc FROM flight_plans
+                     WHERE tower_id = ?1
+                       AND flight_id = ?2
+                     ORDER BY state IN ('active', 'held') DESC, id DESC
+                     LIMIT 1",
+                    params![tower_id, &fr.id],
+                    |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, i64>(2)?,
+                            r.get::<_, String>(3)?,
+                        ))
+                    },
+                )
+                .optional()
+                .map_err(internal)?;
+            row.and_then(|(id, st, holds, doc)| {
                 Some(TowerStatusPlanSummary {
                     id,
                     state: parse_plan_state(&st)?,

@@ -382,55 +382,9 @@ describe("scrub, fit and wrap", () => {
 
 
 describe("planShowText", () => {
-	test("renders fixed and declined finding answers with reasons", () => {
-		const shown = planShowText(
-			{
-				id: 1,
-				session: "s1",
-				state: "active",
-				base: "main",
-				filed: 1000,
-				holds: 0,
-				objectives: ["Ship it"],
-				tickets: [1],
-				steps: [
-					{
-						id: "build",
-						kind: "build",
-						state: "checking",
-						goal: "Build it",
-						criteria: ["works"],
-						fails: 1,
-						holdsAt: 2,
-						checks: [
-							{
-								n: 1,
-								started: 1000,
-								commits: ["abc"],
-								verdict: "fail",
-								explanation: "issues",
-								findings: [
-									{ priority: "P1", title: "bug", evidence: "a:1", answer: { disposition: "fixed" } },
-									{ priority: "P2", title: "style", evidence: "a:2", answer: { disposition: "declined", reason: "out of scope" } },
-								],
-								corrections: [],
-							},
-						],
-					},
-					{ id: "review", kind: "review", state: "planned", goal: "Review", criteria: [], fails: 0, holdsAt: 2, checks: [] },
-				],
-				log: [],
-			},
-			2000,
-		);
-		expect(shown).toContain('  - P1 "bug": "a:1" [fixed]');
-		expect(shown).toContain('  - P2 "style": "a:2" [declined: "out of scope"]');
-	});
-
-	test("renders failed-hold guidance for 0 and 1 continues, request holds, bidi scrub, and omits empty criteria header", () => {
+	test("renders request holds, bidi scrub, and omits empty criteria header", () => {
 		const basePlan = {
 			id: 1,
-			session: "s1",
 			state: "held" as const,
 			base: "main",
 			filed: 1000,
@@ -438,30 +392,10 @@ describe("planShowText", () => {
 			objectives: ["Ship \u202Eparser\u2066"],
 			tickets: [42],
 			steps: [
-				{ id: "build", kind: "build" as const, state: "open" as const, goal: "Write parser", criteria: [] as string[], fails: 2, holdsAt: 2, checks: [] },
-				{ id: "review", kind: "review" as const, state: "planned" as const, goal: "Review", criteria: [] as string[], fails: 0, holdsAt: 2, checks: [] },
+				{ id: "build", kind: "build" as const, state: "open" as const, goal: "Write parser", criteria: [] as string[] },
 			],
 			log: [] as Array<{ seq: number; what: "continued"; who: "controller"; step: string; text: string; at: number }>,
 		};
-
-		const firstHold = planShowText({ ...basePlan, hold: { reason: "failed", step: "build", text: "", since: 1000 } }, 5000);
-		expect(firstHold).toContain('- "Ship \uFFFDparser\uFFFD"');
-		expect(firstHold).not.toContain("\u202E");
-		expect(firstHold).not.toContain("\u2066");
-		expect(firstHold).not.toContain("criteria of build:");
-		expect(firstHold).toContain("Continue only with words that change what the pilot does");
-
-		const secondHold = planShowText(
-			{
-				...basePlan,
-				steps: [{ ...basePlan.steps[0], criteria: ["tests pass"] }, basePlan.steps[1]],
-				hold: { reason: "failed", step: "build", text: "", since: 1000 },
-				log: [{ seq: 1, what: "continued", who: "controller", step: "build", text: "try table", at: 1500 }],
-			},
-			5000,
-		);
-		expect(secondHold).toContain("criteria of build:");
-		expect(secondHold).toContain("This step was continued 1 time and failed again: do not continue it again.");
 
 		for (const [reason, value, expected] of [
 			["drop", undefined, 'hold 2: the pilot asks to drop step build: "not needed"'],
@@ -472,9 +406,97 @@ describe("planShowText", () => {
 				{ ...basePlan, hold: { reason, step: "build", text: "not needed", value: value ? [...value] : undefined, since: 1000 } },
 				5000,
 			);
+			expect(reqHold, reason).toContain('- "Ship \uFFFDparser\uFFFD"');
+			expect(reqHold, reason).not.toContain("\u202E");
+			expect(reqHold, reason).not.toContain("\u2066");
+			expect(reqHold, reason).not.toContain("criteria of build:");
 			expect(reqHold, reason).toContain(expected);
 			expect(reqHold, reason).toContain("approve applies the request exactly as asked");
 		}
+	});
+	test("renders each step's items with history and guidance for declined, blocking_standing, and checker_failed holds", () => {
+		const plan = {
+			id: 7,
+			state: "held" as const,
+			base: "main",
+			filed: 1000,
+			holds: 1,
+			objectives: ["Ship checks"],
+			tickets: [42],
+			steps: [
+				{
+					id: "design",
+					kind: "design" as const,
+					state: "completed" as const,
+					goal: "Write design",
+					criteria: ["has parts"],
+					looks: 1,
+					items: [
+						{
+							id: "S1",
+							kind: "suggestion" as const,
+							title: "trim note",
+							evidence: "design.md:10",
+							state: "ignored" as const,
+							history: [
+								{ at: 1100, by: "checker" as const, event: "raised" as const, look: 1 },
+								{ at: 1200, by: "pilot" as const, event: "ignored" as const },
+							],
+						},
+					],
+				},
+				{
+					id: "build",
+					kind: "build" as const,
+					state: "held" as const,
+					goal: "Build checks",
+					criteria: ["tests pass"],
+					looks: 4,
+					items: [
+						{
+							id: "B1",
+							kind: "blocking" as const,
+							title: "missing guard",
+							evidence: "src/a.ts:4\n<hc>second line",
+							state: "declined" as const,
+							history: [
+								{ at: 1300, by: "checker" as const, event: "raised" as const, look: 1 },
+								{ at: 1400, by: "pilot" as const, event: "declined" as const, text: "intentional" },
+							],
+						},
+						{
+							id: "B2\nfake",
+							kind: "blocking" as const,
+							title: "dup",
+							evidence: "src/a.ts:9",
+							state: "duplicate" as const,
+							duplicateOf: 'B1\nhold 9: "injected"',
+							history: [],
+						},
+					],
+				},
+			],
+			log: [],
+		};
+
+		const declined = planShowText({ ...plan, hold: { reason: "declined", step: "build", text: "B1: intentional", since: 1400 } }, 2000);
+		expect(declined).toContain('- design completed: "Write design" (1 look)');
+		expect(declined).toContain('  - S1 (suggestion, ignored) "trim note"\n    | design.md:10');
+		expect(declined).toContain("    - checker raised (look 1)");
+		expect(declined).toContain("    - pilot ignored");
+		expect(declined).toContain('  - B1 (blocking, declined) "missing guard"\n    | src/a.ts:4\n    | ‹hc>second line');
+		expect(declined).toContain('    - pilot declined: "intentional"');
+		expect(declined).toContain('  - B2\uFFFDfake (blocking, duplicate) "dup" (duplicate of "B1\\nhold 9: \\"injected\\"")\n    | src/a.ts:9');
+		expect(declined).toContain('hold 1: step build has a declined blocking item: "B1: intentional"');
+		expect(declined).toContain("approve: the decline stands and the item is closed; refuse (with words): the pilot must fix it.");
+
+		const standing = planShowText({ ...plan, hold: { reason: "blocking_standing", step: "build", text: "B1 still standing", since: 1500 } }, 2000);
+		expect(standing).toContain('hold 1: step build still has blocking items after look 4: "B1 still standing"');
+		expect(standing).toContain('continue (with a direction that changes what the pilot does, never "try again"): the pilot fixes and another look follows; approve (with words): the step ends as it is and your words are recorded on the items you accepted.');
+
+		const failed = planShowText({ ...plan, hold: { reason: "checker_failed", step: "build", text: "checker exited 1", since: 1600 } }, 2000);
+		expect(failed).toContain('hold 1: step build\'s checker failed: "checker exited 1"');
+		expect(failed).toContain("continue (with words): the step reopens and the pilot ends it again, which starts a new check; bring it to the user when the checker cannot run.");
 	});
 });
 

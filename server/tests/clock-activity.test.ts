@@ -495,25 +495,25 @@ describe("Herdr activity and server clock", () => {
 			body: JSON.stringify({ terminal: "p1", omp_session_id: "omp-f1" }),
 		});
 
-		const planRes = await req<{ id: number }>(`${url}/api/v1/plans`, pilot1, {
+		const planRes = await req<{ id: number }>(`${url}/api/v1/plans/flight`, pilot1, {
 			method: "POST",
 			body: JSON.stringify({
-				omp_session_id: "omp-f1",
+				flight_id: "f1",
 				base: "main",
 				objectives: ["obj"],
 				tickets: [],
 				steps: [
 					{ id: "build", kind: "build", goal: "Build it", criteria: ["tests pass"] },
-					{ id: "review", kind: "review", goal: "Review it", criteria: [] },
+					{ id: "build-2", kind: "build", goal: "Second", criteria: ["tests pass"] },
 				],
 			}),
 		});
 		expect(planRes.status).toBe(201);
 		expect(
 			(
-				await req(`${url}/api/v1/plans/${planRes.body.id}/act`, pilot1, {
+				await req(`${url}/api/v1/plans/${planRes.body.id}/steps/build/start`, pilot1, {
 					method: "POST",
-					body: JSON.stringify({ by: "pilot", act: { op: "start", id: "build" } }),
+					body: JSON.stringify({}),
 				})
 			).status,
 		).toBe(200);
@@ -559,9 +559,9 @@ describe("Herdr activity and server clock", () => {
 		});
 		expect(
 			(
-				await req(`${url}/api/v1/plans/${planRes.body.id}/act`, ctrl, {
+				await req(`${url}/api/v1/plans/${planRes.body.id}/act`, humanToken, {
 					method: "POST",
-					body: JSON.stringify({ by: "controller", act: { op: "answer", action: "refuse", words: "keep", holds: 1 } }),
+					body: JSON.stringify({ by: "person", act: { op: "answer", action: "refuse", words: "keep", holds: 1 } }),
 				})
 			).status,
 		).toBe(200);
@@ -664,22 +664,22 @@ describe("Herdr activity and server clock", () => {
 				})
 			).status,
 		).toBe(200);
-		const plan = await req<{ id: number }>(`${url}/api/v1/plans`, pilot1, {
+		const plan = await req<{ id: number }>(`${url}/api/v1/plans/flight`, pilot1, {
 			method: "POST",
 			body: JSON.stringify({
-				omp_session_id: "omp-spell",
+				flight_id: "f1",
 				base: "main",
 				objectives: ["test holds"],
 				tickets: [],
 				steps: [
 					{ id: "build", kind: "build", goal: "g", criteria: ["ok"] },
-					{ id: "review", kind: "review", goal: "r", criteria: [] },
+					{ id: "build-2", kind: "build", goal: "g2", criteria: ["ok"] },
 				],
 			}),
 		});
-		await req(`${url}/api/v1/plans/${plan.body.id}/act`, pilot1, {
+		await req(`${url}/api/v1/plans/${plan.body.id}/steps/build/start`, pilot1, {
 			method: "POST",
-			body: JSON.stringify({ by: "pilot", act: { op: "start", id: "build" } }),
+			body: JSON.stringify({}),
 		});
 		// Trigger hold 1, mark read, resume, then trigger hold 2 -> announced again with hold_number: 2.
 		expect(
@@ -703,9 +703,9 @@ describe("Herdr activity and server clock", () => {
 
 		expect(
 			(
-				await req(`${url}/api/v1/plans/${plan.body.id}/act`, ctrl, {
+				await req(`${url}/api/v1/plans/${plan.body.id}/act`, humanToken, {
 					method: "POST",
-					body: JSON.stringify({ by: "controller", act: { op: "answer", action: "refuse", words: "keep", holds: 1 } }),
+					body: JSON.stringify({ by: "person", act: { op: "answer", action: "refuse", words: "keep", holds: 1 } }),
 				})
 			).status,
 		).toBe(200);

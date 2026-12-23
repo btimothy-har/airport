@@ -420,7 +420,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/plans": {
+    "/api/v1/plans/by-flight/{flight_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_plan_by_flight"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plans/flight": {
         parameters: {
             query?: never;
             header?: never;
@@ -429,39 +445,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["create_plan"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/plans/by-session/{omp_session_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["get_plan_by_session"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/plans/{plan_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["get_plan"];
-        put?: never;
-        post?: never;
+        post: operations["create_flight_plan"];
         delete?: never;
         options?: never;
         head?: never;
@@ -478,6 +462,54 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["act_on_plan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plans/{plan_id}/steps/{step_id}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["end_plan_step"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plans/{plan_id}/steps/{step_id}/items/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_plan_item"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plans/{plan_id}/steps/{step_id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["start_plan_step"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1086,6 +1118,43 @@ export interface components {
             terminal_key?: string | null;
             tower_id?: string | null;
         };
+        CheckerFirstLookItem: {
+            evidence: string;
+            kind: components["schemas"]["PlanItemKind"];
+            title: string;
+        };
+        CheckerFirstLookReport: {
+            /** @description Required on a design step; empty or absent on every other. */
+            estimates?: {
+                [key: string]: number;
+            } | null;
+            items: components["schemas"]["CheckerFirstLookItem"][];
+            summary: string;
+        };
+        /** @enum {string} */
+        CheckerItemStatus: "resolved" | "still_standing";
+        CheckerLaterLookReport: {
+            new_blocking: components["schemas"]["CheckerNewBlocking"][];
+            statuses: components["schemas"]["CheckerLaterStatus"][];
+            summary: string;
+        };
+        CheckerLaterStatus: {
+            evidence: string;
+            id: string;
+            status: components["schemas"]["CheckerItemStatus"];
+        };
+        CheckerNewBlocking: {
+            declared_new: boolean;
+            evidence: string;
+            title: string;
+        };
+        CheckerReport: (components["schemas"]["CheckerFirstLookReport"] & {
+            /** @enum {string} */
+            look_kind: "first_look";
+        }) | (components["schemas"]["CheckerLaterLookReport"] & {
+            /** @enum {string} */
+            look_kind: "later_look";
+        });
         CloseFlightResponse: {
             flight_id: string;
             patch_path?: string | null;
@@ -1160,21 +1229,19 @@ export interface components {
             delivery: components["schemas"]["Delivery"];
             outcome?: null | components["schemas"]["WaitOutcome"];
         };
+        CreateFlightPlanRequest: {
+            base: string;
+            flight_id: string;
+            objectives: components["schemas"]["PlanText"][];
+            steps: components["schemas"]["NewFlightPlanStep"][];
+            tickets?: number[];
+        };
         CreateMessageBoardTopicRequest: {
             mentions?: string[] | null;
             text: string;
             /** Format: int64 */
             ticket_id?: number | null;
             title: string;
-        };
-        CreatePlanRequest: {
-            base: string;
-            /** Format: int64 */
-            id?: number | null;
-            objectives: components["schemas"]["PlanText"][];
-            omp_session_id: string;
-            steps: components["schemas"]["NewPlanStep"][];
-            tickets?: number[];
         };
         CreateScratchpadEntryRequest: {
             evidence?: string | null;
@@ -1240,7 +1307,7 @@ export interface components {
             terminal_key: string;
         };
         /** @enum {string} */
-        DeliveryKind: "assignment" | "direct" | "board" | "workspace_send_now" | "plan_hold";
+        DeliveryKind: "assignment" | "direct" | "board" | "workspace_send_now" | "plan_hold" | "plan_check";
         DeliveryListResponse: {
             deliveries: components["schemas"]["Delivery"][];
         };
@@ -1252,6 +1319,20 @@ export interface components {
             delivery_id: number;
             state: components["schemas"]["DeliveryState"];
         };
+        EndPlanStepRequest: {
+            item_answers?: components["schemas"]["PlanItemAnswer"][];
+            result: string;
+        };
+        EndPlanStepResponse: {
+            blocking?: components["schemas"]["PlanBlockingItemView"][];
+            outcome: components["schemas"]["EndStepOutcome"];
+            plan: components["schemas"]["Plan"];
+            size_notice?: string | null;
+            suggestions?: components["schemas"]["PlanSuggestionItemView"][];
+            summary?: string | null;
+        };
+        /** @enum {string} */
+        EndStepOutcome: "completed" | "await_pilot_answers" | "held_for_pilot" | "held_for_controller";
         EndTowerResponse: {
             ended: boolean;
             released_tickets: number[];
@@ -1401,7 +1482,7 @@ export interface components {
             message_ids: number[];
         };
         /** @enum {string} */
-        MessageBoardAuthorKind: "controller" | "pilot";
+        MessageBoardAuthorKind: "controller" | "pilot" | "program";
         MessageBoardPost: {
             /** Format: int64 */
             at: number;
@@ -1477,6 +1558,14 @@ export interface components {
             /** Format: int64 */
             channel_id: number;
         };
+        NewFlightPlanStep: {
+            criteria: components["schemas"]["PlanText"][];
+            /** Format: int64 */
+            estimate_lines?: number | null;
+            goal: string;
+            id: string;
+            kind: components["schemas"]["PlanStepKind"];
+        };
         NewFlightRequest: {
             charter: string;
             effort?: null | components["schemas"]["FlightEffort"];
@@ -1542,6 +1631,7 @@ export interface components {
             ended?: null | components["schemas"]["PlanEnded"];
             /** Format: int64 */
             filed: number;
+            flight_id?: string | null;
             hold?: null | components["schemas"]["PlanHold"];
             /** Format: int64 */
             holds: number;
@@ -1549,25 +1639,11 @@ export interface components {
             id: number;
             log: components["schemas"]["PlanLogEntry"][];
             objectives: components["schemas"]["PlanText"][];
-            omp_session_id: string;
             state: components["schemas"]["PlanState"];
             steps: components["schemas"]["PlanStep"][];
             tickets: number[];
         };
         PlanAct: {
-            base_commit?: string | null;
-            id: string;
-            /** @enum {string} */
-            op: "start";
-            spec?: string | null;
-        } | {
-            answers?: components["schemas"]["PlanFindingAnswer"][];
-            commits?: components["schemas"]["PlanText"][];
-            id: string;
-            /** @enum {string} */
-            op: "end";
-            result: string;
-        } | {
             after?: string | null;
             /** @enum {string} */
             op: "add";
@@ -1596,18 +1672,6 @@ export interface components {
             op: "objective";
             reason: string;
         } | {
-            checker: string;
-            commands?: components["schemas"]["PlanCommandResult"][];
-            corrections?: string[];
-            explanation: string;
-            findings?: components["schemas"]["PlanFinding"][];
-            id: string;
-            /** Format: int64 */
-            n: number;
-            /** @enum {string} */
-            op: "verdict";
-            verdict: components["schemas"]["PlanVerdict"];
-        } | {
             action: components["schemas"]["PlanAnswerAction"];
             /** Format: int64 */
             holds: number;
@@ -1624,54 +1688,26 @@ export interface components {
             by: components["schemas"]["PlanActor"];
         };
         /** @enum {string} */
-        PlanActor: "pilot" | "checker" | "controller" | "person";
+        PlanActor: "pilot" | "checker" | "controller" | "person" | "program";
         /** @enum {string} */
         PlanAnswerAction: "continue" | "approve" | "refuse";
-        PlanCheck: {
-            /** Format: int64 */
-            at?: number | null;
-            checker?: string | null;
-            commands: components["schemas"]["PlanCommandResult"][];
-            commits: string[];
-            corrections: string[];
-            explanation?: string | null;
-            findings: components["schemas"]["PlanFinding"][];
-            /** Format: int64 */
-            n: number;
-            /** Format: int64 */
-            started: number;
-            verdict?: null | components["schemas"]["PlanVerdict"];
-        };
-        PlanCommandResult: {
-            command: string;
-            /** Format: int32 */
-            exit_code: number;
+        PlanBlockingItemView: {
+            evidence: string;
+            id: string;
+            title: string;
         };
         PlanEnded: {
             by: components["schemas"]["PlanActor"];
             reason: string;
         };
         PlanEventData: {
+            flight_id?: string | null;
             /** Format: int64 */
             holds: number;
-            omp_session_id: string;
             /** Format: int64 */
             plan_id: number;
             state: components["schemas"]["PlanState"];
         };
-        /** @description Verdict finding (`core/store/plans.ts`: checker verdicts are never refused for text length). */
-        PlanFinding: {
-            answer?: null | components["schemas"]["PlanFindingAnswer"];
-            evidence: string;
-            priority: components["schemas"]["PlanPriority"];
-            title: string;
-        };
-        PlanFindingAnswer: {
-            disposition: components["schemas"]["PlanFindingDisposition"];
-            reason?: string | null;
-        };
-        /** @enum {string} */
-        PlanFindingDisposition: "fixed" | "declined";
         PlanHold: {
             reason: components["schemas"]["PlanHoldReason"];
             /** Format: int64 */
@@ -1681,10 +1717,47 @@ export interface components {
             value?: components["schemas"]["PlanText"][] | null;
         };
         /** @enum {string} */
-        PlanHoldReason: "failed" | "drop" | "criteria" | "objective";
+        PlanHoldReason: "declined" | "blocking_standing" | "checker_failed" | "drop" | "criteria" | "objective";
+        PlanItem: {
+            duplicate_of?: string | null;
+            evidence: string;
+            history?: components["schemas"]["PlanItemHistoryEntry"][];
+            id: string;
+            kind: components["schemas"]["PlanItemKind"];
+            state: components["schemas"]["PlanItemState"];
+            title: string;
+        };
+        PlanItemAnswer: {
+            disposition: components["schemas"]["PlanItemDisposition"];
+            duplicate_of?: string | null;
+            id: string;
+            reason?: string | null;
+        };
+        /** @enum {string} */
+        PlanItemDisposition: "fixed" | "declined" | "actioned" | "ignored" | "duplicate";
+        /** @enum {string} */
+        PlanItemEvent: "raised" | "fixed" | "declined" | "accepted" | "reopened" | "resolved" | "still_standing" | "actioned" | "ignored" | "duplicate";
+        PlanItemHistoryEntry: {
+            /** Format: int64 */
+            at: number;
+            by: components["schemas"]["PlanActor"];
+            event: components["schemas"]["PlanItemEvent"];
+            /** Format: int64 */
+            look?: number | null;
+            text?: string | null;
+        };
+        /** @enum {string} */
+        PlanItemKind: "blocking" | "suggestion";
+        /** @enum {string} */
+        PlanItemState: "open" | "fixed" | "declined" | "accepted" | "resolved" | "still_standing" | "actioned" | "ignored" | "duplicate";
         PlanLogEntry: {
             /** Format: int64 */
             at: number;
+            /**
+             * Format: int64
+             * @description The look this entry is the result of; `text` is then the report's summary.
+             */
+            look?: number | null;
             /** Format: int64 */
             seq: number;
             step?: string | null;
@@ -1695,36 +1768,64 @@ export interface components {
         /** @enum {string} */
         PlanLogWhat: "filed" | "started" | "checking" | "passed" | "failed" | "held" | "continued" | "asked" | "approved" | "refused" | "added" | "moved" | "dropped" | "changed" | "completed" | "stopped";
         /** @enum {string} */
-        PlanPriority: "P0" | "P1" | "P2" | "P3";
-        /** @enum {string} */
         PlanState: "active" | "held" | "complete" | "ended";
         PlanStep: {
-            base_commit_at_start?: string | null;
-            checks: components["schemas"]["PlanCheck"][];
+            check_state?: null | components["schemas"]["PlanStepCheckState"];
             criteria: components["schemas"]["PlanText"][];
             dropped?: string | null;
             /** Format: int64 */
-            fails: number;
+            estimate_lines?: number | null;
             /** Format: int64 */
             finished?: number | null;
             goal: string;
-            /** Format: int64 */
-            holds_at: number;
             id: string;
+            items?: components["schemas"]["PlanItem"][];
             kind: components["schemas"]["PlanStepKind"];
+            /** Format: int64 */
+            looks?: number | null;
+            patch?: null | components["schemas"]["PlanStepPatch"];
             result?: string | null;
+            /** @description Set once the step's size notice was raised: it is posted once per step. */
+            size_noticed?: boolean;
             spec?: string | null;
+            start_tree?: string | null;
             /** Format: int64 */
             started?: number | null;
             state: components["schemas"]["PlanStepState"];
         };
+        PlanStepCheckState: {
+            /** Format: int64 */
+            attempt: number;
+            failure_notes?: string[];
+            /** Format: int64 */
+            look: number;
+            patch_id?: string | null;
+            result_file?: string | null;
+            /** Format: int64 */
+            started_at: number;
+            terminal?: string | null;
+            tree?: string | null;
+            whole_change: boolean;
+        };
         /** @enum {string} */
-        PlanStepKind: "research" | "design" | "spec" | "build" | "review";
+        PlanStepKind: "research" | "design" | "spec" | "build";
+        PlanStepPatch: {
+            /** Format: int64 */
+            added: number;
+            /** Format: int64 */
+            deleted: number;
+            /** @description Where the patch lies; left out of a plan a pilot reads. */
+            file?: string | null;
+            patch_id: string;
+            tree?: string | null;
+        };
         /** @enum {string} */
-        PlanStepState: "planned" | "open" | "checking" | "completed" | "dropped";
+        PlanStepState: "planned" | "open" | "held" | "checking" | "completed" | "dropped";
+        PlanSuggestionItemView: {
+            id: string;
+            title: string;
+        };
         PlanText: string;
-        /** @enum {string} */
-        PlanVerdict: "pass" | "fail";
         PostMessageBoardMessageRequest: {
             mentions?: string[] | null;
             text: string;
@@ -1870,6 +1971,13 @@ export interface components {
             remade_copy: boolean;
             text: string;
             unclaimed_assigned_tickets: number[];
+        };
+        StartPlanStepRequest: {
+            spec?: string | null;
+        };
+        StartPlanStepResponse: {
+            plan: components["schemas"]["Plan"];
+            prompt: string;
         };
         StrikeScratchpadEntryRequest: {
             reason: string;
@@ -3696,7 +3804,54 @@ export interface operations {
             };
         };
     };
-    create_plan: {
+    get_plan_by_flight: {
+        parameters: {
+            query?: {
+                tower_id?: string;
+            };
+            header?: never;
+            path: {
+                flight_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_flight_plan: {
         parameters: {
             query?: never;
             header?: never;
@@ -3705,7 +3860,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreatePlanRequest"];
+                "application/json": components["schemas"]["CreateFlightPlanRequest"];
             };
         };
         responses: {
@@ -3725,81 +3880,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    get_plan_by_session: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                omp_session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Plan"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    get_plan: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                plan_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Plan"];
-                };
-            };
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3838,6 +3927,185 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Plan"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    end_plan_step: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: number;
+                step_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EndPlanStepRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EndPlanStepResponse"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_plan_item: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: number;
+                step_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanItem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    start_plan_step: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: number;
+                step_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartPlanStepRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartPlanStepResponse"];
                 };
             };
             400: {

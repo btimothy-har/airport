@@ -224,17 +224,23 @@ mod paths {
 
     // --- Flight Plans ---
 
-    #[utoipa::path(post, path = "/api/v1/plans", request_body = CreatePlanRequest, responses((status = 201, body = Plan), (status = 400, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn create_plan() {}
-
-    #[utoipa::path(get, path = "/api/v1/plans/{plan_id}", params(("plan_id" = i64, Path)), responses((status = 200, body = Plan), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn get_plan() {}
-
-    #[utoipa::path(get, path = "/api/v1/plans/by-session/{omp_session_id}", params(("omp_session_id" = String, Path)), responses((status = 200, body = Plan), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn get_plan_by_session() {}
-
     #[utoipa::path(post, path = "/api/v1/plans/{plan_id}/act", params(("plan_id" = i64, Path)), request_body = PlanActRequest, responses((status = 200, body = Plan), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn act_on_plan() {}
+
+    #[utoipa::path(post, path = "/api/v1/plans/flight", request_body = CreateFlightPlanRequest, responses((status = 201, body = Plan), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn create_flight_plan() {}
+
+    #[utoipa::path(get, path = "/api/v1/plans/by-flight/{flight_id}", params(("flight_id" = String, Path), ("tower_id" = Option<String>, Query)), responses((status = 200, body = Plan), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn get_plan_by_flight() {}
+
+    #[utoipa::path(get, path = "/api/v1/plans/{plan_id}/steps/{step_id}/items/{item_id}", params(("plan_id" = i64, Path), ("step_id" = String, Path), ("item_id" = String, Path)), responses((status = 200, body = PlanItem), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn get_plan_item() {}
+
+    #[utoipa::path(post, path = "/api/v1/plans/{plan_id}/steps/{step_id}/start", params(("plan_id" = i64, Path), ("step_id" = String, Path)), request_body = StartPlanStepRequest, responses((status = 200, body = StartPlanStepResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn start_plan_step() {}
+
+    #[utoipa::path(post, path = "/api/v1/plans/{plan_id}/steps/{step_id}/end", params(("plan_id" = i64, Path), ("step_id" = String, Path)), request_body = EndPlanStepRequest, responses((status = 200, body = EndPlanStepResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn end_plan_step() {}
 
     // --- Place Settings ---
 
@@ -322,8 +328,10 @@ impl Modify for SecurityAddon {
         paths::list_sessions, paths::register_session, paths::forget_sessions, paths::update_session,
         paths::get_controller_state, paths::update_controller_state,
         paths::get_controller_inbox, paths::mark_inbox_read, paths::get_tower_status, paths::get_scrub_context,
-        paths::create_plan, paths::get_plan, paths::get_plan_by_session, paths::act_on_plan,
+        paths::act_on_plan,
         paths::list_folder_claims, paths::claim_folder, paths::release_folder_claim,
+        paths::create_flight_plan, paths::get_plan_by_flight, paths::get_plan_item,
+        paths::start_plan_step, paths::end_plan_step,
         paths::list_places, paths::resolve_place, paths::put_place, paths::patch_place, paths::delete_place,
         paths::machine_open_tower, paths::machine_new_flight,
         paths::machine_start_flight, paths::machine_close_flight, paths::machine_park_flight,
@@ -367,12 +375,18 @@ impl Modify for SecurityAddon {
         InboxUnreadCounts, ControllerInboxResponse, MarkInboxReadRequest,
         TowerStatusTicketRef, TowerStatusPlanSummary, TowerStatusFlight, TowerStatusQueue, TowerStatusResponse,
         ScrubContextResponse,
-        PlanText, PlanStepKind, PlanStepState, PlanState, PlanHoldReason, PlanActor, PlanPriority,
-        PlanVerdict, PlanAnswerAction, PlanLogWhat, PlanFindingDisposition, PlanFindingAnswer,
-        PlanFinding, PlanCommandResult, PlanCheck,
-        PlanStep, PlanLogEntry, PlanHold, PlanEnded, Plan, NewPlanStep, CreatePlanRequest, PlanAct,
+        PlanText, PlanStepKind, PlanStepState, PlanState, PlanHoldReason, PlanActor,
+        PlanAnswerAction, PlanLogWhat,
+        PlanStep, PlanLogEntry, PlanHold, PlanEnded, Plan, NewPlanStep, PlanAct,
         PlanActRequest,
         FolderClaim, FolderClaimHolder, FolderClaimListResponse, FolderClaimConflictResponse,
+        PlanItemKind, PlanItemState, PlanItemEvent, PlanItemHistoryEntry, PlanItem,
+        PlanItemDisposition, PlanItemAnswer, PlanStepCheckState, PlanStepPatch,
+        CheckerFirstLookItem, CheckerFirstLookReport, CheckerItemStatus, CheckerLaterStatus,
+        CheckerNewBlocking, CheckerLaterLookReport, CheckerReport,
+        StartPlanStepRequest, StartPlanStepResponse, EndPlanStepRequest, EndStepOutcome,
+        PlanBlockingItemView, PlanSuggestionItemView, EndPlanStepResponse,
+        NewFlightPlanStep, CreateFlightPlanRequest,
         PlaceSettings, PutPlaceSettingsRequest, PatchPlaceSettingsRequest, PlaceSettingsListResponse, ResolvePlaceSettingsResponse,
         ConnectionRecord, ConnectionListResponse,
         OpenTowerRequest, OpenTowerResponse,
@@ -417,7 +431,7 @@ mod tests {
             .values()
             .map(|item| item.as_object().expect("path item").len())
             .sum();
-        assert_eq!(op_count, 83);
+        assert_eq!(op_count, 85);
     }
 
     #[tokio::test]
@@ -446,9 +460,9 @@ mod tests {
             crate::machine::HerdrFeed::new(),
         ));
         let router = crate::routes::build_router(crate::routes::AppState {
-            store,
-            events_tx,
-            shutdown_tx,
+            store: std::sync::Arc::clone(&store),
+            events_tx: events_tx.clone(),
+            shutdown_tx: shutdown_tx.clone(),
             on_delivery_acked: None,
             request_log: crate::log::RequestLog::noop(),
             in_flight: crate::restart::InFlightTracker::new(),
@@ -457,6 +471,13 @@ mod tests {
             clock: crate::agents::towers::store::ClockConfig::default(),
             herdr: crate::machine::HerdrFeed::new(),
             machine: std::sync::Arc::new(crate::machine::MachineRuntime::for_tests()),
+            plan_checks: crate::machine::plan_checks::PlanCheckCoordinator::new(
+                std::sync::Arc::clone(&store),
+                events_tx.clone(),
+                shutdown_tx.clone(),
+                crate::machine::HerdrFeed::new(),
+                std::sync::Arc::new(crate::machine::MachineRuntime::for_tests()),
+            ),
         });
         let implemented: &[(&str, &str)] = &[
             ("get", "/api/v1/health"),
@@ -519,10 +540,15 @@ mod tests {
             ("get", "/api/v1/folder-claims"),
             ("post", "/api/v1/towers/{tower_id}/claim"),
             ("delete", "/api/v1/towers/{tower_id}/claim"),
-            ("post", "/api/v1/plans"),
-            ("get", "/api/v1/plans/{plan_id}"),
-            ("get", "/api/v1/plans/by-session/{omp_session_id}"),
             ("post", "/api/v1/plans/{plan_id}/act"),
+            ("post", "/api/v1/plans/flight"),
+            ("get", "/api/v1/plans/by-flight/{flight_id}"),
+            (
+                "get",
+                "/api/v1/plans/{plan_id}/steps/{step_id}/items/{item_id}",
+            ),
+            ("post", "/api/v1/plans/{plan_id}/steps/{step_id}/start"),
+            ("post", "/api/v1/plans/{plan_id}/steps/{step_id}/end"),
             ("get", "/api/v1/tickets"),
             ("post", "/api/v1/tickets"),
             ("post", "/api/v1/tickets/release-all"),
@@ -582,7 +608,8 @@ mod tests {
                 .replace("{flight_id}", "falcon-10")
                 .replace("{session_key}", "s1")
                 .replace("{plan_id}", "1")
-                .replace("{omp_session_id}", "omp-1");
+                .replace("{step_id}", "build")
+                .replace("{item_id}", "B1");
             for method_name in item.as_object().expect("path item").keys() {
                 if implemented.contains(&(method_name.as_str(), template.as_str())) {
                     continue;
