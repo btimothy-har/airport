@@ -1,6 +1,7 @@
 use crate::auth::TokenRole;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
-use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, internal, now_ms};
+use crate::events::insert_event_tx;
+use crate::store::{Store, StoreConfig, StoreError, internal, now_ms};
 use crate::tickets::actors::{
     ActorRef, UPDATE_FROM, UPDATE_SELECT, caller_holder_cols, held_tickets_for_target_tx,
     is_same_holder, resolve_holder_target_tx,

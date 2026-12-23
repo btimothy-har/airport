@@ -5,6 +5,7 @@ pub mod checkpoints;
 pub mod connections;
 pub mod contract;
 pub mod deliveries;
+pub mod events;
 pub mod extract;
 pub mod identifiers;
 pub mod log;

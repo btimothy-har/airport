@@ -3,7 +3,8 @@
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::deliveries::contract::{DeliveryCreatedData, DeliveryKind};
 use crate::deliveries::store::kind_to_str;
-use crate::store::{StoreConfig, StoreError, insert_event_tx, internal};
+use crate::events::insert_event_tx;
+use crate::store::{StoreConfig, StoreError, internal};
 use rusqlite::{Transaction, params};
 
 /// Hands a flight's undelivered `plan_check` rows to its new terminal. A row the old terminal

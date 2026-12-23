@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
 #[derive(Clone)]
-enum ScriptReply {
+pub(super) enum ScriptReply {
     Text(String),
     Tool { name: String, input: Value },
 }
@@ -40,9 +40,9 @@ struct StandInState {
     requests: Arc<Mutex<Vec<Value>>>,
 }
 
-struct StandInProvider {
-    url: String,
-    requests: Arc<Mutex<Vec<Value>>>,
+pub(super) struct StandInProvider {
+    pub(super) url: String,
+    pub(super) requests: Arc<Mutex<Vec<Value>>>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -114,7 +114,7 @@ async fn handle_provider(State(state): State<Arc<StandInState>>, body: Bytes) ->
     resp
 }
 
-async fn start_provider(script: Vec<ScriptReply>) -> StandInProvider {
+pub(super) async fn start_provider(script: Vec<ScriptReply>) -> StandInProvider {
     let requests = Arc::new(Mutex::new(Vec::new()));
     let state = Arc::new(StandInState {
         script,
@@ -141,15 +141,15 @@ fn find_pinned_omp_dir() -> Option<PathBuf> {
     pinned.join("omp").is_file().then_some(pinned)
 }
 
-struct LiveRig {
-    root: PathBuf,
+pub(super) struct LiveRig {
+    pub(super) root: PathBuf,
     path_env: String,
     session: String,
-    client: HerdrClient,
+    pub(super) client: HerdrClient,
 }
 
 impl LiveRig {
-    fn start() -> Option<Self> {
+    pub(super) fn start() -> Option<Self> {
         static SEQ: AtomicUsize = AtomicUsize::new(0);
         let require = std::env::var("AIRPORT_REQUIRE_HERDR").ok().as_deref() == Some("1");
         let host_path = std::env::var("PATH").unwrap_or_default();
@@ -223,7 +223,7 @@ impl LiveRig {
         cmd.output().expect("spawn hc")
     }
 
-    fn init_repo(&self) -> (PathBuf, String) {
+    pub(super) fn init_repo(&self) -> (PathBuf, String) {
         let repo = self.root.join("repo");
         run_sandbox_git(&repo, &["init", "-q"]);
         fs::write(repo.join("hello.txt"), "world\n").unwrap();
@@ -233,7 +233,7 @@ impl LiveRig {
         (repo, head)
     }
 
-    fn request(&self, repo: &Path, provider_url: &str) -> CheckRequest {
+    pub(super) fn request(&self, repo: &Path, provider_url: &str) -> CheckRequest {
         CheckRequest {
             worktree: repo.to_path_buf(),
             run_dir: self.root.join("runs"),
@@ -242,12 +242,16 @@ impl LiveRig {
             schema: sample_schema(),
             tools: CHECKER_TOOLS.map(String::from).to_vec(),
             model: None,
+            config: Some(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../omp-session/checker/checker.yml"),
+            ),
             labels: BTreeMap::new(),
             env: BTreeMap::from([("ANTHROPIC_BASE_URL".into(), provider_url.to_string())]),
         }
     }
 
-    fn server_env(&self) -> std::collections::HashMap<String, String> {
+    pub(super) fn server_env(&self) -> std::collections::HashMap<String, String> {
         env_of(&[("PATH", &self.path_env), ("SHELL", "/bin/sh")])
     }
 }
@@ -259,7 +263,7 @@ impl Drop for LiveRig {
     }
 }
 
-fn tool(name: &str, input: Value) -> ScriptReply {
+pub(super) fn tool(name: &str, input: Value) -> ScriptReply {
     ScriptReply::Tool {
         name: name.into(),
         input,
