@@ -95,13 +95,26 @@ fn place_validation_refuses_missing_invalid_syntax_and_limits() {
         "src/a.rs:abc",
         "src/a.rs:10:",
     ];
-    let syntax2 = [":10", "local://", "local://:10", ".", "/", "a\nb"];
+    let syntax2 = [
+        ":10",
+        "local://",
+        "local://:10",
+        ".",
+        "/",
+        "a\nb",
+        "src/a.rs\u{2028}:1",
+        "src/a.rs\u{2029}",
+        "src/a.rs\u{2028}",
+        "src/\u{202e}a.rs:1",
+        "src/\u{200d}a.rs:1",
+        "\u{feff}src/a.rs:1",
+    ];
     for p in syntax.into_iter().chain(syntax2) {
         bad(&base, vec![ans("B1", D::Fixed, &[p], None, None)], "B1");
     }
 
     let too_many = (1..=MAX_PLACES + 1).map(|i| format!("f{i}.rs:1")).collect();
-    for places in [too_many, vec!["a".repeat(MAX_TEXT + 1)]] {
+    for places in [too_many, vec!["a".repeat(513)]] {
         let a = PlanItemAnswer {
             item: "B1".into(),
             disposition: D::Fixed,
@@ -111,6 +124,12 @@ fn place_validation_refuses_missing_invalid_syntax_and_limits() {
         };
         bad(&base, vec![a], "B1");
     }
+    let at_cap = "a".repeat(512);
+    ok(
+        &base,
+        vec![ans("B1", D::Fixed, &[at_cap.as_str()], None, None)],
+        135,
+    );
 }
 
 #[test]
@@ -218,10 +237,52 @@ fn partial_multi_call_answers_and_duplicate_target_guards() {
     let after2 = apply_check_report(&look2, "build", 1, r2, 150)
         .unwrap()
         .plan;
-    let decl = vec![ans("B1", D::Declined, &[], Some("wontfix"), None)];
-    let err = answer_flight_items(&after2, "build", decl, 155).unwrap_err();
-    assert!(matches!(&err, StoreError::BadRequest(m) if m.contains("B1") && m.contains("B2")));
+    // Duplicate chains are still refused.
     bad(&after2, vec![dup("B1", "B3")], "B2");
+
+    // Declining a standing item that has duplicates is allowed: plan holds once, and duplicates follow it on approve/refuse.
+    let declined = ok(
+        &after2,
+        vec![ans("B1", D::Declined, &[], Some("wontfix"), None)],
+        155,
+    );
+    let EndStepDecision::HeldForController { plan: held, .. } =
+        end_flight_step(&declined, "build", "declining B1".into(), 156).unwrap()
+    else {
+        panic!("expected HeldForController");
+    };
+    assert_eq!(held.holds, 1);
+    assert!(held.hold.as_ref().unwrap().text.contains("B1"));
+    assert!(held.hold.as_ref().unwrap().text.contains("B2"));
+
+    let HoldAnswerDecision::Completed { plan: approved } = answer_flight_hold(
+        &held,
+        PlanActor::Controller,
+        PlanAnswerAction::Approve,
+        "agreed".into(),
+        1,
+        160,
+    )
+    .unwrap() else {
+        panic!("expected Completed on approve");
+    };
+    assert_eq!(approved.steps[0].items[0].state, PlanItemState::Accepted);
+    assert_eq!(approved.steps[0].items[1].state, PlanItemState::Accepted);
+
+    let HoldAnswerDecision::ReturnToPilot { plan: refused } = answer_flight_hold(
+        &held,
+        PlanActor::Controller,
+        PlanAnswerAction::Refuse,
+        "fix it".into(),
+        1,
+        160,
+    )
+    .unwrap() else {
+        panic!("expected ReturnToPilot on refuse");
+    };
+    assert_eq!(refused.steps[0].items[0].state, PlanItemState::Open);
+    assert_eq!(refused.steps[0].items[1].state, PlanItemState::Open);
+    assert_eq!(refused.steps[0].items[1].duplicate_of, None);
 }
 
 #[test]

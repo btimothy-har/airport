@@ -289,7 +289,19 @@ pub async fn end_plan_step(
     }
     let Json(req) = match payload {
         Ok(v) => v,
-        Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
+        Err(err) => {
+            let msg = err.body_text();
+            if msg.contains("unknown field `answers`")
+                || msg.contains("unknown field `item_answers`")
+            {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "bad_request",
+                    "end does not take answers; record item answers through POST .../answers first",
+                );
+            }
+            return api_error(StatusCode::BAD_REQUEST, "bad_request", msg);
+        }
     };
     let identity = auth.identity;
     match state

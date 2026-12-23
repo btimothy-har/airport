@@ -162,6 +162,9 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 					}
 
 					case "end": {
+						if (params.answers !== undefined) {
+							return fail("end does not take answers; record item answers with flightplan answer first");
+						}
 						try {
 							const ended = await plans.end(deps.flightId, id, params.result!, signal);
 							if ("why" in ended) return fail(ended.why);

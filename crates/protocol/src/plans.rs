@@ -464,6 +464,7 @@ pub struct StartPlanStepResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
 pub struct EndPlanStepRequest {
     #[cfg_attr(feature = "openapi", schema(max_length = 4000))]
     pub result: String,
