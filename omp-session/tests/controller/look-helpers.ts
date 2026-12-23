@@ -39,3 +39,38 @@ export const waitForLive = async (rig: Rig): Promise<void> => {
 	}
 	throw new Error("controller SSE stream did not become live");
 };
+
+export async function withMockSse(
+	controller: Rig,
+	body: (push: (updates: number, messages: number, conditions?: number) => Promise<void>) => Promise<void>,
+): Promise<void> {
+	const realFetch = globalThis.fetch;
+	const encoder = new TextEncoder();
+	let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
+	let intercepted = false;
+	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+		const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+		if (url.includes("/api/v1/events") && !intercepted) {
+			intercepted = true;
+			return new Response(new ReadableStream<Uint8Array>({ start(ctrl) { stream = ctrl; } }), {
+				status: 200,
+				headers: { "content-type": "text/event-stream" },
+			});
+		}
+		return realFetch(input, init);
+	}) as typeof fetch;
+
+	try {
+		await controller.fire("session_start");
+		await waitFor(() => stream !== undefined);
+		await body(async (updates, messages, conditions = 0) => {
+			const total = updates + messages + conditions;
+			const frame = `event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: controller.space, total, updates, messages, conditions } })}\n\n`;
+			stream!.enqueue(encoder.encode(frame));
+			await Bun.sleep(30);
+		});
+	} finally {
+		try { stream?.close(); } catch { /* already closed */ }
+		globalThis.fetch = realFetch;
+	}
+}
