@@ -311,6 +311,7 @@ pub async fn start_flight(
                 &state_owned,
                 &client,
                 &tower,
+                &flight.id,
                 &next_flight,
                 spec,
                 move |next| match flights_store::upsert_flight(

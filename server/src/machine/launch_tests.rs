@@ -121,6 +121,7 @@ async fn happy_path_writes_role_spawns_mints_token_closes_stale_conn_and_records
     assert!(argv[2].contains("--model=@smol"));
     assert!(argv[2].contains("--thinking=low"));
     assert!(argv[2].contains("AIRPORT_PID=$$ exec \"$@\""));
+    assert!(argv[2].contains(&format!("AIRPORT_FLIGHT_ID=\"{}\"", fid.as_str())));
     assert_eq!(
         argv[15],
         h.state
@@ -410,11 +411,11 @@ async fn launch_turn_spaces_concurrent_and_failed_launches_across_towers() {
     // Two concurrent launches across two towers hold the turn across terminal.run, wait the gap
     // after terminal.run settles, and release the turn before terminal.wait finishes.
     let (r1, r2) = tokio::join!(
-        launch_flight(&h.state, &client, &h.tower, &f1, spec, {
+        launch_flight(&h.state, &client, &h.tower, &fid1, &f1, spec, {
             let id = fid1.clone();
             move |_| Ok(id)
         }),
-        launch_flight(&h.state, &client, &tower2, &f2, spec, {
+        launch_flight(&h.state, &client, &tower2, &fid2, &f2, spec, {
             let id = fid2.clone();
             move |_| Ok(id)
         }),
@@ -424,14 +425,14 @@ async fn launch_turn_spaces_concurrent_and_failed_launches_across_towers() {
 
     // A launch whose terminal.run fails still sets the settle time so the next launch waits the gap.
     fail_next.store(true, std::sync::atomic::Ordering::SeqCst);
-    let err = launch_flight(&h.state, &client, &h.tower, &f1, spec, {
+    let err = launch_flight(&h.state, &client, &h.tower, &fid1, &f1, spec, {
         let id = fid1.clone();
         move |_| Ok(id)
     })
     .await
     .unwrap_err();
     assert!(err.message.contains("spawn failed"));
-    launch_flight(&h.state, &client, &tower2, &f2, spec, {
+    launch_flight(&h.state, &client, &tower2, &fid2, &f2, spec, {
         let id = fid2.clone();
         move |_| Ok(id)
     })
@@ -466,7 +467,7 @@ async fn launch_turn_spaces_concurrent_and_failed_launches_across_towers() {
         .unwrap();
     let mut spec_timeout = h.spec();
     spec_timeout.turn_wait = Duration::from_millis(60);
-    let timeout_err = launch_flight(&h.state, &client, &h.tower, &f1, spec_timeout, {
+    let timeout_err = launch_flight(&h.state, &client, &h.tower, &fid1, &f1, spec_timeout, {
         let id = fid1.clone();
         move |_| Ok(id)
     })
@@ -502,16 +503,18 @@ async fn dropping_caller_future_mid_run_still_completes_and_records_settle_time(
     .await;
 
     let spec = h.spec();
+    let drop_fid_cb = drop_fid.clone();
     {
         let mut fut = Box::pin(launch_flight(
             &h.state,
             &client,
             &h.tower,
+            &drop_fid,
             &flight,
             spec,
             move |_| {
                 recorded_cb.notify_one();
-                Ok(drop_fid)
+                Ok(drop_fid_cb)
             },
         ));
         tokio::select! {

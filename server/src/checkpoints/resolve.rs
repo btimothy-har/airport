@@ -171,17 +171,17 @@ pub(crate) fn resolve_checkpoint_session(
                             .into(),
                     ));
                 }
-                CheckpointCaller::Pilot(own_callsign) if callsign != own_callsign => {
-                    return Err(StoreError::Forbidden(
-                        "pilot checkpoints must use their own flight session_key".into(),
-                    ));
-                }
-                _ => {}
-            }
-            let agent_id =
-                pilot_agent_id_by_callsign(tx, tower_id, callsign)?.ok_or_else(|| {
-                    StoreError::NotFound(format!("session '{sk}' not found for tower '{tower_id}'"))
-                })?;
+                CheckpointCaller::Pilot {
+                    agent_id: own_agent,
+                    ..
+                } => own_agent.clone(),
+                CheckpointCaller::Human => pilot_agent_id_by_callsign(tx, tower_id, callsign)?
+                    .ok_or_else(|| {
+                        StoreError::NotFound(format!(
+                            "session '{sk}' not found for tower '{tower_id}'"
+                        ))
+                    })?,
+            };
             let resolved = resolve_session_for_agent(tx, tower_id, &agent_id)?;
             if matches!(caller, CheckpointCaller::Pilot { .. })
                 && resolved.flight_callsign.as_deref() != Some(callsign)

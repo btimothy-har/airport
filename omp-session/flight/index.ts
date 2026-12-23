@@ -252,12 +252,42 @@ export function createPersonPlanAct(env: NodeJS.ProcessEnv): Flight["personAct"]
 }
 
 /** Loaded with `--extension` in flights; runs only in a session the airport launched as a flight. */
+const OLDER_LAUNCH_MESSAGE = "this session was started by an older launch without AIRPORT_FLIGHT_ID: start the flight again";
+const FLIGHT_ID_RE = /^fl_[0-9a-f]{16}$/;
+
 export default function flightplanEntry(pi: ExtensionAPI): void {
 	// Read once, when the extension is loaded, as the airport's own extension does.
 	const env = { ...process.env };
 	if (env.AIRPORT_PID && env.AIRPORT_PID !== String(process.pid)) return;
-	const [role, home, space, flightId, terminal] = ["AIRPORT_ROLE", "AIRPORT_HOME", "AIRPORT_SPACE", "AIRPORT_FLIGHT", "HC_TERMINAL_ID"].map(variable => env[variable] ?? "");
-	if (role !== "flight" || [home, space, flightId, terminal].some(value => value === "")) return;
+	const [role, home, space, callsign, terminal, flightId] = [
+		"AIRPORT_ROLE",
+		"AIRPORT_HOME",
+		"AIRPORT_SPACE",
+		"AIRPORT_FLIGHT",
+		"HC_TERMINAL_ID",
+		"AIRPORT_FLIGHT_ID",
+	].map(variable => env[variable] ?? "");
+	if (role !== "flight" || [home, space, callsign, terminal].some(value => value === "")) return;
+	if (!FLIGHT_ID_RE.test(flightId)) {
+		pi.registerCommand("flightplan", {
+			description: "Show, resume, or stop the flight plan",
+			handler: async (_args, ctx) => {
+				ctx.ui.notify(OLDER_LAUNCH_MESSAGE, "warning");
+			},
+		});
+		pi.registerTool({
+			name: "flightplan",
+			label: "Flight plan",
+			description: "File and fly the flight plan for this flight.",
+			parameters: pi.zod.object({ op: pi.zod.string() }).passthrough(),
+			execute: async () => ({
+				content: [{ type: "text", text: OLDER_LAUNCH_MESSAGE }],
+				details: {},
+				isError: true,
+			}),
+		});
+		return;
+	}
 	const store = openSessionStore(env);
 	flightplanEngine(pi, {
 		flightId,

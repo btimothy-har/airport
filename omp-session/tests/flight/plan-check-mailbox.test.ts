@@ -133,7 +133,7 @@ async function openBuild() {
 		omp_session_id: "omp-a",
 	});
 	const plan = await pilot.plans.createFlight({
-		flight_id: "a",
+		flight_id: flight.id,
 		base: "main",
 		objectives: ["Ship"],
 		tickets: [],

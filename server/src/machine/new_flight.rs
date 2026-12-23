@@ -21,7 +21,7 @@ use axum::extract::{Path as AxumPath, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
-use crate::agents::flights::store::{list_flights, upsert_flight};
+use crate::agents::flights::store::list_flights;
 use crate::agents::require_tower_access;
 use crate::auth::AuthUser;
 use crate::contract::api_error;

@@ -353,7 +353,10 @@ pub fn upsert_flight(
                 copy: req.copy,
             }
         } else {
-            let minted_id = crate::identifiers::mint_flight_id()?;
+            let minted_id = match pre_minted_id {
+                Some(id) => id,
+                None => crate::identifiers::mint_flight_id()?,
+            };
             let callsign = Callsign::new(flight_id);
             tx.execute(
                 "INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, effort, created_at)
