@@ -25,7 +25,7 @@ const onePlan = {
 	steps: [{ id: "a", kind: "build", goal: "Build", criteria: ["ok"] }],
 };
 
-async function nextDeliveryCreated(events: Response, terminal: string) {
+async function nextDeliveryCreated(events: Response, recipientAgentId: string) {
 	const dec = new TextDecoder();
 	let buf = "";
 	const reader = events.body!.getReader();
@@ -37,10 +37,10 @@ async function nextDeliveryCreated(events: Response, terminal: string) {
 			const data = frame.split("\n").find(line => line.startsWith("data:"));
 			if (!frame.includes("event: delivery_created") || !data) continue;
 			const ev = JSON.parse(data.slice(5));
-			if (ev.data.terminal_key === terminal) return ev.data;
+			if (ev.data.recipient_agent_id === recipientAgentId) return ev.data;
 		}
 	}
-	throw new Error(`no delivery_created for ${terminal}`);
+	throw new Error(`no delivery_created for ${recipientAgentId}`);
 }
 
 describe("a flight plan when its flight is closed or started again", () => {
@@ -183,7 +183,7 @@ describe("a flight plan when its flight is closed or started again", () => {
 		expect(fs.readdirSync(path.join(ctx.home, "plan-checks"))).toEqual([]);
 	});
 
-	test.each(["pending", "claimed"])("a %s check result follows a flight started again to its new terminal", async state => {
+	test.each(["pending", "claimed"])("a %s check result survives restart and resets on a new session run", async state => {
 		const { promise: gate, resolve: releaseChecker } = Promise.withResolvers<void>();
 		const ctx = await setupFlight(async ({ resultFile, finish }) => {
 			await gate;
@@ -199,31 +199,70 @@ describe("a flight plan when its flight is closed or started again", () => {
 		while (ctx.herdr.runs.length === 0) await Bun.sleep(15); // polling the live server until its checker runs
 		abort.abort();
 		await abortedEnd;
-		expect((await api(ctx.srv, ctx.ctrl, "POST", "/api/v1/deliveries", {
-			tower_id: ctx.towerId, terminal_key: "t1", kind: "direct", sender: "controller", payload: "hello", ttl_ms: 60_000,
-		})).status).toBe(201);
+		const directRes = await api<{ delivery: { id: number } }>(ctx.srv, ctx.ctrl, "POST", "/api/v1/deliveries", {
+			tower_id: ctx.towerId,
+			recipient_agent_id: ctx.pilotAgentId,
+			kind: "direct",
+			sender_kind: "controller",
+			sender_agent_id: ctx.ctrlAgentId,
+			payload: "hello",
+			ttl_ms: 60_000,
+		});
+		expect(directRes.status).toBe(201);
+		const directId = directRes.body.delivery.id;
 		const db = new Database(path.join(ctx.home, "airport.db"));
-		db.query(`INSERT INTO deliveries (tower_id, terminal_key, kind, sender, nonce, payload_json, state, created_at, expires_at)
-			VALUES (?, 't1', 'plan_check', 'airport', 'aaaaaaaaaaaa', '{}', 'delivered', ?, ?)`).run(ctx.towerId, Date.now(), Date.now() + 60_000);
+		db.query(`INSERT INTO deliveries (tower_id, recipient_agent_id, kind, sender_kind, sender_agent_id, nonce, payload_json, state, created_at, expires_at)
+			VALUES (?, ?, 'plan_check', 'program', NULL, 'aaaaaaaaaaaa', '{}', 'delivered', ?, ?)`).run(ctx.towerId, ctx.pilotAgentId, Date.now(), Date.now() + 60_000);
 		db.close();
 		releaseChecker();
-		const result = await waitPendingDelivery(ctx.srv, ctx.pilot, "t1", "plan_check");
+		const result = await waitPendingDelivery(ctx.srv, ctx.pilot, ctx.pilotAgentId, "plan_check");
 		if (state === "claimed") {
+			expect((await api(ctx.srv, ctx.pilot, "POST", `/api/v1/deliveries/${directId}/claim`)).status).toBe(200);
 			expect((await api(ctx.srv, ctx.pilot, "POST", `/api/v1/deliveries/${result.id}/claim`)).status).toBe(200);
 		}
-		const events = await fetch(`${ctx.srv.url}/api/v1/events`, {
-			headers: { authorization: `Bearer ${ctx.ctrl}` },
-			signal: AbortSignal.timeout(4000),
-		});
 
 		const started = await api<StartFlightResponse>(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/flights/owl-1/start`);
 		expect(started.status).toBe(200);
 		const terminal = started.body.flight.terminal;
+		expect(terminal).not.toBe("t1");
+		expect(started.body.flight.pilot_agent_id).toBe(ctx.pilotAgentId);
 
-		const listed = async (term: string) =>
-			(await api<Deliveries>(ctx.srv, ctx.srv.humanToken, "GET", `/api/v1/deliveries?terminal_key=${term}`)).body.deliveries;
-		expect((await listed(terminal)).map(d => [d.id, d.kind, d.state])).toEqual([[result.id, "plan_check", "pending"]]);
-		expect((await listed("t1")).map(d => [d.kind, d.state])).toEqual([["direct", "pending"], ["plan_check", "delivered"]]);
-		expect(await nextDeliveryCreated(events, terminal)).toEqual({ delivery_id: result.id, terminal_key: terminal, kind: "plan_check" });
+		const listed = async () =>
+			(await api<Deliveries>(ctx.srv, ctx.srv.humanToken, "GET", `/api/v1/deliveries?recipient_agent_id=${ctx.pilotAgentId}`)).body.deliveries;
+
+		if (state === "pending") {
+			expect((await listed()).map(d => [d.kind, d.state])).toEqual([
+				["direct", "pending"],
+				["plan_check", "delivered"],
+				["plan_check", "pending"],
+			]);
+			expect((await listed()).find(d => d.id === result.id)?.state).toBe("pending");
+		} else {
+			const events = await fetch(`${ctx.srv.url}/api/v1/events`, {
+				headers: { authorization: `Bearer ${ctx.ctrl}` },
+				signal: AbortSignal.timeout(4000),
+			});
+			const nextPilot = (await mintTokenFile(ctx.srv, {
+				role: "pilot", tower_id: ctx.towerId, flight_id: "owl-1", terminal_key: terminal,
+			})).token;
+			expect((await api(ctx.srv, nextPilot, "POST", `/api/v1/towers/${ctx.towerId}/sessions`, {
+				key: `${ctx.towerId}/owl-1@${terminal}`,
+				terminal,
+				worktree: ctx.wt,
+				omp_session_id: "omp-owl-2",
+			})).status).toBe(201);
+
+			expect((await listed()).map(d => [d.kind, d.state])).toEqual([
+				["direct", "claimed"],
+				["plan_check", "delivered"],
+				["plan_check", "pending"],
+			]);
+			expect((await listed()).find(d => d.id === result.id)?.state).toBe("pending");
+			expect(await nextDeliveryCreated(events, ctx.pilotAgentId)).toEqual({
+				delivery_id: result.id,
+				recipient_agent_id: ctx.pilotAgentId,
+				kind: "plan_check",
+			});
+		}
 	});
 });

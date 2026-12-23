@@ -7,7 +7,7 @@ import { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bun:test";
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { createClient, type AckMode, type Delivery } from "../../../client/index.ts";
+import { type AirportClient, createClient, type AckMode, type Delivery } from "../../../client/index.ts";
 import { SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
 import { ACCEPT_MS, LINGER_MS } from "../../../core/store/deliveries.ts";
 import { AirportError } from "../../../core/store/store.ts";
@@ -28,7 +28,7 @@ import type { Ctx, Rig, Timer } from "../../../testing/extension-rig.ts";
 
 // Dynamic imports so the `mock.module` stand-ins above register before `extension-rig.ts` loads.
 const { ALPHA, boot, closeRigs, SERVER_FLIGHT_ENV } = await import("../../../testing/extension-rig.ts");
-const { MESSAGE, mintController, mintPeer, parts, startedServer, until, userStart } = await import(
+const { MESSAGE, mintController, mintPeer, parts, until, userStart } = await import(
 	"../../../testing/extension-mailbox.ts"
 );
 
@@ -41,13 +41,45 @@ afterAll(async () => {
 
 let nonceSeq = 1;
 const nextNonce = (): string => (nonceSeq++).toString(16).padStart(12, "0");
+let synthSeq = 1;
+const nextHex16 = (): string => (synthSeq++).toString(16).padStart(16, "0");
+
+async function controllerAgentIdOf(running: RunningServer, towerId: string): Promise<string> {
+	const res = await fetch(`${running.url}/api/v1/towers/${encodeURIComponent(towerId)}/agents?kind=controller`, {
+		headers: { authorization: `Bearer ${running.humanToken}` },
+	});
+	if (!res.ok) throw new Error(`list controller agent failed: ${res.status}`);
+	const { agents } = (await res.json()) as { agents: Array<{ id: string }> };
+	return agents[0]!.id;
+}
+
+async function upsertPilot(admin: AirportClient, towerId: string, callsign = "a", terminal = "t7"): Promise<string> {
+	const flight = await admin.agents.upsertFlight(towerId, callsign, {
+		callsign,
+		title: `Flight ${callsign}`,
+		charter: "work",
+		repo: { key: ALPHA.main, label: ALPHA.label, main: ALPHA.main },
+		terminal,
+		launched: Date.now(),
+		copy: { path: `/tmp/wt-${towerId}-${callsign}`, branch: `wt/${callsign}`, base: "main" },
+	});
+	return flight.pilot_agent_id;
+}
+
+async function startFlight(): Promise<{ rig: Rig; pilotAgentId: string; controllerAgentId: string }> {
+	const rig = await boot(SERVER_FLIGHT_ENV);
+	const pilotAgentId = await upsertPilot(rig.server!.admin, rig.space);
+	const controllerAgentId = await controllerAgentIdOf(rig.server!.running, rig.space);
+	await rig.fire("session_start");
+	return { rig, pilotAgentId, controllerAgentId };
+}
 
 /** Inserts a pending direct row straight into the server DB so no SSE event is emitted. */
 function insertDirectRow(
 	home: string,
 	opts: {
 		towerId: string;
-		terminal?: string;
+		recipientAgentId: string;
 		sender?: string;
 		nonce?: string;
 		payload?: unknown;
@@ -59,14 +91,39 @@ function insertDirectRow(
 	const db = new Database(path.join(home, "airport.db"));
 	try {
 		db.run("PRAGMA busy_timeout = 5000");
+		db.run("PRAGMA foreign_keys = ON");
+		let senderKind: "controller" | "pilot";
+		let senderAgentId: string;
+		if (opts.sender === undefined || opts.sender === "controller") {
+			senderKind = "controller";
+			const ctrl = db
+				.query<{ id: string }, [string]>("SELECT id FROM agents WHERE tower_id = ? AND kind = 'controller'")
+				.get(opts.towerId);
+			if (!ctrl) throw new Error(`controller agent not found for tower ${opts.towerId}`);
+			senderAgentId = ctrl.id;
+		} else {
+			senderKind = "pilot";
+			const flightId = `fl_${nextHex16()}`;
+			senderAgentId = `ag_${nextHex16()}`;
+			db.query(
+				"INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, effort, created_at) VALUES (?, ?, ?, 'synth', 'synth', '{}', NULL, ?)",
+			).run(flightId, opts.towerId, opts.sender, now);
+			db.query("INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES (?, ?, ?, 'pilot', ?)").run(
+				senderAgentId,
+				opts.towerId,
+				flightId,
+				now,
+			);
+		}
 		const row = db
-			.query<{ id: number }, [string, string, string, string, string, number, number]>(
-				"INSERT INTO deliveries (tower_id, terminal_key, kind, sender, nonce, payload_json, state, expect_report, created_at, expires_at) VALUES (?, ?, 'direct', ?, ?, ?, 'pending', 0, ?, ?) RETURNING id",
+			.query<{ id: number }, [string, string, string, string, string, string, number, number]>(
+				"INSERT INTO deliveries (tower_id, recipient_agent_id, kind, sender_kind, sender_agent_id, nonce, payload_json, state, expect_report, created_at, expires_at) VALUES (?, ?, 'direct', ?, ?, ?, ?, 'pending', 0, ?, ?) RETURNING id",
 			)
 			.get(
 				opts.towerId,
-				opts.terminal ?? "t7",
-				opts.sender ?? "controller",
+				opts.recipientAgentId,
+				senderKind,
+				senderAgentId,
 				nonce,
 				JSON.stringify(opts.payload ?? "hello"),
 				now,
@@ -138,9 +195,10 @@ async function bootWithProxy() {
 	proxies.push(proxy);
 	const admin = createClient({ baseUrl: running.url, token: running.humanToken });
 	const towerId = (await admin.agents.createTower({ place_key: ALPHA.main, folder: ALPHA.main, label: ALPHA.label })).id;
+	const pilotAgentId = await upsertPilot(admin, towerId);
 	const rig = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId, [SERVER_URL_ENV]: proxy.url.toString() }, { server: { running, directUrl: true } });
 	const waitSettled = () => until("SSE ready and initial drains to complete", () => eventsOpened && listCompleted >= 2);
-	return { rig, running, paths, waitSettled };
+	return { rig, running, pilotAgentId, paths, waitSettled };
 }
 
 describe("flight mailbox lifecycle and draining", () => {
@@ -152,7 +210,8 @@ describe("flight mailbox lifecycle and draining", () => {
 
 	test("main TUI session_start drains a preexisting pending row with SSE silent and acks idle_started on matching message_start", async () => {
 		const rig = await boot(SERVER_FLIGHT_ENV);
-		const row = insertDirectRow(rig.server!.running.home, { towerId: rig.space, payload: "before start" });
+		const pilotAgentId = await upsertPilot(rig.server!.admin, rig.space);
+		const row = insertDirectRow(rig.server!.running.home, { towerId: rig.space, recipientAgentId: pilotAgentId, payload: "before start" });
 
 		await rig.fire("session_start");
 		await until("preexisting row handed to omp", () => rig.sent.length === 1);
@@ -169,8 +228,8 @@ describe("flight mailbox lifecycle and draining", () => {
 		["subagent session", { agent: { kind: "sub" } }],
 		["print session", { mode: "print" }],
 	])("%s never subscribes, lists, claims, or sends across session_start, session_switch, or footer tick", async (_label, over) => {
-		const { rig, running, paths } = await bootWithProxy();
-		const row = insertDirectRow(running.home, { towerId: rig.space, payload: "stay pending" });
+		const { rig, running, pilotAgentId, paths } = await bootWithProxy();
+		const row = insertDirectRow(running.home, { towerId: rig.space, recipientAgentId: pilotAgentId, payload: "stay pending" });
 		const ctx = rig.ctx(over);
 
 		await rig.fire("session_start", {}, ctx);
@@ -184,10 +243,10 @@ describe("flight mailbox lifecycle and draining", () => {
 	});
 
 	test("60 s footer tick rescues a quiet pending row with SSE silent", async () => {
-		const { rig, running, waitSettled } = await bootWithProxy();
+		const { rig, running, pilotAgentId, waitSettled } = await bootWithProxy();
 		await rig.fire("session_start");
 		await waitSettled();
-		const quiet = insertDirectRow(running.home, { towerId: rig.space, payload: "quiet row" });
+		const quiet = insertDirectRow(running.home, { towerId: rig.space, recipientAgentId: pilotAgentId, payload: "quiet row" });
 		expect(rig.sent).toEqual([]);
 		expect((await rig.server!.admin.deliveries.get(quiet.id)).state).toBe("pending");
 
@@ -207,13 +266,14 @@ describe("flight mailbox lifecycle and draining", () => {
 		["before ACCEPT_MS", false],
 		["after ACCEPT_MS", true],
 	] as const)("60 s footer tick preserves a waiting idle entry %s across repair", async (_label, afterAccept) => {
-		const rig = await startedServer();
+		const { rig, pilotAgentId, controllerAgentId } = await startFlight();
 		const ctrl = await mintController(rig);
 		const created = await ctrl.deliveries.create({
 			tower_id: rig.space,
-			terminal_key: "t7",
+			recipient_agent_id: pilotAgentId,
 			kind: "direct",
-			sender: "controller",
+			sender_kind: "controller",
+			sender_agent_id: controllerAgentId,
 			payload: "waiting across tick",
 		});
 		await until("row handed to omp", () => rig.sent.length === 1);
@@ -227,11 +287,11 @@ describe("flight mailbox lifecycle and draining", () => {
 	});
 
 	test("an expired pending row is skipped ahead of a valid row", async () => {
-		const { rig, running, waitSettled } = await bootWithProxy();
+		const { rig, running, pilotAgentId, waitSettled } = await bootWithProxy();
 		await rig.fire("session_start");
 		await waitSettled();
-		const expired = insertDirectRow(running.home, { towerId: rig.space, payload: "stale", ttlMs: -1_000 });
-		const valid = insertDirectRow(running.home, { towerId: rig.space, payload: "fresh", ttlMs: 60_000 });
+		const expired = insertDirectRow(running.home, { towerId: rig.space, recipientAgentId: pilotAgentId, payload: "stale", ttlMs: -1_000 });
+		const valid = insertDirectRow(running.home, { towerId: rig.space, recipientAgentId: pilotAgentId, payload: "fresh", ttlMs: 60_000 });
 
 		await rig.footer[0].run();
 		await until("valid row handed to omp", () => rig.sent.length === 1);
@@ -243,8 +303,9 @@ describe("flight mailbox lifecycle and draining", () => {
 
 	test("a pending row that expires between list and claim hits 409 conflict and is skipped silently ahead of the next valid row", async () => {
 		const rig = await boot(SERVER_FLIGHT_ENV);
-		const d1 = insertDirectRow(rig.server!.running.home, { towerId: rig.space, payload: "expires-at-claim", ttlMs: 60_000 });
-		const d2 = insertDirectRow(rig.server!.running.home, { towerId: rig.space, payload: "still-valid", ttlMs: 60_000 });
+		const pilotAgentId = await upsertPilot(rig.server!.admin, rig.space);
+		const d1 = insertDirectRow(rig.server!.running.home, { towerId: rig.space, recipientAgentId: pilotAgentId, payload: "expires-at-claim", ttlMs: 60_000 });
+		const d2 = insertDirectRow(rig.server!.running.home, { towerId: rig.space, recipientAgentId: pilotAgentId, payload: "still-valid", ttlMs: 60_000 });
 		const realStore = openSessionStore({ [SERVER_URL_FILE_ENV]: rig.server!.running.urlFile, [TOKEN_FILE_ENV]: rig.server!.tokenFile });
 		let expiredOnce = false;
 		const sent: unknown[][] = [];
@@ -253,10 +314,11 @@ describe("flight mailbox lifecycle and draining", () => {
 			pi: { sendUserMessage: (...args: unknown[]) => { sent.push(args); return Promise.resolve(); } } as unknown as ExtensionAPI,
 			space: rig.space,
 			terminal: "t7",
+			agentId: pilotAgentId,
 			store: {
 				...realStore,
-				async listPendingDeliveries(terminalKey: string) {
-					const rows = await realStore.listPendingDeliveries(terminalKey);
+				async listPendingDeliveries(recipientAgentId: string) {
+					const rows = await realStore.listPendingDeliveries(recipientAgentId);
 					if (!expiredOnce && rows.some(row => row.id === d1.id)) {
 						expiredOnce = true;
 						const db = new Database(path.join(rig.server!.running.home, "airport.db"));
@@ -289,19 +351,18 @@ describe("flight mailbox lifecycle and draining", () => {
 	});
 
 	test("a held busy aside send stays claimed with no ack until resolved, keeping a second row pending across switch and wake", async () => {
-		const rig = await startedServer();
+		const { rig, pilotAgentId, controllerAgentId } = await startFlight();
 		const ctrl = await mintController(rig);
 		rig.idle = () => false;
 		const firstAside = Promise.withResolvers<void>();
 		let calls = 0;
 		rig.queue = () => (calls++ === 0 ? firstAside.promise : Promise.resolve());
-
-		const first = await ctrl.deliveries.create({ tower_id: rig.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "first" });
+		const first = await ctrl.deliveries.create({ tower_id: rig.space, recipient_agent_id: pilotAgentId, kind: "direct", sender_kind: "controller", sender_agent_id: controllerAgentId, payload: "first" });
 		await until("first aside sent to omp", () => rig.sent.length === 1);
 		expect((await ctrl.deliveries.get(first.delivery.id)).state).toBe("claimed");
 		expect(rig.timeouts).toEqual([]);
 
-		const second = await ctrl.deliveries.create({ tower_id: rig.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "second" });
+		const second = await ctrl.deliveries.create({ tower_id: rig.space, recipient_agent_id: pilotAgentId, kind: "direct", sender_kind: "controller", sender_agent_id: controllerAgentId, payload: "second" });
 		await rig.fire("session_switch");
 		await rig.footer[0].run();
 		expect((await ctrl.deliveries.get(second.delivery.id)).state).toBe("pending");
@@ -321,12 +382,11 @@ describe("flight mailbox lifecycle and draining", () => {
 	});
 
 	test("an unresolved idle send promise still acks idle_started on matching message_start and allows a subsequent busy aside before the first promise settles", async () => {
-		const rig = await startedServer();
+		const { rig, pilotAgentId, controllerAgentId } = await startFlight();
 		const ctrl = await mintController(rig);
 		const turn = Promise.withResolvers<void>();
 		rig.deliver = () => turn.promise;
-
-		const first = await ctrl.deliveries.create({ tower_id: rig.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "idle-turn" });
+		const first = await ctrl.deliveries.create({ tower_id: rig.space, recipient_agent_id: pilotAgentId, kind: "direct", sender_kind: "controller", sender_agent_id: controllerAgentId, payload: "idle-turn" });
 		await until("first idle row sent to omp", () => rig.sent.length === 1);
 		expect((await ctrl.deliveries.get(first.delivery.id)).state).toBe("claimed");
 
@@ -337,7 +397,7 @@ describe("flight mailbox lifecycle and draining", () => {
 		expect(rig.timeouts[0].cleared).toBe(true);
 		expect(rig.lingers[0].cleared).toBe(true);
 
-		const second = await ctrl.deliveries.create({ tower_id: rig.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "busy-aside" });
+		const second = await ctrl.deliveries.create({ tower_id: rig.space, recipient_agent_id: pilotAgentId, kind: "direct", sender_kind: "controller", sender_agent_id: controllerAgentId, payload: "busy-aside" });
 		await until("second row acked queued_aside while first promise still pending", async () => (await ctrl.deliveries.get(second.delivery.id)).state === "delivered");
 		expect((await ctrl.deliveries.get(second.delivery.id)).ack_mode).toBe("queued_aside");
 		expect(rig.sent[1]).toEqual([MESSAGE(second.delivery.nonce, "busy-aside"), { deliverAs: "aside", attribution: "agent" }]);
@@ -349,11 +409,14 @@ describe("flight mailbox lifecycle and draining", () => {
 
 	test("two valid deliveries posted before drain are claimed and handed over in posting order with each row's own sender, nonce, and text", async () => {
 		const rig = await boot(SERVER_FLIGHT_ENV);
+		const pilotAgentId = await upsertPilot(rig.server!.admin, rig.space, "a", "t7");
+		const peerAgentId = await upsertPilot(rig.server!.admin, rig.space, "b", "t9");
+		const controllerAgentId = await controllerAgentIdOf(rig.server!.running, rig.space);
 		const ctrl = await mintController(rig);
 		const peer = await mintPeer(rig, "b", "t9");
 
-		const first = await ctrl.deliveries.create({ tower_id: rig.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "one" });
-		const second = await peer.deliveries.create({ tower_id: rig.space, terminal_key: "t7", kind: "direct", sender: "b", payload: "two" });
+		const first = await ctrl.deliveries.create({ tower_id: rig.space, recipient_agent_id: pilotAgentId, kind: "direct", sender_kind: "controller", sender_agent_id: controllerAgentId, payload: "one" });
+		const second = await peer.deliveries.create({ tower_id: rig.space, recipient_agent_id: pilotAgentId, kind: "direct", sender_kind: "pilot", sender_agent_id: peerAgentId, payload: "two" });
 
 		await rig.fire("session_start");
 		await until("first row handed to omp", () => rig.sent.length === 1);
@@ -372,10 +435,10 @@ describe("flight mailbox lifecycle and draining", () => {
 	});
 
 	test("session_switch drains with the incoming busy context and sends a quiet pending row as an aside", async () => {
-		const { rig, running, waitSettled } = await bootWithProxy();
+		const { rig, running, pilotAgentId, waitSettled } = await bootWithProxy();
 		await rig.fire("session_start");
 		await waitSettled();
-		const quiet = insertDirectRow(running.home, { towerId: rig.space, payload: "busy on switch" });
+		const quiet = insertDirectRow(running.home, { towerId: rig.space, recipientAgentId: pilotAgentId, payload: "busy on switch" });
 
 		await rig.fire("session_switch", {}, rig.ctx({ isIdle: () => false }));
 		await until("quiet row acked queued_aside on switch", async () => (await rig.server!.admin.deliveries.get(quiet.id)).state === "delivered");
@@ -439,17 +502,16 @@ describe("flight mailbox single-flight gate, matching, shutdown, and isolation",
 	test.each(EXIT_CASES.map(c => [c.label, c] as const))(
 		"single-flight idle gate holds a second row before and after ACCEPT_MS across switch, tick, and SSE wake until %s, then drains next and accepts a late arrival",
 		async (_label, scenario) => {
-			const rig = await startedServer();
+			const { rig, pilotAgentId, controllerAgentId } = await startFlight();
 			const ctrl = await mintController(rig);
 			const firstCall = Promise.withResolvers<void>();
 			let idleCalls = 0;
 			rig.deliver = () => (idleCalls++ === 0 ? firstCall.promise : new Promise(() => {}));
-
-			const first = (await ctrl.deliveries.create({ tower_id: rig.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "one" })).delivery;
+			const first = (await ctrl.deliveries.create({ tower_id: rig.space, recipient_agent_id: pilotAgentId, kind: "direct", sender_kind: "controller", sender_agent_id: controllerAgentId, payload: "one" })).delivery;
 			await until("first row handed to omp", () => rig.sent.length === 1);
 
 			// Real SSE event for second row while first waits before ACCEPT_MS.
-			const second = (await ctrl.deliveries.create({ tower_id: rig.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "two" })).delivery;
+			const second = (await ctrl.deliveries.create({ tower_id: rig.space, recipient_agent_id: pilotAgentId, kind: "direct", sender_kind: "controller", sender_agent_id: controllerAgentId, payload: "two" })).delivery;
 			await rig.fire("session_switch");
 			await rig.footer[0].run();
 			expect(rig.sent).toHaveLength(1);
@@ -481,16 +543,16 @@ describe("flight mailbox single-flight gate, matching, shutdown, and isolation",
 				await until("second acked idle_started", async () => (await ctrl.deliveries.get(second.id)).state === "delivered");
 			}
 
-			const late = (await ctrl.deliveries.create({ tower_id: rig.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "late" })).delivery;
+			const late = (await ctrl.deliveries.create({ tower_id: rig.space, recipient_agent_id: pilotAgentId, kind: "direct", sender_kind: "controller", sender_agent_id: controllerAgentId, payload: "late" })).delivery;
 			await until("post-exit late arrival handed to omp", () => rig.sent.length === 3);
 			expect(rig.sent[2][0]).toBe(MESSAGE(late.nonce, "late"));
 		},
 	);
 
 	test("message_start rejects typed text, body-only, truncated footer, wrong nonce, assistant role, and subagent role", async () => {
-		const rig = await startedServer();
+		const { rig, pilotAgentId, controllerAgentId } = await startFlight();
 		const ctrl = await mintController(rig);
-		const row = (await ctrl.deliveries.create({ tower_id: rig.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "hello" })).delivery;
+		const row = (await ctrl.deliveries.create({ tower_id: rig.space, recipient_agent_id: pilotAgentId, kind: "direct", sender_kind: "controller", sender_agent_id: controllerAgentId, payload: "hello" })).delivery;
 		await until("row handed to omp", () => rig.sent.length === 1);
 		const expected = MESSAGE(row.nonce, "hello");
 
@@ -510,9 +572,9 @@ describe("flight mailbox single-flight gate, matching, shutdown, and isolation",
 		["omp notice in a separate text part", message => userStart([{ type: "text", text: NOTICE }, { type: "text", text: message }])],
 		["bare-string user message", message => userStart(`${NOTICE}\n${message}`)],
 	])("message_start accepts %s and clears idle timers", async (_label, makeEvent) => {
-		const rig = await startedServer();
+		const { rig, pilotAgentId, controllerAgentId } = await startFlight();
 		const ctrl = await mintController(rig);
-		const row = (await ctrl.deliveries.create({ tower_id: rig.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "match me" })).delivery;
+		const row = (await ctrl.deliveries.create({ tower_id: rig.space, recipient_agent_id: pilotAgentId, kind: "direct", sender_kind: "controller", sender_agent_id: controllerAgentId, payload: "match me" })).delivery;
 		await until("row handed to omp", () => rig.sent.length === 1);
 
 		await rig.fire("message_start", makeEvent(MESSAGE(row.nonce, "match me")));
@@ -522,16 +584,15 @@ describe("flight mailbox single-flight gate, matching, shutdown, and isolation",
 	});
 
 	test("subagent shutdown leaves main mailbox active; main shutdown clears timers after ACCEPT_MS and stays closed across switch, tick, and stale callbacks", async () => {
-		const rig = await startedServer();
+		const { rig, pilotAgentId, controllerAgentId } = await startFlight();
 		const ctrl = await mintController(rig);
-
-		const first = (await ctrl.deliveries.create({ tower_id: rig.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "still open" })).delivery;
+		const first = (await ctrl.deliveries.create({ tower_id: rig.space, recipient_agent_id: pilotAgentId, kind: "direct", sender_kind: "controller", sender_agent_id: controllerAgentId, payload: "still open" })).delivery;
 		await until("first row handed to omp", () => rig.sent.length === 1);
 		await rig.fire("session_shutdown", {}, rig.ctx({ agent: { kind: "sub" } }));
 		await rig.fire("message_start", userStart(parts(MESSAGE(first.nonce, "still open"))));
 		await until("first acked after subagent shutdown", async () => (await ctrl.deliveries.get(first.id)).state === "delivered");
 
-		const second = (await ctrl.deliveries.create({ tower_id: rig.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "lingering" })).delivery;
+		const second = (await ctrl.deliveries.create({ tower_id: rig.space, recipient_agent_id: pilotAgentId, kind: "direct", sender_kind: "controller", sender_agent_id: controllerAgentId, payload: "lingering" })).delivery;
 		await until("second row handed to omp", () => rig.sent.length === 2);
 		await rig.timeouts[1].run();
 
@@ -539,7 +600,7 @@ describe("flight mailbox single-flight gate, matching, shutdown, and isolation",
 		expect([rig.timeouts[1].cleared, rig.lingers[1].cleared]).toEqual([true, true]);
 
 		await rig.fire("message_start", userStart(parts(MESSAGE(second.nonce, "lingering"))));
-		const afterClose = (await ctrl.deliveries.create({ tower_id: rig.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "after close" })).delivery;
+		const afterClose = (await ctrl.deliveries.create({ tower_id: rig.space, recipient_agent_id: pilotAgentId, kind: "direct", sender_kind: "controller", sender_agent_id: controllerAgentId, payload: "after close" })).delivery;
 		await rig.fire("session_switch");
 		await rig.footer[0].run();
 
@@ -573,10 +634,10 @@ describe("flight mailbox single-flight gate, matching, shutdown, and isolation",
 			await until("drain settled", () => completedClaims > before && inFlightClaims === 0);
 		};
 		try {
-			const rig = await startedServer();
+			const { rig, pilotAgentId, controllerAgentId } = await startFlight();
 			const ctrl = await mintController(rig);
 			const pilotStore = openSessionStore({ [SERVER_URL_FILE_ENV]: rig.server!.running.urlFile, [TOKEN_FILE_ENV]: rig.server!.tokenFile });
-			const first = (await ctrl.deliveries.create({ tower_id: rig.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "once" })).delivery;
+			const first = (await ctrl.deliveries.create({ tower_id: rig.space, recipient_agent_id: pilotAgentId, kind: "direct", sender_kind: "controller", sender_agent_id: controllerAgentId, payload: "once" })).delivery;
 			await until("first row claimed", () => rig.sent.length === 1);
 			await expect(ctrl.deliveries.withdraw(first.id)).rejects.toThrow();
 
@@ -587,7 +648,7 @@ describe("flight mailbox single-flight gate, matching, shutdown, and isolation",
 			await drainAndRest(() => rig.footer[0].run());
 			expect(rig.sent).toHaveLength(1);
 
-			const withdrawn = insertDirectRow(rig.server!.running.home, { towerId: rig.space, payload: "recalled" });
+			const withdrawn = insertDirectRow(rig.server!.running.home, { towerId: rig.space, recipientAgentId: pilotAgentId, payload: "recalled" });
 			await ctrl.deliveries.withdraw(withdrawn.id);
 			await drainAndRest(() => rig.fire("session_switch"));
 			await drainAndRest(() => rig.footer[0].run());
@@ -600,21 +661,23 @@ describe("flight mailbox single-flight gate, matching, shutdown, and isolation",
 	});
 
 	test("drain claims only rows addressed to this tower and terminal, leaving other towers and terminals pending", async () => {
-		const rig = await startedServer();
+		const { rig, pilotAgentId, controllerAgentId } = await startFlight();
 		const admin = rig.server!.admin;
 		const otherTower = (await admin.agents.createTower({ place_key: `${ALPHA.main}-other`, folder: ALPHA.main, label: ALPHA.label })).id;
-
+		const otherTowerPilot = await upsertPilot(admin, otherTower, "a", "t7");
+		const pilotT6 = await upsertPilot(admin, rig.space, "b", "t6");
+		const pilotT8 = await upsertPilot(admin, rig.space, "c", "t8");
 		const foreign = [
-			insertDirectRow(rig.server!.running.home, { towerId: otherTower, terminal: "t7", payload: "other tower" }),
-			insertDirectRow(rig.server!.running.home, { towerId: rig.space, terminal: "t6", payload: "earlier terminal" }),
-			insertDirectRow(rig.server!.running.home, { towerId: rig.space, terminal: "t8", payload: "later terminal" }),
+			insertDirectRow(rig.server!.running.home, { towerId: otherTower, recipientAgentId: otherTowerPilot, payload: "other tower" }),
+			insertDirectRow(rig.server!.running.home, { towerId: rig.space, recipientAgentId: pilotT6, payload: "earlier terminal" }),
+			insertDirectRow(rig.server!.running.home, { towerId: rig.space, recipientAgentId: pilotT8, payload: "later terminal" }),
 		];
 		await rig.fire("session_switch");
 		await rig.footer[0].run();
 		expect(rig.sent).toEqual([]);
 		for (const row of foreign) expect((await admin.deliveries.get(row.id)).state).toBe("pending");
 
-		const mine = (await (await mintController(rig)).deliveries.create({ tower_id: rig.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "mine" })).delivery;
+		const mine = (await (await mintController(rig)).deliveries.create({ tower_id: rig.space, recipient_agent_id: pilotAgentId, kind: "direct", sender_kind: "controller", sender_agent_id: controllerAgentId, payload: "mine" })).delivery;
 		await until("own delivery handed to omp", () => rig.sent.length === 1);
 		expect(rig.sent).toEqual([[MESSAGE(mine.nonce, "mine"), { attribution: "agent" }]]);
 		for (const row of foreign) expect((await admin.deliveries.get(row.id)).state).toBe("pending");
@@ -632,7 +695,8 @@ describe("flight mailbox non-conflict error recovery", () => {
 		["claimDelivery", false],
 	] as const)("non-conflict %s failure reports an error notice without sticking drain, and the next wake delivers", async (_op, failList) => {
 		const rig = await boot(SERVER_FLIGHT_ENV);
-		const row = insertDirectRow(rig.server!.running.home, { towerId: rig.space, payload: "after error" });
+		const pilotAgentId = await upsertPilot(rig.server!.admin, rig.space);
+		const row = insertDirectRow(rig.server!.running.home, { towerId: rig.space, recipientAgentId: pilotAgentId, payload: "after error" });
 		const realStore = openSessionStore({ [SERVER_URL_FILE_ENV]: rig.server!.running.urlFile, [TOKEN_FILE_ENV]: rig.server!.tokenFile });
 		let failedOnce = false;
 		const sent: unknown[][] = [];
@@ -641,17 +705,18 @@ describe("flight mailbox non-conflict error recovery", () => {
 			pi: { sendUserMessage: (...args: unknown[]) => { sent.push(args); return Promise.resolve(); } } as unknown as ExtensionAPI,
 			space: rig.space,
 			terminal: "t7",
+			agentId: pilotAgentId,
 			store: {
 				...realStore,
 				async subscribeDeliveries() {
 					return { close: () => {}, ready: new Promise<void>(() => {}), closed: Promise.resolve(), lastEventId: undefined };
 				},
-				async listPendingDeliveries(terminalKey: string) {
+				async listPendingDeliveries(recipientAgentId: string) {
 					if (failList && !failedOnce) {
 						failedOnce = true;
 						throw new AirportError("the airport server returned an error", "server_error");
 					}
-					return realStore.listPendingDeliveries(terminalKey);
+					return realStore.listPendingDeliveries(recipientAgentId);
 				},
 				async claimDelivery(id: number) {
 					if (!failList && !failedOnce) {
@@ -686,8 +751,9 @@ describe("flight mailbox non-conflict error recovery", () => {
 
 	test("non-conflict ack error on message_start reports an error notice, leaves claimed, clears timers, and drains the next delivery", async () => {
 		const rig = await boot(SERVER_FLIGHT_ENV);
-		const first = insertDirectRow(rig.server!.running.home, { towerId: rig.space, payload: "first" });
-		const second = insertDirectRow(rig.server!.running.home, { towerId: rig.space, payload: "second" });
+		const pilotAgentId = await upsertPilot(rig.server!.admin, rig.space);
+		const first = insertDirectRow(rig.server!.running.home, { towerId: rig.space, recipientAgentId: pilotAgentId, payload: "first" });
+		const second = insertDirectRow(rig.server!.running.home, { towerId: rig.space, recipientAgentId: pilotAgentId, payload: "second" });
 		const realStore = openSessionStore({ [SERVER_URL_FILE_ENV]: rig.server!.running.urlFile, [TOKEN_FILE_ENV]: rig.server!.tokenFile });
 		let failedAck = false;
 		const sent: unknown[][] = [];
@@ -697,6 +763,7 @@ describe("flight mailbox non-conflict error recovery", () => {
 			pi: { sendUserMessage: (...args: unknown[]) => { sent.push(args); return new Promise<void>(() => {}); } } as unknown as ExtensionAPI,
 			space: rig.space,
 			terminal: "t7",
+			agentId: pilotAgentId,
 			store: {
 				...realStore,
 				async subscribeDeliveries() {
@@ -797,9 +864,11 @@ describe("flight mailbox direct-row boundary validation", () => {
 		"refuses malformed direct row (%s): acks failed, notifies once at error, sends nothing, and delivers the clean row behind it",
 		async (_label, badInput, expectedReason) => {
 			const terminal = `tm-${terminalSeq++}`;
-			const rig = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: sharedTowerId, HC_TERMINAL_ID: terminal }, { server: { running: sharedServer }, tower: false });
-			const bad = insertDirectRow(sharedServer.home, { towerId: sharedTowerId, terminal, ...badInput });
-			const clean = insertDirectRow(sharedServer.home, { towerId: sharedTowerId, terminal, payload: "clean follower" });
+			const rig = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: sharedTowerId, AIRPORT_FLIGHT: terminal, HC_TERMINAL_ID: terminal }, { server: { running: sharedServer }, tower: false });
+			rig.sessionId = `omp-${terminal}`;
+			const pilotAgentId = await upsertPilot(rig.server!.admin, sharedTowerId, terminal, terminal);
+			const bad = insertDirectRow(sharedServer.home, { towerId: sharedTowerId, recipientAgentId: pilotAgentId, ...badInput });
+			const clean = insertDirectRow(sharedServer.home, { towerId: sharedTowerId, recipientAgentId: pilotAgentId, payload: "clean follower" });
 
 			await rig.fire("session_start");
 			await until("bad row acked failed", async () => (await rig.server!.admin.deliveries.get(bad.id)).state === "failed");
@@ -822,8 +891,10 @@ describe("flight mailbox direct-row boundary validation", () => {
 		["angle brackets with Unicode and emoji", "price is < 5 and > 3 \u{1F680} \u00FCn\u00EFcode"],
 	] as const)("fit direct text with %s arrives byte-for-byte and acks idle_started", async (_label, text) => {
 		const terminal = `tf-${terminalSeq++}`;
-		const rig = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: sharedTowerId, HC_TERMINAL_ID: terminal }, { server: { running: sharedServer }, tower: false });
-		const row = insertDirectRow(sharedServer.home, { towerId: sharedTowerId, terminal, payload: text });
+		const rig = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: sharedTowerId, AIRPORT_FLIGHT: terminal, HC_TERMINAL_ID: terminal }, { server: { running: sharedServer }, tower: false });
+		rig.sessionId = `omp-${terminal}`;
+		const pilotAgentId = await upsertPilot(rig.server!.admin, sharedTowerId, terminal, terminal);
+		const row = insertDirectRow(sharedServer.home, { towerId: sharedTowerId, recipientAgentId: pilotAgentId, payload: text });
 
 		await rig.fire("session_start");
 		await until("fit row handed to omp", () => rig.sent.length === 1);

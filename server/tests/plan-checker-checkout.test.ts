@@ -220,7 +220,7 @@ describe("nested checker checkouts", () => {
 			fs.readdirSync(path.join(ctx.home, "plan-checks")).some(name => name.startsWith(`p${planId}-build-l1-a1-left-`)),
 		).toBe(true);
 
-		const ack = ackPlanHold(ctx.srv, ctx.pilot, "t1");
+		const ack = ackPlanHold(ctx.srv, ctx.pilot, ctx.pilotAgentId);
 		const ans = await api<AnswerRes>(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/plans/${planId}/answer`, {
 			action: "continue",
 			hold: 1,
@@ -401,7 +401,7 @@ describe("nested checker checkouts", () => {
 		fs.writeFileSync(pendingResultFile, JSON.stringify(PASS));
 		finishPending(0);
 
-		const deliv = await waitPendingDelivery(srv2, ctx.pilot, "t1", "plan_check");
+		const deliv = await waitPendingDelivery(srv2, ctx.pilot, ctx.pilotAgentId, "plan_check");
 		expect((deliv.payload as Record<string, unknown>).outcome).toBe("completed");
 		await waitUntil(() => !fs.existsSync(path.join(ctx.wt, ".airport-check")));
 		expect(hasCheckWorktreeEntry(ctx.wt)).toBe(false);

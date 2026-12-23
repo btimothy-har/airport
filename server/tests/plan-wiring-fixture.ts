@@ -175,7 +175,7 @@ export async function setupFlight(
 	const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null, terminal_key: "controller:tw" })).token;
 	const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "owl-1", terminal_key: "t1" })).token;
 
-	expect((await api(srv, ctrl, "PUT", `/api/v1/towers/${tower.id}/flights/owl-1`, {
+	const flightRes = await api<{ pilot_agent_id: string }>(srv, ctrl, "PUT", `/api/v1/towers/${tower.id}/flights/owl-1`, {
 		callsign: "owl-1",
 		title: "owl-1",
 		charter: "work",
@@ -184,7 +184,11 @@ export async function setupFlight(
 		terminal: "t1",
 		launched: Date.now(),
 		copy: { kind: "full", path: wt, branch: "wt/owl-1", base: "main" },
-	})).status).toBe(200);
+	});
+	expect(flightRes.status).toBe(200);
+	const pilotAgentId = flightRes.body.pilot_agent_id;
+	const ctrlAgents = (await api<{ agents: Array<{ id: string }> }>(srv, ctrl, "GET", `/api/v1/towers/${tower.id}/agents?kind=controller`)).body.agents;
+	const ctrlAgentId = ctrlAgents[0]!.id;
 	expect((await api(srv, pilot, "POST", `/api/v1/towers/${tower.id}/sessions`, {
 		key: `${tower.id}/owl-1@t1`,
 		terminal: "t1",
@@ -192,13 +196,13 @@ export async function setupFlight(
 		omp_session_id: "omp-owl-1",
 	})).status).toBe(201);
 
-	return { home, repo, wt, herdr, env, srv, towerId: tower.id, ctrl, pilot };
+	return { home, repo, wt, herdr, env, srv, towerId: tower.id, ctrl, pilot, pilotAgentId, ctrlAgentId };
 }
 
-export async function waitPendingDelivery(srv: RunningServer, token: string, term: string, kind?: string) {
+export async function waitPendingDelivery(srv: RunningServer, token: string, recipientAgentId: string, kind?: string) {
 	const deadline = Date.now() + 5000;
 	while (Date.now() < deadline) {
-		const list = (await api<Deliveries>(srv, token, "GET", `/api/v1/deliveries?terminal_key=${term}&state=pending`)).body.deliveries ?? [];
+		const list = (await api<Deliveries>(srv, token, "GET", `/api/v1/deliveries?recipient_agent_id=${recipientAgentId}&state=pending`)).body.deliveries ?? [];
 		const hit = kind ? list.find(d => d.kind === kind) : list[0];
 		if (hit) return hit;
 		await Bun.sleep(25); // polling live airport-server binary delivery queue
@@ -206,8 +210,8 @@ export async function waitPendingDelivery(srv: RunningServer, token: string, ter
 	throw new Error(`no pending delivery (kind=${kind ?? "any"}) appeared`);
 }
 
-export async function ackPlanHold(srv: RunningServer, token: string, term: string) {
-	const d = await waitPendingDelivery(srv, token, term, "plan_hold");
+export async function ackPlanHold(srv: RunningServer, token: string, recipientAgentId: string) {
+	const d = await waitPendingDelivery(srv, token, recipientAgentId, "plan_hold");
 	await api(srv, token, "POST", `/api/v1/deliveries/${d.id}/claim`);
 	await api(srv, token, "POST", `/api/v1/deliveries/${d.id}/ack`, { mode: "idle_started" });
 	return d;

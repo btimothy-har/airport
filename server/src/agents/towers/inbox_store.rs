@@ -252,8 +252,9 @@ pub(crate) fn read_inbox_conn(
     herdr: &crate::machine::HerdrFeed,
 ) -> Result<ControllerInboxResponse, StoreError> {
     let (tower_place, created_log_cursor) = tower_inbox_meta(conn, tower_id)?;
-    let (_, existing_cursor, existing_msg) = match controller_agent_id_conn(conn, tower_id)? {
-        Some(agent_id) => read_inbox_row(conn, &agent_id)?,
+    let controller_agent_id = controller_agent_id_conn(conn, tower_id)?;
+    let (_, existing_cursor, existing_msg) = match &controller_agent_id {
+        Some(agent_id) => read_inbox_row(conn, agent_id)?,
         None => (None, 0, 0),
     };
     let newest = newest_update_id(conn)?;
@@ -269,7 +270,10 @@ pub(crate) fn read_inbox_conn(
             after.max(newest),
         ),
     };
-    let messages = unread_controller_messages(conn, tower_id, existing_msg)?;
+    let messages = match &controller_agent_id {
+        Some(agent_id) => unread_controller_messages(conn, tower_id, agent_id, existing_msg)?,
+        None => Vec::new(),
+    };
     let message_cursor = existing_msg.max(messages.last().map(|m| m.id).unwrap_or(0));
     let conditions = unread_conditions_conn(conn, tower_id, &tower_place, clock, herdr)?;
     let counts = InboxUnreadCounts {

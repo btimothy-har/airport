@@ -37,24 +37,24 @@ describe("POST /api/v1/machine/towers/{tower_id}/messages", () => {
 			{ address: "t2", state: "live", status: { app: "omp", state: "working" } },
 			{ address: "t3", state: "finished" },
 		]);
-		await putFlight("owl-1", "t1");
-		await putFlight("wren-2", "t2");
+		const owl = await putFlight("owl-1", "t1");
+		const wren = await putFlight("wren-2", "t2");
 		await putFlight("lark-3", "t3");
 
 		const padded = `  ${"x".repeat(2005)}  `;
-		const p1 = ackNext(srv, pilotA, "t1", "idle_started");
+		const p1 = ackNext(srv, pilotA, owl.pilot_agent_id, "idle_started");
 		const r1 = await api<SendRes>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: "owl-1", text: padded });
 		const a1 = await p1;
 		expect(r1).toEqual({ status: 200, body: { delivery_id: a1.id, outcome: "idle_started", text: "sent to owl-1" } });
 		expect(a1.payload).toBe(padded);
 
-		const p2 = ackNext(srv, pilotB, "t2", "queued_aside");
+		const p2 = ackNext(srv, pilotB, wren.pilot_agent_id, "queued_aside");
 		const r2 = await api<SendRes>(srv, pilotA, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: "wren-2", text: "  hi  " });
 		const a2 = await p2;
 		expect(r2).toEqual({ status: 200, body: { delivery_id: a2.id, outcome: "queued_aside", text: "sent to wren-2" } });
 		expect(a2.payload).toBe("hi");
 
-		const p3 = ackNext(srv, pilotB, "t2", "failed");
+		const p3 = ackNext(srv, pilotB, wren.pilot_agent_id, "failed");
 		const r3 = await api<Err>(srv, pilotA, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: "wren-2", text: "fail" });
 		await p3;
 		expect(r3.status).toBe(409);

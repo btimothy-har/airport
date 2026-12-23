@@ -8,20 +8,21 @@ use crate::messages::MessageSenderKind;
 use crate::messages::store::{NewMessage, insert_message_tx};
 use crate::routes::AppState;
 use crate::store::{Store, StoreError, internal, now_ms};
+use airport_protocol::AgentId;
 use axum::response::Response;
 use tokio::sync::broadcast;
 
 pub struct DirectMessageRecord<'a> {
     pub sender_kind: MessageSenderKind,
-    pub sender: Option<&'a str>,
-    pub recipient: &'a str,
+    pub sender_agent_id: Option<&'a AgentId>,
+    pub recipient_agent_id: &'a AgentId,
     pub text: &'a str,
 }
 
 pub fn create_delivery_with_message(
     store: &Store,
     events_tx: &broadcast::Sender<ServerEvent>,
-    input: CreateDeliveryInput<'_>,
+    input: CreateDeliveryInput,
     message: Option<DirectMessageRecord<'_>>,
 ) -> Result<Delivery, StoreError> {
     let cfg = store.cfg();
@@ -38,8 +39,8 @@ pub fn create_delivery_with_message(
                     NewMessage {
                         tower_id: &tower_id,
                         sender_kind: m.sender_kind,
-                        sender: m.sender,
-                        recipient: m.recipient,
+                        sender_agent_id: m.sender_agent_id,
+                        recipient_agent_id: m.recipient_agent_id,
                         text: m.text,
                         at: now,
                     },
@@ -60,19 +61,28 @@ pub fn create_delivery_with_message(
 
 pub async fn create_delivery_with_message_op(
     state: &AppState,
-    sender_token_id: Option<&str>,
     req: CreateDeliveryRequest,
     wait: bool,
     message: Option<DirectMessageRecord<'_>>,
 ) -> Result<CreateDeliveryResponse, Response> {
     let tower_id = req.tower_id.trim().to_string();
-    let terminal_key = req.terminal_key.trim().to_string();
-    let sender = req.sender.trim().to_string();
-    if tower_id.is_empty() || terminal_key.is_empty() || sender.is_empty() {
+    let recipient_trim = req.recipient_agent_id.as_str().trim();
+    if tower_id.is_empty() || recipient_trim.is_empty() {
         return Err(bad_request(
-            "tower_id, terminal_key, and sender must be non-empty",
+            "tower_id and recipient_agent_id must be non-empty",
         ));
     }
+    let recipient_agent_id = AgentId::new(recipient_trim);
+    let sender_agent_id = match req.sender_agent_id {
+        Some(id) => {
+            let t = id.as_str().trim();
+            if t.is_empty() {
+                return Err(bad_request("sender_agent_id must be non-empty"));
+            }
+            Some(AgentId::new(t))
+        }
+        None => None,
+    };
     let ttl_ms = req.ttl_ms.unwrap_or(DEFAULT_TTL_MS);
     let max_ttl = if wait { MAX_WAIT_TTL_MS } else { MAX_TTL_MS };
     if ttl_ms <= 0 || ttl_ms > max_ttl {
@@ -92,10 +102,10 @@ pub async fn create_delivery_with_message_op(
         &state.events_tx,
         CreateDeliveryInput {
             tower_id,
-            terminal_key,
+            recipient_agent_id,
             kind: req.kind,
-            sender,
-            sender_token_id,
+            sender_kind: req.sender_kind,
+            sender_agent_id,
             payload: req.payload,
             expect_report,
             now,
@@ -147,6 +157,13 @@ mod tests {
 
     #[test]
     fn create_delivery_with_message_rolls_back_on_message_insert_failure() {
+        use crate::agents::flights::contract::{
+            FlightEffort, PlaceRef, UpsertFlightRequest, WorkingCopyKind, WorkingCopyRecord,
+        };
+        use crate::agents::flights::store::upsert_flight;
+        use crate::agents::identities::store::controller_agent_id_conn;
+        use crate::deliveries::contract::DeliverySenderKind;
+        use airport_protocol::Callsign;
         let home = TempHome::new("atomic-rollback");
         let store = home.open_store();
         let (events_tx, _) = broadcast::channel(16);
@@ -166,6 +183,40 @@ mod tests {
                 &events_tx,
             )
             .expect("create tower");
+        let ctrl_agent_id = store
+            .with_conn(|conn| controller_agent_id_conn(conn, &tower.id))
+            .expect("ctrl")
+            .expect("ctrl agent");
+        let pilot_agent_id = upsert_flight(
+            &store,
+            &events_tx,
+            &tower.id,
+            "owl-1",
+            UpsertFlightRequest {
+                callsign: Callsign::new("owl-1"),
+                title: "t".into(),
+                charter: "c".into(),
+                repo: PlaceRef {
+                    key: "/tmp/repo".into(),
+                    label: "repo".into(),
+                    main: "/tmp/repo".into(),
+                    folder: None,
+                },
+                effort: Some(FlightEffort::Med),
+                terminal: "p1".into(),
+                launched: 1,
+                copy: WorkingCopyRecord {
+                    kind: WorkingCopyKind::Full,
+                    path: "/tmp/wt".into(),
+                    branch: "feat/x".into(),
+                    base: "main".into(),
+                    subfolder: None,
+                },
+            },
+            None,
+        )
+        .expect("upsert flight")
+        .pilot_agent_id;
 
         store
             .with_conn(|conn| {
@@ -187,10 +238,10 @@ mod tests {
             &events_tx,
             CreateDeliveryInput {
                 tower_id: tower.id.clone(),
-                terminal_key: "p1".into(),
+                recipient_agent_id: pilot_agent_id.clone(),
                 kind: DeliveryKind::Direct,
-                sender: "controller".into(),
-                sender_token_id: None,
+                sender_kind: DeliverySenderKind::Controller,
+                sender_agent_id: Some(ctrl_agent_id.clone()),
                 payload: json!("sync complete"),
                 expect_report: false,
                 now,
@@ -198,8 +249,8 @@ mod tests {
             },
             Some(DirectMessageRecord {
                 sender_kind: MessageSenderKind::Controller,
-                sender: Some("controller"),
-                recipient: "owl-1",
+                sender_agent_id: Some(&ctrl_agent_id),
+                recipient_agent_id: &pilot_agent_id,
                 text: "sync complete",
             }),
         );

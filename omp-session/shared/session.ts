@@ -29,6 +29,8 @@ export interface AirportSession {
 	self: string;
 	/** Process-scoped run id registered with the server and bound to SSE. */
 	runId: string;
+	/** Server-assigned agent id returned by session registration. */
+	agentId?: string;
 	value: (name: string) => string;
 	store: SessionStore;
 	needTower: () => Promise<Tower>;

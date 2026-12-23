@@ -772,15 +772,18 @@ describe("airport HTTP server", () => {
 		expect(mintRes.status).toBe(201);
 		const minted = (await mintRes.json()) as components["schemas"]["MintTokenResponse"];
 		const ctrlAuth = { authorization: `Bearer ${fs.readFileSync(minted.token_file, "utf8").trim()}` };
+		const agentsRes = await fetch(`${url}/api/v1/towers/${t1}/agents?kind=controller`, { headers: auth });
+		expect(agentsRes.status).toBe(200);
+		const ctrlAgentId = ((await agentsRes.json()) as components["schemas"]["AgentListResponse"]).agents[0]!.id;
 
 		const waitReq = fetch(`${url}/api/v1/deliveries?wait=true`, {
 			method: "POST",
 			headers: { ...auth, "content-type": "application/json" },
 			body: JSON.stringify({
 				tower_id: t1,
-				terminal_key: `controller:${t1}`,
+				recipient_agent_id: ctrlAgentId,
 				kind: "workspace_send_now",
-				sender: "human",
+				sender_kind: "human",
 				payload: { channel_id: 1, message_ids: [10] },
 				ttl_ms: 2000,
 			}),
@@ -790,7 +793,7 @@ describe("airport HTTP server", () => {
 		await Bun.sleep(1300);
 		expect(proc.exitCode).toBeNull();
 
-		const listRes = await fetch(`${url}/api/v1/deliveries?tower_id=${t1}&terminal_key=controller:${t1}`, {
+		const listRes = await fetch(`${url}/api/v1/deliveries?recipient_agent_id=${ctrlAgentId}`, {
 			headers: ctrlAuth,
 		});
 		expect(listRes.status).toBe(200);

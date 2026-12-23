@@ -1,3 +1,4 @@
+use crate::ids::AgentId;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -10,6 +11,16 @@ pub enum DeliveryKind {
     WorkspaceSendNow,
     PlanHold,
     PlanCheck,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum DeliverySenderKind {
+    Controller,
+    Pilot,
+    Program,
+    Human,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,8 +59,11 @@ pub enum WaitOutcome {
 pub struct Delivery {
     pub id: i64,
     pub tower_id: String,
-    pub terminal_key: String,
+    pub recipient_agent_id: AgentId,
     pub kind: DeliveryKind,
+    pub sender_kind: DeliverySenderKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_agent_id: Option<AgentId>,
     pub sender: String,
     pub nonce: String,
     pub payload: Value,
@@ -62,11 +76,14 @@ pub struct Delivery {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
 pub struct CreateDeliveryRequest {
     pub tower_id: String,
-    pub terminal_key: String,
+    pub recipient_agent_id: AgentId,
     pub kind: DeliveryKind,
-    pub sender: String,
+    pub sender_kind: DeliverySenderKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_agent_id: Option<AgentId>,
     pub payload: Value,
     pub ttl_ms: Option<i64>,
     pub expect_report: Option<bool>,

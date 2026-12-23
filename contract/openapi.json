@@ -80,11 +80,11 @@
         "operationId": "list_deliveries",
         "parameters": [
           {
-            "name": "terminal_key",
+            "name": "recipient_agent_id",
             "in": "query",
             "required": true,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/AgentId"
             }
           },
           {
@@ -6817,9 +6817,9 @@
         "type": "object",
         "required": [
           "tower_id",
-          "terminal_key",
+          "recipient_agent_id",
           "kind",
-          "sender",
+          "sender_kind",
           "payload"
         ],
         "properties": {
@@ -6833,11 +6833,21 @@
             "$ref": "#/components/schemas/DeliveryKind"
           },
           "payload": {},
-          "sender": {
-            "type": "string"
+          "recipient_agent_id": {
+            "$ref": "#/components/schemas/AgentId"
           },
-          "terminal_key": {
-            "type": "string"
+          "sender_agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
+          "sender_kind": {
+            "$ref": "#/components/schemas/DeliverySenderKind"
           },
           "tower_id": {
             "type": "string"
@@ -6849,7 +6859,8 @@
             ],
             "format": "int64"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "CreateDeliveryResponse": {
         "type": "object",
@@ -7110,8 +7121,9 @@
         "required": [
           "id",
           "tower_id",
-          "terminal_key",
+          "recipient_agent_id",
           "kind",
+          "sender_kind",
           "sender",
           "nonce",
           "payload",
@@ -7153,14 +7165,27 @@
             "type": "string"
           },
           "payload": {},
+          "recipient_agent_id": {
+            "$ref": "#/components/schemas/AgentId"
+          },
           "sender": {
             "type": "string"
           },
+          "sender_agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
+          "sender_kind": {
+            "$ref": "#/components/schemas/DeliverySenderKind"
+          },
           "state": {
             "$ref": "#/components/schemas/DeliveryState"
-          },
-          "terminal_key": {
-            "type": "string"
           },
           "tower_id": {
             "type": "string"
@@ -7171,7 +7196,7 @@
         "type": "object",
         "required": [
           "delivery_id",
-          "terminal_key",
+          "recipient_agent_id",
           "kind"
         ],
         "properties": {
@@ -7182,8 +7207,18 @@
           "kind": {
             "$ref": "#/components/schemas/DeliveryKind"
           },
-          "terminal_key": {
-            "type": "string"
+          "recipient_agent_id": {
+            "$ref": "#/components/schemas/AgentId"
+          },
+          "sender_agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
           }
         }
       },
@@ -7210,6 +7245,15 @@
             }
           }
         }
+      },
+      "DeliverySenderKind": {
+        "type": "string",
+        "enum": [
+          "controller",
+          "pilot",
+          "program",
+          "human"
+        ]
       },
       "DeliveryState": {
         "type": "string",
@@ -7253,7 +7297,7 @@
           "id",
           "tower_id",
           "sender_kind",
-          "recipient",
+          "recipient_agent_id",
           "text",
           "at"
         ],
@@ -7266,13 +7310,23 @@
             "type": "integer",
             "format": "int64"
           },
-          "recipient": {
-            "type": "string"
+          "recipient_agent_id": {
+            "$ref": "#/components/schemas/AgentId"
           },
           "sender": {
             "type": [
               "string",
               "null"
+            ]
+          },
+          "sender_agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
             ]
           },
           "sender_kind": {

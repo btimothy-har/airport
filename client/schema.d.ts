@@ -1334,8 +1334,9 @@ export interface components {
             expect_report?: boolean | null;
             kind: components["schemas"]["DeliveryKind"];
             payload: unknown;
-            sender: string;
-            terminal_key: string;
+            recipient_agent_id: components["schemas"]["AgentId"];
+            sender_agent_id?: null | components["schemas"]["AgentId"];
+            sender_kind: components["schemas"]["DeliverySenderKind"];
             tower_id: string;
             /** Format: int64 */
             ttl_ms?: number | null;
@@ -1406,22 +1407,27 @@ export interface components {
             kind: components["schemas"]["DeliveryKind"];
             nonce: string;
             payload: unknown;
+            recipient_agent_id: components["schemas"]["AgentId"];
             sender: string;
+            sender_agent_id?: null | components["schemas"]["AgentId"];
+            sender_kind: components["schemas"]["DeliverySenderKind"];
             state: components["schemas"]["DeliveryState"];
-            terminal_key: string;
             tower_id: string;
         };
         DeliveryCreatedData: {
             /** Format: int64 */
             delivery_id: number;
             kind: components["schemas"]["DeliveryKind"];
-            terminal_key: string;
+            recipient_agent_id: components["schemas"]["AgentId"];
+            sender_agent_id?: null | components["schemas"]["AgentId"];
         };
         /** @enum {string} */
         DeliveryKind: "assignment" | "direct" | "workspace_send_now" | "plan_hold" | "plan_check";
         DeliveryListResponse: {
             deliveries: components["schemas"]["Delivery"][];
         };
+        /** @enum {string} */
+        DeliverySenderKind: "controller" | "pilot" | "program" | "human";
         /** @enum {string} */
         DeliveryState: "pending" | "claimed" | "delivered" | "failed" | "withdrawn";
         DeliveryUpdatedData: {
@@ -1435,8 +1441,9 @@ export interface components {
             at: number;
             /** Format: int64 */
             id: number;
-            recipient: string;
+            recipient_agent_id: components["schemas"]["AgentId"];
             sender?: string | null;
+            sender_agent_id?: null | components["schemas"]["AgentId"];
             sender_kind: components["schemas"]["MessageSenderKind"];
             text: string;
             tower_id: string;
@@ -2545,7 +2552,7 @@ export interface operations {
     list_deliveries: {
         parameters: {
             query: {
-                terminal_key: string;
+                recipient_agent_id: components["schemas"]["AgentId"];
                 state?: components["schemas"]["DeliveryState"];
             };
             header?: never;

@@ -41,11 +41,12 @@ export function serverTowers(client: AirportClient): TowersDomain {
 		},
 		async registerSession(space, row) {
 			try {
-				await client.agents.registerSession(space, {
+				const view = await client.agents.registerSession(space, {
 					key: row.key,
 					terminal: row.terminal,
 					...(row.runId !== undefined ? { run_id: row.runId } : {}),
 				});
+				return view.agent_id;
 			} catch (error) {
 				if (error instanceof ClientError && error.status === 409) {
 					throw new AirportError(error.message.trim() || fixedServerErrorMessage(error), "conflict");

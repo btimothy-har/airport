@@ -39,18 +39,20 @@ export function registerFlight(s: AirportSession): void {
 	let identified: string | undefined;
 	const ensureRegistered = async (): Promise<void> => {
 		if (registered) return;
+		let agentId: string | void;
 		try {
-			await store.registerSession(space, { key: self, terminal, runId: s.runId });
+			agentId = await store.registerSession(space, { key: self, terminal, runId: s.runId });
 		} catch (error) {
 			if (error instanceof AirportError && error.kind === "conflict" && error.message === "session run has ended") {
 				s.runId = newRunId();
 				identified = undefined;
 				placed = undefined;
-				await store.registerSession(space, { key: self, terminal, runId: s.runId });
+				agentId = await store.registerSession(space, { key: self, terminal, runId: s.runId });
 			} else {
 				throw error;
 			}
 		}
+		if (typeof agentId === "string" && agentId.length > 0) s.agentId = agentId;
 		registered = true;
 	};
 	/** Records its omp session id first (regardless of working copy), then where the session works when changed since this process last did. */

@@ -73,7 +73,7 @@ export function renderDelivery(delivery: Delivery): RenderResult {
 const isConflict = (error: unknown): boolean => error instanceof AirportError && error.kind === "conflict";
 
 export function createServerMailbox(s: AirportSession, hooks?: { onRunEnded?: () => void }) {
-	const { pi, space, terminal, store } = s;
+	const { pi, space, store } = s;
 	let session: ExtensionContext | undefined;
 	let stream: EventStream | undefined;
 	let generation = 0;
@@ -159,7 +159,9 @@ export function createServerMailbox(s: AirportSession, hooks?: { onRunEnded?: ()
 		draining = true;
 		try {
 			while (session && waiting.size === 0) {
-				const pending = await store.listPendingDeliveries(terminal);
+				const agentId = s.agentId;
+				if (!agentId) break;
+				const pending = await store.listPendingDeliveries(agentId);
 				if (!session) break;
 				const claimed = await claimNext(pending);
 				if (!claimed) break;
@@ -202,8 +204,8 @@ export function createServerMailbox(s: AirportSession, hooks?: { onRunEnded?: ()
 					if (gen !== generation) return;
 					streamErrored = false;
 					if (event.type !== "delivery_created") return;
-					const data = event.data as { terminal_key?: string } | undefined;
-					if (data?.terminal_key === terminal) requestDrain();
+					const data = event.data as { recipient_agent_id?: string } | undefined;
+					if (s.agentId && data?.recipient_agent_id === s.agentId) requestDrain();
 				},
 				onResync: () => {
 					if (gen !== generation) return;

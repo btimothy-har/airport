@@ -1,4 +1,5 @@
 use crate::agents::flights::store as flights_store;
+use crate::agents::identities::store::controller_agent_id_conn;
 use crate::agents::require_tower_access;
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
@@ -13,10 +14,10 @@ use crate::routes::{AppState, map_err};
 use crate::store::StoreError;
 use airport_machine::flight_state::{DELIVERY_MS, is_delivered};
 use airport_machine::plan_format::{continued_text, next_text};
-use airport_machine::text::{CONTROLLER_SENDER, check_text, scrub};
+use airport_machine::text::{check_text, scrub};
 use airport_protocol::{
-    AnswerPlanRequest, AnswerPlanResponse, CreateDeliveryRequest, DeliveryKind, Plan, PlanActor,
-    PlanAnswerAction, PlanState,
+    AnswerPlanRequest, AnswerPlanResponse, CreateDeliveryRequest, DeliveryKind,
+    DeliverySenderKind, Plan, PlanActor, PlanAnswerAction, PlanState,
 };
 use axum::Json;
 use axum::extract::{Path, State, rejection::JsonRejection};
@@ -191,9 +192,16 @@ pub async fn answer_plan(
     } else {
         format!(": {words}")
     };
-    let (actor_label, sender) = match by {
-        PlanActor::Person => ("The person", "human"),
-        _ => ("The controller", CONTROLLER_SENDER),
+    let (actor_label, sender_kind, sender_agent_id) = match by {
+        PlanActor::Person => ("The person", DeliverySenderKind::Human, None),
+        _ => {
+            let ctrl_agent = state
+                .store
+                .with_conn(|conn| controller_agent_id_conn(conn, &tower_id))
+                .ok()
+                .flatten();
+            ("The controller", DeliverySenderKind::Controller, ctrl_agent)
+        }
     };
     let deliv_text = format!(
         "{actor_label} {verb}{suffix}\nNext: {}",
@@ -201,14 +209,15 @@ pub async fn answer_plan(
     );
     let deliv_req = CreateDeliveryRequest {
         tower_id,
-        terminal_key: flight.terminal.clone(),
+        recipient_agent_id: flight.pilot_agent_id.clone(),
         kind: DeliveryKind::PlanHold,
-        sender: sender.to_string(),
+        sender_kind,
+        sender_agent_id,
         payload: Value::String(deliv_text),
         ttl_ms: Some(DELIVERY_MS),
         expect_report: None,
     };
-    let outcome = create_delivery_op(&state, Some(&auth.token_id), deliv_req, true)
+    let outcome = create_delivery_op(&state, deliv_req, true)
         .await
         .ok()
         .and_then(|r| r.outcome);

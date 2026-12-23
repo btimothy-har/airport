@@ -238,11 +238,12 @@ fn matches_event_for_caller(
     store: &Store,
     ev: &ServerEvent,
     id: &crate::auth::AuthIdentity,
+    caller_agent_id: Option<&airport_protocol::AgentId>,
     own_place: Option<&str>,
     tower_id: Option<&str>,
     scope: Option<&HashSet<String>>,
 ) -> bool {
-    let visible = auth::event_visible_to(ev, id)
+    let visible = auth::event_visible_to(ev, id, caller_agent_id)
         || (own_place.is_some()
             && crate::tickets::ticket_place_for_event(store, ev)
                 .ok()
@@ -459,6 +460,17 @@ async fn stream_events(
     } else {
         None
     };
+    let caller_agent_id = if identity.role == TokenRole::Pilot {
+        state
+            .store
+            .with_conn(|c| {
+                crate::agents::identities::store::agent_by_token_id_conn(c, &auth.token_id)
+            })
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
     let store = Arc::clone(&state.store);
     let (tx, mpsc_rx) = mpsc::channel::<Result<Event, Infallible>>(64);
 
@@ -514,6 +526,7 @@ async fn stream_events(
                     &store,
                     &ev,
                     &identity,
+                    caller_agent_id.as_ref(),
                     own_place.as_deref(),
                     tower_id.as_deref(),
                     scope.as_ref(),
@@ -534,6 +547,7 @@ async fn stream_events(
                 &store,
                 &ev,
                 &identity,
+                caller_agent_id.as_ref(),
                 own_place.as_deref(),
                 tower_id.as_deref(),
                 scope.as_ref(),
@@ -563,6 +577,7 @@ async fn stream_events(
                             &store,
                             &ev,
                             &identity,
+                            caller_agent_id.as_ref(),
                             own_place.as_deref(),
                             tower_id.as_deref(),
                             scope.as_ref(),

@@ -1,18 +1,24 @@
+use crate::agents::identities::store::agent_by_token_id_conn;
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::{ServerEvent, ServerEventData, api_error};
 use crate::deliveries::contract::{
     AckDeliveryRequest, AckMode, CreateDeliveryRequest, CreateDeliveryResponse, Delivery,
-    DeliveryKind, DeliveryListResponse, DeliveryState, WaitOutcome,
+    DeliveryKind, DeliveryListResponse, DeliverySenderKind, DeliveryState, WaitOutcome,
 };
 use crate::deliveries::store::{self, DeliveryRow};
 use crate::routes::AppState;
-use crate::store::{Store, StoreError, now_ms};
+use crate::store::{Store, StoreError, internal, now_ms};
+use airport_protocol::AgentId;
 use axum::{
     Json,
-    extract::{Path, Query, State, rejection::JsonRejection},
+    extract::{
+        Path, Query, State,
+        rejection::{JsonRejection, QueryRejection},
+    },
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use std::sync::Arc;
 use std::time::Duration;
@@ -47,14 +53,46 @@ fn fetch_or_404(store: &Store, id: i64) -> Result<DeliveryRow, Response> {
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "not_found", "delivery not found"))
 }
 
+fn resolve_caller_agent_id(store: &Store, auth: &AuthUser) -> Result<Option<AgentId>, Response> {
+    if auth.identity.role == TokenRole::Human {
+        return Ok(None);
+    }
+    store
+        .with_conn(|conn| {
+            let Some(agent_id) = agent_by_token_id_conn(conn, &auth.token_id)? else {
+                return Ok(None);
+            };
+            // Transitional guard until tokens carry agent_id directly: ensure a closed flight's
+            // old pilot token (carrying its old terminal_key) cannot impersonate a new open flight
+            // that reused the same callsign on a different terminal.
+            if auth.identity.role == TokenRole::Pilot
+                && let Some(tk) = auth.identity.terminal_key.as_deref()
+            {
+                let live_term: Option<Option<String>> = conn
+                    .query_row(
+                        "SELECT terminal FROM agent_state WHERE agent_id = ?1",
+                        rusqlite::params![agent_id.as_str()],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(internal)?;
+                if let Some(Some(cur)) = live_term
+                    && cur != tk
+                {
+                    return Ok(None);
+                }
+            }
+            Ok(Some(agent_id))
+        })
+        .map_err(map_store_err)
+}
+
 pub async fn create_delivery_op(
     state: &AppState,
-    sender_token_id: Option<&str>,
     req: CreateDeliveryRequest,
     wait: bool,
 ) -> Result<CreateDeliveryResponse, Response> {
-    super::with_message::create_delivery_with_message_op(state, sender_token_id, req, wait, None)
-        .await
+    super::with_message::create_delivery_with_message_op(state, req, wait, None).await
 }
 
 pub(super) async fn wait_or_return_delivery(
@@ -176,6 +214,7 @@ async fn wait_tick(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateDeliveryQuery {
     wait: Option<bool>,
 }
@@ -183,43 +222,53 @@ pub struct CreateDeliveryQuery {
 pub async fn create_delivery(
     State(state): State<AppState>,
     auth: AuthUser,
-    Query(query): Query<CreateDeliveryQuery>,
+    query: Result<Query<CreateDeliveryQuery>, QueryRejection>,
     payload: Result<Json<CreateDeliveryRequest>, JsonRejection>,
 ) -> Response {
+    let Query(query) = match query {
+        Ok(q) => q,
+        Err(err) => return bad_request(&err.body_text()),
+    };
     let Json(req) = match payload {
         Ok(v) => v,
         Err(err) => return bad_request(&err.body_text()),
     };
     let tower_trim = req.tower_id.trim();
-    let sender_trim = req.sender.trim();
-    if tower_trim.is_empty() || req.terminal_key.trim().is_empty() || sender_trim.is_empty() {
-        return bad_request("tower_id, terminal_key, and sender must be non-empty");
+    if tower_trim.is_empty() || req.recipient_agent_id.as_str().trim().is_empty() {
+        return bad_request("tower_id and recipient_agent_id must be non-empty");
     }
+    let caller_agent = match resolve_caller_agent_id(&state.store, &auth) {
+        Ok(a) => a,
+        Err(resp) => return resp,
+    };
     let allowed = match auth.identity.role {
-        TokenRole::Human => req.kind == DeliveryKind::WorkspaceSendNow && sender_trim == "human",
+        TokenRole::Human => {
+            req.kind == DeliveryKind::WorkspaceSendNow
+                && req.sender_kind == DeliverySenderKind::Human
+                && req.sender_agent_id.is_none()
+        }
         TokenRole::Controller => {
             matches!(
                 req.kind,
                 DeliveryKind::Assignment | DeliveryKind::Direct | DeliveryKind::PlanHold
             ) && auth.identity.tower_id.as_deref() == Some(tower_trim)
-                && sender_trim == "controller"
+                && req.sender_kind == DeliverySenderKind::Controller
+                && caller_agent.is_some()
+                && req.sender_agent_id.as_ref() == caller_agent.as_ref()
         }
         TokenRole::Pilot => {
-            let expected_sender = auth
-                .identity
-                .flight_id
-                .as_deref()
-                .or(auth.identity.terminal_key.as_deref());
             req.kind == DeliveryKind::Direct
                 && auth.identity.tower_id.as_deref() == Some(tower_trim)
-                && expected_sender == Some(sender_trim)
+                && req.sender_kind == DeliverySenderKind::Pilot
+                && caller_agent.is_some()
+                && req.sender_agent_id.as_ref() == caller_agent.as_ref()
         }
     };
     if !allowed {
         return forbidden("caller role, tower, kind, or sender not permitted");
     }
     let wait = query.wait.unwrap_or(false);
-    match create_delivery_op(&state, Some(&auth.token_id), req, wait).await {
+    match create_delivery_op(&state, req, wait).await {
         Ok(body) => {
             let status = if wait {
                 StatusCode::OK
@@ -233,28 +282,40 @@ pub async fn create_delivery(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ListDeliveriesQuery {
-    terminal_key: String,
+    recipient_agent_id: AgentId,
     state: Option<DeliveryState>,
 }
 
 pub async fn list_deliveries(
     State(state): State<AppState>,
     auth: AuthUser,
-    Query(query): Query<ListDeliveriesQuery>,
+    query: Result<Query<ListDeliveriesQuery>, QueryRejection>,
 ) -> Response {
-    let tk = query.terminal_key.trim();
-    if tk.is_empty() {
-        return bad_request("terminal_key must be non-empty");
+    let Query(query) = match query {
+        Ok(q) => q,
+        Err(err) => return bad_request(&err.body_text()),
+    };
+    let trimmed = query.recipient_agent_id.as_str().trim();
+    if trimmed.is_empty() {
+        return bad_request("recipient_agent_id must be non-empty");
     }
-    if auth.identity.role == TokenRole::Pilot && auth.identity.terminal_key.as_deref() != Some(tk) {
-        return forbidden("pilots may list only their own terminal_key");
+    let recipient_agent_id = AgentId::new(trimmed);
+    if auth.identity.role == TokenRole::Pilot {
+        let caller_agent = match resolve_caller_agent_id(&state.store, &auth) {
+            Ok(a) => a,
+            Err(resp) => return resp,
+        };
+        if caller_agent.as_ref() != Some(&recipient_agent_id) {
+            return forbidden("pilots may list only their own recipient_agent_id");
+        }
     }
     let tower_filter = match auth.identity.role {
         TokenRole::Controller | TokenRole::Pilot => auth.identity.tower_id.as_deref(),
         TokenRole::Human => None,
     };
-    match store::list_deliveries(&state.store, tk, tower_filter, query.state) {
+    match store::list_deliveries(&state.store, &recipient_agent_id, tower_filter, query.state) {
         Ok(deliveries) => {
             (StatusCode::OK, Json(DeliveryListResponse { deliveries })).into_response()
         }
@@ -277,8 +338,12 @@ pub async fn get_delivery(
             auth.identity.tower_id.as_deref() == Some(row.delivery.tower_id.as_str())
         }
         TokenRole::Pilot => {
+            let caller_agent = match resolve_caller_agent_id(&state.store, &auth) {
+                Ok(a) => a,
+                Err(resp) => return resp,
+            };
             auth.identity.tower_id.as_deref() == Some(row.delivery.tower_id.as_str())
-                && auth.identity.terminal_key.as_deref() == Some(row.delivery.terminal_key.as_str())
+                && caller_agent.as_ref() == Some(&row.delivery.recipient_agent_id)
         }
     };
     if !allowed {
@@ -296,11 +361,15 @@ pub async fn claim_delivery(
         Ok(r) => r,
         Err(resp) => return resp,
     };
+    let caller_agent = match resolve_caller_agent_id(&state.store, &auth) {
+        Ok(a) => a,
+        Err(resp) => return resp,
+    };
     if auth.identity.role == TokenRole::Human
         || auth.identity.tower_id.as_deref() != Some(row.delivery.tower_id.as_str())
-        || auth.identity.terminal_key.as_deref() != Some(row.delivery.terminal_key.as_str())
+        || caller_agent.as_ref() != Some(&row.delivery.recipient_agent_id)
     {
-        return forbidden("only the target terminal may claim this delivery");
+        return forbidden("only the target agent may claim this delivery");
     }
     match store::claim_delivery(&state.store, &state.events_tx, id) {
         Ok(Some(updated)) => (StatusCode::OK, Json(updated)).into_response(),
@@ -323,11 +392,15 @@ pub async fn ack_delivery(
         Ok(r) => r,
         Err(resp) => return resp,
     };
+    let caller_agent = match resolve_caller_agent_id(&state.store, &auth) {
+        Ok(a) => a,
+        Err(resp) => return resp,
+    };
     if auth.identity.role == TokenRole::Human
         || auth.identity.tower_id.as_deref() != Some(row.delivery.tower_id.as_str())
-        || auth.identity.terminal_key.as_deref() != Some(row.delivery.terminal_key.as_str())
+        || caller_agent.as_ref() != Some(&row.delivery.recipient_agent_id)
     {
-        return forbidden("only the target terminal may ack this delivery");
+        return forbidden("only the target agent may ack this delivery");
     }
     let updated = match store::ack_delivery(&state.store, &state.events_tx, id, req.mode) {
         Ok(Some(d)) => d,
@@ -356,7 +429,13 @@ pub async fn withdraw_delivery(
         TokenRole::Controller => {
             auth.identity.tower_id.as_deref() == Some(row.delivery.tower_id.as_str())
         }
-        TokenRole::Pilot => row.sender_token_id.as_deref() == Some(auth.token_id.as_str()),
+        TokenRole::Pilot => {
+            let caller_agent = match resolve_caller_agent_id(&state.store, &auth) {
+                Ok(a) => a,
+                Err(resp) => return resp,
+            };
+            caller_agent.is_some() && row.delivery.sender_agent_id.as_ref() == caller_agent.as_ref()
+        }
     };
     if !allowed {
         return forbidden("not permitted to withdraw this delivery");
@@ -367,131 +446,6 @@ pub async fn withdraw_delivery(
         Err(err) => map_store_err(err),
     }
 }
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::auth::AuthIdentity;
-    use crate::store::StoreConfig;
-    use std::sync::Mutex;
-    use tokio::sync::watch;
-
-    #[tokio::test]
-    async fn post_ack_hook_fires_once_on_delivered_modes_and_not_on_failed_or_409() {
-        let dir = std::env::temp_dir().join(format!("airport-ack-hook-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let db_path = dir.join("airport.db");
-        let store = Arc::new(Store::open_for_test(&db_path, &dir, StoreConfig::default()).unwrap());
-        let (events_tx, _) = broadcast::channel(32);
-        let (shutdown_tx, _) = watch::channel(false);
-        let calls = Arc::new(Mutex::new(Vec::<(i64, Option<AckMode>)>::new()));
-        let calls_ref = Arc::clone(&calls);
-        let inbox_notifier = Arc::new(crate::agents::towers::InboxNotifier::new(
-            Arc::clone(&store),
-            events_tx.clone(),
-            crate::agents::towers::store::ClockConfig::default(),
-            crate::machine::HerdrFeed::new(),
-        ));
-        let state = AppState {
-            store: Arc::clone(&store),
-            events_tx: events_tx.clone(),
-            shutdown_tx: shutdown_tx.clone(),
-            on_delivery_acked: Some(Arc::new(move |_store, d| {
-                calls_ref.lock().unwrap().push((d.id, d.ack_mode));
-            })),
-            request_log: crate::log::RequestLog::noop(),
-            in_flight: crate::restart::InFlightTracker::new(),
-            connections: crate::connections::ConnectionRegistry::new(),
-            inbox_notifier,
-            clock: crate::agents::towers::store::ClockConfig::default(),
-            herdr: crate::machine::HerdrFeed::new(),
-            machine: Arc::new(crate::machine::MachineRuntime::for_tests()),
-            plan_checks: crate::machine::plan_checks::PlanCheckCoordinator::new(
-                Arc::clone(&store),
-                events_tx.clone(),
-                shutdown_tx.clone(),
-                crate::machine::HerdrFeed::new(),
-                Arc::new(crate::machine::MachineRuntime::for_tests()),
-            ),
-        };
-        let ctrl = AuthUser {
-            token_id: "tok_ctrl".into(),
-            identity: AuthIdentity {
-                role: TokenRole::Controller,
-                tower_id: Some("t1".into()),
-                flight_id: None,
-                terminal_key: Some("controller:t1".into()),
-            },
-        };
-
-        for mode in [AckMode::IdleStarted, AckMode::QueuedAside, AckMode::Failed] {
-            let created = create_delivery_op(
-                &state,
-                None,
-                CreateDeliveryRequest {
-                    tower_id: "t1".into(),
-                    terminal_key: "controller:t1".into(),
-                    kind: DeliveryKind::WorkspaceSendNow,
-                    sender: "human".into(),
-                    payload: serde_json::json!({ "channel_id": 1, "message_ids": [10] }),
-                    ttl_ms: Some(5000),
-                    expect_report: Some(false),
-                },
-                false,
-            )
-            .await
-            .unwrap();
-            let id = created.delivery.id;
-            assert_eq!(
-                ack_delivery(
-                    State(state.clone()),
-                    ctrl.clone(),
-                    Path(id),
-                    Ok(Json(AckDeliveryRequest { mode })),
-                )
-                .await
-                .status(),
-                StatusCode::CONFLICT
-            );
-            assert_eq!(
-                claim_delivery(State(state.clone()), ctrl.clone(), Path(id))
-                    .await
-                    .status(),
-                StatusCode::OK
-            );
-            assert_eq!(
-                ack_delivery(
-                    State(state.clone()),
-                    ctrl.clone(),
-                    Path(id),
-                    Ok(Json(AckDeliveryRequest { mode })),
-                )
-                .await
-                .status(),
-                StatusCode::OK
-            );
-            assert_eq!(
-                ack_delivery(
-                    State(state.clone()),
-                    ctrl.clone(),
-                    Path(id),
-                    Ok(Json(AckDeliveryRequest { mode })),
-                )
-                .await
-                .status(),
-                StatusCode::CONFLICT
-            );
-        }
-
-        let recorded = calls.lock().unwrap().clone();
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(
-            recorded,
-            vec![
-                (1, Some(AckMode::IdleStarted)),
-                (2, Some(AckMode::QueuedAside)),
-            ]
-        );
-    }
-}
+#[path = "routes_tests.rs"]
+mod tests;

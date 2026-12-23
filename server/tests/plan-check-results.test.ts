@@ -46,12 +46,12 @@ const endBuild = (ctx: FlightCtx, planId: number) =>
 const sizeNotices = async (ctx: FlightCtx) =>
 	(await api<Inbox>(ctx.srv, ctx.ctrl, "GET", `/api/v1/towers/${ctx.towerId}/inbox`)).body.messages;
 
-function expectProgramSizeNotice(msgs: Inbox["messages"], towerId: string) {
+function expectProgramSizeNotice(msgs: Inbox["messages"], towerId: string, ctrlAgentId: string) {
 	expect(msgs).toHaveLength(1);
 	expect(msgs[0]).toMatchObject({
 		tower_id: towerId,
 		sender_kind: "program",
-		recipient: "controller",
+		recipient_agent_id: ctrlAgentId,
 	});
 	expect("sender" in msgs[0]!).toBe(false);
 	expect(msgs[0]!.text.startsWith("Flight owl-1: ")).toBe(true);
@@ -81,7 +81,7 @@ describe("results of program-run checks", () => {
 		if (herdrGone) await ctx.herdr.standIn.close();
 		const srv = await startServer(ctx.home, ctx.env);
 
-		const late = await waitPendingDelivery(srv, ctx.pilot, "t1", "plan_check");
+		const late = await waitPendingDelivery(srv, ctx.pilot, ctx.pilotAgentId, "plan_check");
 		expect(late.payload).toMatchObject({ outcome: "completed", summary: "All clear" });
 		expect(ctx.herdr.runs.length).toBe(1);
 		// Without Herdr nobody knows whether the checker has ended: its folder stays.
@@ -105,7 +105,7 @@ describe("results of program-run checks", () => {
 		mutatePlanDoc(ctx.home, planId, doc => { checkState(doc).started_at = Date.now() - 120_000; });
 		const srv = await startServer(ctx.home, ctx.env);
 
-		expect((await waitPendingDelivery(srv, ctx.pilot, "t1", "plan_check")).payload).toMatchObject({ outcome: "completed" });
+		expect((await waitPendingDelivery(srv, ctx.pilot, ctx.pilotAgentId, "plan_check")).payload).toMatchObject({ outcome: "completed" });
 	});
 
 	test("a report written by a checker that still runs at the time limit is applied", async () => {
@@ -136,7 +136,7 @@ describe("results of program-run checks", () => {
 		finishChecker();
 		const srv = await startServer(ctx.home, ctx.env);
 
-		const late = await waitPendingDelivery(srv, ctx.pilot, "t1", "plan_check");
+		const late = await waitPendingDelivery(srv, ctx.pilot, ctx.pilotAgentId, "plan_check");
 		expect(late.payload).toMatchObject({ outcome: "completed", summary: "All clear" });
 		expect(ctx.herdr.runs.length).toBe(1);
 	});
@@ -201,7 +201,7 @@ describe("results of program-run checks", () => {
 		const ended = await endBuild(ctx, await startBuild(ctx));
 
 		expect(ended.body.outcome).toBe("completed");
-		const all = (await api<Deliveries>(ctx.srv, ctx.pilot, "GET", "/api/v1/deliveries?terminal_key=t1")).body.deliveries ?? [];
+		const all = (await api<Deliveries>(ctx.srv, ctx.pilot, "GET", `/api/v1/deliveries?recipient_agent_id=${ctx.pilotAgentId}`)).body.deliveries ?? [];
 		expect(all.filter(d => d.kind === "plan_check")).toEqual([]);
 	});
 
@@ -241,7 +241,7 @@ describe("results of program-run checks", () => {
 		expect((await answerBuild(ctx, planId, fixed)).status).toBe(200);
 		await endBuild(ctx, planId);
 
-		expectProgramSizeNotice(await sizeNotices(ctx), ctx.towerId);
+		expectProgramSizeNotice(await sizeNotices(ctx), ctx.towerId, ctx.ctrlAgentId);
 	});
 
 	test.each([
@@ -257,7 +257,7 @@ describe("results of program-run checks", () => {
 		const ended = await endBuild(ctx, planId);
 
 		expect(ended.body.outcome).toBe(outcome);
-		expectProgramSizeNotice(await sizeNotices(ctx), ctx.towerId);
+		expectProgramSizeNotice(await sizeNotices(ctx), ctx.towerId, ctx.ctrlAgentId);
 	});
 
 	test("the size notice is posted when the change crosses the line during the earlier try", async () => {
@@ -268,7 +268,7 @@ describe("results of program-run checks", () => {
 
 		await endBuild(ctx, await startBuild(ctx, { estimate_lines: 100 }));
 
-		expectProgramSizeNotice(await sizeNotices(ctx), ctx.towerId);
+		expectProgramSizeNotice(await sizeNotices(ctx), ctx.towerId, ctx.ctrlAgentId);
 	});
 
 	test("a check whose files could not be recorded is not started", async () => {

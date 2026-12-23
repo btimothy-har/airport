@@ -242,11 +242,50 @@ pub(crate) async fn assign_ticket_op(
         });
     };
 
+    let (recipient_agent_id, sender_kind, sender_agent_id) = state
+        .store
+        .with_conn(|conn| {
+            use crate::agents::identities::store::controller_agent_id_conn;
+            use rusqlite::OptionalExtension;
+            let recipient: Option<String> = conn
+                .query_row(
+                    "SELECT a.id
+                     FROM agents a
+                     JOIN agent_state s ON s.agent_id = a.id
+                     JOIN flights f ON f.id = a.flight_id
+                     JOIN flight_state fs ON fs.flight_id = f.id
+                     WHERE a.tower_id = ?1 AND a.kind = 'pilot' AND fs.status = 'open' AND s.terminal = ?2",
+                    rusqlite::params![&tower_id, &rec.terminal_key],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| crate::store::StoreError::Internal(e.to_string()))?;
+            let recipient = recipient.ok_or_else(|| {
+                crate::store::StoreError::NotFound(format!(
+                    "pilot agent for terminal '{}' not found in tower '{tower_id}'",
+                    rec.terminal_key
+                ))
+            })?;
+            let (sk, sa) = if auth.identity.role == crate::auth::TokenRole::Human {
+                (airport_protocol::DeliverySenderKind::Human, None)
+            } else {
+                let ctrl = controller_agent_id_conn(conn, &tower_id)?.ok_or_else(|| {
+                    crate::store::StoreError::NotFound(format!(
+                        "controller agent not found for tower '{tower_id}'"
+                    ))
+                })?;
+                (airport_protocol::DeliverySenderKind::Controller, Some(ctrl))
+            };
+            Ok((airport_protocol::AgentId::new(recipient), sk, sa))
+        })
+        .map_err(map_err)?;
+
     let deliv_req = CreateDeliveryRequest {
         tower_id,
-        terminal_key: rec.terminal_key.clone(),
+        recipient_agent_id,
         kind: DeliveryKind::Assignment,
-        sender: caller.actor.clone(),
+        sender_kind,
+        sender_agent_id,
         payload: json!({
             "ticket_id": ticket_id,
             "sent_back": rec.sent_back,
@@ -285,7 +324,7 @@ pub(crate) async fn assign_ticket_op(
         armed: true,
     });
 
-    let deliv_resp = create_delivery_op(state, Some(&auth.token_id), deliv_req, wait).await?;
+    let deliv_resp = create_delivery_op(state, deliv_req, wait).await?;
 
     if wait
         && matches!(

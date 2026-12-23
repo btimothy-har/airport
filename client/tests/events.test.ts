@@ -41,6 +41,30 @@ describe("events stream", () => {
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 		const t1 = await human.agents.createTower({ place_key: "/work/repo-t1", folder: "/tmp/t1" });
 		const t2 = await human.agents.createTower({ place_key: "/work/repo-t2", folder: "/tmp/t2" });
+		const upsertPilot = async (towerId: string, tag: string): Promise<string> =>
+			(
+				await human.agents.upsertFlight(towerId, "f1", {
+					callsign: "f1",
+					title: "Flight 1",
+					charter: "work",
+					repo: { key: `/work/repo-${tag}`, label: `repo-${tag}`, main: `/tmp/${tag}` },
+					terminal: "p1",
+					launched: Date.now(),
+					copy: { path: `/tmp/wt-${tag}-f1`, branch: "wt/f1", base: "main" },
+				})
+			).pilot_agent_id;
+		const pilot1 = await upsertPilot(t1.id, "t1");
+		const pilot2 = await upsertPilot(t2.id, "t2");
+		const controllerAgentIdOf = async (towerId: string): Promise<string> => {
+			const res = await fetch(`${srv.url}/api/v1/towers/${encodeURIComponent(towerId)}/agents?kind=controller`, {
+				headers: { authorization: `Bearer ${srv.humanToken}` },
+			});
+			if (!res.ok) throw new Error(`list controller agent failed: ${res.status}`);
+			const { agents } = (await res.json()) as { agents: Array<{ id: string }> };
+			return agents[0]!.id;
+		};
+		const ctrl1AgentId = await controllerAgentIdOf(t1.id);
+		const ctrl2AgentId = await controllerAgentIdOf(t2.id);
 		const ctrl1 = await mintTokenFile(srv, { role: "controller", tower_id: t1.id, flight_id: null, terminal_key: `controller:${t1.id}` });
 		const ctrl2 = await mintTokenFile(srv, { role: "controller", tower_id: t2.id, flight_id: null, terminal_key: `controller:${t2.id}` });
 		const ctrl1Client = createClient({ baseUrl: srv.url, tokenFile: ctrl1.tokenFile });
@@ -57,17 +81,19 @@ describe("events stream", () => {
 			// Emits delivery_created on t2 (wrong tower), scratchpad_updated on t1 (wrong scope), then delivery_created on t1 (matches both).
 			await ctrl2Client.deliveries.create({
 				tower_id: t2.id,
-				terminal_key: `${t2.id}/f1@p1`,
+				recipient_agent_id: pilot2,
 				kind: "direct",
-				sender: "controller",
+				sender_kind: "controller",
+				sender_agent_id: ctrl2AgentId,
 				payload: "filtered by tower",
 			});
 			await ctrl1Client.scratchpad.create(t1.id, { text: "filtered by scope", standing_rule: false });
 			await ctrl1Client.deliveries.create({
 				tower_id: t1.id,
-				terminal_key: `${t1.id}/f1@p1`,
+				recipient_agent_id: pilot1,
 				kind: "direct",
-				sender: "controller",
+				sender_kind: "controller",
+				sender_agent_id: ctrl1AgentId,
 				payload: "matches both",
 			});
 
@@ -272,6 +298,15 @@ describe("events stream", () => {
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 		const tower = await human.agents.createTower({ place_key: "/work/repo-t1", folder: "/work/repo-t1" });
+		await human.agents.upsertFlight(tower.id, "f1", {
+			callsign: "f1",
+			title: "Flight 1",
+			charter: "work",
+			repo: { key: "/work/repo-t1", label: "repo-t1", main: "/work/repo-t1" },
+			terminal: "p1",
+			launched: Date.now(),
+			copy: { path: "/tmp/wt-f1", branch: "wt/f1", base: "main" },
+		});
 		const pilot = await mintTokenFile(srv, {
 			role: "pilot",
 			tower_id: tower.id,
