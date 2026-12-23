@@ -55,6 +55,8 @@ pub struct CompactionCheckpoint {
     pub short_summary: Option<String>,
     #[cfg_attr(feature = "openapi", schema(min_length = 1, max_length = 32000))]
     pub summary: String,
+    #[serde(default)]
+    pub summary_truncated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,6 +82,8 @@ pub struct CompactionCheckpointSummary {
     #[cfg_attr(feature = "openapi", schema(max_length = 2000))]
     pub short_summary: Option<String>,
     pub summary_preview: String,
+    #[serde(default)]
+    pub summary_truncated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,4 +119,6 @@ pub struct CreateCompactionCheckpointRequest {
     pub short_summary: Option<String>,
     #[cfg_attr(feature = "openapi", schema(min_length = 1, max_length = 32000))]
     pub summary: String,
+    #[serde(default)]
+    pub summary_truncated: bool,
 }

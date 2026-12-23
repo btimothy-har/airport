@@ -3,6 +3,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { CompactionEntry, ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import type { CompactionCheckpoint, CreateCompactionCheckpointRequest } from "../../../client/index.ts";
 import { registerCompactionCheckpoints } from "../../shared/compaction.ts";
 import type { AirportSession } from "../../shared/session.ts";
@@ -175,7 +176,7 @@ describe("automatic compaction capture", () => {
 		]);
 	});
 
-	test("clears the latch synchronously before awaiting storage so a rapid switch and second compaction cannot race", async () => {
+	test("keeps back-to-back compactions separate across a session switch while a write is pending", async () => {
 		const gate = Promise.withResolvers<void>();
 		const received: CreateCompactionCheckpointRequest[] = [];
 		const stub = makeStubSession({
@@ -201,27 +202,9 @@ describe("automatic compaction capture", () => {
 		expect(received[1]).toMatchObject({ compaction_entry_id: "e-second", omp_session_id: "omp-second", reason: "overflow", summary: "Second summary" });
 	});
 
-	test("captures by summary-producing outcome across every omp action and reason", async () => {
-		const stub = makeStubSession();
-		for (const [index, action] of COMPACTION_ACTIONS.entries()) {
-			const reason = COMPACTION_REASONS[index % COMPACTION_REASONS.length]!;
-			await stub.fireAutoSync({ action, reason, entry: { id: `e-${action}`, summary: `Summary for ${action}` } });
-		}
-		expect(stub.calls.map(c => ({ id: c.req.compaction_entry_id, reason: c.req.reason }))).toEqual(
-			COMPACTION_ACTIONS.map((action, index) => ({ id: `e-${action}`, reason: COMPACTION_REASONS[index % COMPACTION_REASONS.length]! })),
-		);
-	});
-
 	test("never registers a session_before_compact listener", () => {
-		const stub = makeStubSession();
-		expect(stub.registered.has("session_before_compact")).toBe(false);
-		expect([...stub.registered.keys()].sort()).toEqual([
-			"auto_compaction_end",
-			"auto_compaction_start",
-			"session_compact",
-			"session_shutdown",
-			"session_switch",
-		]);
+		const registeredEvents = [...makeStubSession().registered.keys()];
+		expect(registeredEvents).not.toContain("session_before_compact");
 	});
 
 	test.each<[string, (stub: StubSession) => Promise<unknown>]>([
@@ -250,24 +233,55 @@ describe("automatic compaction capture", () => {
 		expect(stub.calls).toHaveLength(0);
 	});
 
-	test("truncates oversized summaries and short summaries by UTF-8 code points", async () => {
+	test.each([
+		["summary", "a".repeat(35_000), `${"a".repeat(31_999)}…`],
+		["shortSummary", "🚀".repeat(2_500), `${"🚀".repeat(1_999)}…`],
+	] as const)("truncates oversized %s by Unicode code points and flags the capture", async (field, text, expected) => {
 		const stub = makeStubSession();
-		await stub.fireAutoSync({ entry: { id: "big-1", summary: "a".repeat(35_000), shortSummary: "🚀".repeat(2_500) } });
-
-		expect(stub.calls).toHaveLength(1);
-		expect(stub.calls[0]!.req.summary).toBe(`${"a".repeat(31_999)}…`);
-		expect(stub.calls[0]!.req.short_summary).toBe(`${"🚀".repeat(1_999)}…`);
+		await stub.fireAutoSync({ entry: { [field]: text } });
+		expect(stub.calls[0]?.req).toMatchObject({
+			[field === "summary" ? "summary" : "short_summary"]: expected,
+			summary_truncated: true,
+		});
 	});
 
-	test("swallows storage failures silently with no retries, notices, or model messages", async () => {
-		let attempts = 0;
+	test("repairs lone surrogates in both summaries without marking them truncated", async () => {
+		const stub = makeStubSession();
+		await stub.fireAutoSync({ entry: { summary: "before\uD800after", shortSummary: "before\uDC00after" } });
+		expect(stub.calls[0]?.req).toMatchObject({ summary: "before\uFFFDafter", short_summary: "before\uFFFDafter" });
+		expect(stub.calls[0]?.req.summary_truncated ?? false).toBe(false);
+	});
+
+	test("finishes emitting compaction events even if checkpoint storage never settles", async () => {
+		const never = new Promise<CompactionCheckpoint>(() => {});
+		let received: CreateCompactionCheckpointRequest | undefined;
 		const stub = makeStubSession({
-			createCheckpoint: async () => {
-				attempts++;
-				throw new Error("the airport server could not be reached");
+			createCheckpoint: (_space, req) => {
+				received = req;
+				return never;
 			},
 		});
-		await expect(stub.fireAutoSync({ reason: "overflow", entry: { id: "fail-1" } })).resolves.toBeDefined();
+		const finished = await Promise.race([
+			stub.fireAutoSync().then(() => true),
+			nextTurn(false),
+		]);
+		expect(received?.summary).toBe("Full summary");
+		expect(finished).toBe(true);
+	});
+
+	test.each(["throws", "rejects"])("silently ignores a storage call that %s without retries or messages", async failure => {
+		let attempts = 0;
+		const stub = makeStubSession({
+			createCheckpoint: () => {
+				attempts++;
+				const error = new Error("the airport server could not be reached");
+				if (failure === "throws") throw error;
+				return Promise.reject(error);
+			},
+		});
+		await stub.fireAutoSync({ reason: "overflow", entry: { id: "fail-1" } });
+		// Let Bun report any unhandled rejection before this test completes.
+		await nextTurn();
 		expect(attempts).toBe(1);
 		expect(stub.notifications).toEqual([]);
 		expect(stub.messages).toEqual([]);

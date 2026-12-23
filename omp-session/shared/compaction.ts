@@ -12,11 +12,11 @@ type PendingAutoCompaction = {
 };
 
 /** Truncates `text` to at most `maxChars` Unicode code points, appending `…` when cut. */
-function truncateCodePoints(text: string, maxChars: number): string {
-	if (text.length <= maxChars) return text;
+function truncateCodePoints(text: string, maxChars: number): { text: string; truncated: boolean } {
+	if (text.length <= maxChars) return { text, truncated: false };
 	const chars = Array.from(text);
-	if (chars.length <= maxChars) return text;
-	return `${chars.slice(0, maxChars - 1).join("")}…`;
+	if (chars.length <= maxChars) return { text, truncated: false };
+	return { text: `${chars.slice(0, maxChars - 1).join("")}…`, truncated: true };
 }
 
 /** Subscribes a main controller or pilot session to omp's automatic compaction events and saves summaries to the tower. */
@@ -45,9 +45,9 @@ export function registerCompactionCheckpoints(s: AirportSession): void {
 		pending = undefined;
 	});
 
-	pi.on("auto_compaction_end", async (event, ctx) => {
+	pi.on("auto_compaction_end", (event, ctx) => {
 		if (ctx.agent?.kind !== "main") return;
-		// Consume and clear synchronously before any `await` so back-to-back unawaited emits cannot race.
+		// Consume and clear the latch before starting the write so the next compaction can proceed independently.
 		const captured = pending;
 		pending = undefined;
 		const entry = captured?.entry;
@@ -55,12 +55,12 @@ export function registerCompactionCheckpoints(s: AirportSession): void {
 		if (event.aborted || event.skipped || event.result === undefined) return;
 		if ([entry.details, event.result.details].some(d => typeof d === "object" && d !== null && "kind" in d && d.kind === "experimental-context-rollover")) return;
 
-		const rawSummary = (entry.summary ?? event.result.summary ?? "").trim();
+		const rawSummary = (entry.summary ?? event.result.summary ?? "").trim().toWellFormed();
 		if (rawSummary === "") return;
 		const compactionEntryId = entry.id?.trim();
 		if (!compactionEntryId) return;
 
-		const rawShort = (entry.shortSummary ?? event.result.shortSummary ?? "").trim();
+		const rawShort = (entry.shortSummary ?? event.result.shortSummary ?? "").trim().toWellFormed();
 		const firstKept = (entry.firstKeptEntryId ?? event.result.firstKeptEntryId ?? "").trim() || undefined;
 		const ompSessionId = ctx.sessionManager?.getSessionId?.()?.trim() || undefined;
 		const rawTokensBefore = entry.tokensBefore ?? event.result.tokensBefore;
@@ -71,6 +71,9 @@ export function registerCompactionCheckpoints(s: AirportSession): void {
 				? Math.trunc(rawTokensAfter)
 				: undefined;
 
+		const summaryCut = truncateCodePoints(rawSummary, MAX_SUMMARY_CHARS);
+		const shortCut = truncateCodePoints(rawShort, MAX_SHORT_SUMMARY_CHARS);
+		const summaryTruncated = summaryCut.truncated || shortCut.truncated;
 		const req: CreateCompactionCheckpointRequest = {
 			session_key: self,
 			...(role === "flight" ? { flight_id: value("AIRPORT_FLIGHT") } : {}),
@@ -80,14 +83,17 @@ export function registerCompactionCheckpoints(s: AirportSession): void {
 			reason: captured.reason,
 			tokens_before: Math.max(0, Math.trunc(rawTokensBefore)),
 			...(tokensAfter !== undefined ? { tokens_after: tokensAfter } : {}),
-			...(rawShort ? { short_summary: truncateCodePoints(rawShort, MAX_SHORT_SUMMARY_CHARS) } : {}),
-			summary: truncateCodePoints(rawSummary, MAX_SUMMARY_CHARS),
+			...(shortCut.text ? { short_summary: shortCut.text } : {}),
+			summary: summaryCut.text,
+			...(summaryTruncated ? { summary_truncated: true } : {}),
 		};
 
 		try {
-			await store.createCheckpoint(space, req);
+			void Promise.resolve(store.createCheckpoint(space, req)).catch(() => {
+				// The session already has its compaction; losing the optional checkpoint is safe.
+			});
 		} catch {
-			// Best-effort capture: swallow storage errors with no retries, UI notices, or model messages.
+			// Best-effort capture: swallow synchronous errors with no retries, UI notices, or model messages.
 		}
 	});
 }

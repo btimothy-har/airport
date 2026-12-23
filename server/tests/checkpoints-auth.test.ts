@@ -13,14 +13,14 @@ import {
 	mintPilot,
 	postCheckpoint,
 	registerSession,
-	setupTowerWorld,
+	setupTower,
 } from "./checkpoints-fixture.ts";
 
 afterEach(cleanupTestServers);
 
 describe("compaction checkpoints auth and scoping", () => {
 	test("pilot creates and reads own checkpoints, controller and human read named flight, and forgetting sessions preserves them", async () => {
-		const { srv, towerId, ctrlKey, ctrl } = await setupTowerWorld();
+		const { srv, towerId, ctrlKey, ctrl } = await setupTower();
 		const kestrel = await mintPilot(srv, towerId, "kestrel-1", "t1");
 		const osprey = await mintPilot(srv, towerId, "osprey-2", "t2");
 
@@ -55,7 +55,8 @@ describe("compaction checkpoints auth and scoping", () => {
 			["?flight=kestrel-1", kestrel.token, [2]],
 			["?flight=kestrel-1", ctrl, [2]],
 			["?flight=kestrel-1", srv.humanToken, [2]],
-			["", ctrl, [1]],
+			["", ctrl, [1, 2]],
+			["", srv.humanToken, [1, 2]],
 		] as const) {
 			const res = await getCheckpoints(srv, towerId, tok, suffix);
 			expect(res.res.status).toBe(200);
@@ -88,8 +89,30 @@ describe("compaction checkpoints auth and scoping", () => {
 		expect(afterForget.body.summary).toBe("Pilot summary");
 	});
 
+	test("unfiltered GET lists whole tower ordered by seq ascending even when timestamps are out of order", async () => {
+		const { home, srv, towerId, ctrlKey, ctrl } = await setupTower();
+		const kestrel = await mintPilot(srv, towerId, "kestrel-1", "t1");
+		expect((await postCheckpoint(srv, towerId, ctrl, checkpointPayload(ctrlKey, { compaction_entry_id: "c1" }))).res.status).toBe(201);
+		expect((await postCheckpoint(srv, towerId, kestrel.token, checkpointPayload(kestrel.key, { compaction_entry_id: "p1" }))).res.status).toBe(201);
+		expect((await postCheckpoint(srv, towerId, ctrl, checkpointPayload(ctrlKey, { compaction_entry_id: "c2" }))).res.status).toBe(201);
+		const db = new Database(path.join(home, "airport.db"));
+		try {
+			db.run("UPDATE compaction_checkpoints SET at = CASE seq WHEN 1 THEN 3000 WHEN 2 THEN 2000 ELSE 1000 END WHERE tower_id = ?", [towerId]);
+		} finally {
+			db.close();
+		}
+		for (const tok of [ctrl, srv.humanToken]) {
+			expect((await getCheckpoints(srv, towerId, tok)).body.checkpoints.map(c => c.seq)).toEqual([1, 2, 3]);
+			const tail = await getCheckpoints(srv, towerId, tok, "?limit=2");
+			expect(tail.body.checkpoints.map(c => c.seq)).toEqual([2, 3]);
+			expect(tail.body.more).toBe(1);
+			expect((await getCheckpoints(srv, towerId, tok, "?flight=kestrel-1")).body.checkpoints.map(c => c.seq)).toEqual([2]);
+		}
+		expect((await getCheckpoints(srv, towerId, kestrel.token)).body.checkpoints.map(c => c.seq)).toEqual([2]);
+	});
+
 	test("missing auth returns 401 across list, get, and create endpoints", async () => {
-		const { srv, towerId, ctrlKey } = await setupTowerWorld();
+		const { srv, towerId, ctrlKey } = await setupTower();
 		expect((await getCheckpoints(srv, towerId, null)).res.status).toBe(401);
 		expect((await getCheckpoints(srv, towerId, null, "/1")).res.status).toBe(401);
 		expect((await postCheckpoint(srv, towerId, null, checkpointPayload(ctrlKey))).res.status).toBe(401);
@@ -127,7 +150,7 @@ describe("compaction checkpoints auth and scoping", () => {
 		["pilot with empty terminal in session_key", "pilot", (tw: string) => checkpointPayload(`${tw}/kestrel-1@`)],
 		["pilot with controller session_key", "pilot", (tw: string) => checkpointPayload(`controller:${tw}`)],
 	])("POST rejects %s with 403 forbidden", async (_label, actor, makeBody) => {
-		const { srv, towerId, ctrl } = await setupTowerWorld();
+		const { srv, towerId, ctrl } = await setupTower();
 		const kestrel = await mintPilot(srv, towerId, "kestrel-1", "t1");
 		const tok = actor === "ctrl" ? ctrl : kestrel.token;
 		const { res, body } = await postCheckpoint<ErrorResponse>(srv, towerId, tok, makeBody(towerId));

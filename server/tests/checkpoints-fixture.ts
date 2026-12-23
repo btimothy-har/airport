@@ -113,7 +113,7 @@ export function checkpointPayload(
 	};
 }
 
-export async function setupTowerWorld(placeKey = "/work/project-a") {
+export async function setupTower(placeKey = "/work/project-a") {
 	const home = mkHome();
 	const srv = await startServer(home);
 	const towerId = await createTower(srv, placeKey);

@@ -1,12 +1,11 @@
 /** Formatting and parameter validation for `flight checkpoints` reads across controller and pilot sessions. */
 import type { CompactionCheckpoint, CompactionCheckpointListResponse } from "../../client/index.ts";
-import { stamp } from "../../core/format/text.ts";
+import { promptLine, promptLines, stamp } from "../../core/format/text.ts";
 import { AirportError } from "../../core/store/store.ts";
-import { linesOf } from "../../core/store/tickets/entries.ts";
 import { AGENT_TEXT_MARK } from "../../core/store/tickets/types.ts";
 import type { SessionStore } from "./store.ts";
 
-const quoted = (text: string): string[] => linesOf(text).map(line => `| ${line}`);
+const ownerOf = (cp: { flight_id?: string | null }): string => cp.flight_id ? `flight ${promptLine(cp.flight_id)}` : "controller";
 
 /** Formats a chronological list of compaction checkpoints grouped by session. */
 export function formatCheckpointList(res: CompactionCheckpointListResponse): string {
@@ -17,10 +16,10 @@ export function formatCheckpointList(res: CompactionCheckpointListResponse): str
 		const ompId = cp.omp_session_id || "unknown";
 		const group = `${ompId}\0${cp.session_key}`;
 		if (group !== lastGroup) {
-			lines.push(`Session ${ompId} (${cp.session_key}):`);
+			lines.push(`Session ${promptLine(ompId)} (${ownerOf(cp)}, ${promptLine(cp.session_key)}):`);
 			lastGroup = group;
 		}
-		lines.push(`  C${cp.seq} ${stamp(cp.at)} [${cp.reason}, ${cp.tokens_before}->${cp.tokens_after ?? "?"} tokens, entry ${cp.compaction_entry_id}]: ${cp.summary_preview}`);
+		lines.push(`  C${cp.seq} ${stamp(cp.at)} [${cp.reason}, ${cp.tokens_before}->${cp.tokens_after ?? "?"} tokens, entry ${promptLine(cp.compaction_entry_id)}${cp.summary_truncated ? ", truncated" : ""}]: ${promptLine(cp.summary_preview)}`);
 	}
 	if (res.more > 0) lines.push(`(${res.more} earlier checkpoints)`);
 	return lines.join("\n");
@@ -28,14 +27,14 @@ export function formatCheckpointList(res: CompactionCheckpointListResponse): str
 
 /** Formats one full compaction checkpoint with program metadata, agent-text mark, and quoted summaries. */
 export function formatCheckpoint(cp: CompactionCheckpoint): string {
-	const owner = cp.flight_id ? `flight ${cp.flight_id}` : "controller";
 	const ompId = cp.omp_session_id || "unknown";
 	return [
-		`Checkpoint C${cp.seq} · ${stamp(cp.at)} · ${owner} · session ${ompId} (${cp.session_key}) · entry ${cp.compaction_entry_id} · reason ${cp.reason} · tokens ${cp.tokens_before} -> ${cp.tokens_after ?? "?"}`,
+		`Checkpoint C${cp.seq} · ${stamp(cp.at)} · ${ownerOf(cp)} · reason ${cp.reason} · tokens ${cp.tokens_before} -> ${cp.tokens_after ?? "?"}${cp.summary_truncated ? " · summary truncated" : ""}`,
 		AGENT_TEXT_MARK,
-		...(cp.short_summary !== null && cp.short_summary !== undefined ? ["Short summary:", ...quoted(cp.short_summary)] : []),
+		`Session: ${promptLine(ompId)} (${promptLine(cp.session_key)}) · entry ${promptLine(cp.compaction_entry_id)}`,
+		...(cp.short_summary !== null && cp.short_summary !== undefined ? ["Short summary:", ...promptLines(cp.short_summary)] : []),
 		"Summary:",
-		...quoted(cp.summary),
+		...promptLines(cp.summary),
 	].join("\n");
 }
 

@@ -6393,6 +6393,9 @@
             "maxLength": 32000,
             "minLength": 1
           },
+          "summary_truncated": {
+            "type": "boolean"
+          },
           "tokens_after": {
             "type": [
               "integer",
@@ -6495,6 +6498,9 @@
           },
           "summary_preview": {
             "type": "string"
+          },
+          "summary_truncated": {
+            "type": "boolean"
           },
           "tokens_after": {
             "type": [
@@ -6777,6 +6783,9 @@
             "type": "string",
             "maxLength": 32000,
             "minLength": 1
+          },
+          "summary_truncated": {
+            "type": "boolean"
           },
           "tokens_after": {
             "type": [

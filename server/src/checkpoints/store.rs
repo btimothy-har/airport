@@ -28,14 +28,13 @@ CREATE TABLE IF NOT EXISTS compaction_checkpoints (
     tokens_after INTEGER CHECK (tokens_after IS NULL OR tokens_after >= 0),
     short_summary TEXT,
     summary TEXT NOT NULL,
+    summary_truncated INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (tower_id, seq)
 );
-CREATE INDEX IF NOT EXISTS idx_compaction_checkpoints_tower_flight_at_seq
-    ON compaction_checkpoints (tower_id, flight_id, at, seq);
-CREATE INDEX IF NOT EXISTS idx_compaction_checkpoints_tower_at_seq
-    ON compaction_checkpoints (tower_id, at, seq);";
+CREATE INDEX IF NOT EXISTS idx_compaction_checkpoints_tower_flight_seq
+    ON compaction_checkpoints (tower_id, flight_id, seq);";
 
-const SELECT_COLS: &str = "tower_id, seq, at, session_key, flight_id, omp_session_id, compaction_entry_id, first_kept_entry_id, reason, tokens_before, tokens_after, short_summary, summary";
+const SELECT_COLS: &str = "tower_id, seq, at, session_key, flight_id, omp_session_id, compaction_entry_id, first_kept_entry_id, reason, tokens_before, tokens_after, short_summary, summary, summary_truncated";
 
 #[derive(Debug, Clone)]
 pub struct ValidatedCreateRequest {
@@ -48,6 +47,7 @@ pub struct ValidatedCreateRequest {
     pub tokens_after: Option<i64>,
     pub short_summary: Option<String>,
     pub summary: String,
+    pub summary_truncated: bool,
 }
 
 fn validate_required_text(field: &str, raw: &str, max_chars: usize) -> Result<String, StoreError> {
@@ -61,13 +61,25 @@ fn validate_required_text(field: &str, raw: &str, max_chars: usize) -> Result<St
     Ok(trimmed)
 }
 
+fn validate_id(field: &str, raw: &str, max_chars: usize) -> Result<String, StoreError> {
+    if raw
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+    {
+        return Err(StoreError::BadRequest(format!(
+            "{field} must not contain control characters or line separators"
+        )));
+    }
+    validate_required_text(field, raw, max_chars)
+}
+
 fn validate_optional_id(
     field: &str,
     raw: Option<&str>,
     max_chars: usize,
 ) -> Result<Option<String>, StoreError> {
     match raw {
-        Some(v) => validate_required_text(field, v, max_chars).map(Some),
+        Some(v) => validate_id(field, v, max_chars).map(Some),
         None => Ok(None),
     }
 }
@@ -76,7 +88,7 @@ pub fn validate_create_request(
     req: &CreateCompactionCheckpointRequest,
     is_controller: bool,
 ) -> Result<ValidatedCreateRequest, StoreError> {
-    let session_key = validate_required_text("session_key", &req.session_key, MAX_ID_CHARS)?;
+    let session_key = validate_id("session_key", &req.session_key, MAX_ID_CHARS)?;
     if is_controller && req.flight_id.is_some() {
         return Err(StoreError::BadRequest(
             "controller checkpoints must not specify flight_id".into(),
@@ -87,7 +99,7 @@ pub fn validate_create_request(
         req.omp_session_id.as_deref(),
         MAX_ID_CHARS,
     )?;
-    let compaction_entry_id = validate_required_text(
+    let compaction_entry_id = validate_id(
         "compaction_entry_id",
         &req.compaction_entry_id,
         MAX_ID_CHARS,
@@ -132,6 +144,7 @@ pub fn validate_create_request(
         tokens_after: req.tokens_after,
         short_summary,
         summary,
+        summary_truncated: req.summary_truncated,
     })
 }
 
@@ -161,6 +174,7 @@ fn row_to_checkpoint(r: &rusqlite::Row<'_>) -> rusqlite::Result<CompactionCheckp
         tokens_after: r.get(10)?,
         short_summary: r.get(11)?,
         summary: r.get(12)?,
+        summary_truncated: r.get(13)?,
     })
 }
 
@@ -201,6 +215,7 @@ fn row_to_summary(r: &rusqlite::Row<'_>) -> rusqlite::Result<CompactionCheckpoin
         tokens_after: cp.tokens_after,
         short_summary: cp.short_summary,
         summary_preview: preview,
+        summary_truncated: cp.summary_truncated,
     })
 }
 
@@ -242,8 +257,8 @@ pub fn create_checkpoint(
             "INSERT INTO compaction_checkpoints (
                 tower_id, seq, at, session_key, flight_id, omp_session_id,
                 compaction_entry_id, first_kept_entry_id, reason,
-                tokens_before, tokens_after, short_summary, summary
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                tokens_before, tokens_after, short_summary, summary, summary_truncated
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 tower_id,
                 seq,
@@ -258,6 +273,7 @@ pub fn create_checkpoint(
                 req.tokens_after,
                 req.short_summary,
                 req.summary,
+                req.summary_truncated,
             ],
         )
         .map_err(internal)?;
@@ -277,6 +293,7 @@ pub fn create_checkpoint(
             tokens_after: req.tokens_after,
             short_summary: req.short_summary,
             summary: req.summary,
+            summary_truncated: req.summary_truncated,
         })
     })
 }
@@ -298,7 +315,7 @@ pub fn list_checkpoints(
             None => {
                 let total: i64 = conn
                     .query_row(
-                        "SELECT COUNT(*) FROM compaction_checkpoints WHERE tower_id = ?1 AND flight_id IS NULL",
+                        "SELECT COUNT(*) FROM compaction_checkpoints WHERE tower_id = ?1",
                         params![tower_id],
                         |r| r.get(0),
                     )
@@ -306,8 +323,8 @@ pub fn list_checkpoints(
                 let mut stmt = conn
                     .prepare(&format!(
                         "SELECT {SELECT_COLS} FROM compaction_checkpoints
-                         WHERE tower_id = ?1 AND flight_id IS NULL
-                         ORDER BY at DESC, seq DESC
+                         WHERE tower_id = ?1
+                         ORDER BY seq DESC
                          LIMIT ?2"
                     ))
                     .map_err(internal)?;
@@ -330,7 +347,7 @@ pub fn list_checkpoints(
                     .prepare(&format!(
                         "SELECT {SELECT_COLS} FROM compaction_checkpoints
                          WHERE tower_id = ?1 AND flight_id = ?2
-                         ORDER BY at DESC, seq DESC
+                         ORDER BY seq DESC
                          LIMIT ?3"
                     ))
                     .map_err(internal)?;

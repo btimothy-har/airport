@@ -1229,6 +1229,7 @@ export interface components {
             session_key: string;
             short_summary?: string | null;
             summary: string;
+            summary_truncated?: boolean;
             /** Format: int64 */
             tokens_after?: number | null;
             /** Format: int64 */
@@ -1253,6 +1254,7 @@ export interface components {
             session_key: string;
             short_summary?: string | null;
             summary_preview: string;
+            summary_truncated?: boolean;
             /** Format: int64 */
             tokens_after?: number | null;
             /** Format: int64 */
@@ -1320,6 +1322,7 @@ export interface components {
             session_key: string;
             short_summary?: string | null;
             summary: string;
+            summary_truncated?: boolean;
             /** Format: int64 */
             tokens_after?: number | null;
             /** Format: int64 */

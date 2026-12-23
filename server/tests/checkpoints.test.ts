@@ -9,14 +9,14 @@ import {
 	getCheckpoints,
 	mintPilot,
 	postCheckpoint,
-	setupTowerWorld,
+	setupTower,
 } from "./checkpoints-fixture.ts";
 
 afterEach(cleanupTestServers);
 
 describe("compaction checkpoints HTTP API", () => {
 	test("controller creates and lists checkpoints across two omp sessions without synthetic session markers", async () => {
-		const { srv, towerId, ctrlKey, ctrl } = await setupTowerWorld();
+		const { srv, towerId, ctrlKey, ctrl } = await setupTower();
 		await mintPilot(srv, towerId, "kestrel-1", "t1", true, "omp-pilot-row");
 
 		const first = await postCheckpoint(
@@ -32,6 +32,7 @@ describe("compaction checkpoints HTTP API", () => {
 				tokens_after: 12000,
 				short_summary: "First summary",
 				summary: "Detailed summary 1",
+				summary_truncated: true,
 			}),
 		);
 		expect(first.res.status).toBe(201);
@@ -48,6 +49,7 @@ describe("compaction checkpoints HTTP API", () => {
 			tokens_after: 12000,
 			short_summary: "First summary",
 			summary: "Detailed summary 1",
+			summary_truncated: true,
 		});
 		expect(first.body.at).toBeGreaterThan(0);
 
@@ -77,6 +79,7 @@ describe("compaction checkpoints HTTP API", () => {
 			tokens_after: null,
 			short_summary: null,
 			summary: "Detailed summary 2",
+			summary_truncated: false,
 		});
 
 		const listed = await getCheckpoints(srv, towerId, ctrl);
@@ -91,10 +94,13 @@ describe("compaction checkpoints HTTP API", () => {
 			"Detailed summary 2",
 		]);
 		expect("summary" in listed.body.checkpoints[0]!).toBe(false);
+		expect(listed.body.checkpoints.map(c => c.summary_truncated)).toEqual([true, false]);
+		expect((await getCheckpoints<CompactionCheckpoint>(srv, towerId, ctrl, "/1")).body.summary_truncated).toBe(true);
+		expect((await getCheckpoints<CompactionCheckpoint>(srv, towerId, ctrl, "/2")).body.summary_truncated).toBe(false);
 	});
 
 	test("tail slicing with limit returns the newest checkpoints in ascending order and reports remaining count", async () => {
-		const { srv, towerId, ctrlKey, ctrl } = await setupTowerWorld();
+		const { srv, towerId, ctrlKey, ctrl } = await setupTower();
 		for (let i = 1; i <= 5; i++) {
 			const res = await postCheckpoint(
 				srv,
@@ -117,7 +123,7 @@ describe("compaction checkpoints HTTP API", () => {
 	});
 
 	test("summary_preview takes the first non-empty line and truncates at 120 Unicode characters with ellipsis", async () => {
-		const { srv, towerId, ctrlKey, ctrl } = await setupTowerWorld();
+		const { srv, towerId, ctrlKey, ctrl } = await setupTower();
 		const exact120 = "😀".repeat(120);
 		const over120 = "😀".repeat(121);
 		const inputs = [
@@ -164,7 +170,7 @@ describe("compaction checkpoints HTTP API", () => {
 		["controller passing non-null flight_id", { flight_id: "a" }],
 		["invalid reason", { reason: "manual" }],
 	])("POST rejects %s with 400 bad_request", async (_label, overrides) => {
-		const { srv, towerId, ctrlKey, ctrl } = await setupTowerWorld();
+		const { srv, towerId, ctrlKey, ctrl } = await setupTower();
 		const { res, body } = await postCheckpoint<ErrorResponse>(
 			srv,
 			towerId,
@@ -175,8 +181,22 @@ describe("compaction checkpoints HTTP API", () => {
 		expect(body.error).toBe("bad_request");
 	});
 
+	test("POST rejects control characters and Unicode line separators in ID fields with 400 bad_request", async () => {
+		const { srv, towerId, ctrlKey, ctrl } = await setupTower();
+		const fields = ["session_key", "omp_session_id", "compaction_entry_id", "first_kept_entry_id"] as const;
+		for (const field of fields) {
+			for (const bad of ["a\nb", "\nlead", "trail\r", "a\x1bb", "a\u2028b", "a\u2029b"]) {
+				const { res, body } = await postCheckpoint<ErrorResponse>(
+					srv, towerId, ctrl, checkpointPayload(ctrlKey, { [field]: bad }),
+				);
+				expect(res.status, `${field}=${JSON.stringify(bad)}`).toBe(400);
+				expect(body.error).toBe("bad_request");
+			}
+		}
+	});
+
 	test("POST accepts maximum-length fields and zero token counts", async () => {
-		const { srv, towerId, ctrlKey, ctrl } = await setupTowerWorld();
+		const { srv, towerId, ctrlKey, ctrl } = await setupTower();
 		const { res, body } = await postCheckpoint(
 			srv,
 			towerId,
@@ -209,14 +229,14 @@ describe("compaction checkpoints HTTP API", () => {
 		["negative seq", "/-3"],
 		["non-integer seq", "/abc"],
 	])("GET rejects %s with 400 bad_request", async (_label, suffix) => {
-		const { srv, towerId, ctrl } = await setupTowerWorld();
+		const { srv, towerId, ctrl } = await setupTower();
 		const { res, body } = await getCheckpoints<ErrorResponse>(srv, towerId, ctrl, suffix);
 		expect(res.status).toBe(400);
 		expect(body.error).toBe("bad_request");
 	});
 
 	test("persists checkpoints and monotonic sequence across server restarts on schema v24", async () => {
-		const { home, srv, towerId, ctrlKey, ctrl } = await setupTowerWorld();
+		const { home, srv, towerId, ctrlKey, ctrl } = await setupTower();
 		const db = new Database(path.join(home, "airport.db"), { readonly: true });
 		try {
 			expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(24);
