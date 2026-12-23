@@ -249,7 +249,7 @@ export interface Rig {
 	session: { name?: string; source?: "auto" | "user"; entries: object[] };
 	ctx: (over?: Partial<Ctx>) => Ctx;
 	fire: (event: string, payload?: object, ctx?: Ctx) => Promise<unknown>;
-	run: (tool: "ticket" | "flight" | "flightplan" | "report" | "scratchpad" | "board", params: object, ctx?: Ctx) => Promise<Outcome>;
+	run: (tool: "ticket" | "flight" | "flightplan" | "report" | "scratchpad", params: object, ctx?: Ctx) => Promise<Outcome>;
 	/** Runs the timer's callback once, which must hand back a promise, and waits for it: the round's. */
 	round: () => Promise<void>;
 	/** The reporters the scripted omp was started as. */
@@ -297,7 +297,6 @@ export async function boot(
 		["shared/server", "deliveries.ts"],
 		["shared/server", "tickets.ts"],
 		["shared/server", "news.ts"],
-		["shared/server", "board.ts"],
 		["shared/server", "machine.ts"],
 		["shared", "lifecycle.ts"],
 		["shared", "compaction.ts"],
@@ -306,7 +305,6 @@ export async function boot(
 		["shared", "status-format.ts"],
 		["shared", "turns.ts"],
 		["shared", "flight-params.ts"],
-		["shared", "board-tool.ts"],
 		["shared", "ticket-tool.ts"],
 		["shared", "ticket-text.ts"],
 		["shared", "report-tool.ts"],

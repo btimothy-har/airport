@@ -14,10 +14,10 @@ export function serverNews(client: AirportClient): NewsDomain {
 				return {
 					counts: res.counts,
 					entries: res.updates.map(toNewsEntry),
-					posts: res.messages,
+					messages: res.messages,
 					conditions: res.conditions,
 					cursor: res.cursor,
-					post_cursor: res.post_cursor,
+					message_cursor: res.message_cursor,
 					status: res.status ?? undefined,
 				};
 			} catch (error) {

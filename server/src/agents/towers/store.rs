@@ -9,7 +9,7 @@ use crate::agents::towers::contract::{
     UpdateControllerStateRequest, UpdateTowerRequest,
 };
 use crate::contract::ServerEvent;
-use crate::message_board::store::unread_pilot_posts;
+use crate::messages::store::{newest_message_id, unread_controller_messages};
 use crate::store::{
     Store, StoreError, TOWER_COLS, internal, now_ms, row_to_tower, validate_workspace_id,
     workspace_conflict,
@@ -238,19 +238,19 @@ fn read_controller_state(
 ) -> Result<ControllerState, StoreError> {
     let row: Option<(Option<i64>, Option<i64>, Option<i64>)> = conn
         .query_row(
-            "SELECT watch_seconds, log_cursor, post_cursor FROM controller_state WHERE tower_id = ?1",
+            "SELECT watch_seconds, log_cursor, message_cursor FROM controller_state WHERE tower_id = ?1",
             params![tower_id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()
         .map_err(internal)?;
-    let (watch, cursor, post_cursor) = row.unwrap_or((None, None, None));
+    let (watch, cursor, message_cursor) = row.unwrap_or((None, None, None));
     let conditions = read_conditions(conn, tower_id)?;
     Ok(ControllerState {
         tower_id: tower_id.to_string(),
         watch_seconds: watch.unwrap_or(DEFAULT_WATCH_SECONDS),
         log_cursor: cursor.unwrap_or(0),
-        post_cursor: post_cursor.unwrap_or(0),
+        message_cursor: message_cursor.unwrap_or(0),
         conditions,
     })
 }
@@ -660,13 +660,13 @@ pub(crate) fn read_inbox_conn(
         .ok_or_else(|| StoreError::NotFound(format!("tower '{tower_id}' not found")))?;
     let existing: Option<(Option<i64>, Option<i64>)> = conn
         .query_row(
-            "SELECT log_cursor, post_cursor FROM controller_state WHERE tower_id = ?1",
+            "SELECT log_cursor, message_cursor FROM controller_state WHERE tower_id = ?1",
             params![tower_id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
         .map_err(internal)?;
-    let (existing_cursor, existing_post_cursor) = existing.unwrap_or((None, None));
+    let (existing_cursor, existing_message_cursor) = existing.unwrap_or((None, None));
     let newest = newest_update_id(conn)?;
     let effective_cursor = existing_cursor.or(created_log_cursor);
     let (updates, cursor) = match effective_cursor {
@@ -676,9 +676,9 @@ pub(crate) fn read_inbox_conn(
             (updates, after.max(newest))
         }
     };
-    let after_post = existing_post_cursor.unwrap_or(0);
-    let messages = unread_pilot_posts(conn, tower_id, after_post)?;
-    let post_cursor = after_post.max(messages.last().map(|p| p.id).unwrap_or(0));
+    let after_message = existing_message_cursor.unwrap_or(0);
+    let messages = unread_controller_messages(conn, tower_id, after_message)?;
+    let message_cursor = after_message.max(messages.last().map(|m| m.id).unwrap_or(0));
 
     let conditions = unread_conditions_conn(conn, tower_id, &tower_place, clock, herdr)?;
 
@@ -694,12 +694,12 @@ pub(crate) fn read_inbox_conn(
         messages,
         conditions,
         cursor,
-        post_cursor,
+        message_cursor,
         status: None,
     })
 }
 
-/// Compute unread server-owned flight conditions for one tower without touching tickets or posts.
+/// Compute unread server-owned flight conditions for one tower without touching tickets or messages.
 pub(crate) fn unread_conditions_conn(
     conn: &Connection,
     tower_id: &str,
@@ -1102,11 +1102,11 @@ pub fn mark_inbox_read(
     {
         return Err(StoreError::BadRequest("cursor must be 0 or greater".into()));
     }
-    if let Some(pc) = req.post_cursor
-        && pc < 0
+    if let Some(mc) = req.message_cursor
+        && mc < 0
     {
         return Err(StoreError::BadRequest(
-            "post_cursor must be 0 or greater".into(),
+            "message_cursor must be 0 or greater".into(),
         ));
     }
     for entry in req.conditions.iter().chain(req.cleared_conditions.iter()) {
@@ -1125,18 +1125,9 @@ pub fn mark_inbox_read(
             .ok_or_else(|| StoreError::NotFound(format!("tower '{tower_id}' not found")))?;
         let newest_update = newest_update_id(&tx)?;
         let clamped_cursor = req.cursor.map(|c| c.min(newest_update));
-        let newest_post: i64 = tx
-            .query_row(
-                "SELECT COALESCE(MAX(p.id), 0)
-                 FROM message_board_posts p
-                 JOIN message_board_topics t ON t.id = p.topic_id
-                 WHERE t.tower_id = ?1",
-                params![tower_id],
-                |r| r.get(0),
-            )
-            .map_err(internal)?;
-        let clamped_post_cursor = req.post_cursor.map(|pc| pc.min(newest_post));
-        if clamped_cursor.is_some() || clamped_post_cursor.is_some() {
+        let newest_message = newest_message_id(&tx, tower_id)?;
+        let clamped_message_cursor = req.message_cursor.map(|mc| mc.min(newest_message));
+        if clamped_cursor.is_some() || clamped_message_cursor.is_some() {
             let init_log_cursor = match (clamped_cursor, created_log_cursor) {
                 (Some(c), Some(created)) => Some(c.max(created)),
                 (Some(c), None) => Some(c),
@@ -1144,20 +1135,20 @@ pub fn mark_inbox_read(
                 (None, None) => None,
             };
             tx.execute(
-                "INSERT INTO controller_state (tower_id, log_cursor, post_cursor) VALUES (?1, ?2, ?3)
+                "INSERT INTO controller_state (tower_id, log_cursor, message_cursor) VALUES (?1, ?2, ?3)
                  ON CONFLICT (tower_id) DO UPDATE SET
                      log_cursor = CASE
                          WHEN ?4 IS NULL THEN log_cursor
                          ELSE MAX(COALESCE(log_cursor, ?5, 0), ?4)
                      END,
-                     post_cursor = CASE
-                         WHEN excluded.post_cursor IS NULL THEN post_cursor
-                         ELSE MAX(COALESCE(post_cursor, 0), excluded.post_cursor)
+                     message_cursor = CASE
+                         WHEN excluded.message_cursor IS NULL THEN message_cursor
+                         ELSE MAX(COALESCE(message_cursor, 0), excluded.message_cursor)
                      END",
                 params![
                     tower_id,
                     init_log_cursor,
-                    clamped_post_cursor,
+                    clamped_message_cursor,
                     clamped_cursor,
                     created_log_cursor,
                 ],

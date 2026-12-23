@@ -146,7 +146,7 @@ async function startWorld(opts: { withFlight?: boolean } = {}): Promise<TestWorl
 			charter: "Live omp test",
 			repo: { key: placeKey, label: TOWER_LABEL, main: repo },
 			terminal: TERMINAL,
-			launched: 1_000,
+			launched: Date.now(),
 			copy: { path: worktree, branch: "wt/a", base: "main" },
 		});
 	}
@@ -317,55 +317,6 @@ describe("a real omp against the real Rust server", () => {
 		expect(userTexts(secondTurn)).toContain(expectedEnvelope);
 	}, 120_000);
 
-	test("the board tool is registered and usable in both roles, and a post mentioning a pilot arrives in the prompt-taught envelope", async () => {
-		const world = await startWorld();
-
-		// Start live pilot that reads the topic and posts a reply when the mention arrives.
-		const pilotProvider = standInProvider([
-			{ tool: "board", input: { op: "read", topic: 1 } },
-			{ tool: "board", input: { op: "post", topic: 1, text: "Pilot reply on board." } },
-			"text",
-		]);
-		openProviders.push(pilotProvider);
-		const pilot = await spawnInteractive(world.worktree, world.pilotEnv(pilotProvider.url));
-		await waitForPilotRegistered(world);
-
-		// Controller creates a topic mentioning flight `a` and lists topics.
-		const controllerProvider = standInProvider([
-			{ tool: "board", input: { op: "post", title: "Release sync", text: "Check the lockfile.", mentions: [FLIGHT_ID] } },
-			{ tool: "board", input: { op: "topics" } },
-			"text",
-		]);
-		openProviders.push(controllerProvider);
-		await runPrint(world.repo, world.controllerEnv(controllerProvider.url));
-
-		await until("pilot replied on board", async () => {
-			const topic = await world.human.messageBoard.getTopic(1);
-			return topic.posts.length >= 2;
-		});
-		await until("pilot provider turn with board post result", () => toolTurns(pilotProvider.requests).length >= 3);
-		await pilot.stop();
-
-		// Controller checks: board tool registered, post and topics succeeded.
-		const cTurns = toolTurns(controllerProvider.requests);
-		expect(cTurns[0].tools!.map(t => t.name.replace(/^_/, ""))).toContain("board");
-		const cResults = cTurns.slice(1, 3).map(r => partsOf(r.messages.at(-1))[0]);
-		expect(cResults.map(r => r?.is_error ?? false)).toEqual([false, false]);
-		expect(resultText(cResults[1])).toContain("Release sync");
-
-		// Pilot checks: board tool registered, mention arrived in prompt-taught envelope, read & post succeeded.
-		const pTurns = toolTurns(pilotProvider.requests);
-		expect(pTurns[0].tools!.map(t => t.name.replace(/^_/, ""))).toContain("board");
-		const mention = userTexts(pTurns[0]).find(t => t.includes("on message board topic #1"));
-		expect(mention).toMatch(/^\[from the controller on message board topic #1 \(message [0-9a-f]+\)\]\nTopic: Release sync\n\nCheck the lockfile\.\n\[end of message [0-9a-f]+\]$/);
-		const pResults = pTurns.slice(1, 3).map(r => partsOf(r.messages.at(-1))[0]);
-		expect(pResults.map(r => r?.is_error ?? false)).toEqual([false, false]);
-		expect(resultText(pResults[0])).toContain("Check the lockfile.");
-
-		const topic = await world.human.messageBoard.getTopic(1);
-		expect(topic.posts.map(p => p.text)).toEqual(["Check the lockfile.", "Pilot reply on board."]);
-	}, 120_000);
-
 	test("the controller's SSE stream receives pushed unread counts from the server and flight updates shows them and moves the cursors", async () => {
 		const world = await startWorld({ withFlight: false });
 		const provider = standInProvider([
@@ -398,14 +349,14 @@ describe("a real omp against the real Rust server", () => {
 	}, 120_000);
 
 	test("a pilot message arriving during the controller's reply after flight updates still delivers a count-only line once idle", async () => {
-		const world = await startWorld({ withFlight: false });
+		const world = await startWorld();
 		let turn = 0;
 		const provider = standInProvider(async () => {
 			turn++;
 			if (turn === 1) return { tool: "flight", input: { op: "updates" } };
 			if (turn === 2) {
 				// flight updates has returned and marked message 1 read; controller is still mid-turn replying.
-				await world.pilot.messageBoard.createTopic(world.towerId, { title: "Second", text: "secret-second-pilot-note" });
+				await world.pilot.machine.sendMessage(world.towerId, { to: "controller", text: "secret-second-pilot-note" });
 				return "text";
 			}
 			return "text";
@@ -417,7 +368,7 @@ describe("a real omp against the real Rust server", () => {
 			return row?.presence === "live";
 		});
 
-		await world.pilot.messageBoard.createTopic(world.towerId, { title: "First", text: "secret-first-pilot-note" });
+		await world.pilot.machine.sendMessage(world.towerId, { to: "controller", text: "secret-first-pilot-note" });
 		await until("controller received second unread count turn after reply", () => toolTurns(provider.requests).length >= 3);
 		await controller.stop();
 
@@ -431,13 +382,13 @@ describe("a real omp against the real Rust server", () => {
 	}, 120_000);
 
 	test("a pilot message arriving mid-turn delivers as a custom aside at the next step boundary without interrupting the running tool", async () => {
-		const world = await startWorld({ withFlight: false });
+		const world = await startWorld();
 		let turn = 0;
 		const provider = standInProvider(async () => {
 			turn++;
 			if (turn === 1) {
-				// Controller is mid-turn waiting on this provider reply; post a board message so the SSE aside queues before the tool step boundary.
-				await world.pilot.messageBoard.createTopic(world.towerId, { title: "Mid-turn", text: "secret-mid-turn-body" });
+				// Controller is mid-turn waiting on this provider reply; send a pilot message so the SSE aside queues before the tool step boundary.
+				await world.pilot.machine.sendMessage(world.towerId, { to: "controller", text: "secret-mid-turn-body" });
 				await Bun.sleep(200);
 				return { tool: "flight", input: { op: "status" } };
 			}

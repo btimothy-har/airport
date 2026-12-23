@@ -5,7 +5,7 @@ import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { WINDOW_MS } from "../../controller/window.ts";
 import { AFTER_TURN_MS } from "../../shared/turns.ts";
 import { CONTROLLER_ENV, boot, closeRigs } from "../../../testing/extension-rig.ts";
-import { activeTimers, customUnread, pilotClient, waitFor, waitForLive } from "./look-helpers.ts";
+import { activeTimers, customUnread, pilotClient, sendToController, waitFor, waitForLive } from "./look-helpers.ts";
 
 afterEach(closeRigs);
 afterAll(closeRigs);
@@ -53,7 +53,7 @@ describe("the controller's pushed inbox notifier", () => {
 			await controller.fire("session_start");
 			await waitForLive(controller);
 			const pilot = await pilotClient(controller);
-			const postMsg = (body: string) => pilot.messageBoard.createTopic(controller.space, { title: "Update", text: body });
+			const sendMsg = (body: string) => sendToController(pilot, controller.space, body);
 			const waitSseTotal = async (expectedTotal: number, fromIndex: number) => {
 				await waitFor(() => sseTotals.slice(fromIndex).includes(expectedTotal));
 				await new Promise(resolve => setImmediate(resolve));
@@ -61,7 +61,7 @@ describe("the controller's pushed inbox notifier", () => {
 			};
 			const postAndWaitSse = async (body: string, expectedTotal: number) => {
 				const from = sseTotals.length;
-				await postMsg(body);
+				await sendMsg(body);
 				await waitSseTotal(expectedTotal, from);
 			};
 
@@ -80,7 +80,7 @@ describe("the controller's pushed inbox notifier", () => {
 				return;
 			}
 			// Message 1 arrives while idle and opens the 10-second window.
-			await postMsg("secret-first-msg");
+			await sendMsg("secret-first-msg");
 			await waitFor(() => controller.messages.length === 1);
 			expect(controller.messages[0]).toEqual(customUnread(1));
 			const item1Window = activeTimers(controller, WINDOW_MS)[0];
@@ -125,7 +125,7 @@ describe("the controller's pushed inbox notifier", () => {
 				} else if (moment === "after_mark_coalesced") {
 					dropSse = true;
 					await controller.run("flight", { op: "updates" });
-					await postMsg("secret-second-msg");
+					await sendMsg("secret-second-msg");
 				} else if (moment === "during_reply") {
 					const from0 = sseTotals.length;
 					await controller.run("flight", { op: "updates" });

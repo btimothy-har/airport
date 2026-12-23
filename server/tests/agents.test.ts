@@ -5,6 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { testServerEnv } from "../../testing/server.ts";
 import type { components } from "../../client/schema.d.ts";
+import { putTestFlight, sendDirectMessage } from "./messages-fixture.ts";
 
 type Tower = components["schemas"]["Tower"];
 type FlightRecord = components["schemas"]["FlightRecord"];
@@ -781,7 +782,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			tower_id: towerId,
 			watch_seconds: 30,
 			log_cursor: 0,
-			post_cursor: 0,
+			message_cursor: 0,
 			conditions: [],
 		});
 
@@ -819,7 +820,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 				body: JSON.stringify(body),
 			});
 
-		// Create two tickets and a message-board topic so cursors are within the clamped range.
+		// Create two tickets and a pilot direct message so cursors are within the clamped range.
 		expect(
 			(await postJson("/api/v1/tickets", { place_key: "/work/repo-t1", place_label: "Repo T1", title: "T1", body: "b" })).status,
 		).toBe(201);
@@ -835,23 +836,19 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		expect(pilotTokRes.status).toBe(201);
 		const pilotTokData: { token_file: string } = await pilotTokRes.json();
 		const pilotAuth = { authorization: `Bearer ${fs.readFileSync(pilotTokData.token_file, "utf8").trim()}` };
-		const topicRes = await fetch(`${url}/api/v1/towers/${towerId}/message-board/topics`, {
-			method: "POST",
-			headers: { ...pilotAuth, "content-type": "application/json" },
-			body: JSON.stringify({ title: "Topic", text: "Hello" }),
-		});
-		expect(topicRes.status).toBe(201);
-		const topicView: { posts: { id: number }[] } = await topicRes.json();
-		const postId = topicView.posts[0].id;
+		await putTestFlight(url, auth, towerId, "f1", { terminal: "t1" });
+		await sendDirectMessage(url, pilotAuth, towerId, "controller", "Hello");
+		const preInbox = (await (await fetch(`${url}/api/v1/towers/${towerId}/inbox`, { headers: auth })).json()) as ControllerInboxResponse;
+		const messageId = preInbox.messages[0]!.id;
 		// Per-tower isolation: advancing otherTowerId's cursor does not move towerId's cursor.
 		expect((await postJson(`/api/v1/towers/${otherTowerId}/inbox/read`, { cursor: 2 })).status).toBe(200);
 		expect(((await (await fetch(`${url}/api/v1/towers/${towerId}/controller`, { headers: auth })).json()) as ControllerState).log_cursor).toBe(0);
 		expect(((await (await fetch(`${url}/api/v1/towers/${otherTowerId}/controller`, { headers: auth })).json()) as ControllerState).log_cursor).toBe(2);
 
 		// Mark read advances cursors forward only.
-		expect((await postJson(`/api/v1/towers/${towerId}/inbox/read`, { cursor: 2, post_cursor: postId })).status).toBe(200);
+		expect((await postJson(`/api/v1/towers/${towerId}/inbox/read`, { cursor: 2, message_cursor: messageId })).status).toBe(200);
 		// Lower cursors must not move cursors backwards.
-		expect((await postJson(`/api/v1/towers/${towerId}/inbox/read`, { cursor: 1, post_cursor: 0 })).status).toBe(200);
+		expect((await postJson(`/api/v1/towers/${towerId}/inbox/read`, { cursor: 1, message_cursor: 0 })).status).toBe(200);
 
 		const inboxRes = await fetch(`${url}/api/v1/towers/${towerId}/inbox`, { headers: auth });
 		expect(inboxRes.status).toBe(200);
@@ -861,7 +858,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			messages: [],
 			conditions: [],
 			cursor: 2,
-			post_cursor: postId,
+			message_cursor: messageId,
 		});
 
 		// Seed flight_conditions rows and verify cleared_conditions deletes only exact (flight_terminal, condition, hold_number) matches.
@@ -888,7 +885,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		const t1State: ControllerState = await (await fetch(`${url}/api/v1/towers/${towerId}/controller`, { headers: auth })).json();
 		expect(t1State).toMatchObject({
 			log_cursor: 2,
-			post_cursor: postId,
+			message_cursor: messageId,
 			conditions: [
 				{ flight_terminal: "f2@t2", condition: "ended" },
 				{ flight_terminal: "f3@t3", condition: "held", hold_number: 1 },
@@ -906,11 +903,11 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		).json();
 		expect(t1AfterClear.conditions).toEqual([{ flight_terminal: "f2@t2", condition: "ended" }]);
 
-		// Invalid cursor, blank flight_terminal, negative post_cursor, hold_number on non-held, and hold_number < 1 return 400.
+		// Invalid cursor, blank flight_terminal, negative message_cursor, hold_number on non-held, and hold_number < 1 return 400.
 		for (const badBody of [
 			{ cursor: -1 },
 			{ conditions: [{ flight_terminal: "   ", condition: "idle" }] },
-			{ post_cursor: -1 },
+			{ message_cursor: -1 },
 			{ conditions: [{ flight_terminal: "f1@t1", condition: "idle", hold_number: 1 }] },
 			{ conditions: [{ flight_terminal: "f1@t1", condition: "held", hold_number: 0 }] },
 		]) {
@@ -928,13 +925,13 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			tower_id: towerId,
 			watch_seconds: 45,
 			log_cursor: 2,
-			post_cursor: postId,
+			message_cursor: messageId,
 			conditions: [{ flight_terminal: "f2@t2", condition: "ended" }],
 		});
 		const t1InboxAfter: ControllerInboxResponse = await (
 			await fetch(`${second.url}/api/v1/towers/${towerId}/inbox`, { headers: second.auth })
 		).json();
-		expect(t1InboxAfter).toMatchObject({ cursor: 2, post_cursor: postId, conditions: [] });
+		expect(t1InboxAfter).toMatchObject({ cursor: 2, message_cursor: messageId, conditions: [] });
 	});
 
 	test("scrub-context aggregates reports_enabled, deduplicated place_paths, worktrees, and flight_titles", async () => {
@@ -1016,7 +1013,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		await assertRoleMatrix(url, roles, matrix);
 	});
 
-	test("controller inbox returns unread pilot board posts of own tower only, never seeds post_cursor on read, and persists read marks across restart", async () => {
+	test("controller inbox returns unread pilot direct messages of own tower only, never seeds message_cursor on read, and persists read marks across restart", async () => {
 		const home = mkHome();
 		const first = await startServer(home);
 		const { url, auth } = first;
@@ -1037,50 +1034,45 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		const pilot1 = await mint({ role: "pilot", tower_id: towerId, flight_id: "falcon-1", terminal_key: "p1" });
 		const pilot2 = await mint({ role: "pilot", tower_id: otherTowerId, flight_id: "heron-2", terminal_key: "p2" });
 
+		await putTestFlight(url, auth, towerId, "falcon-1", { terminal: "p1" });
+		await putTestFlight(url, auth, otherTowerId, "heron-2", { terminal: "p2" });
+
 		const post = (base: string, p: string, headers: Record<string, string>, body: unknown) =>
 			fetch(`${base}${p}`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) });
 		const fetchInbox = async (base: string) =>
 			(await (await fetch(`${base}/api/v1/towers/${towerId}/inbox`, { headers: ctrl1 })).json()) as ControllerInboxResponse;
 
-		// The pilot posts before the first news poll; the controller replies; the other pilot posts in the other tower.
-		const t1Topic = await post(url, `/api/v1/towers/${towerId}/message-board/topics`, pilot1, {
-			title: "From falcon-1",
-			text: "Need a \u202eruling",
-		});
-		expect(t1Topic.status).toBe(201);
-		const t1TopicView: { id: number; posts: { id: number }[] } = await t1Topic.json();
-		const pilotPost1Id = t1TopicView.posts[0].id;
+		// Pilot1 sends before the first poll; pilot2 sends in the other tower.
+		await sendDirectMessage(url, pilot1, towerId, "controller", "Need a \u202eruling");
+		await sendDirectMessage(url, pilot2, otherTowerId, "controller", "Not for t1");
 
-		expect((await post(url, `/api/v1/message-board/topics/${t1TopicView.id}/posts`, ctrl1, { text: "Controller reply" })).status).toBe(201);
-		expect((await post(url, `/api/v1/towers/${otherTowerId}/message-board/topics`, pilot2, { title: "Other tower", text: "Not for t1" })).status).toBe(201);
-
-		// Reading inbox must NOT seed or advance post_cursor: pilotPost1Id stays unread across polls.
+		// Reading inbox must NOT seed or advance message_cursor: pilotMsg1Id stays unread across polls.
+		const firstRead = await fetchInbox(url);
+		expect(firstRead.messages).toHaveLength(1);
+		const pilotMsg1Id = firstRead.messages[0]!.id;
 		for (let i = 0; i < 2; i++) {
 			const inbox = await fetchInbox(url);
-			expect(inbox.messages.map(p => p.id)).toEqual([pilotPost1Id]);
-			expect(inbox.messages[0].text).toBe("Need a \ufffdruling");
-			expect(inbox.post_cursor).toBe(pilotPost1Id);
+			expect(inbox.messages.map(m => m.id)).toEqual([pilotMsg1Id]);
+			expect(inbox.messages[0]!.text).toBe("Need a \ufffdruling");
+			expect(inbox.message_cursor).toBe(pilotMsg1Id);
 		}
 
-		// Marking read with post_cursor persists across server restart and does not move backwards.
-		expect((await post(url, `/api/v1/towers/${towerId}/inbox/read`, ctrl1, { post_cursor: pilotPost1Id })).status).toBe(200);
-		expect((await post(url, `/api/v1/towers/${towerId}/inbox/read`, ctrl1, { post_cursor: 0 })).status).toBe(200);
+		// Marking read with message_cursor persists across server restart and does not move backwards.
+		expect((await post(url, `/api/v1/towers/${towerId}/inbox/read`, ctrl1, { message_cursor: pilotMsg1Id })).status).toBe(200);
+		expect((await post(url, `/api/v1/towers/${towerId}/inbox/read`, ctrl1, { message_cursor: 0 })).status).toBe(200);
 
 		first.proc.kill("SIGKILL");
 		await first.proc.exited;
 		const second = await startServer(home);
 		const afterRestart = await fetchInbox(second.url);
 		expect(afterRestart.messages).toEqual([]);
-		expect(afterRestart.post_cursor).toBe(pilotPost1Id);
+		expect(afterRestart.message_cursor).toBe(pilotMsg1Id);
 
-		// A new post from the first tower’s pilot shows up after the persisted cursor.
-		const pilotPost2Res = await post(second.url, `/api/v1/message-board/topics/${t1TopicView.id}/posts`, pilot1, {
-			text: "Follow-up",
-		});
-		expect(pilotPost2Res.status).toBe(201);
-		const pilotPost2: { id: number } = await pilotPost2Res.json();
-		const afterPost2 = await fetchInbox(second.url);
-		expect(afterPost2.messages.map(p => p.id)).toEqual([pilotPost2.id]);
-		expect(afterPost2.post_cursor).toBe(pilotPost2.id);
+		// A new message from the first tower’s pilot shows up after the persisted cursor.
+		await sendDirectMessage(second.url, pilot1, towerId, "controller", "Follow-up");
+		const afterMsg2 = await fetchInbox(second.url);
+		expect(afterMsg2.messages.map(m => m.text)).toEqual(["Follow-up"]);
+		expect(afterMsg2.messages[0]!.id).toBeGreaterThan(pilotMsg1Id);
+		expect(afterMsg2.message_cursor).toBe(afterMsg2.messages[0]!.id);
 	});
 });

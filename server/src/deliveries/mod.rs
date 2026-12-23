@@ -2,6 +2,7 @@ pub mod contract;
 pub(crate) mod moves;
 pub mod routes;
 pub mod store;
+pub mod with_message;
 pub use contract::*;
 
 pub use routes::{

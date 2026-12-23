@@ -24,7 +24,7 @@ const addFlight = async (rig: Rig, id = "a", title = "Work on auth", terminal = 
 		repo: { key: ALPHA.main, label: ALPHA.label, main: ALPHA.main, folder: null },
 		effort: "med",
 		terminal,
-		launched: 1000,
+		launched: Date.now(),
 		copy: { kind: "full", path: `/work/wt/${id}`, branch: `feat/${id}`, base: "refs/remotes/origin/main" },
 	});
 };
@@ -32,9 +32,10 @@ const addFlight = async (rig: Rig, id = "a", title = "Work on auth", terminal = 
 describe("server-backed flight updates", () => {
 	test("flight updates without status uses /inbox and /inbox/read with zero CLI calls, and omits status", async () => {
 		const controller = await boot(CONTROLLER_ENV);
+		await addFlight(controller, "a", "Work on auth", "t7");
 		const pilot = await pilotClient(controller);
 		const ticket = await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Fix auth", body: "b" });
-		await pilot.messageBoard.createTopic(controller.space, { title: "Check", text: "Need a ruling." });
+		await pilot.machine.sendMessage(controller.space, { to: "controller", text: "Need a ruling." });
 
 		const urls: string[] = [];
 		const realFetch = globalThis.fetch;
@@ -51,7 +52,8 @@ describe("server-backed flight updates", () => {
 
 			expect(first.text).toStartWith("2 unread updates, now marked read ");
 			expect(first.text).toContain(`Flight a filed #${ticket.id}:`);
-			expect(first.text).toContain("Need a ruling.");
+			expect(first.text).toContain("- From flight a,");
+			expect(first.text).toContain("  | Need a ruling.");
 			expect(first.text).not.toContain("Queue (");
 
 			const second = await controller.run("flight", { op: "updates" });
@@ -105,7 +107,7 @@ describe("server-backed flight updates", () => {
 							...(condition === "held" ? { hold_number: 2 } : {}),
 						})),
 						cursor: 0,
-						post_cursor: 0,
+						message_cursor: 0,
 					}),
 					{ status: 200, headers: { "content-type": "application/json" } },
 				);
@@ -155,30 +157,95 @@ describe("server-backed flight updates", () => {
 		expect(third).toEqual({ text: "No unread updates." });
 	});
 
-	test("caps partial message pulls at PULL_COUNT and advances post_cursor only past shown messages", async () => {
+	test("caps partial message pulls at PULL_COUNT and advances message_cursor only past shown messages", async () => {
 		const controller = await boot(CONTROLLER_ENV);
+		await addFlight(controller, "a");
 		const pilot = await pilotClient(controller);
 		for (let i = 1; i <= PULL_COUNT + 2; i++) {
-			await pilot.messageBoard.createTopic(controller.space, { title: `Thread ${i}`, text: `Message ${i}` });
+			await pilot.machine.sendMessage(controller.space, { to: "controller", text: `Message ${i}` });
 		}
 		const first = await controller.run("flight", { op: "updates" });
 		expect(first.text).toStartWith(`${PULL_COUNT} unread updates, now marked read`);
 		expect(first.text).toContain("2 more unread: run `flight updates` again.");
+		expect((await controller.server!.admin.agents.getControllerState(controller.space)).message_cursor).toBe(PULL_COUNT);
 
 		const second = await controller.run("flight", { op: "updates" });
 		expect(second.text).toStartWith("2 unread updates, now marked read");
 		expect(second.text).not.toContain("more unread");
+		expect((await controller.server!.admin.agents.getControllerState(controller.space)).message_cursor).toBe(PULL_COUNT + 2);
 
 		const third = await controller.run("flight", { op: "updates" });
 		expect(third).toEqual({ text: "No unread updates." });
 	});
 
+	test("renders pilot messages as From flight and program messages without sender as From airport, advancing message_cursor", async () => {
+		const controller = await boot({ ...CONTROLLER_ENV, AIRPORT_SERVER_URL: "http://127.0.0.1:1" }, { server: false });
+		const now = Date.now();
+		let markedBody: unknown;
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			const method = init?.method ?? "GET";
+			const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+			if (method === "GET" && url.endsWith(`/towers/${controller.space}`)) {
+				return json({ id: controller.space, place_key: ALPHA.main, place_path: ALPHA.main, repo_label: ALPHA.label, label: "alpha", reports_enabled: true, created_at: 1000, ended_at: null });
+			}
+			if (method === "GET" && url.endsWith(`/towers/${controller.space}/flights`)) {
+				return json({ flights: [] });
+			}
+			if (method === "GET" && url.includes(`/towers/${controller.space}/inbox`)) {
+				return json({
+					counts: { total: 2, updates: 0, messages: 2, conditions: 0 },
+					updates: [],
+					messages: [
+						{
+							id: 10,
+							tower_id: controller.space,
+							sender_kind: "pilot",
+							sender: "owl-1",
+							recipient: "controller",
+							text: "Need a ruling.",
+							at: now,
+						},
+						{
+							id: 11,
+							tower_id: controller.space,
+							sender_kind: "program",
+							recipient: "controller",
+							text: "Flight owl-1 build passed its estimate.\nCheck the diff size.",
+							at: now,
+						},
+					],
+					conditions: [],
+					cursor: 0,
+					message_cursor: 11,
+				});
+			}
+			if (method === "POST" && url.includes(`/towers/${controller.space}/inbox/read`)) {
+				markedBody = JSON.parse(String(init?.body));
+				return json({ total: 0, updates: 0, messages: 0, conditions: 0 });
+			}
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			const out = await controller.run("flight", { op: "updates" });
+			expect(out.isError).toBeUndefined();
+			expect(out.text).toContain("2 unread updates, now marked read");
+			expect(out.text).toContain("- From flight owl-1, just now:\n  | Need a ruling.");
+			expect(out.text).toContain("- From airport, just now:\n  | Flight owl-1 build passed its estimate.\n  | Check the diff size.");
+			expect(markedBody).toEqual({ cursor: 0, message_cursor: 11, conditions: [] });
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
+
 	test("stops showing long multi-byte messages before PULL_LIMIT bytes and reports remaining unread", async () => {
 		const controller = await boot(CONTROLLER_ENV);
+		await addFlight(controller, "a");
 		const pilot = await pilotClient(controller);
 		const hugeBody = "𐐷".repeat(1950); // 1950 Unicode scalar values = 7800 UTF-8 bytes each; 4 messages exceed 30 KiB PULL_LIMIT
 		for (let i = 1; i <= 6; i++) {
-			await pilot.messageBoard.createTopic(controller.space, { title: `Wide ${i}`, text: hugeBody });
+			await pilot.machine.sendMessage(controller.space, { to: "controller", text: hugeBody });
 		}
 		const out = await controller.run("flight", { op: "updates" });
 		const shown = Number(out.text.match(/^(\d+) unread updates?, now marked read/)?.[1] ?? 0);

@@ -129,7 +129,7 @@ async fn create_channel(
     caller: WorkspaceCaller,
     ApiJson(req): ApiJson<CreateWorkspaceChannelRequest>,
 ) -> Result<Response, Response> {
-    if req.ask == Some(true) || req.sent_now == Some(true) {
+    if req.sent_now == Some(true) {
         return Ok(not_implemented().await);
     }
     let message = state
@@ -175,7 +175,7 @@ async fn post_message(
     ApiPath((_, channel_id)): ApiPath<(String, i64)>,
     ApiJson(req): ApiJson<PostWorkspaceMessageRequest>,
 ) -> Result<Response, Response> {
-    if req.ask == Some(true) || req.sent_now == Some(true) {
+    if req.sent_now == Some(true) {
         return Ok(not_implemented().await);
     }
     let message = state

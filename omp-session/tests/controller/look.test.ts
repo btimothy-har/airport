@@ -8,7 +8,7 @@ import { unreadLine } from "../../controller/updates.ts";
 import { WINDOW_MS } from "../../controller/window.ts";
 import { AFTER_TURN_MS } from "../../shared/turns.ts";
 import { ALPHA, CONTROLLER_ENV, boot, closeRigs } from "../../../testing/extension-rig.ts";
-import { activeTimers, customUnread, pilotClient, waitFor, waitForLive } from "./look-helpers.ts";
+import { activeTimers, customUnread, pilotClient, sendToController, waitFor, waitForLive } from "./look-helpers.ts";
 
 afterEach(closeRigs);
 afterAll(closeRigs);
@@ -36,7 +36,7 @@ describe("the controller's pushed inbox notifier", () => {
 
 		// A pilot message with distinct secret text queues inside the open 10 s window and delivers count 2 at window end with zero message text.
 		const firstWindow = activeTimers(controller, WINDOW_MS)[0];
-		await pilot.messageBoard.createTopic(controller.space, { title: "Question", text: "secret pilot body 999" });
+		await sendToController(pilot, controller.space, "secret pilot body 999");
 		await Bun.sleep(150);
 		expect(controller.messages).toHaveLength(1);
 		await firstWindow.run();
