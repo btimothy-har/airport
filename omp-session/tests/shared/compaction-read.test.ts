@@ -228,7 +228,7 @@ describe("flight checkpoints tool", () => {
 		const ctrlList = await controller.run("flight", { op: "checkpoints" });
 		expect(ctrlList.isError).toBeUndefined();
 		expect(ctrlList.text.startsWith(AGENT_TEXT_MARK)).toBe(true);
-		expect(ctrlList.text).toContain(`Session omp-2 (controller, ${controller.space}/controller):`);
+		expect(ctrlList.text).toContain(`Session omp-2 (controller, controller:${controller.space}):`);
 		expect(ctrlList.text).toContain("[threshold, 25000->12000 tokens, entry ctrl-e1]: Short ctrl 1");
 		expect(ctrlList.text).toContain(`[overflow, 31000->? tokens, entry ctrl-e2]: ${sentinel2}`);
 		expect(ctrlList.text).toContain(`Session omp-pilot-1 (flight a, ${controller.space}/a@t7):`);
@@ -247,7 +247,7 @@ describe("flight checkpoints tool", () => {
 		expect(ctrlFlightList.text).toContain("[idle, 22000->9500 tokens, entry pilot-e1]: Pilot short");
 
 		const ctrlSingle = await controller.run("flight", { op: "checkpoints", checkpoint: 1 });
-		expect(ctrlSingle.text).toContain(`· controller · reason threshold · tokens 25000 -> 12000\n${AGENT_TEXT_MARK}\nSession: omp-2 (${controller.space}/controller) · entry ctrl-e1`);
+		expect(ctrlSingle.text).toContain(`· controller · reason threshold · tokens 25000 -> 12000\n${AGENT_TEXT_MARK}\nSession: omp-2 (controller:${controller.space}) · entry ctrl-e1`);
 		expect(ctrlSingle.text.indexOf(AGENT_TEXT_MARK)).toBeGreaterThan(0);
 		expect(ctrlSingle.text.indexOf(AGENT_TEXT_MARK)).toBeLessThan(ctrlSingle.text.indexOf(sentinel1));
 		expect(ctrlSingle.text).toContain(`Short summary:\n| Short ctrl 1\nSummary:\n| ${sentinel1}\n| Line two of ctrl 1`);

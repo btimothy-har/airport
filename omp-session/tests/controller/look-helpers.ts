@@ -46,7 +46,7 @@ export const waitForLive = async (rig: Rig): Promise<void> => {
 	const admin = rig.server!.admin.agents;
 	const deadline = Date.now() + 4000;
 	while (Date.now() < deadline) {
-		const row = (await admin.listSessions(rig.space, `${rig.space}/controller`)).findLast(r => r.key === `${rig.space}/controller`);
+		const row = (await admin.listSessions(rig.space, `controller:${rig.space}`)).findLast(r => r.key === `controller:${rig.space}`);
 		if (row?.presence === "live") return;
 		await Bun.sleep(20);
 	}
