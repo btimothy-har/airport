@@ -10,7 +10,7 @@ import { ALPHA, CONTROLLER_ENV, boot, closeRigs, type Rig } from "../../../testi
 
 afterEach(closeRigs);
 afterAll(closeRigs);
-const pilotClient = async (rig: Rig, flightId = "a", _terminal = "t7", space = rig.space) => {
+const pilotClient = async (rig: Rig, flightId = "a", terminal = "t7", space = rig.space) => {
 	const srv = rig.server!;
 	let flight = (await srv.admin.agents.listFlights(space)).find(f => f.callsign === flightId);
 	if (!flight) {
