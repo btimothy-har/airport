@@ -44,7 +44,8 @@ pub(super) fn start_uncertain_grace_ms() -> i64 {
         .unwrap_or(30_000)
 }
 
-/// Why a try got no checker.
+/// Why a try got no checker: `HerdrUnreachable` when Herdr was asked and the limit passed before
+/// it answered, `TimedOut` when the limit passed before Herdr was asked, or `Failed`.
 pub(super) enum StartError {
     HerdrUnreachable,
     TimedOut,
