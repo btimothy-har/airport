@@ -50,7 +50,7 @@ fn internal(e: impl std::fmt::Display) -> StoreError {
     StoreError::Internal(e.to_string())
 }
 
-fn kind_to_str(k: DeliveryKind) -> &'static str {
+pub(super) fn kind_to_str(k: DeliveryKind) -> &'static str {
     match k {
         DeliveryKind::Assignment => "assignment",
         DeliveryKind::Direct => "direct",
@@ -221,20 +221,6 @@ pub fn create_delivery_tx(
         },
         event,
     ))
-}
-
-/// Marks a pending delivery row as delivered when an in-process waiter already received the result.
-pub fn settle_pending_delivery(store: &Store, delivery_id: i64) -> Result<bool, StoreError> {
-    let now = now_ms();
-    store.with_conn(|conn| {
-        let rows = conn
-            .execute(
-                "UPDATE deliveries SET state = 'delivered', settled_at = ?1 WHERE id = ?2 AND state = 'pending'",
-                params![now, delivery_id],
-            )
-            .map_err(internal)?;
-        Ok(rows > 0)
-    })
 }
 
 pub fn create_delivery(

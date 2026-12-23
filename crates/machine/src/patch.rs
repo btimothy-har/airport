@@ -264,6 +264,25 @@ pub fn capture_tree(worktree: &Path, runner: &dyn CommandRunner) -> Result<Strin
     write_worktree_tree(worktree, &tmp.0, runner)
 }
 
+/// The commit [`capture_patch`] measures from: the merge base of `HEAD` and `base_ref`.
+pub fn base_commit(
+    worktree: &Path,
+    base_ref: &str,
+    runner: &dyn CommandRunner,
+) -> Result<String, PatchError> {
+    Ok(git_ok(
+        runner,
+        worktree,
+        &["merge-base", "HEAD", base_ref],
+        None,
+        &[],
+        None,
+    )?
+    .stdout
+    .trim()
+    .to_string())
+}
+
 /// Captures `worktree`'s working files (tracked changes and untracked non-ignored files, including
 /// binaries) against the merge base of `HEAD` and `base_ref`, without modifying `HEAD`, the real
 /// index, working files, stashes, or hooks.
@@ -275,17 +294,7 @@ pub fn capture_patch(
     base_ref: &str,
     runner: &dyn CommandRunner,
 ) -> Result<CapturedPatch, PatchError> {
-    let base = git_ok(
-        runner,
-        worktree,
-        &["merge-base", "HEAD", base_ref],
-        None,
-        &[],
-        None,
-    )?
-    .stdout
-    .trim()
-    .to_string();
+    let base = base_commit(worktree, base_ref, runner)?;
     let tmp = TempDir::new()?;
     let tree = write_worktree_tree(worktree, &tmp.0, runner)?;
     diff_into(worktree, &base, &tree, &tmp.0, runner)
@@ -304,6 +313,38 @@ pub fn diff_trees(
 ) -> Result<CapturedPatch, PatchError> {
     let tmp = TempDir::new()?;
     diff_into(worktree, from_tree, to_tree, &tmp.0, runner)
+}
+
+/// Names the files that differ between two trees; a renamed file is named by both its names.
+pub fn changed_paths(
+    worktree: &Path,
+    from_tree: &str,
+    to_tree: &str,
+    runner: &dyn CommandRunner,
+) -> Result<Vec<String>, PatchError> {
+    let out = git_ok(
+        runner,
+        worktree,
+        &[
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--no-relative",
+            "--ignore-submodules=none",
+            from_tree,
+            to_tree,
+        ],
+        Some(TREE_TIMEOUT),
+        &[],
+        None,
+    )?;
+    Ok(out
+        .stdout
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_string)
+        .collect())
 }
 
 #[cfg(test)]

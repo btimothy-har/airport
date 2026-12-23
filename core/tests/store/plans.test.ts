@@ -73,7 +73,7 @@ describe("texts", () => {
 		["a step whose id is not its kind is named with both", aPlan([aStep("build", "planned", { id: "parser" })]), "start build:parser"],
 		["an open step is ended", buildOpen(), "end build"],
 		["a held step awaiting pilot fixes is ended with answers", aPlan([aStep("build", "held", { started: 1100 })]), "answer open items and end build"],
-		["a step being checked is waited for", buildChecking(), "wait for the verdict on build"],
+		["a step being checked is waited for", buildChecking(), "wait for the check of build"],
 		["a held plan says it is held", heldOn(CHECKER_FAILED), HELD],
 		["a complete plan is done", aPlan([aStep("build", "completed")], { state: "complete" }), "the plan is complete"],
 		["an ended plan says who ended it", aPlan([aStep("build", "open")], { state: "ended", ended: { by: "person", reason: "enough" } }), 'the plan was ended by person: "enough"'],

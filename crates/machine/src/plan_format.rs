@@ -72,10 +72,7 @@ fn hold_text(plan: &Plan) -> String {
             format!("step {sid} still has blocking items after 3 or more looks")
         }
         PlanHoldReason::CheckerFailed => {
-            format!(
-                "the checker for step {sid} failed twice: {}",
-                quote(&hold.text)
-            )
+            format!("the checker for step {sid} failed: {}", quote(&hold.text))
         }
         PlanHoldReason::Drop => {
             format!("the pilot asked to drop step {sid}: {}", quote(&hold.text))
@@ -115,7 +112,7 @@ pub fn next_text(plan: &Plan) -> String {
         PlanStepState::Open => format!("end {name}"),
         PlanStepState::Held => format!("answer the blocking items and end {name}"),
         PlanStepState::Checking | PlanStepState::Completed | PlanStepState::Dropped => {
-            format!("wait for the verdict on {name}")
+            format!("wait for the check of {name}")
         }
     }
 }
@@ -186,6 +183,7 @@ mod tests {
             what: PlanLogWhat::Continued,
             who: PlanActor::Controller,
             step: Some("build".into()),
+            look: None,
             text: text.into(),
             at: 1500 + seq,
         };

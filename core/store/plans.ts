@@ -5,7 +5,7 @@ export type StepKind = (typeof STEP_KINDS)[number];
 export type StepState = "planned" | "open" | "checking" | "held" | "completed" | "dropped";
 export type PlanState = "active" | "held" | "complete" | "ended";
 export type HoldReason = "declined" | "blocking_standing" | "checker_failed" | "drop" | "criteria" | "objective";
-export type Who = "pilot" | "checker" | "controller" | "person";
+export type Who = "pilot" | "checker" | "controller" | "person" | "program";
 export type ItemKind = "blocking" | "suggestion";
 export type ItemState = "open" | "fixed" | "declined" | "accepted" | "resolved" | "still_standing" | "actioned" | "ignored" | "duplicate";
 export type ItemEvent = "raised" | "fixed" | "declined" | "accepted" | "reopened" | "resolved" | "still_standing" | "actioned" | "ignored" | "duplicate";
@@ -14,7 +14,7 @@ export interface ItemHistoryEntry { at: number; by: Who; event: ItemEvent; text?
 export interface Item { id: string; kind: ItemKind; title: string; evidence: string; state: ItemState; history: ItemHistoryEntry[]; duplicateOf?: string }
 export interface ItemAnswer { id: string; disposition: ItemDisposition; reason?: string; duplicateOf?: string }
 export interface StepCheckState { look: number; terminal?: string; resultFile?: string; attempt: number; patchId?: string; wholeChange: boolean; startedAt: number }
-export interface StepPatch { patchId: string; added: number; deleted: number; file: string }
+export interface StepPatch { patchId: string; added: number; deleted: number; file?: string }
 export type EndOutcome = "completed" | "await_pilot_answers" | "held_for_pilot" | "held_for_controller";
 export interface BlockingItemView { id: string; title: string; evidence: string }
 export interface SuggestionItemView { id: string; title: string }
@@ -22,7 +22,8 @@ export interface EndStepResult { plan: Plan; outcome: EndOutcome; summary?: stri
 export interface StartStepResult { plan: Plan; prompt: string }
 export interface Step { id: string; kind: StepKind; state: StepState; goal: string; criteria: string[]; spec?: string; result?: string; dropped?: string; started?: number; finished?: number; items?: Item[]; checkState?: StepCheckState; patch?: StepPatch; estimateLines?: number; looks?: number }
 export type LogWhat = "filed" | "started" | "checking" | "passed" | "failed" | "held" | "continued" | "asked" | "approved" | "refused" | "added" | "moved" | "dropped" | "changed" | "completed" | "stopped";
-export interface Entry { seq: number; at: number; who: Who; what: LogWhat; step?: string; text: string }
+/** With `look`, the entry is that look's result and `text` the report's summary. */
+export interface Entry { seq: number; at: number; who: Who; what: LogWhat; step?: string; look?: number; text: string }
 /** `hold.value` is the new list of a criteria or objective ask. */
 export interface Plan { id: number; flightId?: string; state: PlanState; base: string; filed: number; closed?: number; ended?: { by: Who; reason: string }; hold?: { reason: HoldReason; step?: string; text: string; value?: string[]; since: number }; holds: number; objectives: string[]; tickets: number[]; steps: Step[]; log: Entry[] }
 export interface NewStep { id: string; kind: StepKind; goal: string; criteria: string[]; estimateLines?: number }
@@ -101,7 +102,7 @@ export function nextText(plan: Plan): string {
 			? `end ${name}`
 			: step.state === "held"
 				? `answer open items and end ${name}`
-				: `wait for the verdict on ${name}`;
+				: `wait for the check of ${name}`;
 }
 
 /** The tower's line for a plan: where it stands, held or not, and what it cost. */

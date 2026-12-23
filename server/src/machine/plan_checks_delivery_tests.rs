@@ -1,134 +1,147 @@
-//! Unit tests for atomic PlanCheck delivery rollback, dropped-waiter settlement,
-//! preserved check start timestamps, and plain StoreError messages.
+//! Unit tests for how a check is settled: its result stored atomically with its message, the events of
+//! both in order, a message when the waiting call went away, and what stays of a try without Herdr.
 
 use std::fs;
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, mpsc};
+use std::task::{Context, Wake, Waker};
+use std::thread::JoinHandle;
+use std::time::Duration;
 
-use airport_protocol::{DeliveryKind, PlanState, PlanText};
+use airport_protocol::{DeliveryKind, DeliveryState, EndStepOutcome, PlanState, PlanText};
 use serde_json::json;
 use tokio::sync::{broadcast, watch};
 
 use crate::agents::towers::contract::CreateTowerRequest;
+use crate::contract::{EventType, ServerEvent};
 use crate::deliveries::store::list_deliveries;
 use crate::machine::plan_checks::{CheckKey, PlanCheckCoordinator};
+use crate::machine::plan_notices::{build_end_response, plan_check_delivery, post_size_notice};
+use crate::machine::test_support::{recorded_tree, unique_temp_dir};
 use crate::machine::{HerdrFeed, MachineRuntime};
-use crate::plans::contract::CreateFlightPlanRequest;
-use crate::plans::flight_store::{create_flight_plan, update_flight_plan};
+use crate::plans::checks::record_check_tree;
+use crate::plans::contract::{CreateFlightPlanRequest, Plan};
+use crate::plans::flight_store::{
+    create_flight_plan, update_flight_plan, update_flight_plan_with_delivery,
+};
 use crate::plans::rules::{end_flight_step, start_flight_step};
-use crate::plans::seams::EndStepDecision;
+use crate::plans::seams::{EndStepDecision, SizeNotice};
 use crate::plans::store::{PlanOwner, get_plan};
 use crate::plans::test_helpers::build_step;
-use crate::store::{Store, StoreConfig, now_ms};
+use crate::store::{Store, StoreConfig};
 
-#[test]
-fn record_check_started_preserves_original_started_at_and_store_error_message_is_plain() {
-    let p = start_flight_step(
-        &crate::plans::test_helpers::single_build_plan(None),
-        "build",
-        None,
-        100,
-    )
-    .unwrap()
-    .plan;
-    let EndStepDecision::StartCheck { plan: p, .. } =
-        end_flight_step(&p, "build", "done".into(), vec![], 1_000).unwrap()
-    else {
-        panic!("expected StartCheck");
-    };
-    let started = crate::plans::checks::record_check_started(
-        &p,
-        "build",
-        "t1".into(),
-        "/tmp/r.json".into(),
-        "pid".into(),
-        "tree".into(),
-        9_999,
-    )
-    .unwrap();
-    assert_eq!(
-        started.steps[0].check_state.as_ref().unwrap().started_at,
-        1_000
-    );
-    assert_eq!(
-        crate::store::StoreError::Internal("disk full".into()).message(),
-        "disk full"
-    );
+/// A plan of one build whose first check is under way, with nobody waiting for it.
+struct Checking {
+    home: PathBuf,
+    wt: PathBuf,
+    store: Arc<Store>,
+    events_tx: broadcast::Sender<ServerEvent>,
+    shutdown_tx: watch::Sender<bool>,
+    coord: Arc<PlanCheckCoordinator>,
+    plan: Plan,
+    key: CheckKey,
+}
+
+impl Checking {
+    fn start(name: &str) -> Self {
+        let home = unique_temp_dir(name);
+        let wt = home.join("wt");
+        fs::create_dir_all(&wt).unwrap();
+        let store = Arc::new(
+            Store::open_for_test(&home.join("airport.db"), &home, StoreConfig::default()).unwrap(),
+        );
+        let (events_tx, _) = broadcast::channel(16);
+        let (shutdown_tx, _) = watch::channel(false);
+        let mut machine = MachineRuntime::for_tests();
+        machine.server_home = home.clone();
+        let coord = PlanCheckCoordinator::new(
+            Arc::clone(&store),
+            events_tx.clone(),
+            shutdown_tx.clone(),
+            HerdrFeed::new(),
+            Arc::new(machine),
+        );
+        let place = wt.to_string_lossy().into_owned();
+        let tower = store
+            .create_tower(
+                CreateTowerRequest {
+                    place_key: place.clone(),
+                    place_path: place,
+                    repo_label: None,
+                    controller_terminal_key: Some("controller:tw".into()),
+                    workspace_id: None,
+                },
+                &events_tx,
+            )
+            .unwrap();
+        let created = create_flight_plan(
+            &store,
+            &events_tx,
+            CreateFlightPlanRequest {
+                flight_id: "bird-1".into(),
+                base: "main".into(),
+                objectives: vec![PlanText("Ship".into())],
+                tickets: vec![],
+                steps: vec![build_step("build", None)],
+            },
+            PlanOwner {
+                tower_id: Some(tower.id),
+                flight_id: Some("bird-1".into()),
+                terminal_key: Some("term-1".into()),
+            },
+            true,
+            |_| true,
+        )
+        .unwrap();
+        let (plan, ()) = update_flight_plan(
+            &store,
+            &events_tx,
+            created.id,
+            |_| Ok(()),
+            |p, at| {
+                let p = start_flight_step(p, "build", None, at)?.plan;
+                let EndStepDecision::StartCheck { plan: p, .. } =
+                    end_flight_step(&p, "build", "done".into(), vec![], at + 1)?
+                else {
+                    panic!("expected StartCheck");
+                };
+                let p = record_check_tree(&p, "build", String::new(), recorded_tree(&wt))?;
+                Ok((Some(p), ()))
+            },
+        )
+        .unwrap();
+        Self {
+            key: CheckKey::new(plan.id, "build", 1, 1),
+            home,
+            wt,
+            store,
+            events_tx,
+            shutdown_tx,
+            coord,
+            plan,
+        }
+    }
+
+    fn pending_messages(&self) -> usize {
+        list_deliveries(&self.store, "term-1", None, Some(DeliveryState::Pending))
+            .unwrap()
+            .into_iter()
+            .filter(|d| d.kind == DeliveryKind::PlanCheck)
+            .count()
+    }
+}
+
+impl Drop for Checking {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.home);
+    }
 }
 
 #[tokio::test]
-async fn delivery_insert_failure_rolls_back_plan_update_atomically() {
-    let home = std::env::temp_dir().join(format!(
-        "airport-plan-tx-rollback-{}-{}",
-        std::process::id(),
-        now_ms()
-    ));
-    let wt = home.join("wt");
-    fs::create_dir_all(&wt).unwrap();
-    let store = Arc::new(
-        Store::open_for_test(&home.join("airport.db"), &home, StoreConfig::default()).unwrap(),
-    );
-    let (events_tx, _) = broadcast::channel(16);
-    let (shutdown_tx, _) = watch::channel(false);
-    let mut machine = MachineRuntime::for_tests();
-    machine.server_home = home.clone();
-    let coord = PlanCheckCoordinator::new(
-        Arc::clone(&store),
-        events_tx.clone(),
-        shutdown_tx,
-        HerdrFeed::new(),
-        Arc::new(machine),
-    );
-    let wt_str = wt.to_string_lossy().into_owned();
-    let tower = store
-        .create_tower(
-            CreateTowerRequest {
-                place_key: wt_str.clone(),
-                place_path: wt_str.clone(),
-                repo_label: None,
-                controller_terminal_key: Some("controller:tw".into()),
-                workspace_id: None,
-            },
-            &events_tx,
-        )
-        .unwrap();
-    let owner = PlanOwner {
-        tower_id: Some(tower.id),
-        flight_id: Some("bird-1".into()),
-        terminal_key: Some("term-1".into()),
-    };
-    let created = create_flight_plan(
-        &store,
-        &events_tx,
-        CreateFlightPlanRequest {
-            flight_id: "bird-1".into(),
-            base: "main".into(),
-            objectives: vec![PlanText("Ship".into())],
-            tickets: vec![],
-            steps: vec![build_step("build", None)],
-        },
-        owner,
-        true,
-        |_| true,
-    )
-    .unwrap();
-    update_flight_plan(
-        &store,
-        &events_tx,
-        created.id,
-        |_| Ok(()),
-        |p, at| {
-            let p = start_flight_step(p, "build", None, at)?.plan;
-            let EndStepDecision::StartCheck { plan: p, .. } =
-                end_flight_step(&p, "build", "done".into(), vec![], at + 1)?
-            else {
-                panic!("expected StartCheck");
-            };
-            Ok((Some(p), ()))
-        },
-    )
-    .unwrap();
-
-    store
+async fn a_result_whose_message_cannot_be_stored_leaves_the_plan_as_it_was() {
+    let checking = Checking::start("chk-rollback");
+    checking
+        .store
         .with_conn(|conn| {
             conn.execute_batch(
                 "CREATE TRIGGER fail_deliv BEFORE INSERT ON deliveries BEGIN SELECT RAISE(ABORT, 'forced delivery error'); END;",
@@ -137,107 +150,189 @@ async fn delivery_insert_failure_rolls_back_plan_update_atomically() {
             Ok::<_, crate::store::StoreError>(())
         })
         .unwrap();
-    let key = CheckKey::new(created.id, "build", 1, 1);
-    let run_dir = key.run_dir(&home);
+    let run_dir = checking.key.run_dir(&checking.home);
     fs::create_dir_all(&run_dir).unwrap();
-    coord
+
+    checking
+        .coord
         .apply_collected_report(
-            &key,
-            &wt,
+            &checking.key,
+            &checking.wt,
             json!({ "summary": "would pass", "items": [] }),
-            &run_dir,
+            Some(&run_dir),
             false,
         )
         .await;
-    let after = get_plan(&store, created.id).unwrap().unwrap().plan;
+
+    let after = get_plan(&checking.store, checking.plan.id)
+        .unwrap()
+        .unwrap()
+        .plan;
     assert_eq!(after.state, PlanState::Active);
     assert_eq!(
         after.steps[0].state,
         airport_protocol::PlanStepState::Checking
     );
-    let _ = fs::remove_dir_all(&home);
 }
 
 #[test]
-fn dropped_waiter_leaves_plan_check_delivery_pending() {
-    let home = std::env::temp_dir().join(format!(
-        "airport-plan-drop-waiter-{}-{}",
-        std::process::id(),
-        now_ms()
-    ));
-    fs::create_dir_all(&home).unwrap();
-    let store = Arc::new(
-        Store::open_for_test(&home.join("airport.db"), &home, StoreConfig::default()).unwrap(),
+fn a_call_that_goes_away_before_the_hand_over_gets_the_result_as_one_message() {
+    let checking = Checking::start("chk-gone");
+    let rx = checking.coord.register_waiter(&checking.key);
+    assert!(checking.coord.has_waiter(&checking.key));
+    drop(rx);
+    let resp = build_end_response(
+        checking.plan.clone(),
+        "build",
+        EndStepOutcome::Completed,
+        None,
+        None,
     );
-    let (events_tx, _) = broadcast::channel(16);
-    let (shutdown_tx, _) = watch::channel(false);
-    let coord = PlanCheckCoordinator::new(
-        Arc::clone(&store),
-        events_tx.clone(),
-        shutdown_tx,
-        HerdrFeed::new(),
-        Arc::new(MachineRuntime::for_tests()),
+
+    let mut events = checking.events_tx.subscribe();
+
+    checking.coord.hand_over(&checking.key, resp, false);
+
+    assert_eq!(checking.pending_messages(), 1);
+    // The plan did not change, so the message's is the only event.
+    assert_eq!(
+        events.try_recv().unwrap().event_type,
+        EventType::DeliveryCreated
     );
-    let tower = store
-        .create_tower(
-            CreateTowerRequest {
-                place_key: "/tmp/r".into(),
-                place_path: "/tmp/r".into(),
-                repo_label: None,
-                controller_terminal_key: Some("controller:tw".into()),
-                workspace_id: None,
-            },
-            &events_tx,
-        )
-        .unwrap();
-    let now = now_ms();
-    let deliv = crate::deliveries::store::create_delivery(
-        &store,
-        &events_tx,
-        crate::deliveries::store::CreateDeliveryInput {
-            tower_id: tower.id.clone(),
-            terminal_key: "t1".into(),
-            kind: DeliveryKind::PlanCheck,
-            sender: "airport".into(),
-            sender_token_id: None,
-            payload: json!({"step_id":"build","outcome":"completed"}),
-            expect_report: false,
-            now,
-            expires_at: now + 60_000,
+}
+
+#[tokio::test]
+async fn a_result_handed_over_as_the_server_stops_is_still_returned_to_the_waiting_call() {
+    let checking = Checking::start("chk-stop");
+    let rx = checking.coord.register_waiter(&checking.key);
+    let resp = build_end_response(
+        checking.plan.clone(),
+        "build",
+        EndStepOutcome::Completed,
+        None,
+        None,
+    );
+    checking.coord.hand_over(&checking.key, resp, false);
+    checking.shutdown_tx.send_replace(true);
+
+    let returned = checking.coord.await_waiter(rx).await.unwrap();
+
+    assert_eq!(returned.outcome, EndStepOutcome::Completed);
+}
+
+#[tokio::test]
+async fn a_clean_up_that_waits_for_herdr_does_not_outlast_the_server() {
+    let checking = Checking::start("chk-sweep-stop");
+    checking.shutdown_tx.send_replace(true);
+
+    let swept = tokio::time::timeout(
+        Duration::from_secs(2),
+        Arc::clone(&checking.coord).sweep_leftovers(),
+    );
+
+    assert!(swept.await.is_ok());
+}
+
+/// Another writer that writes the moment an event is sent, with time to finish if nothing holds it.
+struct CutIn {
+    store: Arc<Store>,
+    events_tx: broadcast::Sender<ServerEvent>,
+    owner: PlanOwner,
+    writer: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Wake for CutIn {
+    fn wake(self: Arc<Self>) {
+        let (done_tx, done_rx) = mpsc::channel();
+        let cut_in = Arc::clone(&self);
+        let writer = std::thread::spawn(move || {
+            let notice = SizeNotice {
+                step_id: "build".into(),
+                estimate_lines: 1,
+                actual_lines: 2,
+            };
+            post_size_notice(&cut_in.store, &cut_in.events_tx, &cut_in.owner, &notice);
+            let _ = done_tx.send(());
+        });
+        *self.writer.lock().unwrap() = Some(writer);
+        let _ = done_rx.recv_timeout(Duration::from_millis(300));
+    }
+}
+
+#[test]
+fn another_writers_events_never_come_between_those_of_a_result_and_its_message() {
+    let checking = Checking::start("chk-order");
+    let cut_in = Arc::new(CutIn {
+        store: Arc::clone(&checking.store),
+        events_tx: checking.events_tx.clone(),
+        owner: get_plan(&checking.store, checking.plan.id)
+            .unwrap()
+            .unwrap()
+            .owner,
+        writer: Mutex::new(None),
+    });
+    let mut events = checking.events_tx.subscribe();
+    let mut stream = checking.events_tx.subscribe();
+    let mut next = Box::pin(stream.recv());
+    let waker = Waker::from(Arc::clone(&cut_in));
+    assert!(
+        next.as_mut()
+            .poll(&mut Context::from_waker(&waker))
+            .is_pending()
+    );
+    let resp = build_end_response(
+        checking.plan.clone(),
+        "build",
+        EndStepOutcome::Completed,
+        None,
+        None,
+    );
+
+    update_flight_plan_with_delivery(
+        &checking.store,
+        &checking.events_tx,
+        checking.plan.id,
+        |_| Ok(()),
+        |p, _| {
+            let message = plan_check_delivery("build", &resp);
+            Ok((Some(p.clone()), (), Some(message)))
         },
     )
     .unwrap();
-    let key = CheckKey::new(1, "build", 1, 1);
-    let rx = coord.register_waiter_for_test(&key);
-    drop(rx);
-    let resp = crate::machine::plan_notices::build_end_response(
-        crate::plans::test_helpers::single_build_plan(None),
-        "build",
-        airport_protocol::EndStepOutcome::Completed,
-        None,
-        None,
+
+    let writer = cut_in.writer.lock().unwrap().take();
+    writer.expect("woken by the plan's event").join().unwrap();
+    let seen: Vec<ServerEvent> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+    assert_eq!(
+        [seen[0].event_type, seen[1].event_type],
+        [EventType::PlanUpdated, EventType::DeliveryCreated]
     );
-    let ev = crate::contract::ServerEvent {
-        id: 1,
-        event_type: crate::contract::EventType::DeliveryCreated,
-        tower_id: Some(tower.id.clone()),
-        at: now,
-        data: crate::contract::ServerEventData::DeliveryCreated(
-            crate::deliveries::DeliveryCreatedData {
-                delivery_id: deliv.id,
-                terminal_key: "t1".into(),
-                kind: DeliveryKind::PlanCheck,
-            },
-        ),
-    };
-    coord.settle_or_broadcast_delivery(&key, resp, Some((deliv.id, ev)));
-    let pending = list_deliveries(
-        &store,
-        "t1",
-        Some(&tower.id),
-        Some(airport_protocol::DeliveryState::Pending),
-    )
-    .unwrap();
-    assert_eq!(pending.len(), 1);
-    let _ = fs::remove_dir_all(&home);
+    assert!(seen.len() > 2, "the other writer wrote nothing");
+    assert!(seen.windows(2).all(|pair| pair[0].id < pair[1].id));
+}
+
+#[tokio::test]
+async fn a_checker_that_may_still_run_keeps_its_folder_when_the_plan_is_held_without_herdr() {
+    let checking = Checking::start("chk-no-herdr");
+    let run_dir = checking.key.run_dir(&checking.home);
+    fs::create_dir_all(run_dir.join("check-abc")).unwrap();
+
+    checking
+        .coord
+        .settle_without_herdr(&checking.key, &run_dir, false, false)
+        .await;
+
+    let plan = get_plan(&checking.store, checking.plan.id)
+        .unwrap()
+        .unwrap()
+        .plan;
+    assert_eq!(plan.state, PlanState::Held);
+    // Under another name: a later run of the same try must not find it.
+    assert!(!run_dir.exists());
+    let kept: Vec<PathBuf> = fs::read_dir(checking.home.join("plan-checks"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path().join("check-abc"))
+        .collect();
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].is_dir());
 }

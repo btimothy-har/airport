@@ -103,7 +103,7 @@ impl Clock for SystemClock {
     }
 }
 
-pub fn write_file_0600(path: &std::path::Path, content: &str) -> std::io::Result<()> {
+pub fn write_file_0600(path: &std::path::Path, content: impl AsRef<[u8]>) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         crate::copies::mkdir_0700(parent)?;
     }
@@ -114,7 +114,7 @@ pub fn write_file_0600(path: &std::path::Path, content: &str) -> std::io::Result
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
-    std::io::Write::write_all(&mut opts.open(path)?, content.as_bytes())
+    std::io::Write::write_all(&mut opts.open(path)?, content.as_ref())
 }
 
 pub fn atomic_symlink(

@@ -52,6 +52,7 @@ pub enum PlanActor {
     Checker,
     Controller,
     Person,
+    Program,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +109,9 @@ pub struct PlanStep {
     pub start_tree: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimate_lines: Option<i64>,
+    /// Set once the step's size notice was raised: it is posted once per step.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub size_noticed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub looks: Option<i64>,
     pub finished: Option<i64>,
@@ -143,6 +147,9 @@ pub struct PlanLogEntry {
     pub who: PlanActor,
     pub what: PlanLogWhat,
     pub step: Option<String>,
+    /// The look this entry is the result of; `text` is then the report's summary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<i64>,
     pub text: String,
 }
 
@@ -250,8 +257,6 @@ pub struct PlanActRequest {
     pub by: PlanActor,
     pub act: PlanAct,
 }
-
-// --- Additive program-run flight plan check wire types ---
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -368,7 +373,9 @@ pub struct PlanStepPatch {
     pub tree: Option<String>,
     pub added: i64,
     pub deleted: i64,
-    pub file: String,
+    /// Where the patch lies; left out of a plan a pilot reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -383,10 +390,10 @@ pub struct CheckerFirstLookItem {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct CheckerFirstLookReport {
     pub summary: String,
-    #[serde(default)]
     pub items: Vec<CheckerFirstLookItem>,
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub estimates: std::collections::BTreeMap<String, i64>,
+    /// Required on a design step; empty or absent on every other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimates: Option<std::collections::BTreeMap<String, i64>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -417,9 +424,7 @@ pub struct CheckerNewBlocking {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct CheckerLaterLookReport {
     pub summary: String,
-    #[serde(default)]
     pub statuses: Vec<CheckerLaterStatus>,
-    #[serde(default)]
     pub new_blocking: Vec<CheckerNewBlocking>,
 }
 

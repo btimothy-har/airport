@@ -17,6 +17,16 @@ pub struct StepCheckSpec {
     pub whole_change: bool,
 }
 
+/// The changes a check reads, as patch files, and the commit the whole change applies to.
+#[derive(Debug, Clone)]
+pub struct CheckPatches {
+    pub step_file: String,
+    pub whole_file: String,
+    pub base_commit: String,
+    /// The step's start was no longer known, so its own change is measured from the plan's base.
+    pub step_from_base: bool,
+}
+
 /// Server-owned step-type definitions providing start prompts and check instructions/schemas.
 pub trait StepTypeProvider: Send + Sync {
     /// Returns the start prompt injected into the pilot session when `step` opens.
@@ -29,6 +39,7 @@ pub trait StepTypeProvider: Send + Sync {
         step: &PlanStep,
         look: i64,
         whole_change: bool,
+        patches: &CheckPatches,
     ) -> Result<StepCheckSpec, StoreError>;
 }
 
@@ -73,7 +84,6 @@ pub struct CheckStartInfo {
     pub kind: PlanStepKind,
     pub look: i64,
     pub attempt: i64,
-    pub whole_change: bool,
     pub base: String,
     pub criteria: Vec<String>,
     pub existing_items: Vec<PlanItem>,

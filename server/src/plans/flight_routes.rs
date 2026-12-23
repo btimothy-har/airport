@@ -13,9 +13,9 @@ use crate::agents::flights::store as flights_store;
 use crate::auth::{AuthIdentity, AuthUser, TokenRole};
 use crate::contract::api_error;
 use crate::machine::plans::answer_flight_plan_hold;
-use crate::plans::checks::record_step_start_tree;
+use crate::plans::checks::{hide_check_paths, record_step_start_tree};
 use crate::plans::contract::{
-    CreateFlightPlanRequest, EndPlanStepRequest, NewFlightPlanStep, PlanAct, PlanActRequest,
+    CreateFlightPlanRequest, EndPlanStepRequest, NewFlightPlanStep, Plan, PlanAct, PlanActRequest,
     PlanActor, PlanState, StartPlanStepRequest, StartPlanStepResponse,
 };
 use crate::plans::flight_store::{
@@ -46,6 +46,14 @@ fn scope_guard(identity: &AuthIdentity) -> impl Fn(&PlanOwner) -> Result<(), Sto
         }
         Ok(())
     }
+}
+
+/// The plan as `identity` reads it.
+fn shown_to(identity: &AuthIdentity, mut plan: Plan) -> Plan {
+    if identity.role == TokenRole::Pilot {
+        hide_check_paths(&mut plan);
+    }
+    plan
 }
 
 pub async fn create_flight_plan(
@@ -123,7 +131,7 @@ pub async fn get_plan_by_flight(
                     "cannot read a plan outside your scope",
                 );
             }
-            (StatusCode::OK, Json(rec.plan)).into_response()
+            (StatusCode::OK, Json(shown_to(&auth.identity, rec.plan))).into_response()
         }
         Ok(None) => api_error(
             StatusCode::NOT_FOUND,
@@ -224,6 +232,7 @@ pub async fn start_plan_step(
         Ok(p) => p,
         Err(e) => return map_err(e),
     };
+    let plan = shown_to(&identity, plan);
     (StatusCode::OK, Json(StartPlanStepResponse { plan, prompt })).into_response()
 }
 
@@ -390,7 +399,7 @@ pub fn act_on_flight_plan(
             if matches!(plan.state, PlanState::Complete | PlanState::Ended) {
                 state.plan_checks.cleanup_closed_plan(plan.id);
             }
-            (StatusCode::OK, Json(plan)).into_response()
+            (StatusCode::OK, Json(shown_to(&auth.identity, plan))).into_response()
         }
         Err(e) => map_err(e),
     }

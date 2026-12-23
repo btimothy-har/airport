@@ -43,8 +43,9 @@ function resolveItemStep(plan: Plan, itemId: string, explicitStepId?: string): {
 	return { stepId: matches[0].id };
 }
 
-const UNCERTAIN_END_GUIDANCE =
-	"Run flightplan status. If the step is being checked, do not call end again: its result arrives as a message. If the step is still open, the end did not reach the server: call end again.";
+const BROKEN_WAIT_GUIDANCE =
+	"Run flightplan status. If the step is being checked, do not call end again: its result arrives as a message. If status shows a check result for this step that you have not read, that is the result: act on it once, also when a message brings it again.";
+const NOT_REACHED = "If status shows neither and the step still waits for your end (open, or held for your answers), the end did not reach the server: call end again.";
 
 /** What the pilot is told when its edit became a request: the controller decides. */
 const asked = (plan: Plan): ToolOut => textOut(formatHeldRequest(plan));
@@ -159,9 +160,9 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 								if (error.delivery === "accepted") {
 									const lead =
 										error.kind === "aborted"
-											? `The check for ${id} is still running on the server.`
+											? `Stopped waiting for ${id}; the check may still be running on the server.`
 											: `Lost connection while waiting for ${id}; the check may still be running on the server.`;
-									return textOut(`${lead} Do not call end again. Wait for the result to arrive as a message. Flightplan status shows the current state.`);
+									return textOut(`${lead} ${BROKEN_WAIT_GUIDANCE}`);
 								}
 								const lead =
 									error.kind === "aborted"
@@ -169,7 +170,7 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 										: error.kind === "lost_connection"
 											? `Lost connection while ending ${id}; cannot tell whether end reached the server.`
 											: `The server returned an error while ending ${id}; cannot tell whether end reached the server.`;
-								return textOut(`${lead} ${UNCERTAIN_END_GUIDANCE}`);
+								return textOut(`${lead} ${BROKEN_WAIT_GUIDANCE} ${NOT_REACHED}`);
 							}
 							if (signal?.aborted || ((error instanceof Error || error instanceof DOMException) && error.name === "AbortError")) {
 								return fail(`ending ${id} was cancelled; run flightplan status to check the plan state`);

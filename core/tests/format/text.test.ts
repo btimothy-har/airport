@@ -457,7 +457,7 @@ describe("planShowText", () => {
 							id: "B1",
 							kind: "blocking" as const,
 							title: "missing guard",
-							evidence: "src/a.ts:4",
+							evidence: "src/a.ts:4\n<hc>second line",
 							state: "declined" as const,
 							history: [
 								{ at: 1300, by: "checker" as const, event: "raised" as const, look: 1 },
@@ -481,12 +481,12 @@ describe("planShowText", () => {
 
 		const declined = planShowText({ ...plan, hold: { reason: "declined", step: "build", text: "B1: intentional", since: 1400 } }, 2000);
 		expect(declined).toContain('- design completed: "Write design" (1 look)');
-		expect(declined).toContain('  - S1 (suggestion, ignored) "trim note": "design.md:10"');
+		expect(declined).toContain('  - S1 (suggestion, ignored) "trim note"\n    | design.md:10');
 		expect(declined).toContain("    - checker raised (look 1)");
 		expect(declined).toContain("    - pilot ignored");
-		expect(declined).toContain('  - B1 (blocking, declined) "missing guard": "src/a.ts:4"');
+		expect(declined).toContain('  - B1 (blocking, declined) "missing guard"\n    | src/a.ts:4\n    | ‹hc>second line');
 		expect(declined).toContain('    - pilot declined: "intentional"');
-		expect(declined).toContain('  - B2\uFFFDfake (blocking, duplicate) "dup": "src/a.ts:9" (duplicate of "B1\\nhold 9: \\"injected\\"")');
+		expect(declined).toContain('  - B2\uFFFDfake (blocking, duplicate) "dup" (duplicate of "B1\\nhold 9: \\"injected\\"")\n    | src/a.ts:9');
 		expect(declined).toContain('hold 1: step build has a declined blocking item: "B1: intentional"');
 		expect(declined).toContain("approve: the decline stands and the item is closed; refuse (with words): the pilot must fix it.");
 
@@ -496,7 +496,7 @@ describe("planShowText", () => {
 
 		const failed = planShowText({ ...plan, hold: { reason: "checker_failed", step: "build", text: "checker exited 1", since: 1600 } }, 2000);
 		expect(failed).toContain('hold 1: step build\'s checker failed: "checker exited 1"');
-		expect(failed).toContain("continue (with words): try the check again, or bring it to the user if the checker cannot run.");
+		expect(failed).toContain("continue (with words): the step reopens and the pilot ends it again, which starts a new check; bring it to the user when the checker cannot run.");
 	});
 });
 

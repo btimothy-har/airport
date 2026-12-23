@@ -25,8 +25,9 @@ use crate::machine::plan_checks::{
     CheckKey, LABEL_PLAN_ATTEMPT, LABEL_PLAN_ID, LABEL_PLAN_LOOK, LABEL_PLAN_STEP,
     PlanCheckCoordinator,
 };
-use crate::machine::test_support::build_test_app_state;
+use crate::machine::test_support::{build_test_app_state, recorded_tree};
 use crate::machine::{HerdrFeed, MachineRuntime};
+use crate::plans::checks::record_check_tree;
 use crate::plans::contract::CreateFlightPlanRequest;
 use crate::plans::flight_store::{create_flight_plan, update_flight_plan};
 use crate::plans::rules::{end_flight_step, start_flight_step};
@@ -130,6 +131,7 @@ async fn recover_disk_result_applies_valid_report_and_enqueues_plan_check_withou
             else {
                 panic!("expected StartCheck");
             };
+            let p = record_check_tree(&p, "build", String::new(), recorded_tree(&wt))?;
             Ok((Some(p), ()))
         },
     )
@@ -249,7 +251,7 @@ async fn stale_try_one_report_is_rejected_once_try_two_is_active() {
             &stale_key,
             &wt,
             json!({ "summary": "stale pass", "items": [] }),
-            &stale_dir,
+            Some(&stale_dir),
             false,
         )
         .await;
@@ -303,15 +305,15 @@ fn find_herdr_checker_matches_finished_terminal_so_unrecorded_checkers_are_colle
             end: None,
         }],
     }));
-    let coord = PlanCheckCoordinator::new(
-        store,
-        events_tx,
-        shutdown_tx,
-        herdr,
-        Arc::new(MachineRuntime::for_tests()),
-    );
+    let mut machine = MachineRuntime::for_tests();
+    machine.server_home = home.clone();
+    let coord = PlanCheckCoordinator::new(store, events_tx, shutdown_tx, herdr, Arc::new(machine));
+    let key = CheckKey::new(7, "build", 1, 1);
+    // Labelled alike but without its folder, it is the checker of an earlier run of the same try.
+    assert_eq!(coord.find_herdr_checker(&key), None);
+    fs::create_dir_all(key.run_dir(&home).join("check-chk-42")).unwrap();
     assert_eq!(
-        coord.find_herdr_checker(&CheckKey::new(7, "build", 1, 1)),
+        coord.find_herdr_checker(&key),
         Some(("t-finished".into(), "chk-42".into()))
     );
     assert_eq!(

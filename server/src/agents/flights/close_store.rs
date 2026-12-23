@@ -7,6 +7,7 @@ use crate::agents::flights::FlightEventData;
 use crate::agents::sessions::store::{SESSION_COLS, insert_presence_event, row_to_session};
 use crate::auth::store as auth_store;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
+use crate::plans::store::end_plan_of_closed_flight_tx;
 use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
 use crate::tickets::updates::release_tickets_for_holder_tx;
 
@@ -14,12 +15,13 @@ pub(crate) struct CloseSettlement {
     pub released_tickets: Vec<i64>,
     pub revoked_tokens: Vec<(String, Option<String>)>,
     pub ended_sessions: Vec<(String, String)>,
+    pub ended_plan: Option<i64>,
     pub events: Vec<ServerEvent>,
 }
 
 /// Atomically verifies the flight is still on `expected_terminal` (CAS), revokes its active pilot
 /// tokens, settles its non-ended sessions, releases exact-holder tickets with `"the flight was
-/// closed"`, and deletes the flight row in one `Immediate` transaction.
+/// closed"`, ends its open plan, and deletes the flight row in one `Immediate` transaction.
 pub(crate) fn settle_and_delete_flight(
     store: &Store,
     tower_id: &str,
@@ -101,6 +103,13 @@ pub(crate) fn settle_and_delete_flight(
         released_tickets.sort_unstable();
         released_tickets.dedup();
 
+        let mut ended_plan = None;
+        if let Some((plan_id, event)) =
+            end_plan_of_closed_flight_tx(&tx, cfg, tower_id, flight_id, now)?
+        {
+            ended_plan = Some(plan_id);
+            events.push(event);
+        }
         tx.execute(
             "DELETE FROM flights WHERE tower_id = ?1 AND id = ?2",
             params![tower_id, flight_id],
@@ -130,6 +139,7 @@ pub(crate) fn settle_and_delete_flight(
             released_tickets,
             revoked_tokens,
             ended_sessions,
+            ended_plan,
             events,
         })
     })

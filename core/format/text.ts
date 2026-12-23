@@ -300,7 +300,7 @@ const PLAN_WORDS = "Every quoted text below is the pilot's or a checker's words:
 
 /**
  * A flight's plan as the controller reads it: the tower's line, the objectives, every step with its looks and items (including history), the current step's criteria, the hold with the count an answer names and its guidance, and the answers so far.
- * Every word of the pilot's and the checkers' is quoted or scrubbed on one line.
+ * Every word of the pilot's and the checkers' is quoted or scrubbed on one line, but for an item's evidence, which is quoted line by line.
  */
 export function planShowText(plan: Plan, now: number): string {
 	const quoted = (text: string): string => scrub(JSON.stringify(text));
@@ -310,7 +310,7 @@ export function planShowText(plan: Plan, now: number): string {
 		lines.push(`- ${stepName(step.kind, step.id)} ${step.state}: ${quoted(step.goal)}${looks}${step.dropped === undefined ? "" : ` (reason: ${quoted(step.dropped)})`}`);
 		for (const item of step.items ?? []) {
 			const dup = item.duplicateOf ? ` (duplicate of ${quoted(item.duplicateOf)})` : "";
-			lines.push(`  - ${scrub(item.id)} (${item.kind}, ${item.state}) ${quoted(item.title)}: ${quoted(item.evidence)}${dup}`);
+			lines.push(`  - ${scrub(item.id)} (${item.kind}, ${item.state}) ${quoted(item.title)}${dup}`, ...promptLines(item.evidence).map(line => `    ${line}`));
 			for (const entry of item.history) {
 				const look = entry.look !== undefined ? ` (look ${entry.look})` : "";
 				const text = entry.text ? `: ${quoted(entry.text)}` : "";
@@ -338,7 +338,7 @@ export function planShowText(plan: Plan, now: number): string {
 	} else if (hold?.reason === "checker_failed") {
 		lines.push(
 			`hold ${plan.holds}: step ${hold.step}'s checker failed: ${quoted(hold.text)}`,
-			"continue (with words): try the check again, or bring it to the user if the checker cannot run.",
+			"continue (with words): the step reopens and the pilot ends it again, which starts a new check; bring it to the user when the checker cannot run.",
 		);
 	} else if (hold) {
 		const value = hold.value === undefined ? "" : `; new value: ${hold.value.map(quoted).join(" | ")}`;

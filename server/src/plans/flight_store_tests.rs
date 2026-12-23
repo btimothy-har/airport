@@ -1,7 +1,7 @@
 //! Unit tests for flight-keyed store persistence, patch size notices, and whole-change marking.
 
 use crate::contract::{EventType, ServerEvent};
-use crate::plans::checks::{apply_check_report, check_start_info};
+use crate::plans::checks::apply_check_report;
 use crate::plans::contract::{
     CreateFlightPlanRequest, PlanItemKind, PlanItemState, PlanStepPatch, PlanText,
 };
@@ -30,7 +30,7 @@ fn last_build_marks_whole_change() {
     let p = new_flight_plan(req, 100).unwrap();
     let p = start_flight_step(&p, "first", None, 110).unwrap().plan;
     let p = start_check(&p, "first", 120);
-    assert!(!check_start_info(&p, "first").unwrap().whole_change);
+    assert!(!p.steps[0].check_state.as_ref().unwrap().whole_change);
 
     let p = apply_check_report(
         &p,
@@ -43,7 +43,7 @@ fn last_build_marks_whole_change() {
     .plan;
     let p = start_flight_step(&p, "second", None, 140).unwrap().plan;
     let p = start_check(&p, "second", 150);
-    assert!(check_start_info(&p, "second").unwrap().whole_change);
+    assert!(p.steps[1].check_state.as_ref().unwrap().whole_change);
 }
 
 #[test]
@@ -71,7 +71,7 @@ fn size_notice_respects_ratio_and_floor_table() {
                 tree: None,
                 added,
                 deleted,
-                file: "/tmp/p1.patch".into(),
+                file: Some("/tmp/x.patch".into()),
             },
         )
         .unwrap();

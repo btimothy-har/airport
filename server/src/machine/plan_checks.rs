@@ -16,14 +16,13 @@ use airport_machine::run::SystemRunner;
 
 use crate::agents::flights::store as flights_store;
 use crate::contract::ServerEvent;
-use crate::deliveries::store::settle_pending_delivery;
-use crate::machine::plan_notices::{build_end_response, post_size_notice};
+use crate::machine::plan_notices::{build_end_response, plan_check_delivery, post_size_notice};
 use crate::machine::{HerdrFeed, MachineRuntime};
 use crate::plans::checks::record_check_tree;
 use crate::plans::contract::{
     EndPlanStepResponse, EndStepOutcome, PlanItemAnswer, PlanState, PlanStepPatch, PlanStepState,
 };
-use crate::plans::flight_store::update_flight_plan;
+use crate::plans::flight_store::{update_flight_plan, update_flight_plan_with_delivery};
 use crate::plans::items::record_step_patch;
 use crate::plans::rules::end_flight_step;
 use crate::plans::seams::EndStepDecision;
@@ -169,7 +168,16 @@ impl PlanCheckCoordinator {
         }
     }
 
-    fn register_waiter(
+    /// A plan may close while a patch is being written: that patch goes with the plan's others.
+    pub(super) fn cleanup_if_closed(&self, plan_id: i64) {
+        if let Ok(Some(rec)) = get_plan(&self.store, plan_id)
+            && matches!(rec.plan.state, PlanState::Complete | PlanState::Ended)
+        {
+            self.cleanup_closed_plan(plan_id);
+        }
+    }
+
+    pub(super) fn register_waiter(
         &self,
         key: &CheckKey,
     ) -> oneshot::Receiver<Result<EndPlanStepResponse, StoreError>> {
@@ -181,25 +189,26 @@ impl PlanCheckCoordinator {
         rx
     }
 
-    async fn await_waiter(
+    /// Waits for the look's result; one sent as the server stops is still returned.
+    pub(super) async fn await_waiter(
         &self,
-        rx: oneshot::Receiver<Result<EndPlanStepResponse, StoreError>>,
+        mut rx: oneshot::Receiver<Result<EndPlanStepResponse, StoreError>>,
     ) -> Result<EndPlanStepResponse, StoreError> {
         let mut shutdown_rx = self.shutdown_tx.subscribe();
-        if *shutdown_rx.borrow() {
-            return Err(StoreError::Internal(
-                "server shutting down; check continues in background".into(),
-            ));
+        if !*shutdown_rx.borrow() {
+            tokio::select! {
+                res = &mut rx => return res.unwrap_or_else(|_| {
+                    Err(StoreError::Internal("check ended without a result".into()))
+                }),
+                _ = shutdown_rx.changed() => {}
+            }
         }
-        tokio::select! {
-            res = rx => match res {
-                Ok(inner) => inner,
-                Err(_) => Err(StoreError::Internal("check ended without a result".into())),
-            },
-            _ = shutdown_rx.changed() => Err(StoreError::Internal(
+        rx.close();
+        rx.try_recv().unwrap_or_else(|_| {
+            Err(StoreError::Internal(
                 "server shutting down; check continues in background".into(),
-            )),
-        }
+            ))
+        })
     }
 
     pub(super) fn fail_waiter(&self, key: &CheckKey, err: StoreError) {
@@ -213,41 +222,38 @@ impl PlanCheckCoordinator {
         }
     }
 
-    /// Delivers `resp` to the waiting `end` caller if still connected (settling the atomically
-    /// written `DeliveryKind::PlanCheck` row first so no duplicate message is sent); otherwise
-    /// broadcasts the already-committed `DeliveryCreated` event so the pilot mailbox delivers it.
-    #[cfg(test)]
-    pub(super) fn register_waiter_for_test(
-        &self,
-        key: &CheckKey,
-    ) -> oneshot::Receiver<Result<EndPlanStepResponse, StoreError>> {
-        self.register_waiter(key)
+    /// Whether an `end` call still waits for this look's result.
+    pub(super) fn has_waiter(&self, key: &CheckKey) -> bool {
+        self.waiters
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key.waiter_key())
+            .is_some_and(|tx| !tx.is_closed())
     }
 
-    /// Delivers `resp` to the waiting `end` caller if still connected, settling the atomically
-    /// written `DeliveryKind::PlanCheck` row ONLY after handing over succeeds; otherwise broadcasts
-    /// `DeliveryCreated` so the pilot mailbox delivers the pending row once.
-    pub(super) fn settle_or_broadcast_delivery(
-        &self,
-        key: &CheckKey,
-        resp: EndPlanStepResponse,
-        deliv_info: Option<(i64, ServerEvent)>,
-    ) {
+    /// Hands `resp` to the waiting `end` call. `messaged` says it was stored as a message already,
+    /// because nobody waited then; a call that went away since gets it as a message now.
+    pub(super) fn hand_over(&self, key: &CheckKey, resp: EndPlanStepResponse, messaged: bool) {
         let waiter = self
             .waiters
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&key.waiter_key());
-        if let Some(tx) = waiter
-            && tx.send(Ok(resp)).is_ok()
-        {
-            if let Some((id, _)) = deliv_info {
-                let _ = settle_pending_delivery(&self.store, id);
-            }
+        if messaged {
             return;
         }
-        if let Some((_, dev)) = deliv_info {
-            let _ = self.events_tx.send(dev);
+        let missed = match waiter {
+            Some(tx) => tx.send(Ok(resp)).err().and_then(Result::ok),
+            None => Some(resp),
+        };
+        if let Some(resp) = missed {
+            let _ = update_flight_plan_with_delivery(
+                &self.store,
+                &self.events_tx,
+                key.plan_id,
+                |_| Ok(()),
+                |_, _| Ok((None, (), Some(plan_check_delivery(&key.step_id, &resp)))),
+            );
         }
     }
 
@@ -270,19 +276,17 @@ impl PlanCheckCoordinator {
     }
 
     /// Captures the step's own diff (from `start_tree` to current tree, or from `base_ref` if no
-    /// start tree was recorded) and, when `whole_change` is true, writes the whole-change patch
-    /// against `base_ref` to `whole_patch_path`.
+    /// start tree was recorded) and the whole change against `base_ref`, each into its patch file.
     pub(super) async fn capture_step_patch(
         &self,
         worktree: PathBuf,
         start_tree: Option<String>,
         base_ref: String,
-        whole_change: bool,
         patch_path: PathBuf,
         whole_patch_path: PathBuf,
-    ) -> Result<(PlanStepPatch, String, Option<String>, bool), StoreError> {
+    ) -> Result<(PlanStepPatch, String, bool), StoreError> {
         let patch_file_str = patch_path.to_string_lossy().into_owned();
-        let (captured, whole_file, fell_back) = tokio::task::spawn_blocking(move || {
+        let (captured, fell_back) = tokio::task::spawn_blocking(move || {
             let (step_cap, fell_back) = match start_tree.as_deref() {
                 Some(from_tree) => {
                     let end_tree = capture_tree(&worktree, &SystemRunner)?;
@@ -298,38 +302,31 @@ impl PlanCheckCoordinator {
                     message: format!("patch dir: {e}"),
                 })?;
             }
-            let step_str = String::from_utf8_lossy(&step_cap.patch);
-            write_file_0600(&patch_path, &step_str).map_err(|e| {
+            write_file_0600(&patch_path, &step_cap.patch).map_err(|e| {
                 airport_machine::patch::PatchError {
                     message: format!("write patch: {e}"),
                 }
             })?;
-            let whole_file = if whole_change {
-                let whole_cap = capture_patch(&worktree, &base_ref, &SystemRunner)?;
-                let whole_str = String::from_utf8_lossy(&whole_cap.patch);
-                write_file_0600(&whole_patch_path, &whole_str).map_err(|e| {
-                    airport_machine::patch::PatchError {
-                        message: format!("write whole patch: {e}"),
-                    }
-                })?;
-                Some(whole_patch_path.to_string_lossy().into_owned())
-            } else {
-                None
-            };
-            Ok::<_, airport_machine::patch::PatchError>((step_cap, whole_file, fell_back))
+            let whole_cap = capture_patch(&worktree, &base_ref, &SystemRunner)?;
+            write_file_0600(&whole_patch_path, &whole_cap.patch).map_err(|e| {
+                airport_machine::patch::PatchError {
+                    message: format!("write whole patch: {e}"),
+                }
+            })?;
+            Ok::<_, airport_machine::patch::PatchError>((step_cap, fell_back))
         })
         .await
         .map_err(|e| StoreError::Internal(format!("patch capture join: {e}")))?
         .map_err(|e| StoreError::Internal(format!("patch capture: {e}")))?;
 
         let step_patch = PlanStepPatch {
-            file: patch_file_str,
+            file: Some(patch_file_str),
             patch_id: captured.patch_id.unwrap_or_default(),
             tree: Some(captured.tree.clone()),
             added: captured.added as i64,
             deleted: captured.deleted as i64,
         };
-        Ok((step_patch, captured.tree, whole_file, fell_back))
+        Ok((step_patch, captured.tree, fell_back))
     }
 
     /// Handles `POST /api/v1/plans/{plan_id}/steps/{step_id}/end`.
@@ -362,28 +359,22 @@ impl PlanCheckCoordinator {
         }
 
         // Validate before touching git or writing any patch file.
-        let preview = end_flight_step(
+        end_flight_step(
             &record.plan,
             &step_id,
             result_text.clone(),
             item_answers.clone(),
             now_ms(),
         )?;
-        let whole_change = matches!(
-            &preview,
-            EndStepDecision::StartCheck { info, .. } if info.whole_change
-        );
 
         let worktree = self.flight_worktree(&owner)?;
         let next_look = step_meta.looks.unwrap_or(0) + 1;
-        let had_patch = step_meta.patch.is_some();
         let tmp_key = CheckKey::new(plan_id, &step_id, next_look, 1);
-        let (captured_patch, captured_tree, _, fell_back_to_base) = self
+        let (captured_patch, captured_tree, fell_back_to_base) = self
             .capture_step_patch(
                 worktree,
                 step_meta.start_tree.clone(),
                 record.plan.base.clone(),
-                whole_change,
                 tmp_key.patch_file(&self.machine.server_home),
                 tmp_key.whole_patch_file(&self.machine.server_home),
             )
@@ -407,20 +398,14 @@ impl PlanCheckCoordinator {
                     EndStepDecision::Completed { plan: p } => {
                         let (p, notice) =
                             record_step_patch(&p, &step_id_tx, captured_patch.clone())?;
-                        Ok((
-                            Some(p),
-                            (
-                                None,
-                                Some(EndStepOutcome::Completed),
-                                (!had_patch).then_some(notice).flatten(),
-                            ),
-                        ))
+                        Ok((Some(p), (None, Some(EndStepOutcome::Completed), notice)))
                     }
                     EndStepDecision::HeldForController { plan: p, .. } => {
-                        let (p, _) = record_step_patch(&p, &step_id_tx, captured_patch.clone())?;
+                        let (p, notice) =
+                            record_step_patch(&p, &step_id_tx, captured_patch.clone())?;
                         Ok((
                             Some(p),
-                            (None, Some(EndStepOutcome::HeldForController), None),
+                            (None, Some(EndStepOutcome::HeldForController), notice),
                         ))
                     }
                     EndStepDecision::StartCheck { plan: p, info } => {
@@ -437,13 +422,14 @@ impl PlanCheckCoordinator {
                             (
                                 Some(CheckKey::new(plan_id, &step_id_tx, info.look, info.attempt)),
                                 None,
-                                (!had_patch).then_some(notice).flatten(),
+                                notice,
                             ),
                         ))
                     }
                 }
             },
-        )?;
+        )
+        .inspect_err(|_| self.cleanup_if_closed(plan_id))?;
 
         if let Some(notice) = size_notice.as_ref() {
             post_size_notice(&self.store, &self.events_tx, &owner, notice);

@@ -3,14 +3,13 @@
  * claims one (skipping 409 conflicts), validates and renders by kind, hands to omp at a turn's edge, and acks.
  */
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import type { AckMode, Delivery, EndPlanStepResponse, EventStream } from "../../client/index.ts";
+import type { AckMode, Delivery, EventStream } from "../../client/index.ts";
 import { assignText, CONTROLLER_SENDER, envelope, scrub, unfitNonce, unfitSender, unfitText } from "../../core/format/text.ts";
 import { ACCEPT_MS, LINGER_MS } from "../../core/store/deliveries.ts";
-import { toEndStepResult } from "../../core/store/plan-map.ts";
 import { AirportError } from "../../core/store/store.ts";
 import type { AirportSession } from "../shared/session.ts";
 import { BUSY_DELIVERY } from "../shared/turns.ts";
-import { formatEndResult } from "./plan-report.ts";
+import { planCheckReport } from "./plan-check-message.ts";
 
 export type RenderResult = { ok: true; message: string } | { ok: false; reason: string };
 
@@ -26,24 +25,11 @@ export function renderDelivery(delivery: Delivery): RenderResult {
 	}
 	switch (delivery.kind) {
 		case "plan_check": {
-			if (delivery.sender !== "airport") return { ok: false, reason: "with a sender it does not know" };
-			const payload = delivery.payload as (EndPlanStepResponse & { step_id?: unknown }) | null;
-			if (typeof payload?.step_id !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(payload.step_id) || !payload.plan) {
-				return { ok: false, reason: "with a payload it does not understand" };
-			}
-			try {
-				const result = toEndStepResult(payload);
-				const step = result.plan.steps.find(candidate => candidate.id === payload.step_id);
-				if (!step) return { ok: false, reason: "with a step it does not know" };
-				const report = formatEndResult(step, result);
-				if (!report.ok) return { ok: false, reason: "with a check outcome it does not know" };
-				const fault = textFault(report.text);
-				if (fault) return { ok: false, reason: fault };
-				return { ok: true, message: `[flight plan check (message ${delivery.nonce})]\n${report.text}\n[end of message ${delivery.nonce}]` };
-			} catch (error) {
-				if (!(error instanceof TypeError)) throw error;
-				return { ok: false, reason: "with a payload it does not understand" };
-			}
+			const report = planCheckReport(delivery);
+			if (!report.ok) return report;
+			const fault = textFault(report.text);
+			if (fault) return { ok: false, reason: fault };
+			return { ok: true, message: `[flight plan check (message ${delivery.nonce})]\n${report.text}\n[end of message ${delivery.nonce}]` };
 		}
 		case "direct":
 		case "plan_hold": {

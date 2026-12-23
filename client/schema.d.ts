@@ -1124,17 +1124,18 @@ export interface components {
             title: string;
         };
         CheckerFirstLookReport: {
+            /** @description Required on a design step; empty or absent on every other. */
             estimates?: {
                 [key: string]: number;
-            };
-            items?: components["schemas"]["CheckerFirstLookItem"][];
+            } | null;
+            items: components["schemas"]["CheckerFirstLookItem"][];
             summary: string;
         };
         /** @enum {string} */
         CheckerItemStatus: "resolved" | "still_standing";
         CheckerLaterLookReport: {
-            new_blocking?: components["schemas"]["CheckerNewBlocking"][];
-            statuses?: components["schemas"]["CheckerLaterStatus"][];
+            new_blocking: components["schemas"]["CheckerNewBlocking"][];
+            statuses: components["schemas"]["CheckerLaterStatus"][];
             summary: string;
         };
         CheckerLaterStatus: {
@@ -1687,7 +1688,7 @@ export interface components {
             by: components["schemas"]["PlanActor"];
         };
         /** @enum {string} */
-        PlanActor: "pilot" | "checker" | "controller" | "person";
+        PlanActor: "pilot" | "checker" | "controller" | "person" | "program";
         /** @enum {string} */
         PlanAnswerAction: "continue" | "approve" | "refuse";
         PlanBlockingItemView: {
@@ -1752,6 +1753,11 @@ export interface components {
         PlanLogEntry: {
             /** Format: int64 */
             at: number;
+            /**
+             * Format: int64
+             * @description The look this entry is the result of; `text` is then the report's summary.
+             */
+            look?: number | null;
             /** Format: int64 */
             seq: number;
             step?: string | null;
@@ -1779,6 +1785,8 @@ export interface components {
             looks?: number | null;
             patch?: null | components["schemas"]["PlanStepPatch"];
             result?: string | null;
+            /** @description Set once the step's size notice was raised: it is posted once per step. */
+            size_noticed?: boolean;
             spec?: string | null;
             start_tree?: string | null;
             /** Format: int64 */
@@ -1806,7 +1814,8 @@ export interface components {
             added: number;
             /** Format: int64 */
             deleted: number;
-            file: string;
+            /** @description Where the patch lies; left out of a plan a pilot reads. */
+            file?: string | null;
             patch_id: string;
             tree?: string | null;
         };

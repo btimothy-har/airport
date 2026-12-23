@@ -2,26 +2,23 @@
 //! deadline, and poll loop.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::machine::checker::{self, CheckHandle, CheckOutcome as RunnerOutcome, CheckerError};
+use crate::machine::checker::{
+    self, CheckHandle, CheckOutcome as RunnerOutcome, CheckerError, parse_result_file,
+};
 use crate::machine::plan_checks::{CheckKey, PlanCheckCoordinator};
 use crate::machine::plan_checks_apply::{check_current_key, clean_detail};
-use crate::machine::plan_checks_recovery::{end_if_present, find_disk_result};
-use crate::plans::checks::record_check_started;
+use crate::machine::plan_checks_recovery::{
+    StartError, end_if_present, entries, find_disk_result, start_uncertain_grace_ms,
+};
+use crate::plans::checks::{record_check_started, restart_check_clock};
 use crate::plans::contract::{Plan, PlanState};
 use crate::plans::flight_store::update_flight_plan;
 use crate::plans::seams::CheckFailureKind;
 use crate::plans::store::get_plan;
 use crate::store::{StoreError, now_ms};
-
-fn is_bad_report_failure(exit_code: Option<i32>, reason: &str) -> bool {
-    exit_code == Some(0)
-        && (reason.contains("unreadable JSON")
-            || reason.contains("empty result file")
-            || reason.contains("no result file"))
-}
 
 impl PlanCheckCoordinator {
     /// Single take-up entry point for a checking try: registers `key` before waiting for Herdr,
@@ -97,7 +94,7 @@ impl PlanCheckCoordinator {
             .find(|s| s.id == key.step_id)
             .and_then(|s| s.check_state.as_ref())
             .expect("checked above");
-        let deadline_ms = cs_start
+        let mut deadline_ms = cs_start
             .started_at
             .saturating_add(self.timeout.as_millis() as i64);
 
@@ -105,34 +102,9 @@ impl PlanCheckCoordinator {
             if *self.shutdown_tx.borrow() {
                 return;
             }
-            if let Some(cur) = get_plan(&self.store, key.plan_id).ok().flatten()
-                && !self.answer_waiter_if_not_current(key, &cur.plan)
-            {
-                self.record_failure(
-                    key,
-                    CheckFailureKind::StartFailed,
-                    "Herdr unreachable".into(),
-                    &run_dir,
-                    true,
-                )
+            self.settle_without_herdr(key, &run_dir, clean_dir_first, base_fallback)
                 .await;
-            }
             return;
-        };
-
-        let worktree = match self.flight_worktree(&rec.owner) {
-            Ok(w) => w,
-            Err(e) => {
-                self.record_failure(
-                    key,
-                    CheckFailureKind::StartFailed,
-                    e.message().to_string(),
-                    &run_dir,
-                    false,
-                )
-                .await;
-                return;
-            }
         };
 
         let Some(rec) = get_plan(&self.store, key.plan_id).ok().flatten() else {
@@ -146,6 +118,20 @@ impl PlanCheckCoordinator {
             self.answer_waiter_if_not_current(key, &rec.plan);
             return;
         }
+        let worktree = match self.flight_worktree(&rec.owner) {
+            Ok(w) => w,
+            Err(e) => {
+                self.record_failure(
+                    key,
+                    CheckFailureKind::StartFailed,
+                    e.message().to_string(),
+                    Some(&run_dir),
+                    false,
+                )
+                .await;
+                return;
+            }
+        };
         let cs = rec
             .plan
             .steps
@@ -176,14 +162,12 @@ impl PlanCheckCoordinator {
             let rf = run_dir
                 .join(format!("check-{check_id}"))
                 .join("result.json");
-            let pid = cs.patch_id.clone().unwrap_or_default();
-            let tree = cs.tree.clone().unwrap_or_default();
             let _ = update_flight_plan(
                 &self.store,
                 &self.events_tx,
                 key.plan_id,
                 |_| Ok(()),
-                |p, at| {
+                |p, _| {
                     check_current_key(p, key)?;
                     Ok((
                         Some(record_check_started(
@@ -191,9 +175,6 @@ impl PlanCheckCoordinator {
                             &key.step_id,
                             term.clone(),
                             rf.to_string_lossy().into_owned(),
-                            pid.clone(),
-                            tree.clone(),
-                            at,
                         )?),
                         (),
                     ))
@@ -212,10 +193,27 @@ impl PlanCheckCoordinator {
             if clean_dir_first {
                 let _ = fs::remove_dir_all(&run_dir);
             }
+            // No checker ran yet, so none of its time is spent: a server that was down past the limit
+            // gives it the whole limit.
+            if now_ms() >= deadline_ms {
+                let restarted = update_flight_plan(
+                    &self.store,
+                    &self.events_tx,
+                    key.plan_id,
+                    |_| Ok(()),
+                    |p, at| {
+                        check_current_key(p, key)?;
+                        Ok((Some(restart_check_clock(p, &key.step_id, at)?), at))
+                    },
+                );
+                if let Ok((_, at)) = restarted {
+                    deadline_ms = at.saturating_add(self.timeout.as_millis() as i64);
+                }
+            }
             match self
                 .start_checker(
                     &client,
-                    &rec.plan,
+                    &rec,
                     key,
                     &worktree,
                     &run_dir,
@@ -229,9 +227,20 @@ impl PlanCheckCoordinator {
                     h
                 }
                 Ok(None) => return,
-                Err((kind, detail, immediate)) => {
-                    self.record_failure(key, kind, detail, &run_dir, immediate)
+                Err(StartError::HerdrUnreachable) => {
+                    self.settle_without_herdr(key, &run_dir, false, base_fallback)
                         .await;
+                    return;
+                }
+                Err(StartError::Failed(detail)) => {
+                    self.record_failure(
+                        key,
+                        CheckFailureKind::StartFailed,
+                        detail,
+                        Some(&run_dir),
+                        false,
+                    )
+                    .await;
                     return;
                 }
             }
@@ -244,50 +253,85 @@ impl PlanCheckCoordinator {
             }
             match get_plan(&self.store, key.plan_id).ok().flatten() {
                 Some(r) if check_current_key(&r.plan, key).is_err() => {
-                    end_if_present(
+                    if end_if_present(
                         &client,
                         &handle.terminal,
                         &self.shutdown_tx,
                         self.poll_interval,
                     )
-                    .await;
-                    let _ = fs::remove_dir_all(&run_dir);
+                    .await
+                    {
+                        let _ = fs::remove_dir_all(&run_dir);
+                    }
                     self.answer_waiter_if_not_current(key, &r.plan);
                     return;
                 }
                 None => {
-                    end_if_present(
+                    if end_if_present(
                         &client,
                         &handle.terminal,
                         &self.shutdown_tx,
                         self.poll_interval,
                     )
-                    .await;
-                    let _ = fs::remove_dir_all(&run_dir);
+                    .await
+                    {
+                        let _ = fs::remove_dir_all(&run_dir);
+                    }
                     self.fail_waiter(key, StoreError::NotFound("plan not found".into()));
                     return;
                 }
                 _ => {}
             }
-            if now_ms() >= deadline_ms {
-                end_if_present(
-                    &client,
-                    &handle.terminal,
-                    &self.shutdown_tx,
-                    self.poll_interval,
-                )
-                .await;
-                self.record_failure(
-                    key,
-                    CheckFailureKind::TimedOut,
-                    String::new(),
-                    &run_dir,
-                    false,
-                )
-                .await;
-                return;
-            }
+            // The result first, the limit second: only a checker that still runs is out of time.
             match checker::collect_check(&client, &handle).await {
+                Err(CheckerError::Herdr(_)) if now_ms() >= deadline_ms => {
+                    // One refused call is no absence: only a Herdr that stays away settles the try.
+                    if self.wait_herdr_client(key, deadline_ms).await.is_none() {
+                        if !*shutdown_rx.borrow() {
+                            self.settle_without_herdr(key, &run_dir, false, base_fallback)
+                                .await;
+                        }
+                        return;
+                    }
+                    tokio::select! {
+                        _ = tokio::time::sleep(self.poll_interval) => {}
+                        _ = shutdown_rx.changed() => return,
+                    }
+                }
+                Ok(RunnerOutcome::Running) if now_ms() >= deadline_ms => {
+                    // Not ended as the server stops: the next start takes this checker up again.
+                    if !end_if_present(
+                        &client,
+                        &handle.terminal,
+                        &self.shutdown_tx,
+                        self.poll_interval,
+                    )
+                    .await
+                    {
+                        return;
+                    }
+                    // It may have written its report just before it was ended.
+                    if let Some(report) = parse_result_file(&handle.result_file) {
+                        self.apply_collected_report(
+                            key,
+                            &worktree,
+                            report,
+                            Some(&run_dir),
+                            base_fallback,
+                        )
+                        .await;
+                        return;
+                    }
+                    self.record_failure(
+                        key,
+                        CheckFailureKind::TimedOut,
+                        String::new(),
+                        Some(&run_dir),
+                        false,
+                    )
+                    .await;
+                    return;
+                }
                 Ok(RunnerOutcome::Running) | Err(CheckerError::Herdr(_)) => {
                     tokio::select! {
                         _ = tokio::time::sleep(self.poll_interval) => {}
@@ -295,17 +339,23 @@ impl PlanCheckCoordinator {
                     }
                 }
                 Ok(RunnerOutcome::Report(value)) => {
-                    self.apply_collected_report(key, &worktree, value, &run_dir, base_fallback)
-                        .await;
+                    self.apply_collected_report(
+                        key,
+                        &worktree,
+                        value,
+                        Some(&run_dir),
+                        base_fallback,
+                    )
+                    .await;
                     return;
                 }
                 Ok(RunnerOutcome::Failed { exit_code, reason }) => {
-                    let kind = if is_bad_report_failure(exit_code, &reason) {
+                    let kind = if exit_code == Some(0) {
                         CheckFailureKind::BadReport
                     } else {
                         CheckFailureKind::Crashed
                     };
-                    self.record_failure(key, kind, clean_detail(&reason), &run_dir, false)
+                    self.record_failure(key, kind, clean_detail(&reason), Some(&run_dir), false)
                         .await;
                     return;
                 }
@@ -314,7 +364,7 @@ impl PlanCheckCoordinator {
                         key,
                         CheckFailureKind::Crashed,
                         clean_detail(&e.to_string()),
-                        &run_dir,
+                        Some(&run_dir),
                         false,
                     )
                     .await;
@@ -324,11 +374,85 @@ impl PlanCheckCoordinator {
         }
     }
 
+    /// Settles a try whose limit passed with Herdr unreachable, and ends its checker once Herdr
+    /// answers again: until then its folder stays, so that a later start finds it.
+    pub(super) async fn settle_without_herdr(
+        self: &Arc<Self>,
+        key: &CheckKey,
+        run_dir: &Path,
+        fresh: bool,
+        base_fallback: bool,
+    ) {
+        self.settle_from_disk(key, run_dir, fresh, base_fallback)
+            .await;
+        // Out of the try's own name: after a continue the same look and try can run again, and must
+        // not take this checker or its report for its own.
+        let mut left = run_dir.as_os_str().to_owned();
+        left.push(format!("-left-{}", now_ms()));
+        let left = PathBuf::from(left);
+        if fs::rename(run_dir, &left).is_err() || fs::remove_dir(&left).is_ok() {
+            return; // no checker was started
+        }
+        let checks = entries(&left);
+        let coord = Arc::clone(self);
+        tokio::spawn(async move {
+            if let Some(client) = coord.herdr_until_stop().await {
+                coord.end_checkers(&client, checks).await;
+            }
+        });
+    }
+
+    /// Applies a report the checker already wrote; only without one is the plan held. A `fresh` try
+    /// started nothing: what lies in its folder is an earlier one's.
+    async fn settle_from_disk(
+        self: &Arc<Self>,
+        key: &CheckKey,
+        run_dir: &Path,
+        fresh: bool,
+        base_fallback: bool,
+    ) {
+        let Some(rec) = get_plan(&self.store, key.plan_id).ok().flatten() else {
+            return;
+        };
+        if self.answer_waiter_if_not_current(key, &rec.plan) {
+            return;
+        }
+        let cs = rec
+            .plan
+            .steps
+            .iter()
+            .find(|s| s.id == key.step_id)
+            .and_then(|s| s.check_state.clone())
+            .expect("checked above");
+        let report = cs
+            .result_file
+            .map(PathBuf::from)
+            .or_else(|| (!fresh).then(|| find_disk_result(run_dir)).flatten())
+            .and_then(|file| parse_result_file(&file));
+        match (report, self.flight_worktree(&rec.owner)) {
+            (Some(report), Ok(worktree)) => {
+                self.apply_collected_report(key, &worktree, report, None, base_fallback)
+                    .await;
+            }
+            _ => {
+                let kind = if cs.terminal.is_some() {
+                    CheckFailureKind::TimedOut
+                } else {
+                    CheckFailureKind::StartFailed
+                };
+                self.record_failure(key, kind, "Herdr unreachable".into(), None, true)
+                    .await;
+            }
+        }
+    }
+
     async fn wait_herdr_client(
         &self,
         key: &CheckKey,
         deadline_ms: i64,
     ) -> Option<airport_machine::HerdrClient> {
+        // A server that starts after the limit still gives its connection to Herdr time to come up.
+        let give_up_ms = deadline_ms.max(now_ms().saturating_add(start_uncertain_grace_ms()));
         let mut shutdown_rx = self.shutdown_tx.subscribe();
         loop {
             if *shutdown_rx.borrow() {
@@ -344,7 +468,7 @@ impl PlanCheckCoordinator {
             {
                 return Some(client);
             }
-            if now_ms() >= deadline_ms {
+            if now_ms() >= give_up_ms {
                 return None;
             }
             tokio::select! {

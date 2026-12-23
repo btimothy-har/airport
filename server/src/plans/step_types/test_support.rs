@@ -2,6 +2,7 @@ use crate::plans::contract::{
     Plan, PlanItem, PlanItemKind, PlanItemState, PlanState, PlanStep, PlanStepKind, PlanStepState,
     PlanText,
 };
+use crate::plans::seams::CheckPatches;
 
 pub(super) fn sample_step(id: &str, kind: PlanStepKind) -> PlanStep {
     PlanStep {
@@ -19,6 +20,7 @@ pub(super) fn sample_step(id: &str, kind: PlanStepKind) -> PlanStep {
         check_state: None,
         patch: None,
         estimate_lines: None,
+        size_noticed: false,
         looks: None,
         finished: None,
     }
@@ -51,5 +53,14 @@ pub(super) fn sample_item(id: &str, kind: PlanItemKind, state: PlanItemState) ->
         state,
         history: Vec::new(),
         duplicate_of: None,
+    }
+}
+
+pub(super) fn sample_patches() -> CheckPatches {
+    CheckPatches {
+        step_file: "/checks/step.patch".to_string(),
+        whole_file: "/checks/whole.patch".to_string(),
+        base_commit: "0a1b2c".to_string(),
+        step_from_base: false,
     }
 }

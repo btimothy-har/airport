@@ -78,7 +78,7 @@ pub fn first_look(
     CheckerReport::FirstLook(CheckerFirstLookReport {
         summary: summary.into(),
         items,
-        estimates,
+        estimates: Some(estimates),
     })
 }
 

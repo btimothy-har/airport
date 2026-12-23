@@ -81,7 +81,7 @@ export function toPlan(p: ServerPlan): Plan {
 							},
 						}
 					: {}),
-				...(s.patch ? { patch: { patchId: s.patch.patch_id, added: s.patch.added, deleted: s.patch.deleted, file: s.patch.file } } : {}),
+				...(s.patch ? { patch: { patchId: s.patch.patch_id, added: s.patch.added, deleted: s.patch.deleted, ...(s.patch.file !== undefined && s.patch.file !== null ? { file: s.patch.file } : {}) } } : {}),
 				...(s.estimate_lines !== undefined && s.estimate_lines !== null ? { estimateLines: s.estimate_lines } : {}),
 				...(s.looks !== undefined && s.looks !== null ? { looks: s.looks } : {}),
 				...(s.spec ? { spec: s.spec } : {}),
@@ -100,6 +100,7 @@ export function toPlan(p: ServerPlan): Plan {
 			who: entry.who,
 			what: entry.what,
 			...(entry.step ? { step: entry.step } : {}),
+			...(entry.look ? { look: entry.look } : {}),
 			text: entry.text,
 		})),
 	};

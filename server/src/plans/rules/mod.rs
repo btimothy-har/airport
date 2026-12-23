@@ -118,6 +118,7 @@ fn planned_flight_step(step: NewFlightPlanStep) -> PlanStep {
         check_state: None,
         patch: None,
         estimate_lines: step.estimate_lines,
+        size_noticed: false,
         looks: None,
     }
 }
@@ -153,6 +154,7 @@ pub(crate) fn push_log(
         who,
         what,
         step,
+        look: None,
         text,
     });
 }

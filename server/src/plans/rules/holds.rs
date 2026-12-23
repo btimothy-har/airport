@@ -216,6 +216,11 @@ pub fn answer_flight_hold(
                     Ok(HoldAnswerDecision::ReturnToPilot { plan: next })
                 }
                 PlanAnswerAction::Approve => {
+                    if words_opt.is_none() {
+                        return Err(StoreError::BadRequest(
+                            "approving blocking items that still stand needs words: they are recorded on the items accepted".into(),
+                        ));
+                    }
                     let look = next.steps[idx].looks;
                     for item in &mut next.steps[idx].items {
                         if is_item_open(item) {

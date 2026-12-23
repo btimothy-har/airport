@@ -112,7 +112,7 @@ pub fn mint_flight_token(
         flight_token_path(airport_home, space, id),
         flight_token_id_path(airport_home, space, id),
     );
-    let write_res = write_file_0600(&id_file, &format!("{}\n", minted.token_id))
+    let write_res = write_file_0600(&id_file, format!("{}\n", minted.token_id))
         .map_err(|e| format!("cannot write {}: {e}", id_file.display()))
         .and_then(|()| {
             atomic_symlink(target, &link)

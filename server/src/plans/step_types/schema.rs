@@ -1,33 +1,50 @@
 use serde_json::{Map, Value, json};
 
-use crate::plans::contract::{PlanItemKind, PlanItemState, PlanStep};
+use crate::plans::checks::{MAX_BLOCKING_ITEMS, MAX_FIRST_LOOK_SUGGESTIONS};
+use crate::plans::contract::{Plan, PlanItemKind, PlanItemState, PlanStep, PlanStepKind};
+use crate::plans::rules::MAX_TEXT;
 use crate::plans::step_types::EffectiveStepType;
+use crate::plans::step_types::brief::following_steps;
 
 const SCHEMA_DRAFT_2020_12: &str = "https://json-schema.org/draft/2020-12/schema";
-const MAX_SUGGESTIONS: u64 = 5;
 const MAX_TITLE_LENGTH: u64 = 80;
+
+fn text_schema() -> Value {
+    json!({ "type": "string", "minLength": 1, "maxLength": MAX_TEXT })
+}
+
+fn title_schema() -> Value {
+    json!({ "type": "string", "pattern": "\\S", "maxLength": MAX_TITLE_LENGTH })
+}
 
 pub(crate) fn build_output_schema(
     step_type: EffectiveStepType,
+    plan: &Plan,
     step: &PlanStep,
     look: i64,
 ) -> Value {
     if look == 1 {
-        first_look_schema(step_type)
+        first_look_schema(step_type, plan, step)
     } else {
         later_look_schema(step)
     }
 }
 
-fn first_look_schema(step_type: EffectiveStepType) -> Value {
+fn at_most(max: usize, kind: &str) -> Value {
+    json!({
+        "contains": {
+            "type": "object",
+            "required": ["kind"],
+            "properties": { "kind": { "const": kind } }
+        },
+        "minContains": 0,
+        "maxContains": max
+    })
+}
+
+fn first_look_schema(step_type: EffectiveStepType, plan: &Plan, step: &PlanStep) -> Value {
     let mut properties = Map::new();
-    properties.insert(
-        "summary".to_string(),
-        json!({
-            "type": "string",
-            "minLength": 1
-        }),
-    );
+    properties.insert("summary".to_string(), text_schema());
     properties.insert(
         "items".to_string(),
         json!({
@@ -41,40 +58,31 @@ fn first_look_schema(step_type: EffectiveStepType) -> Value {
                         "type": "string",
                         "enum": ["blocking", "suggestion"]
                     },
-                    "title": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": MAX_TITLE_LENGTH
-                    },
-                    "evidence": {
-                        "type": "string",
-                        "minLength": 1
-                    }
+                    "title": title_schema(),
+                    "evidence": text_schema()
                 }
             },
-            "contains": {
-                "type": "object",
-                "required": ["kind"],
-                "properties": {
-                    "kind": { "const": "suggestion" }
-                }
-            },
-            "minContains": 0,
-            "maxContains": MAX_SUGGESTIONS
+            "allOf": [
+                at_most(MAX_BLOCKING_ITEMS, "blocking"),
+                at_most(MAX_FIRST_LOOK_SUGGESTIONS, "suggestion")
+            ]
         }),
     );
 
     let mut required = vec!["summary", "items"];
     if step_type == EffectiveStepType::Design {
         required.push("estimates");
+        let builds: Map<String, Value> = following_steps(plan, step)
+            .into_iter()
+            .filter(|s| s.kind == PlanStepKind::Build)
+            .map(|s| (s.id.clone(), json!({ "type": "integer", "minimum": 1 })))
+            .collect();
         properties.insert(
             "estimates".to_string(),
             json!({
                 "type": "object",
-                "additionalProperties": {
-                    "type": "integer",
-                    "minimum": 1
-                }
+                "additionalProperties": false,
+                "properties": builds
             }),
         );
     }
@@ -116,16 +124,12 @@ fn later_look_schema(step: &PlanStep) -> Value {
                     "type": "string",
                     "enum": ["resolved", "still_standing"]
                 },
-                "evidence": {
-                    "type": "string",
-                    "minLength": 1
-                }
+                "evidence": text_schema()
             }
         }),
     );
-    if fixed_ids.is_empty() {
-        statuses_schema.insert("maxItems".to_string(), json!(0));
-    }
+    statuses_schema.insert("minItems".to_string(), json!(fixed_ids.len()));
+    statuses_schema.insert("maxItems".to_string(), json!(fixed_ids.len()));
 
     json!({
         "$schema": SCHEMA_DRAFT_2020_12,
@@ -133,27 +137,18 @@ fn later_look_schema(step: &PlanStep) -> Value {
         "required": ["summary", "statuses", "new_blocking"],
         "additionalProperties": false,
         "properties": {
-            "summary": {
-                "type": "string",
-                "minLength": 1
-            },
+            "summary": text_schema(),
             "statuses": Value::Object(statuses_schema),
             "new_blocking": {
                 "type": "array",
+                "maxItems": MAX_BLOCKING_ITEMS,
                 "items": {
                     "type": "object",
                     "required": ["title", "evidence", "declared_new"],
                     "additionalProperties": false,
                     "properties": {
-                        "title": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": MAX_TITLE_LENGTH
-                        },
-                        "evidence": {
-                            "type": "string",
-                            "minLength": 1
-                        },
+                        "title": title_schema(),
+                        "evidence": text_schema(),
                         "declared_new": {
                             "const": true
                         }

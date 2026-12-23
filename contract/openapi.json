@@ -5788,11 +5788,16 @@
       "CheckerFirstLookReport": {
         "type": "object",
         "required": [
-          "summary"
+          "summary",
+          "items"
         ],
         "properties": {
           "estimates": {
-            "type": "object",
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Required on a design step; empty or absent on every other.",
             "additionalProperties": {
               "type": "integer",
               "format": "int64"
@@ -5822,7 +5827,9 @@
       "CheckerLaterLookReport": {
         "type": "object",
         "required": [
-          "summary"
+          "summary",
+          "statuses",
+          "new_blocking"
         ],
         "properties": {
           "new_blocking": {
@@ -8227,7 +8234,8 @@
           "pilot",
           "checker",
           "controller",
-          "person"
+          "person",
+          "program"
         ]
       },
       "PlanAnswerAction": {
@@ -8507,6 +8515,14 @@
             "type": "integer",
             "format": "int64"
           },
+          "look": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The look this entry is the result of; `text` is then the report's summary."
+          },
           "seq": {
             "type": "integer",
             "format": "int64"
@@ -8646,6 +8662,10 @@
               "null"
             ]
           },
+          "size_noticed": {
+            "type": "boolean",
+            "description": "Set once the step's size notice was raised: it is posted once per step."
+          },
           "spec": {
             "type": [
               "string",
@@ -8741,8 +8761,7 @@
         "required": [
           "patch_id",
           "added",
-          "deleted",
-          "file"
+          "deleted"
         ],
         "properties": {
           "added": {
@@ -8754,7 +8773,11 @@
             "format": "int64"
           },
           "file": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the patch lies; left out of a plan a pilot reads."
           },
           "patch_id": {
             "type": "string"

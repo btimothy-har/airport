@@ -1,9 +1,11 @@
-use crate::plans::contract::{Plan, PlanEventData, PlanState};
+use crate::contract::{EventType, ServerEvent, ServerEventData};
+use crate::plans::contract::{Plan, PlanActor, PlanEventData, PlanState};
 pub use crate::plans::flight_store::{
     create_flight_plan, get_plan_by_flight, get_plan_item, update_flight_plan,
 };
-use crate::store::{Store, StoreError, internal};
-use rusqlite::{OptionalExtension, params};
+use crate::plans::rules::{PlanChange, apply_act};
+use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, internal};
+use rusqlite::{OptionalExtension, Transaction, params};
 
 pub const PLANS_DDL: &str = "
 CREATE TABLE IF NOT EXISTS flight_plans (
@@ -87,6 +89,50 @@ pub fn get_plan(store: &Store, plan_id: i64) -> Result<Option<PlanRecord>, Store
         .optional()
         .map_err(internal)
     })
+}
+
+/// Ends the open plan of a flight whose row is deleted in `tx`. Returns the plan's id and its event,
+/// for the caller to clean up its checks and send the event after the commit.
+pub(crate) fn end_plan_of_closed_flight_tx(
+    tx: &Transaction<'_>,
+    cfg: StoreConfig,
+    tower_id: &str,
+    flight_id: &str,
+    at: i64,
+) -> Result<Option<(i64, ServerEvent)>, StoreError> {
+    let Some(record) = tx
+        .query_row(
+            &format!(
+                "SELECT {SELECT_COLS} FROM flight_plans
+                 WHERE tower_id = ?1 AND flight_id = ?2 AND state IN ('active', 'held')"
+            ),
+            params![tower_id, flight_id],
+            row_to_record,
+        )
+        .optional()
+        .map_err(internal)?
+    else {
+        return Ok(None);
+    };
+    let stop = PlanChange::Stop {
+        reason: "the flight was closed".into(),
+    };
+    let plan = apply_act(&record.plan, stop, PlanActor::Program, at)?.plan;
+    let doc = serde_json::to_string(&plan).map_err(internal)?;
+    tx.execute(
+        "UPDATE flight_plans SET state = ?1, doc = ?2 WHERE id = ?3",
+        params![state_to_str(plan.state), doc, plan.id],
+    )
+    .map_err(internal)?;
+    let event = insert_event_tx(
+        tx,
+        cfg,
+        EventType::PlanUpdated,
+        Some(tower_id.to_string()),
+        at,
+        ServerEventData::PlanUpdated(plan_event_data(&plan)),
+    )?;
+    Ok(Some((plan.id, event)))
 }
 
 #[cfg(test)]

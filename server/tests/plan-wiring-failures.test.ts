@@ -8,6 +8,7 @@ import {
 	cleanupWiringTests,
 	type AnswerRes,
 	type CheckerAction,
+	type Deliveries,
 	type EndRes,
 	type ErrBody,
 	type Inbox,
@@ -38,6 +39,24 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 			expectTry2: "try 2: checker produced an unusable report",
 		},
 		{
+			name: "a report without its items on both tries",
+			action: ({ resultFile, finish }) => {
+				fs.writeFileSync(resultFile, JSON.stringify({ summary: "All clear" }));
+				finish(0);
+			},
+			expectTry1: "try 1: checker produced an unusable report: missing field `items`",
+			expectTry2: "try 2: checker produced an unusable report: missing field `items`",
+		},
+		{
+			name: "a report too large, then no report",
+			action: ({ runIndex, resultFile, finish }) => {
+				if (runIndex === 1) fs.writeFileSync(resultFile, JSON.stringify({ summary: "x".repeat(256 * 1024), items: [] }));
+				finish(0);
+			},
+			expectTry1: "try 1: checker produced an unusable report: checker wrote a report over 256 KB",
+			expectTry2: "try 2: checker produced an unusable report: checker wrote no result file",
+		},
+		{
 			name: "hung timeout on both tries",
 			timeoutMs: 600,
 			action: () => {},
@@ -51,8 +70,8 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 				fs.writeFileSync(resultFile, JSON.stringify({ summary: "ok", items: [] }));
 				finish(0);
 			},
-			expectTry1: "try 1: working copy changed during check",
-			expectTry2: "try 2: working copy changed during check",
+			expectTry1: "try 1: files in the working copy changed during the check: dirty-1.txt",
+			expectTry2: "try 2: files in the working copy changed during the check: dirty-2.txt",
 		},
 	];
 
@@ -80,6 +99,8 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 
 			const inbox = (await api<Inbox>(ctx.srv, ctx.ctrl, "GET", `/api/v1/towers/${ctx.towerId}/inbox`)).body;
 			expect(inbox.conditions.some(c => c.condition === "held" && c.hold_number === 1)).toBe(true);
+			const messages = (await api<Deliveries>(ctx.srv, ctx.pilot, "GET", "/api/v1/deliveries?terminal_key=t1")).body.deliveries;
+			expect(messages.filter(d => d.kind === "plan_check")).toEqual([]);
 		});
 	}
 

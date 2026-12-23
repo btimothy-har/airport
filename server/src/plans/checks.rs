@@ -3,13 +3,13 @@
 pub(crate) use super::checks_failures::begin_check_state;
 pub use super::checks_failures::{
     apply_check_failure, check_start_info, hold_check_immediately, record_check_started,
-    record_check_tree, record_step_start_tree,
+    record_check_tree, record_step_start_tree, restart_check_clock,
 };
 
 use crate::plans::contract::{
     CheckerFirstLookReport, CheckerItemStatus, CheckerLaterLookReport, CheckerReport, Plan,
     PlanActor, PlanHoldReason, PlanItem, PlanItemEvent, PlanItemHistoryEntry, PlanItemKind,
-    PlanItemState, PlanLogWhat, PlanState, PlanStepState,
+    PlanItemState, PlanLogEntry, PlanLogWhat, PlanState, PlanStepKind, PlanStepState,
 };
 use crate::plans::items::{
     check_report_text, is_item_open, next_item_id, resolve_design_estimates,
@@ -21,6 +21,7 @@ use crate::store::StoreError;
 use std::collections::HashSet;
 
 pub const MAX_FIRST_LOOK_SUGGESTIONS: usize = 5;
+pub const MAX_BLOCKING_ITEMS: usize = 50;
 
 pub(super) fn checking_step_index(plan: &Plan, step_id: &str) -> Result<usize, StoreError> {
     if plan.state != PlanState::Active {
@@ -46,6 +47,38 @@ pub(super) fn checking_step_index(plan: &Plan, step_id: &str) -> Result<usize, S
     Ok(idx)
 }
 
+fn check_blocking_count(count: usize) -> Result<(), StoreError> {
+    if count > MAX_BLOCKING_ITEMS {
+        return Err(StoreError::BadRequest(format!(
+            "checker report has {count} blocking items; at most {MAX_BLOCKING_ITEMS} are allowed"
+        )));
+    }
+    Ok(())
+}
+
+/// Takes the paths of the check's files out of a plan a pilot reads.
+pub fn hide_check_paths(plan: &mut Plan) {
+    for step in &mut plan.steps {
+        if let Some(patch) = &mut step.patch {
+            patch.file = None;
+        }
+        if let Some(cs) = &mut step.check_state {
+            cs.result_file = None;
+        }
+    }
+}
+
+/// Reads a checker's report for `look`: one that lacks a field of that look does not fit. Whether a
+/// design's report has its estimates is for `apply_check_report`, which knows the step.
+pub fn read_check_report(look: i64, value: serde_json::Value) -> Result<CheckerReport, StoreError> {
+    let report = if look == 1 {
+        serde_json::from_value(value).map(CheckerReport::FirstLook)
+    } else {
+        serde_json::from_value(value).map(CheckerReport::LaterLook)
+    };
+    report.map_err(|e| StoreError::BadRequest(e.to_string()))
+}
+
 pub fn apply_check_report(
     plan: &Plan,
     step_id: &str,
@@ -64,14 +97,19 @@ pub fn apply_check_report(
     let look = cs.look;
 
     let mut next = plan.clone();
-    match report {
+    let mut out = match report {
         CheckerReport::FirstLook(first) => {
             apply_first_look(&mut next, idx, step_id, look, first, at)
         }
         CheckerReport::LaterLook(later) => {
             apply_later_look(&mut next, idx, step_id, look, later, at)
         }
+    }?;
+    let result = |e: &&mut PlanLogEntry| e.step.as_deref() == Some(step_id);
+    if let Some(entry) = out.plan.log.iter_mut().rfind(result) {
+        entry.look = Some(look);
     }
+    Ok(out)
 }
 
 fn apply_first_look(
@@ -98,11 +136,16 @@ fn apply_first_look(
             "first-look report has {suggestion_count} suggestions; at most {MAX_FIRST_LOOK_SUGGESTIONS} are allowed"
         )));
     }
+    check_blocking_count(first.items.len() - suggestion_count)?;
     for raw in &first.items {
         check_report_text(&raw.title, "item title", true)?;
         check_report_text(&raw.evidence, "item evidence", false)?;
     }
-    let resolved_estimates = resolve_design_estimates(next, idx, &first.estimates)?;
+    if first.estimates.is_none() && next.steps[idx].kind == PlanStepKind::Design {
+        return Err(StoreError::BadRequest("missing field `estimates`".into()));
+    }
+    let resolved_estimates =
+        resolve_design_estimates(next, idx, &first.estimates.unwrap_or_default())?;
 
     let mut blocking_count = 0usize;
     for raw in first.items {
@@ -219,6 +262,7 @@ fn apply_later_look(
             missing.join(", ")
         )));
     }
+    check_blocking_count(later.new_blocking.len())?;
     for nb in &later.new_blocking {
         check_report_text(&nb.title, "new blocking title", true)?;
         check_report_text(&nb.evidence, "new blocking evidence", false)?;

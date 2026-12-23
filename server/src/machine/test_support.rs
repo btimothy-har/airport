@@ -300,6 +300,24 @@ impl Drop for LaunchHarness {
     }
 }
 
+/// Makes `dir` a git repository and records its files as a check records them.
+pub(crate) fn recorded_tree(dir: &Path) -> String {
+    // The person's own git settings stay out: a file monitor's daemon would outlive the folder.
+    for args in [
+        &["init", "-q"][..],
+        &["config", "core.fsmonitor", "false"][..],
+    ] {
+        let made = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .status();
+        assert!(made.unwrap().success());
+    }
+    airport_machine::patch::capture_tree(dir, &airport_machine::run::SystemRunner).unwrap()
+}
+
 #[test]
 fn unique_temp_dir_keeps_herdr_socket_path_under_sun_len() {
     let dir = unique_temp_dir("ap-ml-exited-kill-0");

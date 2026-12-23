@@ -1,6 +1,8 @@
 //! Unit tests for check lifecycle, report validation, and retries.
 
-use crate::plans::checks::{apply_check_failure, apply_check_report, record_check_started};
+use crate::plans::checks::{
+    apply_check_failure, apply_check_report, record_check_started, record_check_tree,
+};
 use crate::plans::contract::{
     CheckerItemStatus, CheckerLaterStatus, CheckerNewBlocking, CreateFlightPlanRequest,
     PlanHoldReason, PlanItemDisposition, PlanItemKind, PlanState, PlanStepState, PlanText,
@@ -159,18 +161,19 @@ fn design_first_look_estimates_are_kept_when_design_passes_on_later_look() {
 }
 
 #[test]
+fn a_recorded_terminal_leaves_the_time_the_check_began() {
+    let plan = start_check(&single_build_plan(None), "build", 120);
+
+    let plan = record_check_started(&plan, "build", "t1".into(), "/tmp/res.json".into()).unwrap();
+
+    assert_eq!(plan.steps[0].check_state.as_ref().unwrap().started_at, 120);
+}
+
+#[test]
 fn mixed_check_failure_retries_once_then_holds_with_truthful_text() {
     let plan = start_check(&single_build_plan(None), "build", 120);
-    let plan = record_check_started(
-        &plan,
-        "build",
-        "t1".into(),
-        "/tmp/res.json".into(),
-        "p1".into(),
-        "tree-abc".into(),
-        125,
-    )
-    .unwrap();
+    let plan = record_check_tree(&plan, "build", "p1".into(), "tree-abc".into()).unwrap();
+    let plan = record_check_started(&plan, "build", "t1".into(), "/tmp/res.json".into()).unwrap();
     assert_eq!(
         plan.steps[0].check_state.as_ref().unwrap().tree.as_deref(),
         Some("tree-abc")
@@ -206,7 +209,7 @@ fn mixed_check_failure_retries_once_then_holds_with_truthful_text() {
     let text = &out2.plan.hold.as_ref().unwrap().text;
     assert!(text.contains("checker crashed"), "hold text: {text}");
     assert!(
-        text.contains("working copy changed during check"),
+        text.contains("files in the working copy changed during the check"),
         "hold text: {text}"
     );
     assert!(
@@ -356,6 +359,25 @@ fn later_look_validation_refuses_missing_extra_unknown_unfixed_and_undeclared_it
                     evidence: "ev".into(),
                     declared_new: false,
                 }],
+            ),
+        ),
+        (
+            "more than 50 new blocking items",
+            later_look(
+                "ok",
+                vec![CheckerLaterStatus {
+                    id: "B1".into(),
+                    status: CheckerItemStatus::Resolved,
+                    evidence: "ok".into(),
+                }],
+                vec![
+                    CheckerNewBlocking {
+                        title: "New bug".into(),
+                        evidence: "ev".into(),
+                        declared_new: true,
+                    };
+                    51
+                ],
             ),
         ),
         (

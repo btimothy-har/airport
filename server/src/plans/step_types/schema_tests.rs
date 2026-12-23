@@ -1,11 +1,15 @@
 use serde_json::{Value, json};
 
+use crate::plans::checks::{apply_check_report, read_check_report};
 use crate::plans::contract::{
-    CheckerFirstLookReport, CheckerLaterLookReport, PlanItemKind, PlanItemState, PlanStepKind,
+    CheckerFirstLookReport, CheckerLaterLookReport, Plan, PlanItemKind, PlanItemState, PlanStep,
+    PlanStepCheckState, PlanStepKind, PlanStepState,
 };
 use crate::plans::seams::StepTypeProvider;
 use crate::plans::step_types::BuiltinStepTypes;
-use crate::plans::step_types::test_support::{sample_item, sample_plan, sample_step};
+use crate::plans::step_types::test_support::{
+    sample_item, sample_patches, sample_plan, sample_step,
+};
 
 const ALLOWED_KEYWORDS: &[&str] = &[
     "$schema",
@@ -19,7 +23,10 @@ const ALLOWED_KEYWORDS: &[&str] = &[
     "minLength",
     "maxLength",
     "minimum",
+    "pattern",
+    "minItems",
     "maxItems",
+    "allOf",
     "contains",
     "minContains",
     "maxContains",
@@ -32,6 +39,15 @@ fn validate_schema(schema: &Value, instance: &Value) -> Result<(), String> {
         if !ALLOWED_KEYWORDS.contains(&key.as_str()) {
             return Err(format!("unsupported keyword {key}"));
         }
+    }
+
+    for part in obj
+        .get("allOf")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        validate_schema(part, instance)?;
     }
 
     if let Some(const_val) = obj.get("const")
@@ -61,6 +77,12 @@ fn validate_schema(schema: &Value, instance: &Value) -> Result<(), String> {
     }
 
     if let Some(s) = instance.as_str() {
+        if let Some(pattern) = obj.get("pattern").and_then(Value::as_str) {
+            assert_eq!(pattern, "\\S", "the only pattern this evaluator knows");
+            if s.trim().is_empty() {
+                return Err("blank string".to_string());
+            }
+        }
         let len = s.chars().count();
         if let Some(min) = obj.get("minLength").and_then(Value::as_u64)
             && (len as u64) < min
@@ -107,6 +129,11 @@ fn validate_schema(schema: &Value, instance: &Value) -> Result<(), String> {
     }
 
     if let Some(arr) = instance.as_array() {
+        if let Some(min) = obj.get("minItems").and_then(Value::as_u64)
+            && (arr.len() as u64) < min
+        {
+            return Err(format!("array len {} < minItems {min}", arr.len()));
+        }
         if let Some(max) = obj.get("maxItems").and_then(Value::as_u64)
             && (arr.len() as u64) > max
         {
@@ -154,17 +181,17 @@ fn fitting_reports_for_every_checked_type_and_look_validate_and_round_trip() {
             PlanItemKind::Blocking,
             PlanItemState::Fixed,
         )];
-        let plan = sample_plan(vec![step.clone()]);
+        let plan = sample_plan(vec![step.clone(), sample_step("next", PlanStepKind::Build)]);
 
         let first_schema = provider
-            .check_spec(&plan, &step, 1, false)
+            .check_spec(&plan, &step, 1, false, &sample_patches())
             .expect("look 1")
             .output_schema;
         let first_report = if kind == PlanStepKind::Design {
             json!({
                 "summary": "Design complete.",
                 "items": [{ "kind": "suggestion", "title": "Clarify edge", "evidence": "design.md:10" }],
-                "estimates": { "build": 350 }
+                "estimates": { "next": 350 }
             })
         } else {
             json!({
@@ -179,7 +206,7 @@ fn fitting_reports_for_every_checked_type_and_look_validate_and_round_trip() {
         assert_eq!(parsed.items.len(), 1);
 
         let later_schema = provider
-            .check_spec(&plan, &step, 2, false)
+            .check_spec(&plan, &step, 2, false, &sample_patches())
             .expect("look 2")
             .output_schema;
         let later_report = json!({
@@ -197,14 +224,14 @@ fn fitting_reports_for_every_checked_type_and_look_validate_and_round_trip() {
 }
 
 #[test]
-fn first_look_schema_enforces_suggestion_cap_design_estimates_and_unknown_properties() {
+fn first_look_schema_enforces_text_limits_design_estimates_and_unknown_properties() {
     let provider = BuiltinStepTypes;
     let build = sample_step("build", PlanStepKind::Build);
     let design = sample_step("design", PlanStepKind::Design);
     let plan = sample_plan(vec![design.clone(), build.clone()]);
 
     let build_schema = provider
-        .check_spec(&plan, &build, 1, false)
+        .check_spec(&plan, &build, 1, false, &sample_patches())
         .expect("build schema")
         .output_schema;
     assert_eq!(
@@ -212,46 +239,26 @@ fn first_look_schema_enforces_suggestion_cap_design_estimates_and_unknown_proper
         json!("https://json-schema.org/draft/2020-12/schema")
     );
 
-    // 6 blocking + 5 suggestions accepted; 6 suggestions refused.
-    let mut five_plus_six: Vec<Value> = (0..6)
-        .map(|i| json!({ "kind": "blocking", "title": format!("B{i}"), "evidence": "a.rs:1" }))
-        .collect();
-    five_plus_six.extend(
-        (0..5).map(
-            |i| json!({ "kind": "suggestion", "title": format!("S{i}"), "evidence": "a.rs:2" }),
-        ),
-    );
-    assert!(
-        validate_schema(
-            &build_schema,
-            &json!({ "summary": "ok", "items": five_plus_six })
-        )
-        .is_ok()
-    );
-
-    let six_suggestions: Vec<Value> = (0..6)
-        .map(|i| json!({ "kind": "suggestion", "title": format!("S{i}"), "evidence": "a.rs:2" }))
-        .collect();
-    assert!(
-        validate_schema(
-            &build_schema,
-            &json!({ "summary": "Too many.", "items": six_suggestions })
-        )
-        .is_err()
-    );
-
     for invalid in [
         json!({ "summary": "ok", "items": [], "extra": true }),
         json!({ "summary": "ok", "items": [{ "kind": "blocking", "title": "x", "evidence": "a:1", "priority": "P1" }] }),
         json!({ "summary": "ok", "items": [{ "kind": "P1", "title": "x", "evidence": "a:1" }] }),
         json!({ "summary": "ok", "items": [{ "kind": "blocking", "title": "x".repeat(81), "evidence": "a:1" }] }),
+        json!({ "summary": "ok", "items": [{ "kind": "blocking", "title": " ", "evidence": "a:1" }] }),
+        json!({ "summary": "ok", "items": [{ "kind": "blocking", "title": "x", "evidence": "x".repeat(4001) }] }),
+        json!({ "summary": "x".repeat(4001), "items": [] }),
     ] {
         assert!(validate_schema(&build_schema, &invalid).is_err());
     }
 
-    // Design requires `estimates`, allows empty `{}` when no build follows, refuses missing/invalid.
+    // Design requires `estimates`, allows empty `{}` when no build follows, refuses missing/invalid and
+    // every build but a following one.
+    let mut dropped = sample_step("dropped", PlanStepKind::Build);
+    dropped.state = PlanStepState::Dropped;
+    let early = sample_step("early", PlanStepKind::Build);
+    let plan = sample_plan(vec![early, design.clone(), build, dropped]);
     let design_schema = provider
-        .check_spec(&plan, &design, 1, false)
+        .check_spec(&plan, &design, 1, false, &sample_patches())
         .expect("design schema")
         .output_schema;
     assert!(
@@ -272,8 +279,93 @@ fn first_look_schema_enforces_suggestion_cap_design_estimates_and_unknown_proper
         json!({ "summary": "ok", "items": [] }),
         json!({ "summary": "ok", "items": [], "estimates": { "build": 0 } }),
         json!({ "summary": "ok", "items": [], "estimates": { "build": "350" } }),
+        json!({ "summary": "ok", "items": [], "estimates": { "design": 350 } }),
+        json!({ "summary": "ok", "items": [], "estimates": { "gone": 350 } }),
+        json!({ "summary": "ok", "items": [], "estimates": { "early": 350 } }),
+        json!({ "summary": "ok", "items": [], "estimates": { "dropped": 350 } }),
     ] {
         assert!(validate_schema(&design_schema, &bad_design).is_err());
+    }
+}
+
+/// A plan whose `design` step has its first look, or whose `build` step has a later one with no fixed
+/// item to give a status for, under way.
+fn checking_plan(look: i64) -> (Plan, PlanStep) {
+    let id = if look == 1 { "design" } else { "build" };
+    let mut design = sample_step("design", PlanStepKind::Design);
+    let mut build = sample_step("build", PlanStepKind::Build);
+    let step = if look == 1 { &mut design } else { &mut build };
+    step.state = PlanStepState::Checking;
+    step.looks = Some(look);
+    step.check_state = Some(PlanStepCheckState {
+        look,
+        terminal: None,
+        result_file: None,
+        attempt: 1,
+        patch_id: None,
+        tree: None,
+        whole_change: false,
+        failure_notes: Vec::new(),
+        started_at: 100,
+    });
+    let plan = sample_plan(vec![design, build]);
+    let step = plan.steps.iter().find(|s| s.id == id).unwrap().clone();
+    (plan, step)
+}
+
+/// Whether the form takes `report`, and whether the rules do.
+fn fits(look: i64, report: &Value) -> (bool, bool) {
+    let (plan, step) = checking_plan(look);
+    let form = BuiltinStepTypes
+        .check_spec(&plan, &step, look, false, &sample_patches())
+        .unwrap()
+        .output_schema;
+    let rules = read_check_report(look, report.clone())
+        .and_then(|r| apply_check_report(&plan, &step.id, 1, r, 200));
+    (validate_schema(&form, report).is_ok(), rules.is_ok())
+}
+
+#[test]
+fn form_and_rules_count_blocking_items_and_suggestions_each_by_itself() {
+    for (blocking, suggestions, taken) in [
+        (50, 5, true),
+        (50, 0, true),
+        (51, 0, false),
+        (51, 5, false),
+        (0, 5, true),
+        (0, 6, false),
+        (50, 6, false),
+    ] {
+        let mut items =
+            vec![json!({ "kind": "blocking", "title": "Bug", "evidence": "a:1" }); blocking];
+        items.extend(vec![
+            json!({ "kind": "suggestion", "title": "Tidy", "evidence": "a:2" });
+            suggestions
+        ]);
+        let report = json!({ "summary": "ok", "items": items, "estimates": {} });
+        assert_eq!(
+            fits(1, &report),
+            (taken, taken),
+            "{blocking} blocking, {suggestions} suggestions"
+        );
+    }
+}
+
+#[test]
+fn form_and_rules_refuse_a_report_that_lacks_a_field() {
+    let first = json!({ "summary": "ok", "items": [], "estimates": {} });
+    let later = json!({ "summary": "ok", "statuses": [], "new_blocking": [] });
+    for (look, whole) in [(1, first), (2, later)] {
+        assert_eq!(fits(look, &whole), (true, true));
+        for field in whole.as_object().unwrap().keys() {
+            let mut report = whole.clone();
+            report.as_object_mut().unwrap().remove(field);
+            assert_eq!(
+                fits(look, &report),
+                (false, false),
+                "look {look}, no {field}"
+            );
+        }
     }
 }
 
@@ -291,7 +383,7 @@ fn later_look_schema_allows_fixed_blocking_ids_only_and_refuses_suggestions_and_
     ];
     let plan = sample_plan(vec![step.clone()]);
     let schema = provider
-        .check_spec(&plan, &step, 2, false)
+        .check_spec(&plan, &step, 2, false, &sample_patches())
         .expect("later schema")
         .output_schema;
 
@@ -323,17 +415,23 @@ fn later_look_schema_allows_fixed_blocking_ids_only_and_refuses_suggestions_and_
         );
     }
 
-    // Suggestions, unknown properties, and declared_new != true are refused.
+    // Suggestions, unknown properties, declared_new != true and a fixed item with no status are refused.
+    let b1 = json!([{ "id": "B1", "status": "resolved", "evidence": "ok" }]);
     for invalid in [
         json!({
             "summary": "Checked.",
-            "statuses": [],
+            "statuses": b1,
             "new_blocking": [],
             "items": [{ "kind": "suggestion", "title": "Tidy", "evidence": "a.rs:1" }]
         }),
-        json!({ "summary": "ok", "statuses": [], "new_blocking": [], "extra": true }),
-        json!({ "summary": "ok", "statuses": [], "new_blocking": [{ "title": "Bug", "evidence": "a:1", "declared_new": false }] }),
-        json!({ "summary": "ok", "statuses": [], "new_blocking": [{ "title": "Bug", "evidence": "a:1", "declared_new": true, "kind": "suggestion" }] }),
+        json!({ "summary": "ok", "statuses": [], "new_blocking": [] }),
+        json!({ "summary": "ok", "statuses": b1, "new_blocking": [], "extra": true }),
+        json!({ "summary": "ok", "statuses": b1, "new_blocking": [{ "title": "Bug", "evidence": "a:1", "declared_new": false }] }),
+        json!({ "summary": "ok", "statuses": b1, "new_blocking": [{ "title": "Bug", "evidence": "a:1", "declared_new": true, "kind": "suggestion" }] }),
+        json!({ "summary": "x".repeat(4001), "statuses": b1, "new_blocking": [] }),
+        json!({ "summary": "ok", "statuses": [{ "id": "B1", "status": "resolved", "evidence": "x".repeat(4001) }], "new_blocking": [] }),
+        json!({ "summary": "ok", "statuses": b1, "new_blocking": [{ "title": "Bug", "evidence": "x".repeat(4001), "declared_new": true }] }),
+        json!({ "summary": "ok", "statuses": b1, "new_blocking": vec![json!({ "title": "Bug", "evidence": "a:1", "declared_new": true }); 51] }),
     ] {
         assert!(validate_schema(&schema, &invalid).is_err());
     }
@@ -347,7 +445,7 @@ fn later_look_schema_allows_fixed_blocking_ids_only_and_refuses_suggestions_and_
     )];
     let plan2 = sample_plan(vec![no_fixed.clone()]);
     let schema2 = provider
-        .check_spec(&plan2, &no_fixed, 2, false)
+        .check_spec(&plan2, &no_fixed, 2, false, &sample_patches())
         .expect("empty fixed")
         .output_schema;
     assert!(

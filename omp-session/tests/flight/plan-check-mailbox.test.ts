@@ -22,6 +22,7 @@ mock.module("@oh-my-pi/pi-tui/driver/input/decoder", () => ({
 // Dynamic imports so the `mock.module` stand-ins above register before `extension-rig.ts` loads.
 const { boot, closeRigs, makeRepo, SERVER_FLIGHT_ENV } = await import("../../../testing/extension-rig.ts");
 const { mintController, parts, until, userStart } = await import("../../../testing/extension-mailbox.ts");
+const { bindTool } = await import("./tool-fixture.ts");
 
 gitSandbox();
 
@@ -36,6 +37,114 @@ afterAll(async () => {
 	await stopStandIns();
 });
 
+/** A flight whose one build is open, and a checker that reports two items once let go. */
+async function openBuild() {
+	const home = mkHome();
+	const repo = makeRepo(home, "repo");
+	const wt = path.join(home, "wt-a");
+	git(repo.main, "worktree", "add", "-q", "-b", "wt/a", wt, "main");
+	fs.writeFileSync(path.join(wt, "app.txt"), "hello\n");
+
+	const checkerStarted = Promise.withResolvers<void>();
+	const releaseChecker = Promise.withResolvers<void>();
+	const terms = new Map<string, StandInTerminal>();
+	let standIn!: HerdrStandIn;
+	standIn = await startHerdrStandIn(home, [], (req, reply, fail) => {
+		const addr = typeof req.params?.terminal === "string" ? req.params.terminal : "";
+		if (req.method === "terminal.run") {
+			const argv = Array.isArray(req.params?.argv) ? (req.params.argv as string[]) : [];
+			const resultFile = argv[6] ?? "";
+			const labels = (req.params?.labels ?? {}) as Record<string, string>;
+			const address = "chk1";
+			const term: StandInTerminal = { address, state: "live", labels, argv, cwd: wt };
+			terms.set(address, term);
+			reply(term);
+			checkerStarted.resolve();
+			void releaseChecker.promise.then(() => {
+				fs.writeFileSync(
+					resultFile,
+					JSON.stringify({
+						summary: "One blocking, one suggestion",
+						items: [
+							{ kind: "blocking", title: "Fix edge case", evidence: "full blocking evidence" },
+							{ kind: "suggestion", title: "Extract helper", evidence: "secret suggestion evidence" },
+						],
+					}),
+				);
+				const cur = terms.get(address);
+				if (cur) {
+					cur.state = "finished";
+					(cur as Record<string, unknown>).exit_code = 0;
+					(cur as Record<string, unknown>).reason = "exited";
+				}
+				standIn.setNextSnapshot(Array.from(terms.values()));
+				standIn.sendFinished(address, "exited", 0);
+			});
+		} else if (req.method === "terminal.get") {
+			const cur = terms.get(addr);
+			if (!cur) return fail("not_found", `${addr} not found`);
+			reply(cur);
+		} else if (req.method === "terminal.read") {
+			reply({ text: "", complete: true, how: "history", why: null });
+		} else if (req.method === "terminal.kill") {
+			const cur = terms.get(addr);
+			reply(cur ?? { address: addr, state: "finished", labels: {}, argv: [], cwd: wt });
+		} else if (req.method === "terminal.wait") {
+			reply({ terminal: addr, ended: true, reason: "exit", exit_code: 0, signal: null, status: null, turn: 0 });
+		} else if (req.method === "terminal.rm") {
+			terms.delete(addr);
+			standIn.setNextSnapshot(Array.from(terms.values()));
+			reply({ removed: addr });
+		}
+	});
+	standIns.push(standIn);
+
+	const running = await startServer(home, {
+		AIRPORT_HERDR_SOCKET: standIn.sockPath,
+		AIRPORT_CHECK_POLL_MS: "25",
+	});
+	await standIn.waitConnected();
+
+	const admin = createClient({ baseUrl: running.url, token: running.humanToken });
+	const towerId = (await admin.agents.createTower({
+		place_key: repo.main,
+		place_path: repo.main,
+		repo_label: repo.label,
+	})).id;
+	const rig = await boot(
+		{ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId, AIRPORT_REPO: repo.main, AIRPORT_REPO_LABEL: repo.label, AIRPORT_MAIN: repo.main },
+		{ server: { running }, tower: false },
+	);
+	const ctrl = await mintController(rig);
+	const pilot = createClient({ baseUrl: running.url, tokenFile: rig.server!.tokenFile });
+
+	await ctrl.agents.upsertFlight(towerId, "a", {
+		id: "a",
+		title: "a",
+		charter: "work",
+		repo: { key: repo.main, label: repo.label, main: repo.main, folder: null },
+		effort: "med",
+		terminal: "t7",
+		launched: Date.now(),
+		copy: { kind: "full", path: wt, branch: "wt/a", base: "main" },
+	});
+	await pilot.agents.registerSession(towerId, {
+		key: `${towerId}/a@t7`,
+		terminal: "t7",
+		worktree: wt,
+		omp_session_id: "omp-a",
+	});
+	const plan = await pilot.plans.createFlight({
+		flight_id: "a",
+		base: "main",
+		objectives: ["Ship"],
+		tickets: [],
+		steps: [{ id: "build", kind: "build", goal: "Build it", criteria: ["tests pass"] }],
+	});
+	await pilot.plans.startStep(plan.id, "build", {});
+	return { admin, checkerStarted, pilot, plan, releaseChecker, rig, running, wt };
+}
+
 describe("flight mailbox plan_check delivery", () => {
 	afterEach(async () => {
 		closeRigs();
@@ -43,113 +152,44 @@ describe("flight mailbox plan_check delivery", () => {
 		await cleanupTestServers();
 	});
 
-	test.each(["live wake", "session start"] as const)("hands a server-produced late report to omp once via %s", async mode => {
-		const home = mkHome();
-		const repo = makeRepo(home, "repo");
-		const wt = path.join(home, "wt-a");
-		git(repo.main, "worktree", "add", "-q", "-b", "wt/a", wt, "main");
-		fs.writeFileSync(path.join(wt, "app.txt"), "hello\n");
-
-		const checkerStarted = Promise.withResolvers<void>();
-		const releaseChecker = Promise.withResolvers<void>();
-		const terms = new Map<string, StandInTerminal>();
-		let standIn!: HerdrStandIn;
-		standIn = await startHerdrStandIn(home, [], (req, reply, fail) => {
-			const addr = typeof req.params?.terminal === "string" ? req.params.terminal : "";
-			if (req.method === "terminal.run") {
-				const argv = Array.isArray(req.params?.argv) ? (req.params.argv as string[]) : [];
-				const resultFile = argv[6] ?? "";
-				const labels = (req.params?.labels ?? {}) as Record<string, string>;
-				const address = "chk1";
-				const term: StandInTerminal = { address, state: "live", labels, argv, cwd: wt };
-				terms.set(address, term);
-				reply(term);
-				checkerStarted.resolve();
-				void releaseChecker.promise.then(() => {
-					fs.writeFileSync(
-						resultFile,
-						JSON.stringify({
-							summary: "One blocking, one suggestion",
-							items: [
-								{ kind: "blocking", title: "Fix edge case", evidence: "full blocking evidence" },
-								{ kind: "suggestion", title: "Extract helper", evidence: "secret suggestion evidence" },
-							],
-						}),
-					);
-					const cur = terms.get(address);
-					if (cur) {
-						cur.state = "finished";
-						(cur as Record<string, unknown>).exit_code = 0;
-						(cur as Record<string, unknown>).reason = "exited";
-					}
-					standIn.setNextSnapshot(Array.from(terms.values()));
-					standIn.sendFinished(address, "exited", 0);
-				});
-			} else if (req.method === "terminal.get") {
-				const cur = terms.get(addr);
-				if (!cur) return fail("not_found", `${addr} not found`);
-				reply(cur);
-			} else if (req.method === "terminal.read") {
-				reply({ text: "", complete: true, how: "history", why: null });
-			} else if (req.method === "terminal.kill") {
-				const cur = terms.get(addr);
-				reply(cur ?? { address: addr, state: "finished", labels: {}, argv: [], cwd: wt });
-			} else if (req.method === "terminal.wait") {
-				reply({ terminal: addr, ended: true, reason: "exit", exit_code: 0, signal: null, status: null, turn: 0 });
-			} else if (req.method === "terminal.rm") {
-				terms.delete(addr);
-				standIn.setNextSnapshot(Array.from(terms.values()));
-				reply({ removed: addr });
-			}
+	test("a result whose waiting end broke as it was handed over stands whole in the status", async () => {
+		const { pilot, releaseChecker, rig, running, wt } = await openBuild();
+		const dropping = createClient({
+			baseUrl: running.url,
+			tokenFile: rig.server!.tokenFile,
+			fetch: async (input, init) => {
+				const answer = await fetch(input, init);
+				if (!String(input).endsWith("/end")) return answer;
+				await answer.arrayBuffer(); // the server has handed the result over
+				throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+			},
 		});
-		standIns.push(standIn);
+		const tool = bindTool(dropping, wt, "a");
+		releaseChecker.resolve();
 
-		const running = await startServer(home, {
-			AIRPORT_HERDR_SOCKET: standIn.sockPath,
-			AIRPORT_CHECK_POLL_MS: "25",
-		});
-		await standIn.waitConnected();
+		const cut = await tool.run({ op: "end", id: "build", result: "built it" });
+		const status = await tool.run({ op: "status" });
 
-		const admin = createClient({ baseUrl: running.url, token: running.humanToken });
-		const towerId = (await admin.agents.createTower({
-			place_key: repo.main,
-			place_path: repo.main,
-			repo_label: repo.label,
-		})).id;
-		const rig = await boot(
-			{ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId, AIRPORT_REPO: repo.main, AIRPORT_REPO_LABEL: repo.label, AIRPORT_MAIN: repo.main },
-			{ server: { running }, tower: false },
+		expect(cut.text).toContain("If status shows a check result for this step that you have not read, that is the result: act on it once, also when a message brings it again.");
+		expect(status.text).toContain(
+			[
+				"last check: build look 1: found blocking items",
+				"summary:",
+				"| One blocking, one suggestion",
+				'- B1 "Fix edge case"',
+				"  | full blocking evidence",
+				"Suggestions:",
+				'- S1 "Extract helper"',
+			].join("\n"),
 		);
-		const ctrl = await mintController(rig);
-		const pilot = createClient({ baseUrl: running.url, tokenFile: rig.server!.tokenFile });
+		expect(status.text).not.toContain("secret suggestion evidence");
+		expect((await pilot.deliveries.list("t7", "pending")).filter(row => row.kind === "plan_check")).toEqual([]);
+	}, 20_000);
 
-		await ctrl.agents.upsertFlight(towerId, "a", {
-			id: "a",
-			title: "a",
-			charter: "work",
-			repo: { key: repo.main, label: repo.label, main: repo.main, folder: null },
-			effort: "med",
-			terminal: "t7",
-			launched: Date.now(),
-			copy: { kind: "full", path: wt, branch: "wt/a", base: "main" },
-		});
-		await pilot.agents.registerSession(towerId, {
-			key: `${towerId}/a@t7`,
-			terminal: "t7",
-			worktree: wt,
-			omp_session_id: "omp-a",
-		});
+	test.each(["live wake", "session start"] as const)("hands a server-produced late report to omp once via %s", async mode => {
+		const { admin, checkerStarted, pilot, plan, releaseChecker, rig, wt } = await openBuild();
 		const openMailbox = () => rig.fire("session_start", {}, rig.ctx({ cwd: wt }));
 		if (mode === "live wake") await openMailbox();
-
-		const plan = await pilot.plans.createFlight({
-			flight_id: "a",
-			base: "main",
-			objectives: ["Ship"],
-			tickets: [],
-			steps: [{ id: "build", kind: "build", goal: "Build it", criteria: ["tests pass"] }],
-		});
-		await pilot.plans.startStep(plan.id, "build", {});
 
 		const abort = new AbortController();
 		const waiting = pilot.plans.endStep(plan.id, "build", { result: "built it", item_answers: [] }, { signal: abort.signal });

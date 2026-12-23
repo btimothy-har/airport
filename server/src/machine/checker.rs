@@ -3,12 +3,13 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 use airport_machine::copies::mkdir_0700;
 use airport_machine::host::{ProcessEnv, user_shell, write_file_0600};
 use airport_machine::launch::new_run_id;
-use airport_machine::patch::{PatchError, capture_tree};
+use airport_machine::patch::{PatchError, capture_tree, changed_paths};
 use airport_machine::run::CommandRunner;
 use airport_machine::text::prompt_line;
 use airport_machine::{HerdrClient, HerdrError, RpcErrorKind, RunTerminal, TerminalState};
@@ -19,6 +20,7 @@ pub(crate) const CHECKER_ROLE_KEY: &str = "airport.role";
 pub(crate) const CHECKER_ROLE_VAL: &str = "checker";
 pub(crate) const CHECKER_ID_KEY: &str = "airport.check";
 const MAX_REASON_TAIL_CHARS: usize = 300;
+const MAX_RESULT_BYTES: u64 = 256 * 1024;
 
 // A checker has no airport identity and never talks to Herdr or airport-server, so unset every
 // variable whose name starts with AIRPORT_, HC_, or HERDR_ before starting omp.
@@ -117,14 +119,18 @@ pub fn snapshot_worktree(
     })
 }
 
-/// Returns `true` when the working copy's exact tree OID matches `before.tree`
-/// (detecting whitespace-only edits as well as content, mode, and untracked-file edits).
-pub fn files_unchanged(
+/// Names the working copy's files that changed since `before`, empty when none did (whitespace-only
+/// edits count, as do content, mode, and untracked-file edits).
+pub fn changed_files(
     worktree: &Path,
     before: &WorktreeSnapshot,
     runner: &dyn CommandRunner,
-) -> Result<bool, PatchError> {
-    Ok(capture_tree(worktree, runner)? == before.tree)
+) -> Result<Vec<String>, PatchError> {
+    let now = capture_tree(worktree, runner)?;
+    if now == before.tree {
+        return Ok(Vec::new());
+    }
+    changed_paths(worktree, &before.tree, &now, runner)
 }
 
 /// Resolves symlinks on each existing prefix BEFORE applying `..`, so `<outside>/link/../x`
@@ -167,7 +173,7 @@ fn create_private_dir(path: &Path) -> Result<(), CheckerError> {
     }
     builder
         .create(path)
-        .map_err(|e| CheckerError::Io(format!("cannot create {}: {e}", path.display())))
+        .map_err(|e| CheckerError::Io(format!("cannot create the check's folder: {e}")))
 }
 
 fn validate_request(req: &CheckRequest) -> Result<PathBuf, CheckerError> {
@@ -215,16 +221,17 @@ fn validate_request(req: &CheckRequest) -> Result<PathBuf, CheckerError> {
 /// parent when called from outside a Herdr terminal, as `airport-server` is).
 ///
 /// Writes `schema.json`, `prompt.txt`, and `result.json` into a private `check-<id>/` folder under
-/// `req.run_dir`; the caller owns removing that folder once finished.
+/// `req.run_dir`; the caller owns removing that folder once finished. Errors never give the folder's
+/// path: their text reaches the pilot.
 pub async fn start_check(
     client: &HerdrClient,
     req: &CheckRequest,
 ) -> Result<CheckHandle, CheckerError> {
     let worktree = validate_request(req)?;
     mkdir_0700(&req.run_dir)
-        .map_err(|e| CheckerError::Io(format!("cannot create {}: {e}", req.run_dir.display())))?;
+        .map_err(|e| CheckerError::Io(format!("cannot create the check's folder: {e}")))?;
     let canon_run_dir = fs::canonicalize(&req.run_dir)
-        .map_err(|e| CheckerError::Io(format!("cannot resolve {}: {e}", req.run_dir.display())))?;
+        .map_err(|e| CheckerError::Io(format!("cannot resolve the check's folder: {e}")))?;
     if canon_run_dir.starts_with(&worktree) {
         return Err(CheckerError::InvalidInput(
             "run_dir must be outside the working copy".into(),
@@ -360,8 +367,22 @@ fn end_reason(terminal: &airport_machine::Terminal, exit_code: Option<i32>) -> S
     }
 }
 
+/// Reads a report of at most `MAX_RESULT_BYTES`: `None` for a larger file, which no report needs.
+fn read_result_file(path: &Path) -> io::Result<Option<String>> {
+    let mut raw = Vec::new();
+    fs::File::open(path)?
+        .take(MAX_RESULT_BYTES + 1)
+        .read_to_end(&mut raw)?;
+    if raw.len() as u64 > MAX_RESULT_BYTES {
+        return Ok(None);
+    }
+    String::from_utf8(raw)
+        .map(Some)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
 pub(crate) fn parse_result_file(path: &Path) -> Option<Value> {
-    let raw = fs::read_to_string(path).ok()?;
+    let raw = read_result_file(path).ok()??;
     (!raw.trim().is_empty())
         .then(|| serde_json::from_str::<Value>(&raw).ok())
         .flatten()
@@ -413,11 +434,15 @@ pub async fn collect_check(
     let report = if exit_code != Some(0) {
         Err((end_reason(&terminal, exit_code), true))
     } else {
-        match fs::read_to_string(&handle.result_file) {
-            Ok(s) if s.trim().is_empty() => {
+        match read_result_file(&handle.result_file) {
+            Ok(None) => Err((
+                format!("checker wrote a report over {} KB", MAX_RESULT_BYTES / 1024),
+                false,
+            )),
+            Ok(Some(s)) if s.trim().is_empty() => {
                 Err(("checker wrote an empty result file".into(), true))
             }
-            Ok(s) => serde_json::from_str::<Value>(&s)
+            Ok(Some(s)) => serde_json::from_str::<Value>(&s)
                 .map_err(|e| (format!("checker wrote unreadable JSON: {e}"), false)),
             Err(e) => Err((format!("checker wrote no result file: {e}"), true)),
         }

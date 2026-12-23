@@ -6,6 +6,7 @@ import {
 	duration,
 	type EndStepResult,
 	type Item,
+	type LogWhat,
 	nextText,
 	type Plan,
 	type Step,
@@ -224,7 +225,35 @@ export function formatHeldRequest(plan: Plan): string {
 	return lines.join("\n");
 }
 
-/** The plan as the pilot reads it: every step with bounded item titles (no evidence) and next action. */
+const LOOK_OUTCOMES: Partial<Record<LogWhat, string>> = { passed: "passed", failed: "found blocking items", held: "held for the controller" };
+
+/**
+ * The last look's result, as its report gave it: a pilot whose waiting `end` broke as the result came
+ * has it from here alone. Nothing while a check runs, whose result is still to come. A checker that
+ * failed gave no result: the plan's hold tells of it.
+ */
+function lastCheckLines(plan: Plan): string[] {
+	if (current(plan)?.state === "checking") return [];
+	const entry = plan.log.findLast(({ look }) => look !== undefined);
+	const step = plan.steps.find(({ id }) => id === entry?.step);
+	if (entry === undefined || step === undefined) return [];
+	const found = (kind: Item["kind"]) =>
+		(step.items ?? []).filter(
+			item =>
+				item.kind === kind &&
+				item.history.some(({ by, event, look }) => by === "checker" && look === entry.look && (event === "raised" || event === "still_standing")),
+		);
+	const suggestions = found("suggestion");
+	return [
+		`last check: ${cleanOneLine(stepName(step.kind, step.id), TITLE_MAX)} look ${entry.look}: ${LOOK_OUTCOMES[entry.what]}`,
+		"summary:",
+		...quoteAgentBlock(entry.text),
+		...formatBlockingLines(found("blocking")),
+		...(suggestions.length > 0 ? ["Suggestions:", ...formatSuggestionLines(suggestions)] : []),
+	];
+}
+
+/** The plan as the pilot reads it: every step with bounded item titles, the last check's result and the next action. */
 export function renderStatus(plan: Plan, now: number): string {
 	const working = current(plan);
 	const lines = [
@@ -252,6 +281,7 @@ export function renderStatus(plan: Plan, now: number): string {
 			);
 		}
 	}
+	lines.push(...lastCheckLines(plan));
 	if (plan.hold !== undefined) {
 		const [holdHead, ...holdRest] = holdBodyLines(plan);
 		lines.push(`Held (${duration(now - plan.hold.since)}): ${holdHead}`, ...holdRest);
