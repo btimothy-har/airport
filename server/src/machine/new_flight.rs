@@ -166,21 +166,10 @@ pub async fn handle_new_flight(
     let id = match explicit_id {
         Some(id) => id,
         None => {
-            let mut taken = reserved;
-            let all_towers = match state.store.list_towers(None, None) {
+            let taken = match excluded_callsigns(&state.store, &reserved) {
                 Ok(t) => t,
                 Err(err) => return map_err(err),
             };
-            for t in &all_towers {
-                match list_flights(&state.store, &t.id) {
-                    Ok(list) => {
-                        for f in list {
-                            taken.insert(f.callsign.0);
-                        }
-                    }
-                    Err(err) => return map_err(err),
-                }
-            }
             let beside: HashSet<String> = flights
                 .iter()
                 .map(|f| bird_of(f.callsign.as_str()).to_string())
@@ -389,3 +378,16 @@ pub async fn handle_new_flight(
 #[cfg(test)]
 #[path = "new_flight_tests.rs"]
 mod tests;
+
+pub(super) fn excluded_callsigns(
+    store: &crate::store::Store,
+    reserved: &HashSet<String>,
+) -> Result<HashSet<String>, StoreError> {
+    let mut taken = reserved.clone();
+    for t in &store.list_towers(None, None)? {
+        for f in list_flights(store, &t.id)? {
+            taken.insert(f.callsign.0);
+        }
+    }
+    Ok(taken)
+}

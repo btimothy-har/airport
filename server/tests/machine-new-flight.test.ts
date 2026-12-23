@@ -319,8 +319,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect((await human.agents.listFlights(tower.id)).map(f => f.id)).toEqual(flightsBeforeErrors);
 		expect(listWts()).toEqual(wtsBeforeErrors);
 
-		// E19 second half: seed a retained closed flight jay-19 with a reserving ticket, verify 409,
-		// then close the ticket and verify jay-19 can be recreated with a new fl_ id while the closed row remains.
+		// E19: pilot of jay-19 reports ticket done, jay-19 is closed; recreate returns 409 while ticket is done,
+		// then closing the ticket allows recreate with 201 and a new fl_ id while the prior closed row stays retained.
 		const oldJay = await human.agents.upsertFlight(tower.id, "jay-19", {
 			id: "jay-19",
 			callsign: "jay-19",
@@ -331,14 +331,15 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 			launched: 100,
 			copy: { kind: "full", path: path.join(home, "old-wt-jay"), branch: "wt/old-jay", base: "main" },
 		});
-		await human.agents.deleteFlight(tower.id, oldJay.id);
 		const pilotJay = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "jay-19", terminal_key: "t0" });
 		const pilotJayClient = createClient({ baseUrl: srv.url, token: pilotJay.token });
-		const tkJay = await human.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Jay held", body: "b" });
+		const tkJay = await human.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Jay work", body: "b" });
 		await human.tickets.postUpdate(tkJay.id, { state: "ready", text: "r" });
 		await pilotJayClient.tickets.postUpdate(tkJay.id, { state: "claimed", text: "c" });
-		expect((await postNew(tower.id, { id: "jay-19", title: "Blocked", charter: "While held" })).status).toBe(409);
-		await human.tickets.postUpdate(tkJay.id, { state: "closed", closed_as: "dropped", text: "done" });
+		await pilotJayClient.tickets.postUpdate(tkJay.id, { state: "done", text: "finished" });
+		await human.agents.deleteFlight(tower.id, oldJay.id);
+		expect((await postNew(tower.id, { id: "jay-19", title: "Blocked", charter: "While done ticket open" })).status).toBe(409);
+		await human.tickets.postUpdate(tkJay.id, { state: "closed", closed_as: "completed", text: "merged" });
 		const reusedJayRes = await postNew(tower.id, { id: "jay-19", title: "Reused", charter: "After close" });
 		expect(reusedJayRes.status).toBe(201);
 		const reusedJay = (await reusedJayRes.json()) as { flight: { id: string; callsign: string; status: string } };

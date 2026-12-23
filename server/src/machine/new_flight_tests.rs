@@ -238,3 +238,35 @@ async fn callsign_pick_prefers_bird_not_already_used_by_this_tower() {
         );
     }
 }
+
+#[tokio::test]
+async fn excluded_callsigns_keeps_open_and_ticket_reserved_but_not_unreserved_closed() {
+    let h = crate::machine::test_support::LaunchHarness::new("callsign-closed", true);
+    h.state
+        .store
+        .with_conn(|c| {
+            c.execute_batch(
+                "INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, created_at)
+                   VALUES ('fl_0000000000000001', 'tw_1', 'falcon-10', 'Open', 'C', '{\"key\":\"/o\",\"label\":\"o\",\"main\":\"/o\"}', 1),
+                          ('fl_0000000000000002', 'tw_1', 'heron-13', 'Closed reserved', 'C', '{\"key\":\"/o\",\"label\":\"o\",\"main\":\"/o\"}', 1),
+                          ('fl_0000000000000003', 'tw_1', 'wren-22', 'Closed free', 'C', '{\"key\":\"/o\",\"label\":\"o\",\"main\":\"/o\"}', 1);
+                 INSERT INTO flight_state (flight_id, status, copy_json, terminal, launched, closed_at)
+                   VALUES ('fl_0000000000000001', 'open', '{\"kind\":\"full\",\"path\":\"/w1\",\"branch\":\"b1\",\"base\":\"m\"}', 't1', 1, NULL),
+                          ('fl_0000000000000002', 'closed', '{\"kind\":\"full\",\"path\":\"/w2\",\"branch\":\"b2\",\"base\":\"m\"}', 't2', 1, 2),
+                          ('fl_0000000000000003', 'closed', '{\"kind\":\"full\",\"path\":\"/w3\",\"branch\":\"b3\",\"base\":\"m\"}', 't3', 1, 2);",
+            )
+            .map_err(internal)
+        })
+        .unwrap();
+    h.seed_claimed_ticket(1, "tw_1/heron-13@t2");
+    let reserved: std::collections::HashSet<String> =
+        open_ticket_actors_with_prefix(&h.state.store, &tower_session_prefix("tw_1"))
+            .unwrap()
+            .iter()
+            .map(|a| flight_of_session(a).to_string())
+            .collect();
+    let taken = excluded_callsigns(&h.state.store, &reserved).unwrap();
+    assert!(taken.contains("falcon-10"));
+    assert!(taken.contains("heron-13"));
+    assert!(!taken.contains("wren-22"));
+}
