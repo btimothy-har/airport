@@ -37,7 +37,7 @@ async function startBuild(ctx: FlightCtx): Promise<number> {
 }
 
 const endBuild = (ctx: FlightCtx, planId: number) =>
-	api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "built", item_answers: [] });
+	api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "built" });
 
 function captureTree(wt: string): string {
 	const tmpIdx = path.join(os.tmpdir(), `airport-test-idx-${crypto.randomUUID()}`);
@@ -358,7 +358,6 @@ describe("nested checker checkouts", () => {
 		const planId = await startBuild(ctx);
 		const waiting = api<ErrBody>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, {
 			result: "built",
-			item_answers: [],
 		});
 
 		await waitUntil(() => ctx.herdr.runs.length === 1);
@@ -497,7 +496,6 @@ describe("nested checker checkouts", () => {
 			expect(startedResearch.status).toBe(200);
 			const endedResearch = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/research/end`, {
 				result: "researched",
-				item_answers: [],
 			});
 			expect(endedResearch.status).toBe(200);
 			expect(endedResearch.body.outcome).toBe("completed");
