@@ -1,7 +1,7 @@
 use crate::agents::sessions::contract::{
     AgentId, RegisterSessionRequest, SessionViewListResponse, UpdateSessionRequest,
 };
-use crate::agents::sessions::log_store;
+use crate::agents::sessions::{log_store, register, resolve};
 use crate::agents::{pilot_session_key_matches, require_tower_access};
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
@@ -77,7 +77,7 @@ pub async fn register_session(
     if let Err(resp) = check_pilot_register_auth(&state.store, &auth, &tower_id, &req) {
         return resp;
     }
-    match log_store::register_session(&state.store, &state.events_tx, &tower_id, req) {
+    match register::register_session(&state.store, &state.events_tx, &tower_id, req) {
         Ok((mut session, replaced_run, started_run)) => {
             if let Some(old_run) = replaced_run {
                 state
@@ -158,7 +158,7 @@ fn resolve_pilot_caller<'a>(
     auth: &'a AuthUser,
     tower_id: &str,
     req_terminal: Option<&str>,
-) -> Result<Option<(log_store::CallerPilot, &'a str)>, Response> {
+) -> Result<Option<(resolve::CallerPilot, &'a str)>, Response> {
     if auth.identity.role != TokenRole::Pilot {
         return Ok(None);
     }
@@ -185,7 +185,7 @@ fn resolve_pilot_caller<'a>(
             "pilots can only update their own terminal session",
         ));
     }
-    match log_store::resolve_caller_open_pilot(store, tower_id, own_flight) {
+    match resolve::resolve_caller_open_pilot(store, tower_id, own_flight) {
         Ok(Some(caller)) => Ok(Some((caller, own_term))),
         Ok(None) => Err(api_error(
             StatusCode::FORBIDDEN,
@@ -224,7 +224,7 @@ fn check_pilot_register_auth(
                 "pilots can only update their own session key",
             ));
         }
-        match log_store::resolve_session_target_agent_id(store, tower_id, key) {
+        match resolve::resolve_session_target_agent_id(store, tower_id, key) {
             Ok(Some(aid)) if aid == caller.agent_id => {}
             Ok(_) => {
                 return Err(api_error(
@@ -260,7 +260,7 @@ fn check_pilot_update_auth(
             "pilots can only update their own session key",
         ));
     }
-    match log_store::resolve_session_target_agent_id(store, tower_id, session_ref) {
+    match resolve::resolve_session_target_agent_id(store, tower_id, session_ref) {
         Ok(Some(aid)) if aid == caller.agent_id => Ok(()),
         Ok(_) => Err(api_error(
             StatusCode::FORBIDDEN,

@@ -307,5 +307,8 @@ pub(crate) fn release_orphan_holder(
 }
 
 #[cfg(test)]
+#[path = "reconcile_checker_tests.rs"]
+mod checker_tests;
+#[cfg(test)]
 #[path = "reconcile_tests.rs"]
 mod tests;
