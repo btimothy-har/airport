@@ -82,6 +82,7 @@ export function testServerEnv(
 		XDG_RUNTIME_DIR: path.join(home, ".run"),
 		AIRPORT_HOME: path.join(home, ".local", "state", "airport"),
 		AIRPORT_SERVER_HOME: home,
+		AIRPORT_INSTALL_DIR: path.resolve(import.meta.dir, ".."),
 		AIRPORT_ADMIN_TOKEN_FILE: path.join(home, "human-token"),
 		AIRPORT_BIND: "127.0.0.1:0",
 		PI_CODING_AGENT_DIR: path.join(home, ".omp", "agent"),
