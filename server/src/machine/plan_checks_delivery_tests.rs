@@ -78,7 +78,7 @@ impl Checking {
                 &events_tx,
             )
             .unwrap();
-        let flight = crate::agents::flights::store::upsert_flight(
+        let flight = crate::agents::flights::upsert::upsert_flight(
             &store,
             &events_tx,
             &tower.id,

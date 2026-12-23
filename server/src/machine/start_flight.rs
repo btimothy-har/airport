@@ -19,6 +19,7 @@ use axum::extract::{Path as AxumPath, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
+use crate::agents::flights::upsert::upsert_flight;
 use crate::agents::flights::{close_store, store as flights_store};
 use crate::agents::require_tower_access;
 use crate::agents::sessions::store as sessions_store;
@@ -314,7 +315,7 @@ pub async fn start_flight(
                 &flight.id,
                 &next_flight,
                 spec,
-                move |next| match flights_store::upsert_flight(
+                move |next| match upsert_flight(
                     &store_rec,
                     &events_rec,
                     &tower_rec,
@@ -397,7 +398,7 @@ pub async fn start_flight(
                                 .lock()
                                 .unwrap_or_else(|e| e.into_inner())
                                 .take()
-                            && let Err(restore_err) = flights_store::upsert_flight(
+                            && let Err(restore_err) = upsert_flight(
                                 &state_owned.store,
                                 &state_owned.events_tx,
                                 &tower.id,

@@ -252,7 +252,7 @@ export function createPersonPlanAct(env: NodeJS.ProcessEnv): Flight["personAct"]
 }
 
 /** Loaded with `--extension` in flights; runs only in a session the airport launched as a flight. */
-const OLDER_LAUNCH_MESSAGE = "this session was started by an older launch without AIRPORT_FLIGHT_ID: start the flight again";
+const MISSING_FLIGHT_ID_MESSAGE = "this session has no flight id (AIRPORT_FLIGHT_ID is not set): start the flight again";
 const FLIGHT_ID_RE = /^fl_[0-9a-f]{16}$/;
 
 export default function flightplanEntry(pi: ExtensionAPI): void {
@@ -272,7 +272,7 @@ export default function flightplanEntry(pi: ExtensionAPI): void {
 		pi.registerCommand("flightplan", {
 			description: "Show, resume, or stop the flight plan",
 			handler: async (_args, ctx) => {
-				ctx.ui.notify(OLDER_LAUNCH_MESSAGE, "warning");
+				ctx.ui.notify(MISSING_FLIGHT_ID_MESSAGE, "warning");
 			},
 		});
 		pi.registerTool({
@@ -281,7 +281,7 @@ export default function flightplanEntry(pi: ExtensionAPI): void {
 			description: "File and fly the flight plan for this flight.",
 			parameters: pi.zod.object({ op: pi.zod.string() }).passthrough(),
 			execute: async () => ({
-				content: [{ type: "text", text: OLDER_LAUNCH_MESSAGE }],
+				content: [{ type: "text", text: MISSING_FLIGHT_ID_MESSAGE }],
 				details: {},
 				isError: true,
 			}),

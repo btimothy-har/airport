@@ -16,7 +16,7 @@ use serde_json::json;
 use tokio::sync::{broadcast, watch};
 use tower::ServiceExt;
 
-use crate::agents::flights::store as flights_store;
+use crate::agents::flights::upsert::upsert_flight;
 use crate::agents::towers::contract::CreateTowerRequest;
 use crate::auth::{MintTokenRequest, TokenRole, store as auth_store};
 use crate::deliveries::store::list_deliveries;
@@ -78,7 +78,7 @@ async fn recover_disk_result_applies_valid_report_and_enqueues_plan_check_withou
             &events_tx,
         )
         .unwrap();
-    let flight = flights_store::upsert_flight(
+    let flight = upsert_flight(
         &store,
         &events_tx,
         &tower.id,
@@ -392,7 +392,7 @@ async fn external_post_deliveries_refuses_plan_check_for_all_roles() {
         .unwrap()
         .trim()
         .to_string();
-    let seeded = flights_store::upsert_flight(
+    let seeded = upsert_flight(
         &state.store,
         &state.events_tx,
         &tower.id,
@@ -528,7 +528,7 @@ async fn checker_agent_creation_error_is_propagated_not_swallowed() {
             &events_tx,
         )
         .unwrap();
-    let flight = flights_store::upsert_flight(
+    let flight = upsert_flight(
         &store,
         &events_tx,
         &tower.id,

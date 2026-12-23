@@ -160,7 +160,7 @@ mod tests {
         use crate::agents::flights::contract::{
             FlightEffort, PlaceRef, UpsertFlightRequest, WorkingCopyKind, WorkingCopyRecord,
         };
-        use crate::agents::flights::store::upsert_flight;
+        use crate::agents::flights::upsert::upsert_flight;
         use crate::agents::identities::store::controller_agent_id_conn;
         use crate::deliveries::contract::DeliverySenderKind;
         use airport_protocol::Callsign;

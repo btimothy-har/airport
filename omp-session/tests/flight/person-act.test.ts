@@ -1,10 +1,18 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, test } from "bun:test";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { createClient } from "../../../client/index.ts";
 import { ADMIN_TOKEN_FILE_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
 import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../../testing/server.ts";
-import flightplanEntry, { createPersonPlanAct } from "../../flight/index.ts";
 
+// Host server tests run without `@oh-my-pi/*` view packages installed; stand in the two TUI view imports before loading the entry module.
+mock.module("@oh-my-pi/pi-coding-agent/config/keybindings/keybindings", () => ({
+	KeybindingsManager: { inMemory: () => ({ matches: () => false }) },
+}));
+mock.module("@oh-my-pi/pi-tui/driver/input/decoder", () => ({
+	decodeInput: () => [],
+}));
+
+const { default: flightplanEntry, createPersonPlanAct } = await import("../../flight/index.ts");
 afterEach(cleanupTestServers);
 
 function makeFakePi() {
@@ -31,7 +39,7 @@ function makeFakePi() {
 }
 
 describe("person /flightplan resume and stop against a real airport-server", () => {
-	test("person resume and stop succeed on a held flight when AIRPORT_FLIGHT_ID is set, and an older launch without AIRPORT_FLIGHT_ID refuses plainly", async () => {
+	test("person resume and stop succeed on a held flight when AIRPORT_FLIGHT_ID is set, and a session without AIRPORT_FLIGHT_ID refuses plainly", async () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
@@ -93,7 +101,7 @@ describe("person /flightplan resume and stop against a real airport-server", () 
 		const afterStop = await human.plans.getByFlight(flight.id);
 		expect(afterStop?.state).toBe("ended");
 
-		// Older launch without AIRPORT_FLIGHT_ID registers a plain refusal with no fallback to AIRPORT_FLIGHT.
+		// A session without AIRPORT_FLIGHT_ID registers a plain refusal with no fallback to AIRPORT_FLIGHT.
 		const savedEnv = { ...process.env };
 		try {
 			delete process.env.AIRPORT_PID;
@@ -113,7 +121,7 @@ describe("person /flightplan resume and stop against a real airport-server", () 
 			await fake.commands.get("flightplan")!("status", {
 				ui: { notify: msg => notices.push(msg) },
 			});
-			expect(notices).toEqual(["this session was started by an older launch without AIRPORT_FLIGHT_ID: start the flight again"]);
+			expect(notices).toEqual(["this session has no flight id (AIRPORT_FLIGHT_ID is not set): start the flight again"]);
 
 			const toolRes = await fake.tools.get("flightplan")!("tc1", { op: "status" });
 			expect(toolRes.isError).toBe(true);

@@ -12,7 +12,7 @@ use airport_protocol::{Callsign, FlightEffort, TokenRole, UpsertFlightRequest};
 use serde_json::json;
 use tokio::sync::Notify;
 
-use crate::agents::flights::store::upsert_flight;
+use crate::agents::flights::upsert::upsert_flight;
 use crate::agents::sessions::RegisterSessionRequest;
 use crate::agents::sessions::store::register_session;
 use crate::auth::AuthIdentity;

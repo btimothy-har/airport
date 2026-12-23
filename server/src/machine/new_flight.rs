@@ -305,7 +305,7 @@ pub async fn handle_new_flight(
             &minted_flight_id,
             &draft,
             spec,
-            move |next| match crate::agents::flights::store::upsert_flight_with_id(
+            move |next| match crate::agents::flights::upsert::upsert_flight_with_id(
                 &store_cb,
                 &events_cb,
                 &tower_id_cb,

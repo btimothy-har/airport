@@ -291,7 +291,7 @@ impl LaunchHarness {
         let mut req = self.flight(callsign, None).to_upsert();
         req.terminal = terminal.into();
         req.launched = 1000;
-        crate::agents::flights::store::upsert_flight(
+        crate::agents::flights::upsert::upsert_flight(
             &self.state.store,
             &self.state.events_tx,
             tower_id,
