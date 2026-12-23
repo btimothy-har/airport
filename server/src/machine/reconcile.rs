@@ -3,12 +3,11 @@
 use std::sync::Arc;
 
 use airport_protocol::{AgentId, AgentKind};
-use rusqlite::{Transaction, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use tokio::sync::broadcast;
 
 use crate::agents::sessions::store::{
-    find_live_session_by_key_tx, insert_presence_event, mark_terminal_sessions_ended,
-    project_session_key,
+    insert_presence_event, mark_terminal_sessions_ended, project_session_key,
 };
 use crate::agents::towers::store::require_active_tower;
 use crate::connections::ConnectionRegistry;
@@ -242,14 +241,22 @@ pub(crate) fn end_session_and_release(
             return Ok(None);
         };
         let mut events = vec![insert_presence_event(&tx, cfg, tower_id, &updated, now)?];
-        let released_ids =
-            if let Some(target) = release_target_for_agent_tx(&tx, &updated.agent_id)? {
-                let (ids, ticket_evs) = release_tx(&tx, cfg, &target, tower_id, now)?;
-                events.extend(ticket_evs);
-                ids
-            } else {
-                Vec::new()
-            };
+        let has_other_live: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sessions WHERE agent_id = ?1 AND ended_at IS NULL)",
+                params![updated.agent_id.as_str()],
+                |r| r.get(0),
+            )
+            .map_err(internal)?;
+        let released_ids = if !has_other_live
+            && let Some(target) = release_target_for_agent_tx(&tx, &updated.agent_id)?
+        {
+            let (ids, ticket_evs) = release_tx(&tx, cfg, &target, tower_id, now)?;
+            events.extend(ticket_evs);
+            ids
+        } else {
+            Vec::new()
+        };
         tx.commit().map_err(internal)?;
         Ok(Some((released_ids, events)))
     })?;

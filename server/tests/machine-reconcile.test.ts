@@ -360,4 +360,35 @@ describe("Herdr feed automatic reconciliation", () => {
 		const after = await ticketOf(srv.url, tok, tk.id);
 		expect(after.ticket).toMatchObject({ state: "ready", holder: null });
 	});
+
+	test("ending an old terminal after a flight has a live session on a new terminal leaves its claimed ticket claimed", async () => {
+		const home = mkHome();
+		const standIn = await startStandIn(home, [
+			{ address: "p_old", state: "live" },
+			{ address: "p_new", state: "live" },
+		]);
+		const srv = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath });
+		await standIn.waitConnected(1);
+		const tok = srv.humanToken;
+		const t1 = ((await (await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1", folder: "/tmp/p1" })).json()) as { id: string }).id;
+		standIn.sendMissed([
+			{ address: "p_old", state: "live", labels: { "airport.tower": t1, "airport.flight": "f1" } },
+			{ address: "p_new", state: "live", labels: { "airport.tower": t1, "airport.flight": "f1" } },
+		]);
+		await putFlight(srv.url, tok, t1, "f1", "p_old");
+		expect((await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f1@p_old`, terminal: "p_old", run_id: "r_old" })).status).toBe(201);
+		// Flight restarts onto a new terminal; old run is ended as replaced while new run stays live.
+		expect((await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f1@p_new`, terminal: "p_new", run_id: "r_new" })).status).toBe(201);
+		const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "p_new" })).token;
+		const tk = await holdTicket(srv.url, tok, pilot, "/tmp/p1", "claimed");
+		// Also add another session on p_old so we can observe when reconcile_terminal_ended("p_old") finishes.
+		await putFlight(srv.url, tok, t1, "f2", "p_old");
+		expect((await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f2@p_old`, terminal: "p_old", run_id: "r_f2" })).status).toBe(201);
+
+		standIn.sendEvent("p_old", "finished", { reason: "exited", exit_code: 0, signal: null, finished_ms: Date.now() });
+		await waitUntil("p_old reconcile settled f2", async () => (await sessionsOf(srv.url, tok, t1)).find(s => s.run_id === "r_f2")?.presence === "ended");
+		const after = await ticketOf(srv.url, tok, tk.id);
+		expect(after.ticket.state).toBe("claimed");
+		expect((await sessionsOf(srv.url, tok, t1)).find(s => s.run_id === "r_new")?.presence).toBe("live");
+	});
 });

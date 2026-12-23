@@ -61,28 +61,6 @@ pub(crate) fn str_to_reason(s: &str) -> rusqlite::Result<SessionEndedReason> {
     }
 }
 
-pub(crate) fn find_live_session_by_key_tx(
-    tx: &Transaction<'_>,
-    tower_id: &str,
-    session_key: &str,
-) -> Result<Option<(Option<String>, i64)>, StoreError> {
-    let Some(agent) = resolve::resolve_agent_by_key_conn(tx, tower_id, session_key)? else {
-        return Ok(None);
-    };
-    let row: Option<(String, Option<String>, i64)> = tx
-        .query_row(
-            "SELECT id, terminal, started_at FROM sessions WHERE agent_id = ?1 AND ended_at IS NULL",
-            params![agent.id.as_str()],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()
-        .map_err(internal)?;
-    let Some((sid, terminal, started_at)) = row else {
-        return Ok(None);
-    };
-    let view = log_store::load_session_view_conn(tx, &SessionId::new(sid))?;
-    Ok((view.key == session_key).then_some((terminal, started_at)))
-}
 pub fn validate_run_id(raw: Option<String>) -> Result<Option<String>, StoreError> {
     match raw {
         None => Ok(None),
