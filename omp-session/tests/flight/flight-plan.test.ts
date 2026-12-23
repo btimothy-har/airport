@@ -101,10 +101,7 @@ async function checkerGate(home: string, cwd: string) {
 function setStepStartTree(serverHome: string, planId: number, startTree: string): void {
 	const db = new Database(path.join(serverHome, "airport.db"));
 	try {
-		const row = db.query("SELECT doc FROM flight_plans WHERE id = ?").get(planId) as { doc: string };
-		const doc = JSON.parse(row.doc) as { steps: Array<Record<string, unknown>> };
-		doc.steps[0]!.start_tree = startTree;
-		db.query("UPDATE flight_plans SET doc = ? WHERE id = ?").run(JSON.stringify(doc), planId);
+		db.query("UPDATE steps SET start_tree = ? WHERE plan_id = ? AND position = 0").run(startTree, planId);
 	} finally {
 		db.close();
 	}

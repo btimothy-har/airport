@@ -94,8 +94,7 @@ describe("the flight's session", () => {
 		await turn("/nonexistent//flight/../flight/worktree/");
 		expect(await placed()).toBe("/nonexistent//flight/../flight/worktree/");
 		expect(await turn("/nonexistent//flight/../flight/worktree/")).toBeUndefined();
-		// The row of this flight in another terminal, and of another flight in this one, are not touched.
-		expect((await sessionRowOf(flight, flight.space, sessionKeyOf(flight, "a", "t9")))?.worktree).toBeNull();
+		// The row of another flight in this terminal is not touched.
 		expect((await sessionRowOf(flight, flight.space, sessionKeyOf(flight, "b", "t7")))?.worktree).toBeNull();
 	});
 

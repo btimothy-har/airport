@@ -236,7 +236,7 @@ describe("durability and database open", () => {
 		const negRun = await runServeExpectFail(homeNeg);
 		expect(negRun.exitCode).not.toBe(0);
 		expect(negRun.stderr).toContain(
-			"this database was made by another build of the airport (schema version -1, this build uses 28)",
+			"this database was made by another build of the airport (schema version -1, this build uses 29)",
 		);
 		expect(fs.readFileSync(negPath).equals(negBytes)).toBe(true);
 		expect([`${negPath}-wal`, `${negPath}-shm`].map(f => fs.existsSync(f))).toEqual([false, false]);
@@ -255,7 +255,7 @@ describe("durability and database open", () => {
 		const walRun = await runServeExpectFail(s.home);
 		expect(walRun.exitCode).not.toBe(0);
 		expect(walRun.stderr).toContain(
-			"this database was made by another build of the airport (schema version 999, this build uses 28)",
+			"this database was made by another build of the airport (schema version 999, this build uses 29)",
 		);
 		expect(fs.readFileSync(walPath).equals(walBytes)).toBe(true);
 		expect([`${walPath}-wal`, `${walPath}-shm`].map(f => fs.existsSync(f))).toEqual([false, false]);

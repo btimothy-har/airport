@@ -753,6 +753,16 @@ describe("flight mailbox direct-row boundary validation", () => {
 		sharedServer = await startServer(mkHome());
 		const admin = createClient({ baseUrl: sharedServer.url, token: sharedServer.humanToken });
 		sharedTowerId = (await admin.agents.createTower({ place_key: ALPHA.main, folder: ALPHA.main, label: ALPHA.label })).id;
+		await admin.agents.upsertFlight(sharedTowerId, "a", {
+			callsign: "a",
+			title: "Flight a",
+			charter: "work",
+			repo: { key: ALPHA.main, label: ALPHA.label, main: ALPHA.main, folder: null },
+			effort: "med",
+			terminal: "t7",
+			launched: Date.now(),
+			copy: { kind: "full", path: "/tmp/wt-a", branch: "wt/a", base: "refs/remotes/origin/main" },
+		});
 	});
 
 	afterAll(async () => {

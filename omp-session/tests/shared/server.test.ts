@@ -178,7 +178,6 @@ describe("omp-session against the server", () => {
 		// Register a prefix-matching sibling after `<space>/a@t7` so it lists first (newest first); sessionRow must still match exact key.
 		await flight.server!.admin.agents.registerSession(flight.space, { key: `${sessionName}0`, terminal: "t70", run_id: "run_0000000000000099" });
 		await flight.server!.admin.agents.updateSession(flight.space, `${sessionName}0`, { terminal: "t70", omp_session_id: "omp-sibling" });
-
 		const store = openSessionStore({ [SERVER_URL_FILE_ENV]: flight.server!.running.urlFile, [TOKEN_FILE_ENV]: flight.server!.tokenFile });
 		expect(await store.sessionRow(flight.space, sessionName)).toEqual({
 			key: sessionName,

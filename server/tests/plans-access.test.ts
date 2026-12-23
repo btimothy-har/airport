@@ -126,7 +126,8 @@ describe("plan access, session ownership, and SSE isolation", () => {
 				body: JSON.stringify({ terminal, omp_session_id: "sess-f1" }),
 			});
 			expect(patch.status, `PATCH: ${label}`).toBe(409);
-			expect(((await patch.json()) as ErrorResponse).message).toBe("omp_session_id is already registered to another live session");
+			const patchBody = (await patch.json()) as ErrorResponse;
+			expect(patchBody.message).toBe("omp_session_id is already registered to flight f1");
 		}
 
 		const rereg = await fetch(`${url}/api/v1/towers/${t1}/sessions`, {

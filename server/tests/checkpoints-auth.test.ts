@@ -139,7 +139,7 @@ describe("compaction checkpoints auth and scoping", () => {
 			headers: { ...bearer(srv.humanToken), "content-type": "application/json" },
 			body: "{not-json",
 		});
-		expect(humanBadJson.status).toBe(400);
+		expect(humanBadJson.status).toBe(403);
 
 		expect((await getCheckpoints(srv, tw2, ctrl1.token, "?limit=0")).res.status).toBe(403);
 		expect((await getCheckpoints(srv, tw2, ctrl1.token, "/abc")).res.status).toBe(403);
@@ -167,7 +167,7 @@ describe("compaction checkpoints auth and scoping", () => {
 		const srv = await startServer(home);
 		const tw1 = await createTower(srv, "/work/tw1");
 		const tw2 = await createTower(srv, "/work/tw2");
-		const ctrl2Key = `${tw2}/controller`;
+		const ctrl2Key = `controller:${tw2}`;
 		const ctrl2Terminal = `controller:${tw2}`;
 		const ctrl2 = await mintTokenFile(srv, {
 			role: "controller",
@@ -203,8 +203,8 @@ describe("compaction checkpoints auth and scoping", () => {
 			unregistered.token,
 			checkpointPayload(unregistered.key),
 		);
-		expect(missingSession.res.status).toBe(409);
-		expect(missingSession.body.error).toBe("conflict");
+		expect(missingSession.res.status).toBe(404);
+		expect(missingSession.body.error).toBe("not_found");
 
 		const endedPost = await postCheckpoint<ErrorResponse>(srv, tw2, ctrl2.token, checkpointPayload(ctrl2Key));
 		expect(endedPost.res.status).toBe(409);

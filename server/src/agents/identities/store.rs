@@ -248,7 +248,7 @@ pub fn list_agents(
                  WHERE a.tower_id = ?1
                    AND (?2 IS NULL OR a.kind = ?2)
                    AND (?3 IS NULL OR a.flight_id = ?3)
-                 ORDER BY a.created_at ASC, a.id ASC"
+                 ORDER BY a.created_at ASC, a.rowid ASC"
             ))
             .map_err(internal)?;
         let rows = stmt
@@ -284,7 +284,7 @@ pub(crate) fn agent_by_tower_and_role_conn(
              WHERE a.tower_id = ?1
                AND a.kind = ?2
                AND (?3 IS NULL OR a.flight_id = ?3)
-             ORDER BY a.created_at ASC, a.id ASC
+             ORDER BY a.created_at ASC, a.rowid ASC
              LIMIT 1"
         ),
         params![tower_id, kind.as_str(), flight_id.map(FlightId::as_str)],

@@ -59,7 +59,7 @@ describe("session names", () => {
 	});
 
 	test("a generated title and a name the airport gave are replaced; a name the person gave, a subagent's session and a session with no tower, an unreachable server or no flight of that id are left alone", async () => {
-		const named = async (env: Record<string, string>, session: Rig["session"], prepare: (rig: Rig) => void | Promise<void> = () => {}, ctx?: Partial<Ctx>, opts?: { tower?: boolean }): Promise<string | undefined> => {
+		const named = async (env: Record<string, string>, session: Rig["session"], prepare: (rig: Rig) => void | Promise<void> = () => {}, ctx?: Partial<Ctx>, opts?: { tower?: boolean; server?: { seedFlight?: boolean } }): Promise<string | undefined> => {
 			const rig = await boot(env, opts);
 			rig.session = session;
 			await prepare(rig);
@@ -85,7 +85,7 @@ describe("session names", () => {
 		expect(await named(SERVER_FLIGHT_ENV, { entries: [] }, async rig => {
 			await rig.server!.admin.agents.deleteFlight(rig.space, "a");
 			await rig.server!.admin.agents.upsertFlight(rig.space, "b", flightRecord("b"));
-		})).toBeUndefined();
+		}, undefined, { server: { seedFlight: false } })).toBeUndefined();
 	}, 15_000);
 });
 
