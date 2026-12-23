@@ -292,6 +292,27 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		expect(shared.transcript_path).toBeUndefined();
 		expect(shared.text).toContain("owl-2 (t2) works there");
 		expect(fs.existsSync(wt)).toBe(true);
+		// E11: reusing hawk-1 and closing by callsign through the machine route targets only the new open flight.
+		const firstClosedAt = (
+			await readJson<{ flights: Array<{ id: string; closed_at: number | null }> }>(
+				await fetch(`${srv.url}/api/v1/towers/${tw1}/flights?include_closed=true`, { headers: hdrs(human) }),
+			)
+		).flights.find(f => f.id === shared.flight_id)?.closed_at;
+		expect(typeof firstClosedAt).toBe("number");
+		await putFlight(srv, tw1, repo, "hawk-1", "t5", wt);
+		const reusedCloseRes = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/hawk-1/close`, human);
+		expect(reusedCloseRes.status).toBe(200);
+		const reusedClose = await readJson<CloseFlightResponse>(reusedCloseRes);
+		expect(reusedClose.callsign).toBe("hawk-1");
+		expect(reusedClose.flight_id).not.toBe(shared.flight_id);
+		const allHawk = (
+			await readJson<{ flights: Array<{ id: string; callsign: string; status: string; closed_at: number | null }> }>(
+				await fetch(`${srv.url}/api/v1/towers/${tw1}/flights?include_closed=true`, { headers: hdrs(human) }),
+			)
+		).flights.filter(f => f.callsign === "hawk-1");
+		expect(allHawk).toHaveLength(2);
+		expect(allHawk.find(f => f.id === shared.flight_id)?.closed_at).toBe(firstClosedAt);
+		expect(allHawk.find(f => f.id === reusedClose.flight_id)?.status).toBe("closed");
 		expect((await fetch(`${srv.url}/api/v1/towers/${tw1}/flights`, { headers: hdrs(owlTok) })).status).toBe(200);
 		expect((await readJson<{ ticket: { state: string } }>(await fetch(`${srv.url}/api/v1/tickets/${owlTk.id}`, { headers: hdrs(human) }))).ticket.state).toBe("claimed");
 		const owlSess = (await readJson<{ sessions: Array<{ key: string; presence: string }> }>(await fetch(`${srv.url}/api/v1/towers/${tw1}/sessions`, { headers: hdrs(human) }))).sessions.find(s => s.key === `${tw1}/owl-2@t2`);

@@ -262,13 +262,23 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(auto.flight.callsign).toMatch(/^[a-z]+-[0-9]{2}$/);
 		expect(fs.existsSync(auto.flight.copy.path)).toBe(true);
 
-		// Seed open ticket held by closed flight heron-13.
+		// Seed a retained closed flight heron-13 AND an open ticket held by it (E19).
+		const oldHeron = await human.agents.upsertFlight(tower.id, "heron-13", {
+			id: "heron-13",
+			callsign: "heron-13",
+			title: "Prior heron",
+			charter: "Prior work",
+			repo: { key: repoA, label: "repo-a", main: repoA },
+			terminal: "t0",
+			launched: 100,
+			copy: { kind: "full", path: path.join(home, "old-wt-heron"), branch: "wt/old-heron", base: "main" },
+		});
+		await human.agents.deleteFlight(tower.id, oldHeron.id);
 		const pilotHeron = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "heron-13", terminal_key: "t0" });
 		const pilotHeronClient = createClient({ baseUrl: srv.url, token: pilotHeron.token });
 		const tk = await human.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Held", body: "b" });
 		await human.tickets.postUpdate(tk.id, { state: "ready", text: "r" });
 		await pilotHeronClient.tickets.postUpdate(tk.id, { state: "claimed", text: "c" });
-
 		// Validation (400) and conflict (409) errors create no flight row or worktree.
 		const flightsBeforeErrors = (await human.agents.listFlights(tower.id)).map(f => f.id);
 		const wtsBeforeErrors = listWts();
@@ -309,7 +319,35 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect((await human.agents.listFlights(tower.id)).map(f => f.id)).toEqual(flightsBeforeErrors);
 		expect(listWts()).toEqual(wtsBeforeErrors);
 
-		// Unknown tower returns 404 not_found.
+		// E19 second half: seed a retained closed flight jay-19 with a reserving ticket, verify 409,
+		// then close the ticket and verify jay-19 can be recreated with a new fl_ id while the closed row remains.
+		const oldJay = await human.agents.upsertFlight(tower.id, "jay-19", {
+			id: "jay-19",
+			callsign: "jay-19",
+			title: "Prior jay",
+			charter: "Prior work",
+			repo: { key: repoA, label: "repo-a", main: repoA },
+			terminal: "t0",
+			launched: 100,
+			copy: { kind: "full", path: path.join(home, "old-wt-jay"), branch: "wt/old-jay", base: "main" },
+		});
+		await human.agents.deleteFlight(tower.id, oldJay.id);
+		const pilotJay = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "jay-19", terminal_key: "t0" });
+		const pilotJayClient = createClient({ baseUrl: srv.url, token: pilotJay.token });
+		const tkJay = await human.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Jay held", body: "b" });
+		await human.tickets.postUpdate(tkJay.id, { state: "ready", text: "r" });
+		await pilotJayClient.tickets.postUpdate(tkJay.id, { state: "claimed", text: "c" });
+		expect((await postNew(tower.id, { id: "jay-19", title: "Blocked", charter: "While held" })).status).toBe(409);
+		await human.tickets.postUpdate(tkJay.id, { state: "closed", closed_as: "dropped", text: "done" });
+		const reusedJayRes = await postNew(tower.id, { id: "jay-19", title: "Reused", charter: "After close" });
+		expect(reusedJayRes.status).toBe(201);
+		const reusedJay = (await reusedJayRes.json()) as { flight: { id: string; callsign: string; status: string } };
+		expect(reusedJay.flight.callsign).toBe("jay-19");
+		expect(reusedJay.flight.id).not.toBe(oldJay.id);
+		const allJays = (await human.agents.listFlights(tower.id, { includeClosed: true })).filter(f => f.callsign === "jay-19");
+		expect(allJays).toHaveLength(2);
+		expect(allJays.find(f => f.id === oldJay.id)?.status).toBe("closed");
+		expect(allJays.find(f => f.id === reusedJay.flight.id)?.status).toBe("open");
 		const r404 = await postNew("tw_missing", { title: "T", charter: "C" });
 		expect(r404.status).toBe(404);
 		expect(((await r404.json()) as ErrorBody).error).toBe("not_found");

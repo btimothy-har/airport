@@ -188,7 +188,7 @@ describe("compaction checkpoints auth and scoping", () => {
 		expect(delTw2Sessions.status).toBe(204);
 		const db = new Database(path.join(home, "airport.db"));
 		try {
-			db.run("UPDATE towers SET ended_at = 1 WHERE id = ?", [tw2]);
+			db.run("UPDATE tower_state SET ended_at = 1 WHERE tower_id = ?", [tw2]);
 		} finally {
 			db.close();
 		}

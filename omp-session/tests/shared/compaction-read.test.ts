@@ -202,6 +202,7 @@ describe("flight checkpoints tool", () => {
 
 		await controller.server!.admin.agents.upsertFlight(controller.space, "a", {
 			id: "a",
+			callsign: "a",
 			title: "Alpha flight",
 			charter: "Test compaction",
 			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
