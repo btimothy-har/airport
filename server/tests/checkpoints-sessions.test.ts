@@ -75,7 +75,7 @@ function sampleUpsert(callsign: string, terminal: string): UpsertFlightRequest {
 }
 
 describe("checkpoints linked to sessions(id)", () => {
-	test("rejects sessionless pilot (409) and human without session_id/session_key (400), links checkpoints to session_id across replacements, and rejects unknown fields (400)", async () => {
+	test("rejects sessionless pilot (404) and human create (403), links checkpoints to session_id across replacements, and rejects unknown fields (400)", async () => {
 		const { url, token } = await startServer();
 		const tower = (await (
 			await fetch(`${url}/api/v1/towers`, {
