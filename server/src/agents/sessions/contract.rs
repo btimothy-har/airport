@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 pub use airport_protocol::{
-    AgentId, SessionActivity, SessionEndedReason, SessionId, SessionListResponse, SessionPresence,
-    SessionRecord,
+    AgentId, Callsign, FlightId, SessionActivity, SessionEndedReason, SessionId,
+    SessionListResponse, SessionPresence, SessionRecord,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -62,6 +62,12 @@ pub struct UpdateSessionRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SessionPresenceEventData {
     pub tower_id: String,
+    pub agent_id: AgentId,
+    pub session_id: SessionId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flight_id: Option<FlightId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callsign: Option<Callsign>,
     pub session_key: String,
     pub terminal: String,
     pub run_id: String,

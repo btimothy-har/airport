@@ -2018,9 +2018,13 @@ export interface components {
         /** @enum {string} */
         SessionPresence: "live" | "ended";
         SessionPresenceEventData: {
+            agent_id: components["schemas"]["AgentId"];
+            callsign?: null | components["schemas"]["Callsign"];
             ended_reason?: null | components["schemas"]["SessionEndedReason"];
+            flight_id?: null | components["schemas"]["FlightId"];
             presence: components["schemas"]["SessionPresence"];
             run_id: string;
+            session_id: components["schemas"]["SessionId"];
             session_key: string;
             terminal: string;
             tower_id: string;

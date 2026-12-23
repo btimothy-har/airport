@@ -88,9 +88,26 @@ fn flight_keyed_store_enforces_ownership_writes_updates_and_skips_noop_events() 
     let store =
         Store::open_for_test(&home.join("airport.db"), &home, StoreConfig::default()).unwrap();
     let (tx, mut rx) = broadcast::channel::<ServerEvent>(16);
+    let tower_id = store
+        .create_tower(
+            crate::agents::towers::CreateTowerRequest {
+                place_key: "/tmp/repo-plan".into(),
+                folder: Some("/tmp/repo-plan".into()),
+                label: None,
+                controller_terminal_key: None,
+                workspace_id: None,
+                reports_enabled: None,
+                space_folder: None,
+                repo: None,
+                controller: None,
+            },
+            &broadcast::channel(1).0,
+        )
+        .unwrap()
+        .id;
 
     let owner = PlanOwner {
-        tower_id: Some("tw_1".into()),
+        tower_id: Some(tower_id.clone()),
         flight_id: Some("bird-5".into()),
         terminal_key: Some("t1".into()),
     };
@@ -163,7 +180,7 @@ fn flight_keyed_store_enforces_ownership_writes_updates_and_skips_noop_events() 
     .unwrap();
     assert_eq!(rx.try_recv().unwrap().event_type, EventType::PlanUpdated);
 
-    let fetched = get_plan_by_flight(&store, Some("tw_1"), "bird-5")
+    let fetched = get_plan_by_flight(&store, Some(&tower_id), "bird-5")
         .unwrap()
         .unwrap();
     assert_eq!(fetched.plan.id, updated.id);

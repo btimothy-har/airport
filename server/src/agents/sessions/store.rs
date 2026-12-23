@@ -105,6 +105,28 @@ pub(crate) fn insert_presence_event(
     view: &SessionView,
     at: i64,
 ) -> Result<ServerEvent, StoreError> {
+    let (flight_id, callsign): (
+        Option<airport_protocol::FlightId>,
+        Option<airport_protocol::Callsign>,
+    ) = tx
+        .query_row(
+            "SELECT a.flight_id, f.callsign
+             FROM agents a
+             LEFT JOIN flights f ON f.id = a.flight_id
+             WHERE a.id = ?1",
+            params![view.agent_id.as_str()],
+            |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?
+                        .map(airport_protocol::FlightId::new),
+                    r.get::<_, Option<String>>(1)?
+                        .map(airport_protocol::Callsign::new),
+                ))
+            },
+        )
+        .optional()
+        .map_err(internal)?
+        .unwrap_or((None, None));
     insert_event_tx(
         tx,
         cfg,
@@ -113,6 +135,10 @@ pub(crate) fn insert_presence_event(
         at,
         ServerEventData::SessionPresenceUpdated(SessionPresenceEventData {
             tower_id: tower_id.to_string(),
+            agent_id: view.agent_id.clone(),
+            session_id: view.id.clone(),
+            flight_id,
+            callsign,
             session_key: view.key.clone(),
             terminal: view.terminal.clone().unwrap_or_default(),
             run_id: view.run_id.clone(),
