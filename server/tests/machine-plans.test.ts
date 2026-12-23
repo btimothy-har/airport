@@ -48,7 +48,7 @@ async function setupWithHeldPlan(holdKind: "request" | "failed") {
 	const home = mkHome();
 	const srv = await startServer(home); // Herdr intentionally disconnected
 	const place = fs.mkdtempSync(path.join(home, "repo-"));
-	const towerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: place, place_path: place });
+	const towerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: place, folder: place });
 	expect(towerRes.status).toBe(201);
 	const towerId = towerRes.body.id;
 	const mint = (role: "controller" | "pilot", tower_id: string, flight_id: string | null, terminal_key: string) =>
@@ -60,7 +60,7 @@ async function setupWithHeldPlan(holdKind: "request" | "failed") {
 	const wt = path.join(place, "wt-owl-1");
 	fs.mkdirSync(wt, { recursive: true });
 	expect((await api(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/owl-1`, {
-		id: "owl-1", title: "owl-1", charter: "work", repo: { key: place, label: "repo", main: place, folder: null },
+		id: "owl-1", callsign: "owl-1", title: "owl-1", charter: "work", repo: { key: place, label: "repo", main: place, folder: null },
 		effort: "med", terminal: "t1", launched: Date.now(),
 		copy: { kind: "full", path: wt, branch: "wt/owl-1", base: "origin/main" },
 	})).status).toBe(200);
@@ -158,7 +158,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/plan-answer
 		const { srv, towerId, place, ctrl, pilot, mint, planId } = await setupWithHeldPlan("request");
 		const otherCtrl = await mint("controller", "tw_2", null, "controller:tw_2");
 		expect((await api(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/wren-2`, {
-			id: "wren-2", title: "wren-2", charter: "work", repo: { key: place, label: "repo", main: place, folder: null },
+			id: "wren-2", callsign: "wren-2", title: "wren-2", charter: "work", repo: { key: place, label: "repo", main: place, folder: null },
 			effort: "med", terminal: "t2", launched: Date.now(),
 			copy: { kind: "full", path: path.join(place, "wt-wren-2"), branch: "wt/wren-2", base: "origin/main" },
 		})).status).toBe(200);

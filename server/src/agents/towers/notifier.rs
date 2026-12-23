@@ -122,6 +122,7 @@ impl InboxNotifier {
                     .prepare(
                         "SELECT DISTINCT f.tower_id, t.place_key
                          FROM flights f
+                         JOIN flight_state fs ON fs.flight_id = f.id AND fs.status = 'open'
                          JOIN towers t ON t.id = f.tower_id",
                     )
                     .map_err(crate::store::internal)?;
@@ -309,10 +310,17 @@ mod tests {
                     )
                     .map_err(crate::store::internal)?;
                     if i < 5 {
+                        let fid = format!("fl_{i:016x}");
                         tx.execute(
-                            "INSERT INTO flights (tower_id, id, title, charter, repo_json, effort, terminal, launched, copy_json)
-                             VALUES (?1, 'f1', 'flight', 'c', '{\"key\":\"/k\",\"label\":\"p\",\"main\":\"/m\"}', 'med', 'p1', ?2, '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"main\"}')",
-                            params![tid, now - 300_000],
+                            "INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, effort, created_at)
+                             VALUES (?1, ?2, 'f1', 'flight', 'c', '{\"key\":\"/k\",\"label\":\"p\",\"main\":\"/m\"}', 'med', ?3)",
+                            params![fid, tid, now - 300_000],
+                        )
+                        .map_err(crate::store::internal)?;
+                        tx.execute(
+                            "INSERT INTO flight_state (flight_id, status, copy_json, terminal, launched, closed_at)
+                             VALUES (?1, 'open', '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"main\"}', 'p1', ?2, NULL)",
+                            params![fid, now - 300_000],
                         )
                         .map_err(crate::store::internal)?;
                     }

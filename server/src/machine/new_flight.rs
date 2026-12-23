@@ -328,7 +328,7 @@ pub async fn handle_new_flight(
                     &store_cb,
                     &events_cb,
                     &tower_id_cb,
-                    next.id.as_str(),
+                    next.callsign.as_str(),
                     next.clone(),
                     Some("none"),
                 ) {

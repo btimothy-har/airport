@@ -91,7 +91,7 @@ async function mintToken(url: string, adminTok: string, body: Record<string, unk
 async function mkTower(url: string, tok: string, placeKey = "/work/repo-t1"): Promise<string> {
 	const r = await api<{ id: string }>(url, "/api/v1/towers", "POST", bearer(tok), {
 		place_key: placeKey,
-		place_path: placeKey,
+		folder: placeKey,
 	});
 	expect(r.status).toBe(201);
 	return r.body.id;
@@ -729,6 +729,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		const putFlight = async (flightId: string, terminal: string) => {
 			const r = await api(w.url, `/api/v1/towers/${w.t1}/flights/${flightId}`, "PUT", bearer(w.ctrl1), {
 				id: flightId,
+				callsign: flightId,
 				title: flightId,
 				charter: "work",
 				repo: { key: "/work/repo-t1", label: "Repo T1", main: "/work/repo-t1", folder: null },

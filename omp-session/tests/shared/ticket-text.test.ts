@@ -27,8 +27,8 @@ async function foreignTower(rig: Rig, label: string, place = ALPHA.main): Promis
 	if (existing) return existing;
 	const created = await srv.admin.agents.createTower({
 		place_key: `${ALPHA.main}/foreign-${label}`,
-		place_path: place,
-		repo_label: path.basename(place),
+		folder: place,
+		label: path.basename(place),
 	});
 	map.set(label, created.id);
 	return created.id;
@@ -51,7 +51,8 @@ async function asClient(rig: Rig, who: string, place = ALPHA.main): Promise<Airp
 		const db = new Database(path.join(srv.running.home, "airport.db"));
 		try {
 			db.run("PRAGMA busy_timeout = 5000");
-			db.run("UPDATE towers SET ended_at = 1, place_key = ? WHERE id = ?", [place, towerId]);
+			db.run("UPDATE towers SET place_key = ? WHERE id = ?", [place, towerId]);
+			db.run("UPDATE tower_state SET ended_at = 1 WHERE tower_id = ?", [towerId]);
 		} finally {
 			db.close();
 		}
@@ -139,6 +140,7 @@ describe("ticket: reading", () => {
 		const flight = await boot(SERVER_FLIGHT_ENV);
 		const mkFlight = (id: string, terminal: string, title: string) => ({
 			id,
+			callsign: id,
 			title,
 			charter: "c",
 			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main, folder: false },

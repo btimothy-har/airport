@@ -80,7 +80,7 @@ async function readJson<T>(res: Response): Promise<T> {
 
 async function setupTower(srv: RunningServer, flights: Array<[string, string]>): Promise<string> {
 	const place = fs.mkdtempSync(path.join(srv.home, "repo-"));
-	const towerRes = await post(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: place, place_path: place });
+	const towerRes = await post(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: place, folder: place });
 	expect(towerRes.status).toBe(201);
 	const tw1 = (await readJson<{ id: string }>(towerRes)).id;
 	for (const [id, terminal] of flights) {
@@ -89,6 +89,7 @@ async function setupTower(srv: RunningServer, flights: Array<[string, string]>):
 			headers: { authorization: `Bearer ${srv.humanToken}`, "content-type": "application/json" },
 			body: JSON.stringify({
 				id,
+				callsign: id,
 				title: id,
 				charter: "work",
 				repo: { key: place, label: "repo", main: place, folder: null },
@@ -149,7 +150,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/park", () =
 		expect((await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/owl-2/park`, human)).status).toBe(409);
 		expect((await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/wren-4/park`, human)).status).toBe(409);
 		const emptyPlace = fs.mkdtempSync(path.join(srv.home, "ended-"));
-		const tw2Res = await post(`${srv.url}/api/v1/towers`, human, { place_key: emptyPlace, place_path: emptyPlace });
+		const tw2Res = await post(`${srv.url}/api/v1/towers`, human, { place_key: emptyPlace, folder: emptyPlace });
 		expect(tw2Res.status).toBe(201);
 		const tw2 = (await readJson<{ id: string }>(tw2Res)).id;
 		expect((await post(`${srv.url}/api/v1/towers/${tw2}/end`, human, {})).status).toBe(200);

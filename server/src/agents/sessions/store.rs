@@ -630,7 +630,11 @@ pub fn attach_flight_presence(
     Ok(flights
         .into_iter()
         .map(|flight| {
-            let key = format!("{tower_id}/{}@{}", flight.id, flight.terminal);
+            let key = airport_machine::flight_state::flight_session_key(
+                tower_id,
+                &flight.callsign,
+                &flight.terminal,
+            );
             match map.get(&key) {
                 Some((presence, run_id, presence_changed_at)) => FlightView {
                     flight,

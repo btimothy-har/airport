@@ -399,7 +399,11 @@ pub fn end_tower(
             });
         }
         let flight_count: i64 = tx
-            .query_row("SELECT COUNT(*) FROM flights WHERE tower_id = ?1", params![tower_id], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM flights f JOIN flight_state fs ON fs.flight_id = f.id WHERE f.tower_id = ?1 AND fs.status = 'open'",
+                params![tower_id],
+                |r| r.get(0),
+            )
             .map_err(internal)?;
         if flight_count > 0 {
             return Err(StoreError::Conflict(format!(
@@ -512,7 +516,7 @@ pub(crate) fn evaluate_flight_conditions(
 ) -> Result<Vec<InboxConditionEntry>, StoreError> {
     let mut stmt = conn
         .prepare(
-            "SELECT f.id, f.terminal, f.launched,
+            "SELECT f.callsign, fs.terminal, fs.launched,
                     s.presence,
                     fp.state, fp.holds,
                     (
@@ -522,25 +526,26 @@ pub(crate) fn evaluate_flight_conditions(
                         END)
                         FROM tickets t
                         WHERE (t.state IN ('claimed', 'blocked')
-                               AND t.holder = (f.tower_id || '/' || f.id || '@' || f.terminal))
+                               AND t.holder = (f.tower_id || '/' || f.callsign || '@' || fs.terminal))
                            OR (t.place_key = ?2
                                AND t.state = 'ready'
                                AND t.holder IS NULL
-                               AND t.assigned_to IN (f.terminal, f.id, f.tower_id || '/' || f.id || '@' || f.terminal))
+                               AND t.assigned_to IN (fs.terminal, f.callsign, f.tower_id || '/' || f.callsign || '@' || fs.terminal))
                     ) AS work_since
              FROM flights f
+             JOIN flight_state fs ON fs.flight_id = f.id AND fs.status = 'open'
             LEFT JOIN sessions s
-              ON s.tower_id = f.tower_id AND s.key = (f.tower_id || '/' || f.id || '@' || f.terminal)
+              ON s.tower_id = f.tower_id AND s.key = (f.tower_id || '/' || f.callsign || '@' || fs.terminal)
             LEFT JOIN flight_plans fp
               ON fp.id = (
                   SELECT fp2.id FROM flight_plans fp2
                   WHERE fp2.state = 'held'
                     AND fp2.tower_id = f.tower_id
-                    AND fp2.flight_id = f.id
+                    AND fp2.flight_id = f.callsign
                   ORDER BY fp2.id DESC LIMIT 1
               )
              WHERE f.tower_id = ?1
-             ORDER BY f.id ASC, f.terminal ASC",
+             ORDER BY f.callsign ASC, fs.terminal ASC",
         )
         .map_err(internal)?;
     let rows = stmt
@@ -1199,9 +1204,10 @@ pub(crate) fn clear_terminal_activity_marks(
         for terminal in terminals {
             let mut stmt = tx
                 .prepare(
-                    "SELECT f.tower_id, f.id FROM flights f
+                    "SELECT f.tower_id, f.callsign FROM flights f
+                     JOIN flight_state fs ON fs.flight_id = f.id
                      JOIN tower_state ts ON ts.tower_id = f.tower_id
-                     WHERE ts.ended_at IS NULL AND f.terminal = ?1",
+                     WHERE ts.ended_at IS NULL AND fs.status = 'open' AND fs.terminal = ?1",
                 )
                 .map_err(internal)?;
             let flights: Vec<(String, String)> = stmt

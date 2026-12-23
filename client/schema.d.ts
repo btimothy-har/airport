@@ -1137,6 +1137,7 @@ export interface components {
             terminal_key?: string | null;
             tower_id?: string | null;
         };
+        Callsign: string;
         CheckerFirstLookItem: {
             evidence: string;
             kind: components["schemas"]["PlanItemKind"];
@@ -1175,7 +1176,8 @@ export interface components {
             look_kind: "later_look";
         });
         CloseFlightResponse: {
-            flight_id: string;
+            callsign: components["schemas"]["Callsign"];
+            flight_id: components["schemas"]["FlightId"];
             patch_path?: string | null;
             released_tickets: number[];
             text: string;
@@ -1288,10 +1290,14 @@ export interface components {
             waits_for?: number[] | null;
         };
         CreateTowerRequest: {
+            controller?: null | components["schemas"]["ControllerRecord"];
             controller_terminal_key?: string | null;
+            folder?: string | null;
+            label?: string | null;
             place_key: string;
-            place_path: string;
-            repo_label?: string | null;
+            repo?: null | components["schemas"]["PlaceRef"];
+            reports_enabled?: boolean | null;
+            space_folder?: string | null;
             workspace_id?: string | null;
         };
         CreateWorkspaceChannelRequest: {
@@ -1371,20 +1377,27 @@ export interface components {
             removed: boolean;
             tower_id: string;
         };
+        FlightId: string;
         FlightListResponse: {
             flights: components["schemas"]["FlightRecord"][];
         };
         FlightRecord: {
+            callsign: components["schemas"]["Callsign"];
             charter: string;
+            /** Format: int64 */
+            closed_at?: number | null;
             copy: components["schemas"]["WorkingCopyRecord"];
             effort?: null | components["schemas"]["FlightEffort"];
-            id: string;
+            id: components["schemas"]["FlightId"];
             /** Format: int64 */
             launched: number;
             repo: components["schemas"]["PlaceRef"];
+            status?: components["schemas"]["FlightStatus"];
             terminal: string;
             title: string;
         };
+        /** @enum {string} */
+        FlightStatus: "open" | "closed";
         FlightView: components["schemas"]["FlightRecord"] & {
             presence?: null | components["schemas"]["SessionPresence"];
             /** Format: int64 */
@@ -1587,7 +1600,7 @@ export interface components {
         NewFlightRequest: {
             charter: string;
             effort?: null | components["schemas"]["FlightEffort"];
-            id?: string | null;
+            id?: null | components["schemas"]["Callsign"];
             repo?: string | null;
             title: string;
         };
@@ -2150,13 +2163,11 @@ export interface components {
             created_at: number;
             /** Format: int64 */
             ended_at?: number | null;
-            folder?: string | null;
+            folder: string;
             id: string;
-            label?: string | null;
+            label: string;
             place_key: string;
-            place_path: string;
             repo?: null | components["schemas"]["PlaceRef"];
-            repo_label?: string | null;
             reports_enabled: boolean;
             space_folder?: string | null;
             workspace_id?: string | null;
@@ -2169,13 +2180,14 @@ export interface components {
             /** Format: int64 */
             activity_changed_at?: number | null;
             assigned: components["schemas"]["TowerStatusTicketRef"][];
+            callsign: components["schemas"]["Callsign"];
             condition?: null | components["schemas"]["InboxCondition"];
             copy: components["schemas"]["WorkingCopyRecord"];
             effort?: null | components["schemas"]["FlightEffort"];
             /** Format: int64 */
             hold_number?: number | null;
             holds: components["schemas"]["TowerStatusTicketRef"][];
-            id: string;
+            id: components["schemas"]["FlightId"];
             /** Format: int64 */
             launched: number;
             omp_session_id?: string | null;
@@ -2242,8 +2254,6 @@ export interface components {
         };
         UpdateTowerRequest: {
             controller?: null | components["schemas"]["ControllerRecord"];
-            folder?: string | null;
-            label?: string | null;
             repo?: null | components["schemas"]["PlaceRef"];
             reports_enabled?: boolean | null;
             space_folder?: string | null;
@@ -5197,7 +5207,9 @@ export interface operations {
     };
     list_flights: {
         parameters: {
-            query?: never;
+            query?: {
+                include_closed?: boolean;
+            };
             header?: never;
             path: {
                 tower_id: string;

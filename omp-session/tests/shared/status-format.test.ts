@@ -7,6 +7,7 @@ import { formatControllerStatus, formatPilotStatus } from "../../shared/status-f
 
 const baseFlight = (id: string, over: Partial<TowerStatusFlight> = {}): TowerStatusFlight => ({
 	id,
+	callsign: id,
 	title: `Task ${id}`,
 	terminal: `t-${id}`,
 	effort: null,

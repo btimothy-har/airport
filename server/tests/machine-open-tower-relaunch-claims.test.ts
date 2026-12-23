@@ -59,7 +59,7 @@ describe("POST /api/v1/machine/towers/open — relaunch errors/claims, argv/env,
 
 		// Row e: another live workspace holds the folder -> relaunch refused with 409 folder_claimed and zero new terminal.send.
 		const rival = await readJson<{ id: string }>(
-			await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: "/other", place_path: "/other", workspace_id: "sp-rival" }),
+			await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: "/other", folder: "/other", workspace_id: "sp-rival" }),
 		);
 		const rivalTok = await mintTokenFile(srv, { role: "controller", tower_id: rival.id, flight_id: null, terminal_key: `controller:${rival.id}` });
 		expect((await fetch(`${srv.url}/api/v1/towers/${rival.id}`, {
@@ -148,7 +148,7 @@ describe("POST /api/v1/machine/towers/open — relaunch errors/claims, argv/env,
 		// Row j: reattach refills missing folder and repo on the stored tower record.
 		const repoRefill = initGitRepo(path.join(realHome, "repo-refill"));
 		const refillTower = await readJson<{ id: string }>(
-			await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: repoRefill, place_path: repoRefill }),
+			await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: repoRefill, folder: repoRefill }),
 		);
 		shim.setSpaces([{ id: "sp-refill", folder: repoRefill, machine: null, active: true, tabs: [] }]);
 		shim.setNextTerm("t-refill");

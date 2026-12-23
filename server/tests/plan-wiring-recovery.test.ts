@@ -42,7 +42,7 @@ describe("flight-keyed plan broken waits, live terminal delivery, and restart re
 			role: "pilot", tower_id: ctx.towerId, flight_id: "owl-1", terminal_key: "t2",
 		})).token;
 		expect((await api(ctx.srv, ctx.ctrl, "PUT", `/api/v1/towers/${ctx.towerId}/flights/owl-1`, {
-			id: "owl-1", title: "owl-1", charter: "work",
+			id: "owl-1", callsign: "owl-1", title: "owl-1", charter: "work",
 			repo: { key: ctx.repo, label: "repo", main: ctx.repo, folder: null },
 			effort: "med", terminal: "t2", launched: Date.now(),
 			copy: { kind: "full", path: ctx.wt, branch: "wt/owl-1", base: "main" },

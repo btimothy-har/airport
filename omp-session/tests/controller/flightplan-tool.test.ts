@@ -15,6 +15,7 @@ describe("flightplan: the controller's tool", () => {
 		const admin = controller.server!.admin;
 		await admin.agents.upsertFlight(controller.space, "a", {
 			id: "a",
+			callsign: "a",
 			title: "Build plan",
 			charter: "Ship it",
 			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },

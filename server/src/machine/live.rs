@@ -112,6 +112,8 @@ pub(crate) fn load_active_tower(state: &AppState, tower_id: &str) -> Result<Towe
 }
 
 pub(crate) fn flight_of<'a>(
+    state: &AppState,
+    tower_id: &str,
     flights: &'a [FlightRecord],
     id: &str,
 ) -> Result<&'a FlightRecord, Response> {
@@ -181,7 +183,7 @@ pub(crate) fn live_flight<'a>(
     from_flight: bool,
     reveal_other_towers: bool,
 ) -> Result<(&'a FlightRecord, HashMap<String, Terminal>), Response> {
-    let flight = flight_of(flights, id)?;
+    let flight = flight_of(state, &tower.id, flights, id)?;
     let live = read_live_terminals(state)?;
     match session_state_of_terminal(
         flight_terminal(&live, &tower.id, &flight.callsign, &flight.terminal),

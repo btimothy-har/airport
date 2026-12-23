@@ -9,7 +9,7 @@ afterEach(cleanupTestServers);
 async function agentsAtTower() {
 	const srv = await startServer(mkHome());
 	const { agents } = createClient({ baseUrl: srv.url, token: srv.humanToken });
-	const tower = await agents.createTower({ place_key: "/tmp/t1", place_path: "/tmp/t1" });
+	const tower = await agents.createTower({ place_key: "/tmp/t1", folder: "/tmp/t1", label: "t1" });
 	return { agents, towerId: tower.id };
 }
 
@@ -21,8 +21,8 @@ describe("agents client", () => {
 
 		const created = await client.agents.createTower({
 			place_key: "/tmp/t1",
-			place_path: "/tmp/t1",
-			repo_label: "airport",
+			folder: "/tmp/t1",
+			label: "airport",
 		});
 		expect(created.id).toMatch(/^tw_[0-9a-f]{16}$/);
 		expect(created.place_key).toBe("/tmp/t1");
@@ -41,13 +41,13 @@ describe("agents client", () => {
 		});
 
 		await expect(
-			client.agents.createTower({ place_key: "/tmp/t1", place_path: "/tmp/t1" }),
+			client.agents.createTower({ place_key: "/tmp/t1", folder: "/tmp/t1" }),
 		).rejects.toMatchObject({ status: 409, code: "conflict", kind: "conflict" });
 	});
 
 	test("tower filters and explicit workspace clearing go through the client", async () => {
 		const { agents, towerId: t1 } = await agentsAtTower();
-		const t2 = (await agents.createTower({ place_key: "/tmp/t2", place_path: "/tmp/t2", workspace_id: "ws-two" })).id;
+		const t2 = (await agents.createTower({ place_key: "/tmp/t2", folder: "/tmp/t2", workspace_id: "ws-two" })).id;
 		expect((await agents.listTowers({ workspace_id: "ws-two" })).map(t => t.id)).toEqual([t2]);
 		expect((await agents.listTowers({ place_key: "/tmp/t1" })).map(t => t.id)).toEqual([t1]);
 		await agents.updateTower(t2, { workspace_id: null });
@@ -60,8 +60,8 @@ describe("agents client", () => {
 
 	test("tower settings are visible through tower lookup and scrub context", async () => {
 		const { agents, towerId } = await agentsAtTower();
-		await agents.updateTower(towerId, { label: "renamed", reports_enabled: true });
-		expect(await agents.getTower(towerId)).toMatchObject({ label: "renamed", reports_enabled: true });
+		await agents.updateTower(towerId, { reports_enabled: true });
+		expect(await agents.getTower(towerId)).toMatchObject({ label: "t1", reports_enabled: true });
 		expect(await agents.getScrubContext(towerId)).toMatchObject({ reports_enabled: true, place_paths: ["/tmp/t1"] });
 	});
 
@@ -69,6 +69,7 @@ describe("agents client", () => {
 		const { agents, towerId } = await agentsAtTower();
 		const base = {
 			id: "f1",
+			callsign: "f1",
 			title: "Test flight",
 			charter: "Build client",
 			repo: { key: "repo-t1", label: "Example", main: "/tmp/t1" },
@@ -76,8 +77,9 @@ describe("agents client", () => {
 			launched: 1000,
 			copy: { path: "/tmp/wt/f1", branch: "work", base: "main" },
 		};
-		await agents.upsertFlight(towerId, "f1", base, { expectedTerminal: "none" });
-		expect(await agents.listFlights(towerId)).toMatchObject([{ id: "f1", terminal: "p1", title: "Test flight" }]);
+		const saved = await agents.upsertFlight(towerId, "f1", base, { expectedTerminal: "none" });
+		expect(saved.id).toMatch(/^fl_[0-9a-f]{16}$/);
+		expect(await agents.listFlights(towerId)).toMatchObject([{ id: saved.id, callsign: "f1", terminal: "p1", title: "Test flight" }]);
 		await expect(
 			agents.upsertFlight(towerId, "f1", { ...base, terminal: "p2" }, { expectedTerminal: "none" }),
 		).rejects.toMatchObject({ status: 409, code: "conflict", kind: "conflict" });
@@ -115,7 +117,7 @@ describe("agents client", () => {
 	test("folder claims can be claimed, listed, conflicted with typed holder, and released via CAS", async () => {
 		const srv = await startServer(mkHome());
 		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
-		const tower = await admin.agents.createTower({ place_key: "/tmp/shared", place_path: "/tmp/shared" });
+		const tower = await admin.agents.createTower({ place_key: "/tmp/shared", folder: "/tmp/shared" });
 		const m1 = await admin.http.mintToken({ role: "controller", tower_id: tower.id, flight_id: null, terminal_key: `controller:${tower.id}` });
 		const m2 = await admin.http.mintToken({ role: "controller", tower_id: tower.id, flight_id: null, terminal_key: `controller:${tower.id}` });
 		const c1 = createClient({ baseUrl: srv.url, tokenFile: m1.token_file });
@@ -144,7 +146,7 @@ describe("agents client", () => {
 	test("getControllerInbox returns unread items with optional status and markInboxRead advances cursors", async () => {
 		const srv = await startServer(mkHome());
 		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
-		const tower = await admin.agents.createTower({ place_key: "/tmp/t1", place_path: "/tmp/t1" });
+		const tower = await admin.agents.createTower({ place_key: "/tmp/t1", folder: "/tmp/t1" });
 		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: tower.id, flight_id: "a", terminal_key: "t7" });
 		const pilot = createClient({ baseUrl: srv.url, tokenFile: pilotMint.token_file });
 		const ticket = await pilot.tickets.create({ place_key: "/tmp/t1", place_label: "t1", title: "inbox item", body: "b" });
@@ -174,9 +176,10 @@ describe("agents client", () => {
 		fs.writeFileSync(sessionFile, '{"type":"session"}\n');
 		const srv = await startServer(home, { PI_CODING_AGENT_DIR: agentDir });
 		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
-		const t1 = (await admin.agents.createTower({ place_key: "/tmp/t1", place_path: "/tmp/t1" })).id;
+		const t1 = (await admin.agents.createTower({ place_key: "/tmp/t1", folder: "/tmp/t1" })).id;
 		await admin.agents.upsertFlight(t1, "a", {
 			id: "a",
+			callsign: "a",
 			title: "Parser",
 			charter: "work",
 			repo: { key: "/tmp/t1", label: "t1", main: "/tmp/t1" },

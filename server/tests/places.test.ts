@@ -94,7 +94,7 @@ describe("server place settings", () => {
 
 	test("authorization enforces human-only writes/list, controller own-folder resolve only, and pilot 403", async () => {
 		const srv = await startServer(mkHome());
-		const towerRes = await api(srv.url, srv.humanToken, "POST", "/api/v1/towers", { place_key: "/repos/alpha/areas/team-a", place_path: "/repos/alpha/areas/team-a" });
+		const towerRes = await api(srv.url, srv.humanToken, "POST", "/api/v1/towers", { place_key: "/repos/alpha/areas/team-a", folder: "/repos/alpha/areas/team-a" });
 		expect(towerRes.status).toBe(201);
 		const { id: sp1 } = (await towerRes.json()) as { id: string };
 		const ctrl = await mintToken(srv.url, srv.humanToken, "controller", sp1, `controller:${sp1}`);
@@ -220,7 +220,7 @@ describe("server place settings", () => {
 	test("WorkingCopyRecord round-trips kind and subfolder and reads legacy rows without kind as full", async () => {
 		const home = mkHome();
 		const srv = await startServer(home);
-		const towerRes = await api(srv.url, srv.humanToken, "POST", "/api/v1/towers", { place_key: "/repos/alpha/areas/team-a", place_path: "/repos/alpha/areas/team-a" });
+		const towerRes = await api(srv.url, srv.humanToken, "POST", "/api/v1/towers", { place_key: "/repos/alpha/areas/team-a", folder: "/repos/alpha/areas/team-a" });
 		expect(towerRes.status).toBe(201);
 		const { id: sp1 } = (await towerRes.json()) as { id: string };
 
@@ -233,6 +233,7 @@ describe("server place settings", () => {
 		const put = await api(srv.url, srv.humanToken, "PUT", `/api/v1/towers/${sp1}/flights/heron-10`, {
 			...baseFlight,
 			id: "heron-10",
+			callsign: "heron-10",
 			terminal: "t1",
 			copy: { kind: "partial", path: "/wt/alpha/stamp-1", branch: "wt/stamp-1", base: "refs/remotes/origin/main", subfolder: "areas/team-a" },
 		});
@@ -242,6 +243,7 @@ describe("server place settings", () => {
 		const badSub = await api(srv.url, srv.humanToken, "PUT", `/api/v1/towers/${sp1}/flights/heron-11`, {
 			...baseFlight,
 			id: "heron-11",
+			callsign: "heron-11",
 			terminal: "t2",
 			copy: { kind: "partial", path: "/wt/alpha/stamp-2", branch: "wt/stamp-2", base: "refs/remotes/origin/main", subfolder: "../escape" },
 		});
@@ -249,16 +251,20 @@ describe("server place settings", () => {
 
 		const db = new Database(path.join(home, "airport.db"));
 		db.run(
-			"INSERT INTO flights (tower_id, id, title, charter, repo_json, effort, terminal, launched, copy_json) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)",
-			[sp1, "heron-12", "Second", "Second", JSON.stringify(baseFlight.repo), "t3", 1002, JSON.stringify({ path: "/wt/second", branch: "wt/second", base: "refs/heads/main" })],
+			"INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, effort, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)",
+			["fl_0000000000000012", sp1, "heron-12", "Second", "Second", JSON.stringify(baseFlight.repo), 1002],
+		);
+		db.run(
+			"INSERT INTO flight_state (flight_id, status, copy_json, terminal, launched, closed_at) VALUES (?, 'open', ?, ?, ?, NULL)",
+			["fl_0000000000000012", JSON.stringify({ path: "/wt/second", branch: "wt/second", base: "refs/heads/main" }), "t3", 1002],
 		);
 		db.close();
 
 		const list = await api(srv.url, srv.humanToken, "GET", `/api/v1/towers/${sp1}/flights`);
 		expect(list.status).toBe(200);
-		const flights = ((await list.json()) as { flights: { id: string; copy: { kind: string; subfolder?: string } }[] }).flights;
-		expect(flights.find(f => f.id === "heron-10")?.copy).toMatchObject({ kind: "partial", subfolder: "areas/team-a" });
-		expect(flights.find(f => f.id === "heron-12")?.copy).toMatchObject({ kind: "full" });
-		expect(flights.find(f => f.id === "heron-12")?.copy.subfolder).toBeUndefined();
+		const flights = ((await list.json()) as { flights: { id: string; callsign: string; copy: { kind: string; subfolder?: string } }[] }).flights;
+		expect(flights.find(f => f.callsign === "heron-10")?.copy).toMatchObject({ kind: "partial", subfolder: "areas/team-a" });
+		expect(flights.find(f => f.callsign === "heron-12")?.copy).toMatchObject({ kind: "full" });
+		expect(flights.find(f => f.callsign === "heron-12")?.copy.subfolder).toBeUndefined();
 	});
 });

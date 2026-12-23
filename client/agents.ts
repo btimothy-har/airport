@@ -60,7 +60,7 @@ export interface AgentsClient {
 	updateTower(towerId: string, req: UpdateTowerRequest): Promise<Tower>;
 	endTower(towerId: string): Promise<EndTowerResponse>;
 
-	listFlights(towerId: string): Promise<FlightRecord[]>;
+	listFlights(towerId: string, opts?: { includeClosed?: boolean }): Promise<FlightRecord[]>;
 	upsertFlight(
 		towerId: string,
 		flightId: string,
@@ -132,10 +132,11 @@ export function createAgentsClient(http: HttpClient): AgentsClient {
 			});
 		},
 
-		async listFlights(towerId) {
+		async listFlights(towerId, opts) {
 			const res = await http.request<FlightListResponse>({
 				method: "GET",
 				path: `/api/v1/towers/${encodeSegment(towerId)}/flights`,
+				query: opts?.includeClosed !== undefined ? { include_closed: opts.includeClosed } : undefined,
 				errorClass: AirportError,
 			});
 			return res.flights;

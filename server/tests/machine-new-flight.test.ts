@@ -185,23 +185,22 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		});
 		await herdr.waitConnected();
 		const human = createClient({ baseUrl: srv.url, token: srv.humanToken });
-		const tower = await human.agents.createTower({ place_key: repoA, place_path: repoA, repo_label: "repo-a" });
+		const tower = await human.agents.createTower({ place_key: repoA, folder: repoA, label: "repo-a" });
 		await human.agents.updateTower(tower.id, {
 			repo: { key: repoA, label: "repo-a", main: repoA },
 			controller: { terminal: "t_ctrl_live", tab: "tab_1", since: 1000, launched: 1000 },
 		});
 		herdr.sendLabels("t_ctrl_live", { "airport.tower": tower.id, "airport.role": "controller" });
-		const endedTower = await human.agents.createTower({ place_key: repoB, place_path: repoB, repo_label: "repo-b" });
+		const endedTower = await human.agents.createTower({ place_key: repoB, folder: repoB, label: "repo-b" });
 		await human.agents.endTower(endedTower.id);
-		const finishedCtrlTower = await human.agents.createTower({ place_key: repoB, place_path: repoB, repo_label: "repo-b" });
+		const finishedCtrlTower = await human.agents.createTower({ place_key: repoB, folder: repoB, label: "repo-b" });
 		await human.agents.updateTower(finishedCtrlTower.id, {
 			repo: { key: repoB, label: "repo-b", main: repoB },
 			controller: { terminal: "t_ctrl_done", tab: "tab_2", since: 1000, launched: 1000 },
 		});
-		const emptyTower = await human.agents.createTower({ place_key: repoEmpty, place_path: repoEmpty, repo_label: "repo-empty" });
+		const emptyTower = await human.agents.createTower({ place_key: repoEmpty, folder: repoEmpty, label: "repo-empty" });
 		await human.agents.updateTower(emptyTower.id, { repo: { key: repoEmpty, label: "repo-empty", main: repoEmpty } });
-		const plainTower = await human.agents.createTower({ place_key: plainReal, place_path: plainReal });
-		await human.agents.updateTower(plainTower.id, { folder: plainReal });
+		const plainTower = await human.agents.createTower({ place_key: plainReal, folder: plainReal });
 		await human.agents.registerSession(tower.id, { key: `${tower.id}/falcon-10@t_old`, terminal: "t_old" });
 
 		const postNew = (tid: string, body: Record<string, unknown>, token = srv.humanToken) =>
@@ -219,7 +218,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		const createdRes = await postNew(tower.id, { id: "falcon-10", title: "  Fix\nbug  ", charter: "Do it", effort: "lo" });
 		expect(createdRes.status).toBe(201);
 		const created: NewFlightResponse = await createdRes.json();
-		expect(created.flight.id).toBe("falcon-10");
+		expect(created.flight.id).toMatch(/^fl_[0-9a-f]{16}$/);
+		expect(created.flight.callsign).toBe("falcon-10");
 		expect(created.flight.title).toBe("Fix bug");
 		expect(created.flight.charter).toBe("Do it");
 		expect(created.flight.effort).toBe("lo");
@@ -232,7 +232,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(runParams[0].cwd).toBe(created.flight.copy.path);
 		expect(runParams[0].labels).toEqual({ "airport.tower": tower.id, "airport.role": "flight", "airport.flight": "falcon-10" });
 		expect(created.text).toBe("started falcon-10 · Fix bug as t_1");
-		expect((await human.agents.listFlights(tower.id)).map(f => f.id)).toContain("falcon-10");
+		expect((await human.agents.listFlights(tower.id)).map(f => f.callsign)).toContain("falcon-10");
 		expect((await human.agents.listSessions(tower.id, `${tower.id}/falcon-10@`)).some(s => s.terminal === "t_old")).toBe(false);
 		expect(fs.existsSync(path.join(fakeUserHome, ".local/state/airport-launch.lock"))).toBe(false);
 		expect(fs.existsSync(path.join(fakeUserHome, ".local/state/airport-launch-settled"))).toBe(false);
@@ -248,7 +248,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(ctrlRes.status).toBe(201);
 
 		const repoC = initRepo(path.join(home, "repo-c"));
-		const patchedTower = await human.agents.createTower({ place_key: repoC, place_path: repoC, repo_label: "repo-c" });
+		const patchedTower = await human.agents.createTower({ place_key: repoC, folder: repoC, label: "repo-c" });
 		const patchedCtrl = await mintTokenFile(srv, { role: "controller", tower_id: patchedTower.id, flight_id: null, terminal_key: `controller:${patchedTower.id}` });
 		const patchedCtrlClient = createClient({ baseUrl: srv.url, token: patchedCtrl.token });
 		await patchedCtrlClient.agents.updateTower(patchedTower.id, { repo: { key: repoB, label: "repo-b", main: repoB } });
@@ -258,7 +258,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 
 		// Client newFlight smoke (auto callsign pick).
 		const auto = await human.machine.newFlight(tower.id, { title: "Auto", charter: "Go" });
-		expect(auto.flight.id).toMatch(/^[a-z]+-[0-9]{2}$/);
+		expect(auto.flight.id).toMatch(/^fl_[0-9a-f]{16}$/);
+		expect(auto.flight.callsign).toMatch(/^[a-z]+-[0-9]{2}$/);
 		expect(fs.existsSync(auto.flight.copy.path)).toBe(true);
 
 		// Seed open ticket held by closed flight heron-13.
@@ -332,7 +333,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 				method: "PUT",
 				headers: { authorization: `Bearer ${srv.humanToken}`, "content-type": "application/json" },
 				body: JSON.stringify({
-					id: "race-1", title: "Other", charter: "Other",
+					id: "race-1", callsign: "race-1", title: "Other", charter: "Other",
 					repo: { key: repoA, label: "repo-a", main: repoA },
 					terminal: "t_other", launched: 1000,
 					copy: { kind: "full", path: repoA, branch: "b", base: "main" },
@@ -357,7 +358,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		const logText = fs.readdirSync(home).filter(f => f.startsWith("requests.log")).map(f => fs.readFileSync(path.join(home, f), "utf8")).join("\n");
 		expect(logText).toContain('reason="launch_failed"');
 		expect(logText).not.toContain("boom");
-		expect((await human.agents.listFlights(tower.id)).map(f => f.id)).not.toContain("falcon-99");
+		expect((await human.agents.listFlights(tower.id)).map(f => f.callsign)).not.toContain("falcon-99");
 		expect(listWts()).toEqual(beforeWts);
 
 		// Kill failure (still_running): 502, worktree kept, no flight row, held tickets stay claimed.
@@ -365,7 +366,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		const rStill = await postNew(tower.id, { id: "falcon-98", title: "Still", charter: "Go" });
 		expect(rStill.status).toBe(502);
 		expect(((await rStill.json()) as ErrorBody).message).toContain("may still run");
-		expect((await human.agents.listFlights(tower.id)).map(f => f.id)).not.toContain("falcon-98");
+		expect((await human.agents.listFlights(tower.id)).map(f => f.callsign)).not.toContain("falcon-98");
 		expect(listWts().length).toBeGreaterThan(beforeWts.length);
 		expect((await human.tickets.get(tk.id)).ticket.state).toBe("claimed");
 
@@ -375,7 +376,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		const rDrop = await postNew(tower.id, { id: "falcon-97", title: "Drop", charter: "Go" });
 		expect(rDrop.status).toBe(502);
 		expect(((await rDrop.json()) as ErrorBody).message).toContain("may still run");
-		expect((await human.agents.listFlights(tower.id)).map(f => f.id)).not.toContain("falcon-97");
+		expect((await human.agents.listFlights(tower.id)).map(f => f.callsign)).not.toContain("falcon-97");
 		expect(listWts().length).toBeGreaterThan(wtsBeforeDrop.length);
 
 		// Missing role template (LaunchErrorKind::Internal): returns 500 internal_error and drops worktree.

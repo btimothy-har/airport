@@ -32,7 +32,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		const { repo, wt } = makeGitWorktree(home, "wt-pre");
 		const srv = await startServer(home, isolatedEnv(home));
 		const human = srv.humanToken;
-		const tw1 = await createTower(srv, human, { place_key: repo, place_path: repo });
+		const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
 		await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
 		const pilotTok = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "hawk-1", terminal_key: "t1" })).token;
 		const otherCtrl = (await mintTokenFile(srv, { role: "controller", tower_id: "tw2", flight_id: null, terminal_key: "controller:tw2" })).token;
@@ -44,8 +44,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		const disc = await post(url, human);
 		expect(disc.status).toBe(503);
 		expect((await readJson<{ error: string }>(disc)).error).toBe("herdr_unavailable");
-		expect((await readJson<{ flights: Array<{ id: string; terminal: string }> }>(await fetch(`${srv.url}/api/v1/towers/${tw1}/flights`, { headers: hdrs(human) }))).flights).toEqual([
-			expect.objectContaining({ id: "hawk-1", terminal: "t1" }),
+		expect((await readJson<{ flights: Array<{ id: string; callsign: string; terminal: string }> }>(await fetch(`${srv.url}/api/v1/towers/${tw1}/flights`, { headers: hdrs(human) }))).flights).toEqual([
+			expect.objectContaining({ callsign: "hawk-1", terminal: "t1" }),
 		]);
 		expect(fs.existsSync(wt)).toBe(true);
 
@@ -55,9 +55,9 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		const srv2 = await startServer(home2, isolatedEnv(home2, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
 		await standIn.waitConnected();
 		const h2 = srv2.humanToken;
-		const tw2a = await createTower(srv2, h2, { place_key: repo2, place_path: repo2 });
+		const tw2a = await createTower(srv2, h2, { place_key: repo2, folder: repo2 });
 		const endedPlace = fs.mkdtempSync(path.join(home2, "ended-"));
-		const tw2b = await createTower(srv2, h2, { place_key: endedPlace, place_path: endedPlace });
+		const tw2b = await createTower(srv2, h2, { place_key: endedPlace, folder: endedPlace });
 		standIn.standIn.setNextSnapshot([
 			{ address: "t1", state: "live", labels: { "airport.tower": tw2a, "airport.flight": "hawk-1" }, status: { app: "omp", state: "idle" } },
 			{ address: "t2", state: "live", labels: { "airport.tower": tw2a, "airport.flight": "owl-2" }, status: null },
@@ -105,8 +105,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
 		await standIn.waitConnected();
 		const human = srv.humanToken;
-		const tw1 = await createTower(srv, human, { place_key: repo, place_path: repo });
-		const tw2 = await createTower(srv, human, { place_key: otherRepo, place_path: otherRepo });
+		const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
+		const tw2 = await createTower(srv, human, { place_key: otherRepo, folder: otherRepo });
 		await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
 		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null, terminal_key: `controller:${tw1}` })).token;
 		const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "hawk-1", terminal_key: "t1" })).token;
@@ -181,7 +181,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
 		await standIn.waitConnected();
 		const human = srv.humanToken;
-		const tw1 = await createTower(srv, human, { place_key: repo, place_path: repo });
+		const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
 		expect((await fetch(`${srv.url}/api/v1/places`, {
 			method: "PUT",
 			headers: hdrs(human),
@@ -228,8 +228,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
 		await standIn.waitConnected();
 		const human = srv.humanToken;
-		const tw1 = await createTower(srv, human, { place_key: repo, place_path: repo });
-		const tw2 = await createTower(srv, human, { place_key: repoOther, place_path: repoOther, repo_label: "secret-tower" });
+		const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
+		const tw2 = await createTower(srv, human, { place_key: repoOther, folder: repoOther, label: "secret-tower" });
 		standIn.standIn.setNextSnapshot([
 			{ address: "t1", state: "finished", labels: { "airport.tower": tw1, "airport.flight": "hawk-1" } },
 			{ address: "t2", state: "live", labels: { "airport.tower": tw1, "airport.flight": "owl-2" }, status: { app: "omp", state: "idle" } },
@@ -290,7 +290,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 			const srv = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath, AIRPORT_INSTALL_DIR: installDir });
 			await standIn.waitConnected();
 			const human = srv.humanToken;
-			const tw1 = await createTower(srv, human, { place_key: repo, place_path: repo });
+			const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
 			await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
 			const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null, terminal_key: `controller:${tw1}` })).token;
 

@@ -8,16 +8,23 @@ use axum::{http::StatusCode, response::Response};
 
 pub const AGENTS_DDL: &str = "
 CREATE TABLE IF NOT EXISTS flights (
-    tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE CASCADE,
-    id TEXT NOT NULL,
+    id TEXT PRIMARY KEY,
+    tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE RESTRICT,
+    callsign TEXT NOT NULL,
     title TEXT NOT NULL,
     charter TEXT NOT NULL,
     repo_json TEXT NOT NULL,
     effort TEXT CHECK (effort IS NULL OR effort IN ('lo', 'med', 'hi')),
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_flights_tower_callsign ON flights (tower_id, callsign);
+CREATE TABLE IF NOT EXISTS flight_state (
+    flight_id TEXT PRIMARY KEY REFERENCES flights(id) ON DELETE RESTRICT,
+    status TEXT NOT NULL CHECK (status IN ('open', 'closed')),
+    copy_json TEXT NOT NULL,
     terminal TEXT NOT NULL,
     launched INTEGER NOT NULL,
-    copy_json TEXT NOT NULL,
-    PRIMARY KEY (tower_id, id)
+    closed_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS sessions (
     tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE CASCADE,

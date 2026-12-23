@@ -26,9 +26,9 @@ describeCli("airport tower end CLI specs", target => {
 	test("refuses while flights exist, then ends the active tower, reports released tickets, and unlinks its controller token", async () => {
 		const f = await createCliFixture({ server: true });
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		const created = await admin.agents.createTower({ place_key: f.placeKey, place_path: f.repo, repo_label: "alpha" });
+		const created = await admin.agents.createTower({ place_key: f.placeKey, folder: f.repo, label: "alpha" });
 		await admin.agents.upsertFlight(created.id, "owl-10", {
-			id: "owl-10", title: "Live", charter: "Work", terminal: "p1", launched: 1,
+			id: "owl-10", callsign: "owl-10", title: "Live", charter: "Work", terminal: "p1", launched: 1,
 			repo: { key: f.placeKey, label: "alpha", main: f.repo },
 			copy: { path: "/tmp/wt", branch: "wt/owl-10", base: "main" },
 		});

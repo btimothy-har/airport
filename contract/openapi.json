@@ -3920,6 +3920,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "include_closed",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -5880,6 +5888,9 @@
           }
         }
       },
+      "Callsign": {
+        "type": "string"
+      },
       "CheckerFirstLookItem": {
         "type": "object",
         "required": [
@@ -6051,13 +6062,17 @@
         "type": "object",
         "required": [
           "flight_id",
+          "callsign",
           "released_tickets",
           "unclaimed_assigned_tickets",
           "text"
         ],
         "properties": {
+          "callsign": {
+            "$ref": "#/components/schemas/Callsign"
+          },
           "flight_id": {
-            "type": "string"
+            "$ref": "#/components/schemas/FlightId"
           },
           "patch_path": {
             "type": [
@@ -6530,11 +6545,32 @@
       "CreateTowerRequest": {
         "type": "object",
         "required": [
-          "place_key",
-          "place_path"
+          "place_key"
         ],
         "properties": {
+          "controller": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ControllerRecord"
+              }
+            ]
+          },
           "controller_terminal_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "folder": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "label": {
             "type": [
               "string",
               "null"
@@ -6543,10 +6579,23 @@
           "place_key": {
             "type": "string"
           },
-          "place_path": {
-            "type": "string"
+          "repo": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PlaceRef"
+              }
+            ]
           },
-          "repo_label": {
+          "reports_enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "space_folder": {
             "type": [
               "string",
               "null"
@@ -6900,6 +6949,9 @@
           }
         }
       },
+      "FlightId": {
+        "type": "string"
+      },
       "FlightListResponse": {
         "type": "object",
         "required": [
@@ -6918,6 +6970,7 @@
         "type": "object",
         "required": [
           "id",
+          "callsign",
           "title",
           "charter",
           "repo",
@@ -6926,8 +6979,18 @@
           "copy"
         ],
         "properties": {
+          "callsign": {
+            "$ref": "#/components/schemas/Callsign"
+          },
           "charter": {
             "type": "string"
+          },
+          "closed_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           },
           "copy": {
             "$ref": "#/components/schemas/WorkingCopyRecord"
@@ -6943,8 +7006,7 @@
             ]
           },
           "id": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9-]{0,23}$"
+            "$ref": "#/components/schemas/FlightId"
           },
           "launched": {
             "type": "integer",
@@ -6953,6 +7015,9 @@
           "repo": {
             "$ref": "#/components/schemas/PlaceRef"
           },
+          "status": {
+            "$ref": "#/components/schemas/FlightStatus"
+          },
           "terminal": {
             "type": "string"
           },
@@ -6960,6 +7025,13 @@
             "type": "string"
           }
         }
+      },
+      "FlightStatus": {
+        "type": "string",
+        "enum": [
+          "open",
+          "closed"
+        ]
       },
       "FlightView": {
         "allOf": [
@@ -7789,9 +7861,13 @@
             ]
           },
           "id": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Callsign"
+              }
             ]
           },
           "repo": {
@@ -10226,9 +10302,10 @@
         "required": [
           "id",
           "place_key",
-          "place_path",
-          "reports_enabled",
-          "created_at"
+          "folder",
+          "label",
+          "created_at",
+          "reports_enabled"
         ],
         "properties": {
           "controller": {
@@ -10259,24 +10336,15 @@
             "format": "int64"
           },
           "folder": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "id": {
             "type": "string"
           },
           "label": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "place_key": {
             "type": "string"
           },
-          "place_path": {
+          "place_key": {
             "type": "string"
           },
           "repo": {
@@ -10287,12 +10355,6 @@
               {
                 "$ref": "#/components/schemas/PlaceRef"
               }
-            ]
-          },
-          "repo_label": {
-            "type": [
-              "string",
-              "null"
             ]
           },
           "reports_enabled": {
@@ -10330,6 +10392,7 @@
         "type": "object",
         "required": [
           "id",
+          "callsign",
           "title",
           "terminal",
           "launched",
@@ -10361,6 +10424,9 @@
             "items": {
               "$ref": "#/components/schemas/TowerStatusTicketRef"
             }
+          },
+          "callsign": {
+            "$ref": "#/components/schemas/Callsign"
           },
           "condition": {
             "oneOf": [
@@ -10399,7 +10465,7 @@
             }
           },
           "id": {
-            "type": "string"
+            "$ref": "#/components/schemas/FlightId"
           },
           "launched": {
             "type": "integer",
@@ -10709,18 +10775,6 @@
               {
                 "$ref": "#/components/schemas/ControllerRecord"
               }
-            ]
-          },
-          "folder": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "label": {
-            "type": [
-              "string",
-              "null"
             ]
           },
           "repo": {

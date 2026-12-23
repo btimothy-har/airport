@@ -49,7 +49,7 @@ describe("flight-keyed plan filing, routes, and step kinds", () => {
 		const planId = filed.body.id;
 
 		const statusRes = await api<TowerStatus>(ctx.srv, ctx.ctrl, "GET", `/api/v1/towers/${ctx.towerId}/status`);
-		expect(statusRes.body.flights.find(f => f.id === "owl-1")?.plan).toMatchObject({
+		expect(statusRes.body.flights.find(f => f.callsign === "owl-1")?.plan).toMatchObject({
 			id: planId, state: "active", active_step: "build",
 		});
 		expect((await api<Plan>(ctx.srv, ctx.ctrl, "GET", "/api/v1/plans/by-flight/owl-1")).body.id).toBe(planId);

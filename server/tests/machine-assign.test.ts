@@ -94,7 +94,7 @@ async function setupTower(herdr?: FakeTerm[]) {
 		}
 	}
 	const place = fs.mkdtempSync(path.join(home, "repo-"));
-	const towerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: place, place_path: place });
+	const towerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: place, folder: place });
 	expect(towerRes.status).toBe(201);
 	const towerId = towerRes.body.id;
 	const mint = (role: "controller" | "pilot", tower_id: string, flight_id: string | null, terminal_key: string) =>
@@ -109,7 +109,7 @@ async function setupTower(herdr?: FakeTerm[]) {
 		fs.mkdirSync(wt, { recursive: true });
 		setLabels?.(terminal, { "airport.tower": towerId, "airport.flight": id });
 		expect((await api(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/${id}`, {
-			id, title: id, charter: "work", repo: { key: place, label: "repo", main: place, folder: null },
+			id, callsign: id, title: id, charter: "work", repo: { key: place, label: "repo", main: place, folder: null },
 			effort: "med", terminal, launched, copy: { kind: "full", path: wt, branch: `wt/${id}`, base: "origin/main" },
 		})).status).toBe(200);
 		return wt;

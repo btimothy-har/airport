@@ -96,7 +96,7 @@ async function req<T>(url: string, token: string, init: RequestInit = {}): Promi
 async function createTower(baseUrl: string, humanToken: string, place_key: string): Promise<string> {
 	const res = await req<{ id: string }>(`${baseUrl}/api/v1/towers`, humanToken, {
 		method: "POST",
-		body: JSON.stringify({ place_key, place_path: place_key }),
+		body: JSON.stringify({ place_key, folder: place_key }),
 	});
 	expect(res.status).toBe(201);
 	return res.body.id;
@@ -219,6 +219,7 @@ describe("pushed controller inbox unread count", () => {
 					method: "PUT",
 					body: JSON.stringify({
 						id: "f1",
+						callsign: "f1",
 						title: MARKER,
 						charter: "c",
 						repo: { key: "/work/p1/.git", label: "p1", main: "/work/p1", folder: null },
@@ -408,6 +409,7 @@ describe("pushed controller inbox unread count", () => {
 			method: "PUT",
 			body: JSON.stringify({
 				id: "f9",
+				callsign: "f9",
 				title: "unrelated",
 				charter: "c",
 				repo: { key: "/work/p1/.git", label: "p1", main: "/work/p1", folder: null },

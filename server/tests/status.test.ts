@@ -16,6 +16,7 @@ interface TowerStatusResponse {
 	place?: { folder: string; setup_command?: string | null } | null;
 	flights: Array<{
 		id: string;
+		callsign: string;
 		title: string;
 		terminal: string;
 		effort: string | null;
@@ -106,10 +107,10 @@ async function req<T>(url: string, token: string, init: RequestInit = {}): Promi
 	return { status: res.status, body: (text ? JSON.parse(text) : undefined) as T };
 }
 
-async function createTower(baseUrl: string, humanToken: string, place_key: string): Promise<string> {
+async function createTower(baseUrl: string, humanToken: string, place_key: string, label?: string): Promise<string> {
 	const res = await req<{ id: string }>(`${baseUrl}/api/v1/towers`, humanToken, {
 		method: "POST",
-		body: JSON.stringify({ place_key, place_path: place_key }),
+		body: JSON.stringify({ place_key, folder: place_key, ...(label ? { label } : {}) }),
 	});
 	expect(res.status).toBe(201);
 	return res.body.id;
@@ -143,6 +144,7 @@ async function putFlight(baseUrl: string, token: string, towerId: string, id: st
 				method: "PUT",
 				body: JSON.stringify({
 					id,
+					callsign: id,
 					title: `flight ${id}`,
 					charter: "c",
 					repo: { key: "/work/p1/.git", label: "p1", main: "/work/p1", folder: null },
@@ -168,7 +170,7 @@ describe("read-only tower status endpoint", () => {
 			AIRPORT_HERDR_SOCKET: standIn.sockPath,
 		});
 		await standIn.waitConnected(1);
-		const t1 = await createTower(url, humanToken, "/work/p1");
+		const t1 = await createTower(url, humanToken, "/work/p1", "Main Tower");
 		const ctrl = await mintToken(url, humanToken, "controller", t1);
 		const pilot1 = await mintToken(url, humanToken, "pilot", t1, "f1", "p1");
 		const pilot2 = await mintToken(url, humanToken, "pilot", t1, "f2", "p2");
@@ -181,14 +183,6 @@ describe("read-only tower status endpoint", () => {
 				await req(`${url}/api/v1/places`, humanToken, {
 					method: "PUT",
 					body: JSON.stringify({ folder: "/work/p1", setup_command: "bin/setup" }),
-				})
-			).status,
-		).toBe(200);
-		expect(
-			(
-				await req(`${url}/api/v1/towers/${t1}`, humanToken, {
-					method: "PATCH",
-					body: JSON.stringify({ label: "Main Tower" }),
 				})
 			).status,
 		).toBe(200);
@@ -317,7 +311,7 @@ describe("read-only tower status endpoint", () => {
 		expect(st.body.controller_presence).toBeNull();
 		expect(st.body.place?.folder).toBe("/work/p1");
 
-		const f1 = st.body.flights.find((f) => f.id === "f1")!;
+		const f1 = st.body.flights.find((f) => f.callsign === "f1")!;
 		expect(f1.effort).toBe("med");
 		expect(f1.repo.label).toBe("p1");
 		expect(f1.copy.branch).toBe("feat/f1");
@@ -330,12 +324,12 @@ describe("read-only tower status endpoint", () => {
 		const pilot2Status = await req<TowerStatusResponse>(`${url}/api/v1/towers/${t1}/status`, pilot2);
 		expect(pilot2Status.status).toBe(200);
 		expect(pilot2Status.body.place).toBeUndefined();
-		expect(pilot2Status.body.flights.find((f) => f.id === "f1")!.plan).toBeNull();
+		expect(pilot2Status.body.flights.find((f) => f.callsign === "f1")!.plan).toBeNull();
 		expect(f1.plan).toEqual({ id: plan.body.id, state: "active", holds: 0, active_step: "build" });
 		expect(f1.holds.map((t) => t.id)).toEqual([tClaimed.body.id]);
 		expect(f1.assigned.map((t) => t.id)).toEqual([tAssigned.body.id]);
 
-		const f2 = st.body.flights.find((f) => f.id === "f2")!;
+		const f2 = st.body.flights.find((f) => f.callsign === "f2")!;
 		expect(f2.presence).toBe("live");
 		expect(f2.condition).toBeNull();
 		expect(st.body.flights.some((f) => f.condition === "shared" || f.condition === "unplaced")).toBe(false);

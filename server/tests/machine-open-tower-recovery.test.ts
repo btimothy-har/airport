@@ -38,7 +38,7 @@ describe("POST /api/v1/machine/towers/open — adoption, relaunch, rollback, loc
 		});
 		await standIn.waitConnected();
 
-		const adoptRes = await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: repo, place_path: repo });
+		const adoptRes = await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: repo, folder: repo });
 		expect(adoptRes.status).toBe(201);
 		const adoptId = (await readJson<{ id: string }>(adoptRes)).id;
 		const rolePath = path.join(airportHome, "spaces", adoptId, "controller.md");

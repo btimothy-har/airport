@@ -9,6 +9,7 @@ afterEach(cleanupTestServers);
 function makeFlight(id: string, title: string, terminal: string, repo: string) {
 	return {
 		id,
+		callsign: id,
 		title,
 		charter: "scope",
 		repo: { key: repo, label: "repo-a", main: repo },
@@ -32,7 +33,7 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 		fs.mkdirSync(repo, { recursive: true });
 		const srv = await startServer(home);
 		const client = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		const tower = await client.agents.createTower({ place_key: repo, place_path: repo, repo_label: "repo-a" });
+		const tower = await client.agents.createTower({ place_key: repo, folder: repo, label: "repo-a" });
 
 		expect(await client.machine.listSessions(tower.id)).toEqual({ sessions: [], more: 0, text: "no earlier sessions" });
 		expect(await client.machine.listSessions(tower.id, { flight: "f1" })).toEqual({
@@ -50,17 +51,17 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 		const srv = await startServer(home, { AIRPORT_HOME: airportHome, PI_CODING_AGENT_DIR: ompDir });
 		const client = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 
-		const oldTower = await client.agents.createTower({ place_key: repoA, place_path: repoA, repo_label: "repo-a" });
+		const oldTower = await client.agents.createTower({ place_key: repoA, folder: repoA, label: "repo-a" });
 		await client.agents.registerSession(oldTower.id, { key: `${oldTower.id}/f0@t0`, terminal: "t0", omp_session_id: "omp-closed", worktree: `${repoA}-wt-f0` });
 		await client.agents.endTower(oldTower.id);
 
 		const newTower = await client.agents.createTower({
 			place_key: repoA,
-			place_path: repoA,
-			repo_label: "repo-a",
+			folder: repoA,
+			label: "repo-a",
 			workspace_id: "sp_attached",
 		});
-		const otherTower = await client.agents.createTower({ place_key: repoB, place_path: repoB, repo_label: "repo-b" });
+		const otherTower = await client.agents.createTower({ place_key: repoB, folder: repoB, label: "repo-b" });
 		await client.agents.upsertFlight(newTower.id, "f1", makeFlight("f1", "Active task", "t2", repoA));
 		await client.agents.registerSession(newTower.id, { key: `${newTower.id}/f1@t1`, terminal: "t1", omp_session_id: "omp-earlier" });
 		await client.agents.registerSession(newTower.id, { key: `${newTower.id}/f1@t2`, terminal: "t2", omp_session_id: "omp-listed", worktree: `${repoA}-wt-f1` });
@@ -84,7 +85,7 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 		// A controller PATCHing its mutable folder to another tower's path cannot read that tower's sessions.
 		const ownCtrl = await mintTokenFile(srv, { role: "controller", tower_id: newTower.id, flight_id: null, terminal_key: `controller:${newTower.id}` });
 		const ctrlClient = createClient({ baseUrl: srv.url, tokenFile: ownCtrl.tokenFile });
-		await ctrlClient.agents.updateTower(newTower.id, { folder: repoB });
+		await ctrlClient.agents.updateTower(newTower.id, { space_folder: repoB });
 
 		const snapFs = () => [
 			fs.existsSync(path.join(home, "airport.db")) ? fs.readFileSync(path.join(home, "airport.db")) : null,
@@ -130,7 +131,7 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 		fs.mkdirSync(repo, { recursive: true });
 		const srv = await startServer(home);
 		const client = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		const tower = await client.agents.createTower({ place_key: repo, place_path: repo, repo_label: "repo-a" });
+		const tower = await client.agents.createTower({ place_key: repo, folder: repo, label: "repo-a" });
 
 		for (const bad of ["0", "51", "-1", "abc"]) {
 			const r = await fetch(`${srv.url}/api/v1/machine/towers/${tower.id}/sessions?limit=${bad}`, {

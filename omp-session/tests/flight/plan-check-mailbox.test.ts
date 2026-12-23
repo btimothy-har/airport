@@ -108,8 +108,8 @@ async function openBuild() {
 	const admin = createClient({ baseUrl: running.url, token: running.humanToken });
 	const towerId = (await admin.agents.createTower({
 		place_key: repo.main,
-		place_path: repo.main,
-		repo_label: repo.label,
+		folder: repo.main,
+		label: repo.label,
 	})).id;
 	const rig = await boot(
 		{ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId, AIRPORT_REPO: repo.main, AIRPORT_REPO_LABEL: repo.label, AIRPORT_MAIN: repo.main },
@@ -120,6 +120,7 @@ async function openBuild() {
 
 	await ctrl.agents.upsertFlight(towerId, "a", {
 		id: "a",
+		callsign: "a",
 		title: "a",
 		charter: "work",
 		repo: { key: repo.main, label: repo.label, main: repo.main, folder: null },

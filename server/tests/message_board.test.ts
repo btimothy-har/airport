@@ -90,8 +90,8 @@ async function createTower(url: string, human: string, slug: string): Promise<st
 		headers: { ...bearer(human), "content-type": "application/json" },
 		body: JSON.stringify({
 			place_key: `/work/place-${slug}`,
-			place_path: `/places/${slug}`,
-			repo_label: `repo-${slug}`,
+			folder: `/places/${slug}`,
+			label: `repo-${slug}`,
 		}),
 	});
 	expect(res.status).toBe(201);

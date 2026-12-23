@@ -101,7 +101,7 @@ async function runServeExpectFail(home: string) {
 }
 
 async function mkTower(url: string, tok: string, placeKey = "/work/repo-t1"): Promise<string> {
-	const r = await api<{ id: string }>(url, "/api/v1/towers", "POST", bearer(tok), { place_key: placeKey, place_path: placeKey });
+	const r = await api<{ id: string }>(url, "/api/v1/towers", "POST", bearer(tok), { place_key: placeKey, folder: placeKey });
 	expect(r.status).toBe(201);
 	return r.body.id;
 }
@@ -224,7 +224,7 @@ describe("durability and database open", () => {
 		const negRun = await runServeExpectFail(homeNeg);
 		expect(negRun.exitCode).not.toBe(0);
 		expect(negRun.stderr).toContain(
-			"this database was made by another build of the airport (schema version -1, this build uses 23)",
+			"this database was made by another build of the airport (schema version -1, this build uses 24)",
 		);
 		expect(fs.readFileSync(negPath).equals(negBytes)).toBe(true);
 		expect([`${negPath}-wal`, `${negPath}-shm`].map(f => fs.existsSync(f))).toEqual([false, false]);
@@ -243,7 +243,7 @@ describe("durability and database open", () => {
 		const walRun = await runServeExpectFail(s.home);
 		expect(walRun.exitCode).not.toBe(0);
 		expect(walRun.stderr).toContain(
-			"this database was made by another build of the airport (schema version 999, this build uses 23)",
+			"this database was made by another build of the airport (schema version 999, this build uses 24)",
 		);
 		expect(fs.readFileSync(walPath).equals(walBytes)).toBe(true);
 		expect([`${walPath}-wal`, `${walPath}-shm`].map(f => fs.existsSync(f))).toEqual([false, false]);

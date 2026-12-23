@@ -141,7 +141,7 @@ describe("the scratchpad", () => {
 
 	test("get answers each named entry in full under the header, in the order named, and names what it did not find, another tower's number included", async () => {
 		const rig = await boot(CONTROLLER_ENV);
-		const otherTower = (await rig.server!.admin.agents.createTower({ place_key: BRAVO.main, place_path: BRAVO.main, repo_label: BRAVO.label })).id;
+		const otherTower = (await rig.server!.admin.agents.createTower({ place_key: BRAVO.main, folder: BRAVO.main, label: BRAVO.label })).id;
 		await rig.run("scratchpad", { op: "write", text: "First line.\nSecond line.\n\nFourth line." });
 		await rig.run("scratchpad", { op: "write", text: "A rule.", standing_rule: true });
 		const theirs = await (await padFor(rig, otherTower)).create(otherTower, { text: "Another tower's.", standing_rule: false });
@@ -197,7 +197,7 @@ describe("the scratchpad", () => {
 
 	test("each tower sees only its own entries, and a subagent is refused and changes nothing", async () => {
 		const rig = await boot(CONTROLLER_ENV);
-		const otherTower = (await rig.server!.admin.agents.createTower({ place_key: BRAVO.main, place_path: BRAVO.main, repo_label: BRAVO.label })).id;
+		const otherTower = (await rig.server!.admin.agents.createTower({ place_key: BRAVO.main, folder: BRAVO.main, label: BRAVO.label })).id;
 		const theirs = await (await padFor(rig, otherTower)).create(otherTower, { text: "merge the other tower's docs", standing_rule: true });
 		expect(await rig.run("scratchpad", { op: "search" })).toEqual({ text: "No entries." });
 		expect(await rig.run("scratchpad", { op: "search", text: "merge" })).toEqual({ text: "No entry matches." });

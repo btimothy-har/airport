@@ -150,21 +150,25 @@ describe("ticket and flight checks", () => {
 		await controller.server!.admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Fix the parser", body: "Make it accept tabs." });
 		// The server has no delete-tower API. Snapshot and remove/re-insert the row in this rig's disposable database.
 		const dbPath = path.join(controller.server!.running.home, "airport.db");
-		const removeTower = (): Record<string, unknown> => {
+		const removeTower = (): { tower: Record<string, unknown>; state: Record<string, unknown> } => {
 			const db = new Database(dbPath, { create: false });
 			try {
-				const row = db.query("SELECT * FROM towers WHERE id = ?").get(controller.space) as Record<string, unknown>;
+				const tower = db.query("SELECT * FROM towers WHERE id = ?").get(controller.space) as Record<string, unknown>;
+				const state = db.query("SELECT * FROM tower_state WHERE tower_id = ?").get(controller.space) as Record<string, unknown>;
+				db.run("DELETE FROM tower_state WHERE tower_id = ?", [controller.space]);
 				db.run("DELETE FROM towers WHERE id = ?", [controller.space]);
-				return row;
+				return { tower, state };
 			} finally {
 				db.close();
 			}
 		};
-		const restoreTower = (row: Record<string, unknown>): void => {
-			const cols = Object.keys(row);
+		const restoreTower = ({ tower, state }: { tower: Record<string, unknown>; state: Record<string, unknown> }): void => {
+			const tCols = Object.keys(tower);
+			const sCols = Object.keys(state);
 			const db = new Database(dbPath, { create: false });
 			try {
-				db.run(`INSERT INTO towers (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`, cols.map(c => row[c] as never));
+				db.run(`INSERT INTO towers (${tCols.join(", ")}) VALUES (${tCols.map(() => "?").join(", ")})`, tCols.map(c => tower[c] as never));
+				db.run(`INSERT INTO tower_state (${sCols.join(", ")}) VALUES (${sCols.map(() => "?").join(", ")})`, sCols.map(c => state[c] as never));
 			} finally {
 				db.close();
 			}

@@ -296,7 +296,7 @@ describe("server sign-in tokens and role auth", () => {
 		const t1Res = await fetch(`${url}/api/v1/towers`, {
 			method: "POST",
 			headers: { ...bearer(token), "content-type": "application/json" },
-			body: JSON.stringify({ place_key: "/work/r-t1", place_path: "/tmp/t1" }),
+			body: JSON.stringify({ place_key: "/work/r-t1", folder: "/tmp/t1" }),
 		});
 		expect(t1Res.status).toBe(201);
 		const { id: t1 } = (await t1Res.json()) as { id: string };
@@ -340,7 +340,7 @@ describe("server sign-in tokens and role auth", () => {
 				await fetch(`${url}/api/v1/towers`, {
 					method: "POST",
 					headers: { ...bearer(pilotTok), "content-type": "application/json" },
-					body: JSON.stringify({ place_key: "/work/r", place_path: "/tmp/r" }),
+					body: JSON.stringify({ place_key: "/work/r", folder: "/tmp/r" }),
 				})
 			).status,
 		).toBe(403);
@@ -358,7 +358,7 @@ describe("server sign-in tokens and role auth", () => {
 		const t2Res = await fetch(`${url}/api/v1/towers`, {
 			method: "POST",
 			headers: { ...bearer(token), "content-type": "application/json" },
-			body: JSON.stringify({ place_key: "/work/r-t2", place_path: "/tmp/t2" }),
+			body: JSON.stringify({ place_key: "/work/r-t2", folder: "/tmp/t2" }),
 		});
 		expect(t2Res.status).toBe(201);
 		const { id: t2 } = (await t2Res.json()) as { id: string };
@@ -389,7 +389,7 @@ describe("server sign-in tokens and role auth", () => {
 			const created = await fetch(`${url}/api/v1/towers`, {
 				method: "POST",
 				headers: { ...bearer(token), "content-type": "application/json" },
-				body: JSON.stringify({ place_key: `/work/r-${slug}`, place_path: `/work/p-${slug}` }),
+				body: JSON.stringify({ place_key: `/work/r-${slug}`, folder: `/work/p-${slug}` }),
 			});
 			expect(created.status).toBe(201);
 			const { id } = (await created.json()) as { id: string };
@@ -508,7 +508,7 @@ describe("server sign-in tokens and role auth", () => {
 			const created = await fetch(`${url}/api/v1/towers`, {
 				method: "POST",
 				headers: { ...bearer(token), "content-type": "application/json" },
-				body: JSON.stringify({ place_key, place_path: `/work/p-${slug}` }),
+				body: JSON.stringify({ place_key, folder: `/work/p-${slug}` }),
 			});
 			expect(created.status).toBe(201);
 			const { id } = (await created.json()) as { id: string };

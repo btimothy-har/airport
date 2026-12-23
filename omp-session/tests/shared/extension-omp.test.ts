@@ -2,6 +2,7 @@
  * The extension in an omp of the pinned release: prompts, tools, session names and the marks a launch gives.
  */
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -120,11 +121,9 @@ async function startOmpServer(reportsEnabled = true): Promise<{
 }> {
 	const running = await startServer(mkHome());
 	const admin = createClient({ baseUrl: running.url, token: running.humanToken });
-	const towerId = (await admin.agents.createTower({ place_key: ALPHA.main, place_path: ALPHA.main, repo_label: ALPHA.label })).id;
+	const towerId = (await admin.agents.createTower({ place_key: ALPHA.main, folder: ALPHA.main, label: TOWER.label })).id;
 	const sessionKey = `${towerId}/a@t7`;
 	await admin.agents.updateTower(towerId, {
-		label: TOWER.label,
-		folder: ALPHA.main,
 		space_folder: ALPHA.main,
 		repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
 		reports_enabled: reportsEnabled,
@@ -787,7 +786,13 @@ export default function (pi) {
 			// The plain session resumed as a controller loses its generated title; resumed again after the workspace was
 			// renamed, it still has the airport's name, read back from the mark omp kept in the file.
 			for (const label of ["alpha", "beta"]) {
-				await srv.admin.agents.updateTower(srv.towerId, { label });
+				const db = new Database(path.join(srv.running.home, "airport.db"));
+				try {
+					db.run("PRAGMA busy_timeout = 5000");
+					db.run("UPDATE towers SET label = ? WHERE id = ?", [label, srv.towerId]);
+				} finally {
+					db.close();
+				}
 				const again = await interactive(controller, ["--session-dir", plainSessions, "--continue", EXTENSION_FLAG]);
 				await again.say("Fix the parser so that it accepts tabs");
 				await again.stop();

@@ -51,7 +51,7 @@ describe("flight terminal label ownership guard", () => {
 			const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
 			await standIn.waitConnected();
 			const human = srv.humanToken;
-			const tw1 = await createTower(srv, human, { place_key: repo, place_path: repo });
+			const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
 			await setSnapshot(standIn.standIn, [
 				{ address: "t1", state: "live", labels: makeLabels(tw1), status: { app: "omp", state: "idle" } },
 			]);
@@ -65,7 +65,7 @@ describe("flight terminal label ownership guard", () => {
 			const res = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/hawk-1/close`, human);
 			expect(res.status).toBe(200);
 			const body = await readJson<CloseFlightResponse>(res);
-			expect(body.flight_id).toBe("hawk-1");
+			expect(body.callsign).toBe("hawk-1");
 			expect(body.released_tickets).toEqual([tk.id]);
 			expect(body.text).toContain("closed hawk-1");
 			expect(standIn.calls.filter(c => c.method === "terminal.kill" || c.method === "terminal.rm")).toEqual([]);
@@ -96,7 +96,7 @@ describe("flight terminal label ownership guard", () => {
 			const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
 			await standIn.waitConnected();
 			const human = srv.humanToken;
-			const tw1 = await createTower(srv, human, { place_key: repo, place_path: repo });
+			const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
 			await setSnapshot(standIn.standIn, [
 				{ address: "t1", state: "live", labels: makeLabels(tw1), status: { app: "omp", state: "idle" } },
 			]);
@@ -146,7 +146,7 @@ describe("flight terminal label ownership guard", () => {
 			);
 			await standIn.waitConnected();
 			const human = srv.humanToken;
-			const tw1 = await createTower(srv, human, { place_key: repo, place_path: repo });
+			const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
 			await setSnapshot(standIn.standIn, [
 				{ address: "t1", state: "live", labels: { "herdr.tab": "tab1", ...makeLabels(tw1) }, status: { app: "omp", state: "idle" } },
 			]);

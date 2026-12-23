@@ -97,7 +97,7 @@ async function req<T>(url: string, token: string, init: RequestInit = {}): Promi
 async function createTower(baseUrl: string, humanToken: string, place_key: string): Promise<string> {
 	const res = await req<{ id: string }>(`${baseUrl}/api/v1/towers`, humanToken, {
 		method: "POST",
-		body: JSON.stringify({ place_key, place_path: place_key }),
+		body: JSON.stringify({ place_key, folder: place_key }),
 	});
 	expect(res.status).toBe(201);
 	return res.body.id;
@@ -136,6 +136,7 @@ async function putFlight(
 		method: "PUT",
 		body: JSON.stringify({
 			id,
+			callsign: id,
 			title: `flight ${id}`,
 			charter: "c",
 			repo: { key: "/work/p1/.git", label: "p1", main: "/work/p1", folder: null },
@@ -300,7 +301,7 @@ describe("Herdr activity and server clock", () => {
 		});
 		// Transitioning working -> idle via Herdr clears the idle mark -> a second idle spell >= 200ms announces again.
 		standIn.sendStatus("p1", { state: "working" }, Date.now());
-		await waitFor(async () => (await req<{ flights: Array<{ id: string; activity: string | null }> }>(`${url}/api/v1/towers/${t1}/status`, humanToken)).body.flights.find((f) => f.id === "f1")?.activity === "working");
+		await waitFor(async () => (await req<{ flights: Array<{ id: string; callsign: string; activity: string | null }> }>(`${url}/api/v1/towers/${t1}/status`, humanToken)).body.flights.find((f) => f.callsign === "f1")?.activity === "working");
 		standIn.sendStatus("p1", { state: "idle" }, Date.now());
 		await waitCond(url, t1, ctrl, "f1@p1", "idle");
 	});
@@ -382,12 +383,12 @@ describe("Herdr activity and server clock", () => {
 		const inboxAfter = await req<InboxResponse>(`${second.url}/api/v1/towers/${t1}/inbox`, ctrl);
 		expect(inboxAfter.body.conditions).toEqual([{ flight_terminal: "f2@p2", condition: "idle" }]);
 
-		const statusAfter = await req<{ flights: Array<{ id: string; activity_changed_at: number | null }> }>(
+		const statusAfter = await req<{ flights: Array<{ id: string; callsign: string; activity_changed_at: number | null }> }>(
 			`${second.url}/api/v1/towers/${t1}/status`,
 			second.humanToken,
 		);
-		expect(statusAfter.body.flights.find((f) => f.id === "f1")!.activity_changed_at).toBe(tIdle1);
-		expect(statusAfter.body.flights.find((f) => f.id === "f2")!.activity_changed_at).toBe(tIdle2);
+		expect(statusAfter.body.flights.find((f) => f.callsign === "f1")!.activity_changed_at).toBe(tIdle1);
+		expect(statusAfter.body.flights.find((f) => f.callsign === "f2")!.activity_changed_at).toBe(tIdle2);
 	});
 
 	test("evaluates unregistered, blocked, error, and precedence correctly", async () => {

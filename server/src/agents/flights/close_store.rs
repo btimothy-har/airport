@@ -26,23 +26,26 @@ pub(crate) struct CloseSettlement {
 pub(crate) fn settle_and_delete_flight(
     store: &Store,
     tower_id: &str,
-    flight_id: &str,
+    flight_id: &airport_protocol::FlightId,
+    callsign: &Callsign,
     expected_terminal: &str,
 ) -> Result<CloseSettlement, StoreError> {
     let cfg = store.cfg();
     let now = now_ms();
-    let callsign = Callsign::from(flight_id);
-    let own_key = flight_session_key(tower_id, &callsign, expected_terminal);
-    let prefix = flight_session_prefix(tower_id, &callsign);
+    let own_key = flight_session_key(tower_id, callsign, expected_terminal);
+    let prefix = flight_session_prefix(tower_id, callsign);
     store.with_conn(|conn| {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
-        let current: Option<String> = tx
+        let current: Option<(String, String)> = tx
             .query_row(
-                "SELECT terminal FROM flights WHERE tower_id = ?1 AND id = ?2",
-                params![tower_id, flight_id],
-                |r| r.get(0),
+                "SELECT fs.status, fs.terminal
+                 FROM flights f
+                 JOIN flight_state fs ON fs.flight_id = f.id
+                 WHERE f.tower_id = ?1 AND f.id = ?2",
+                params![tower_id, flight_id.as_str()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()
             .map_err(internal)?;
@@ -52,15 +55,21 @@ pub(crate) fn settle_and_delete_flight(
                     "flight '{flight_id}' not found in tower '{tower_id}'"
                 )));
             }
-            Some(cur) if cur != expected_terminal => {
+            Some((status, _)) if status != "open" => {
                 return Err(StoreError::Conflict(format!(
-                    "flight {flight_id} was started or closed by another command"
+                    "flight {flight_id} is already closed"
+                )));
+            }
+            Some((_, cur)) if cur != expected_terminal => {
+                return Err(StoreError::Conflict(format!(
+                    "flight {callsign} was started or closed by another command"
                 )));
             }
             Some(_) => {}
         }
 
-        let revoked_tokens = auth_store::revoke_flight_tokens_tx(&tx, tower_id, flight_id, now)?;
+        let revoked_tokens =
+            auth_store::revoke_flight_tokens_tx(&tx, tower_id, callsign.as_str(), now)?;
 
         let mut stmt = tx
             .prepare(&format!(
@@ -107,17 +116,17 @@ pub(crate) fn settle_and_delete_flight(
 
         let mut ended_plan = None;
         if let Some((plan_id, event)) =
-            end_plan_of_closed_flight_tx(&tx, cfg, tower_id, flight_id, now)?
+            end_plan_of_closed_flight_tx(&tx, cfg, tower_id, callsign.as_str(), now)?
         {
             ended_plan = Some(plan_id);
             events.push(event);
         }
         tx.execute(
-            "DELETE FROM flights WHERE tower_id = ?1 AND id = ?2",
-            params![tower_id, flight_id],
+            "UPDATE flight_state SET status = 'closed', closed_at = ?2 WHERE flight_id = ?1",
+            params![flight_id.as_str(), now],
         )
         .map_err(internal)?;
-        let ft = format!("{flight_id}@{expected_terminal}");
+        let ft = format!("{callsign}@{expected_terminal}");
         tx.execute(
             "DELETE FROM flight_conditions
              WHERE tower_id = ?1 AND flight_terminal = ?2 AND condition NOT IN ('unplaced', 'shared')",
@@ -132,7 +141,7 @@ pub(crate) fn settle_and_delete_flight(
             now,
             ServerEventData::FlightUpdated(FlightEventData {
                 tower_id: tower_id.to_string(),
-                flight_id: flight_id.to_string(),
+                flight_id: flight_id.0.clone(),
                 removed: true,
             }),
         )?);

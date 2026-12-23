@@ -324,7 +324,7 @@ pub(super) async fn ensure_controller(
         let now = now_ms();
         let held_token =
             ensure_folder_available(state, &place_key, Some(&space.id), spaces, known, live, now)?;
-        let base = match existing {
+        let mut base = match existing {
             Some(t) => t,
             None => {
                 let cf = resolve_space_folder(client, user_home, space, None).await?;
@@ -345,6 +345,10 @@ pub(super) async fn ensure_controller(
                 )?
             }
         };
+        if base.repo.is_none() {
+            let cf = resolve_space_folder(client, user_home, space, None).await?;
+            base.repo = cf.repo;
+        }
         let p =
             SpacePaths::new(&state.machine.airport_home, &base.id).map_err(OpenError::Internal)?;
         let claimed = claim_before_open(state, &p, &base, held_token.as_deref())?;

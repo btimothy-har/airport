@@ -18,19 +18,29 @@ async fn callsign_pick_avoids_other_tower_flights_and_open_ticket_reserved_names
             .map_err(internal)?;
             let tx = c.unchecked_transaction().map_err(internal)?;
             {
-                let mut stmt = tx
+                let mut stmt_f = tx
                     .prepare(
-                        "INSERT INTO flights (tower_id, id, title, charter, repo_json, terminal, launched, copy_json)
-                         VALUES ('tw_2', ?1, 'T', 'C', '{\"key\":\"/o\",\"label\":\"o\",\"main\":\"/o\"}', 't', 1, '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}')",
+                        "INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, created_at)
+                         VALUES (?1, 'tw_2', ?2, 'T', 'C', '{\"key\":\"/o\",\"label\":\"o\",\"main\":\"/o\"}', 1)",
                     )
                     .map_err(internal)?;
+                let mut stmt_fs = tx
+                    .prepare(
+                        "INSERT INTO flight_state (flight_id, status, copy_json, terminal, launched, closed_at)
+                         VALUES (?1, 'open', '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}', 't', 1, NULL)",
+                    )
+                    .map_err(internal)?;
+                let mut idx: u64 = 1;
                 for bird in BIRDS {
                     for n in 10..=99u32 {
                         let name = format!("{bird}-{n}");
                         if name == "heron-13" || name == "wren-99" {
                             continue;
                         }
-                        stmt.execute([&name]).map_err(internal)?;
+                        let fid = format!("fl_{idx:016x}");
+                        idx += 1;
+                        stmt_f.execute([&fid, &name]).map_err(internal)?;
+                        stmt_fs.execute([&fid]).map_err(internal)?;
                     }
                 }
             }
@@ -64,8 +74,14 @@ async fn callsign_pick_avoids_other_tower_flights_and_open_ticket_reserved_names
         .store
         .with_conn(|c| {
             c.execute(
-                "INSERT INTO flights (tower_id, id, title, charter, repo_json, terminal, launched, copy_json)
-                 VALUES ('tw_2', 'wren-99', 'T', 'C', '{\"key\":\"/o\",\"label\":\"o\",\"main\":\"/o\"}', 't', 1, '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}')",
+                "INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, created_at)
+                 VALUES ('fl_000000000000ffff', 'tw_2', 'wren-99', 'T', 'C', '{\"key\":\"/o\",\"label\":\"o\",\"main\":\"/o\"}', 1)",
+                [],
+            )
+            .map_err(internal)?;
+            c.execute(
+                "INSERT INTO flight_state (flight_id, status, copy_json, terminal, launched, closed_at)
+                 VALUES ('fl_000000000000ffff', 'open', '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}', 't', 1, NULL)",
                 [],
             )
             .map_err(internal)
@@ -156,26 +172,42 @@ async fn callsign_pick_prefers_bird_not_already_used_by_this_tower() {
             )
             .map_err(internal)?;
             c.execute(
-                "INSERT INTO flights (tower_id, id, title, charter, repo_json, terminal, launched, copy_json)
-                 VALUES ('tw_1', 'kestrel-11', 'T', 'C', '{\"key\":\"/o\",\"label\":\"o\",\"main\":\"/o\"}', 't', 1, '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}')",
+                "INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, created_at)
+                 VALUES ('fl_0000000000010000', 'tw_1', 'kestrel-11', 'T', 'C', '{\"key\":\"/o\",\"label\":\"o\",\"main\":\"/o\"}', 1)",
+                [],
+            )
+            .map_err(internal)?;
+            c.execute(
+                "INSERT INTO flight_state (flight_id, status, copy_json, terminal, launched, closed_at)
+                 VALUES ('fl_0000000000010000', 'open', '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}', 't', 1, NULL)",
                 [],
             )
             .map_err(internal)?;
             let tx = c.unchecked_transaction().map_err(internal)?;
             {
-                let mut stmt = tx
+                let mut stmt_f = tx
                     .prepare(
-                        "INSERT INTO flights (tower_id, id, title, charter, repo_json, terminal, launched, copy_json)
-                         VALUES ('tw_2', ?1, 'T', 'C', '{\"key\":\"/o\",\"label\":\"o\",\"main\":\"/o\"}', 't', 1, '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}')",
+                        "INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, created_at)
+                         VALUES (?1, 'tw_2', ?2, 'T', 'C', '{\"key\":\"/o\",\"label\":\"o\",\"main\":\"/o\"}', 1)",
                     )
                     .map_err(internal)?;
+                let mut stmt_fs = tx
+                    .prepare(
+                        "INSERT INTO flight_state (flight_id, status, copy_json, terminal, launched, closed_at)
+                         VALUES (?1, 'open', '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"m\"}', 't', 1, NULL)",
+                    )
+                    .map_err(internal)?;
+                let mut idx: u64 = 0x20000;
                 for bird in BIRDS {
                     for n in 10..=99u32 {
                         let name = format!("{bird}-{n}");
                         if (bird == "kestrel" && n >= 11) || name == "wren-99" {
                             continue;
                         }
-                        stmt.execute([&name]).map_err(internal)?;
+                        let fid = format!("fl_{idx:016x}");
+                        idx += 1;
+                        stmt_f.execute([&fid, &name]).map_err(internal)?;
+                        stmt_fs.execute([&fid]).map_err(internal)?;
                     }
                 }
             }

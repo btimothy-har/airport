@@ -17,6 +17,7 @@ describe("session names", () => {
 	const marks = (rig: Rig): object[] => rig.session.entries.filter(entry => (entry as { customType?: string }).customType === "airport-name");
 	const flightRecord = (id: string, title = "t") => ({
 		id,
+		callsign: id,
 		title,
 		charter: "c",
 		repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
@@ -36,8 +37,12 @@ describe("session names", () => {
 		await controller.fire("session_switch");
 		expect(marks(controller)).toEqual([{ type: "custom", customType: "airport-name", data: { name: TOWER_NAME } }]);
 
-		const home = await boot(CONTROLLER_ENV);
-		await home.server!.admin.agents.updateTower(home.space, { label: "~" });
+		const homeTower = (await controller.server!.admin.agents.createTower({
+			place_key: `${ALPHA.main}/home`,
+			folder: ALPHA.main,
+			label: "~",
+		})).id;
+		const home = await boot({ ...CONTROLLER_ENV, AIRPORT_SPACE: homeTower }, { server: { running: controller.server!.running } });
 		await home.fire("session_start");
 		expect(home.session.name).toBe("\u{f084b} TOWER: HOME");
 

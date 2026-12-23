@@ -218,7 +218,7 @@ pub fn update_flight_plan_with_delivery<R>(
         ) {
             (Some(tid), Some(fid)) => tx
                 .query_row(
-                    "SELECT terminal FROM flights WHERE tower_id = ?1 AND id = ?2",
+                    "SELECT fs.terminal FROM flights f JOIN flight_state fs ON fs.flight_id = f.id WHERE f.tower_id = ?1 AND f.callsign = ?2 AND fs.status = 'open'",
                     params![tid, fid],
                     |r| r.get::<_, String>(0),
                 )

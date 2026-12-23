@@ -24,6 +24,7 @@ afterEach(cleanup);
 async function putFlight(url: string, tok: string, towerId: string, flightId: string, repoKey: string) {
 	const r = await api(url, `/api/v1/towers/${towerId}/flights/${flightId}`, "PUT", bearer(tok), {
 		id: flightId,
+		callsign: flightId,
 		title: `Work ${flightId}`,
 		charter: `Charter ${flightId}`,
 		repo: { key: repoKey, label: repoKey, main: repoKey, folder: null },

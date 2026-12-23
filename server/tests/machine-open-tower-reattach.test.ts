@@ -45,6 +45,7 @@ describe("POST /api/v1/machine/towers/open — refusal, reattach, and choose mod
 			headers: { ...auth, "content-type": "application/json" },
 			body: JSON.stringify({
 				id: "falcon-1",
+				callsign: "falcon-1",
 				title: "keep me",
 				charter: "work",
 				repo: { key: repo, label: "repo", main: repo },
@@ -113,10 +114,10 @@ describe("POST /api/v1/machine/towers/open — refusal, reattach, and choose mod
 
 		const storedTower = await readJson<{ workspace_id?: string | null }>(await fetch(`${srv.url}/api/v1/towers/${twId}`, { headers: auth }));
 		expect(storedTower.workspace_id).toBe("sp2");
-		const flights = await readJson<{ flights: Array<{ id: string }> }>(
+		const flights = await readJson<{ flights: Array<{ id: string; callsign: string }> }>(
 			await fetch(`${srv.url}/api/v1/towers/${twId}/flights`, { headers: auth }),
 		);
-		expect(flights.flights.map(f => f.id)).toEqual(["falcon-1"]);
+		expect(flights.flights.map(f => f.callsign)).toEqual(["falcon-1"]);
 		const inbox = await readJson<{ cursor: number; counts: { updates: number } }>(
 			await fetch(`${srv.url}/api/v1/towers/${twId}/inbox`, { headers: auth }),
 		);
@@ -129,7 +130,7 @@ describe("POST /api/v1/machine/towers/open — refusal, reattach, and choose mod
 
 		// In-flight claim without recorded controller: refused within 30s, released once >= 30s old.
 		const repoInFlight = initGitRepo(path.join(home, "repo-inflight"));
-		const inflightRes = await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: repoInFlight, place_path: repoInFlight });
+		const inflightRes = await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: repoInFlight, folder: repoInFlight });
 		expect(inflightRes.status).toBe(201);
 		const inflightId = (await readJson<{ id: string }>(inflightRes)).id;
 		const inflightTok = (await mintTokenFile(srv, { role: "controller", tower_id: inflightId, flight_id: null, terminal_key: `controller:${inflightId}` })).token;

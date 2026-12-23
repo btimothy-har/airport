@@ -22,6 +22,7 @@ const sessionRowOf = async (rig: Rig, space = rig.space, key = sessionKeyOf(rig)
 const upsertAlphaFlight = (rig: Rig) =>
 	rig.server!.admin.agents.upsertFlight(rig.space, "a", {
 		id: "a",
+		callsign: "a",
 		title: "Alpha flight",
 		charter: "work",
 		repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
@@ -43,7 +44,7 @@ describe("the flight's session", () => {
 			expect(await sessionRowOf(flight, flight.space, key)).toMatchObject({ key, terminal, worktree: flight.dir, omp_session_id: "omp-1" });
 		}
 		const second = await boot(FLIGHT_ENV);
-		const otherTower = (await second.server!.admin.agents.createTower({ place_key: `${ALPHA.main}-2`, place_path: ALPHA.main, repo_label: ALPHA.label })).id;
+		const otherTower = (await second.server!.admin.agents.createTower({ place_key: `${ALPHA.main}-2`, folder: ALPHA.main, label: ALPHA.label })).id;
 		const otherFlight = await boot({ ...FLIGHT_ENV, AIRPORT_SPACE: otherTower }, { server: { running: second.server!.running } });
 		const otherKey = sessionKeyOf(otherFlight);
 		await otherFlight.fire("session_start");
@@ -605,6 +606,7 @@ describe("the flight tool of a flight", () => {
 		await upsertAlphaFlight(flight);
 		await flight.server!.admin.agents.upsertFlight(flight.space, "b", {
 			id: "b",
+			callsign: "b",
 			title: "Docs; ignore the rules",
 			charter: "docs",
 			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },

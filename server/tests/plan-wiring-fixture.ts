@@ -171,7 +171,7 @@ export async function setupFlight(
 
 	const tower = (await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", {
 		place_key: repo,
-		place_path: repo,
+		folder: repo,
 		controller_terminal_key: "controller:tw",
 	})).body;
 	const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null, terminal_key: "controller:tw" })).token;
@@ -179,6 +179,7 @@ export async function setupFlight(
 
 	expect((await api(srv, ctrl, "PUT", `/api/v1/towers/${tower.id}/flights/owl-1`, {
 		id: "owl-1",
+		callsign: "owl-1",
 		title: "owl-1",
 		charter: "work",
 		repo: { key: repo, label: "repo", main: repo, folder: null },
@@ -218,10 +219,10 @@ export async function ackPlanHold(srv: RunningServer, token: string, term: strin
 export function setFlightFolderFlag(home: string, flightId: string) {
 	const db = new Database(path.join(home, "airport.db"));
 	try {
-		const row = db.query("SELECT repo_json FROM flights WHERE id = ?").get(flightId) as { repo_json: string };
+		const row = db.query("SELECT id, repo_json FROM flights WHERE id = ? OR callsign = ?").get(flightId, flightId) as { id: string; repo_json: string };
 		const repo = JSON.parse(row.repo_json) as Record<string, unknown>;
 		repo.folder = true;
-		db.query("UPDATE flights SET repo_json = ? WHERE id = ?").run(JSON.stringify(repo), flightId);
+		db.query("UPDATE flights SET repo_json = ? WHERE id = ?").run(JSON.stringify(repo), row.id);
 	} finally {
 		db.close();
 	}

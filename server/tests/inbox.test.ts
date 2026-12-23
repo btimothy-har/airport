@@ -125,6 +125,7 @@ async function putFlight(baseUrl: string, token: string, towerId: string, id: st
 		method: "PUT",
 		body: JSON.stringify({
 			id,
+			callsign: id,
 			title,
 			charter: "c",
 			repo: { key: "/work/p1/.git", label: "p1", main: "/work/p1", folder: null },
@@ -140,7 +141,7 @@ async function putFlight(baseUrl: string, token: string, towerId: string, id: st
 async function createTower(baseUrl: string, humanToken: string, place_key: string): Promise<string> {
 	const res = await req<{ id: string }>(`${baseUrl}/api/v1/towers`, humanToken, {
 		method: "POST",
-		body: JSON.stringify({ place_key, place_path: place_key }),
+		body: JSON.stringify({ place_key, folder: place_key }),
 	});
 	expect(res.status).toBe(201);
 	return res.body.id;

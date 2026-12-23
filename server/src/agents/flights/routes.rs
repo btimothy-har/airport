@@ -19,6 +19,12 @@ use serde::Deserialize;
 pub struct FlightGuardQuery {
     pub expected_terminal: Option<String>,
 }
+
+#[derive(Deserialize)]
+pub struct ListFlightsQuery {
+    #[serde(default)]
+    pub include_closed: bool,
+}
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/towers/{tower_id}/flights", get(list_flights))
@@ -32,13 +38,14 @@ pub async fn list_flights(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(tower_id): Path<String>,
+    ApiQuery(query): ApiQuery<ListFlightsQuery>,
 ) -> Response {
     if let Err(resp) = require_tower_access(&auth, &tower_id, true) {
         return resp;
     }
-    match store::list_flights(&state.store, &tower_id).and_then(|flights| {
-        sessions_store::attach_flight_presence(&state.store, &tower_id, flights)
-    }) {
+    match store::list_flights_with_closed(&state.store, &tower_id, query.include_closed).and_then(
+        |flights| sessions_store::attach_flight_presence(&state.store, &tower_id, flights),
+    ) {
         Ok(flights) => (StatusCode::OK, Json(FlightViewListResponse { flights })).into_response(),
         Err(e) => map_err(e),
     }

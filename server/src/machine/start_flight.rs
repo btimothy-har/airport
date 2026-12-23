@@ -91,7 +91,7 @@ pub async fn start_flight(
         Ok(f) => f,
         Err(err) => return map_err(err),
     };
-    let flight = match flight_of(&flights, &flight_id) {
+    let flight = match flight_of(&state, &tower.id, &flights, &flight_id) {
         Ok(f) => f.clone(),
         Err(resp) => return resp,
     };

@@ -39,8 +39,8 @@ describe("events stream", () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		const t1 = await human.agents.createTower({ place_key: "/work/repo-t1", place_path: "/tmp/t1" });
-		const t2 = await human.agents.createTower({ place_key: "/work/repo-t2", place_path: "/tmp/t2" });
+		const t1 = await human.agents.createTower({ place_key: "/work/repo-t1", folder: "/tmp/t1" });
+		const t2 = await human.agents.createTower({ place_key: "/work/repo-t2", folder: "/tmp/t2" });
 		const ctrl1 = await mintTokenFile(srv, { role: "controller", tower_id: t1.id, flight_id: null, terminal_key: `controller:${t1.id}` });
 		const ctrl2 = await mintTokenFile(srv, { role: "controller", tower_id: t2.id, flight_id: null, terminal_key: `controller:${t2.id}` });
 		const ctrl1Client = createClient({ baseUrl: srv.url, tokenFile: ctrl1.tokenFile });
@@ -86,7 +86,7 @@ describe("events stream", () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const client = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		await client.agents.createTower({ place_key: "/work/repo-t1", place_path: "/tmp/t1" });
+		await client.agents.createTower({ place_key: "/work/repo-t1", folder: "/tmp/t1" });
 
 		const resyncs = makeQueue<ResyncData>();
 		const stream = client.events({
@@ -127,7 +127,7 @@ describe("events stream", () => {
 		});
 		try {
 			await stream.ready;
-			const t1 = await client.agents.createTower({ place_key: "/work/repo-t1", place_path: "/tmp/t1" });
+			const t1 = await client.agents.createTower({ place_key: "/work/repo-t1", folder: "/tmp/t1" });
 			const first = await queue.next();
 			expect(first.tower_id).toBe(t1.id);
 			expect(stream.lastEventId).toBe(String(first.id));
@@ -137,7 +137,7 @@ describe("events stream", () => {
 			await srv1.stop("SIGTERM");
 			const srv2 = await startServer(home);
 			const client2 = createClient({ baseUrl: srv2.url, tokenFile: srv2.humanTokenFile });
-			const t2 = await client2.agents.createTower({ place_key: "/work/repo-t2", place_path: "/tmp/t2" });
+			const t2 = await client2.agents.createTower({ place_key: "/work/repo-t2", folder: "/tmp/t2" });
 
 			allowReconnect = true;
 			const second = await queue.next();
@@ -164,7 +164,7 @@ describe("events stream", () => {
 			tokenFile: srv1.humanTokenFile,
 		});
 
-		const t1 = await client.agents.createTower({ place_key: "/work/repo-t1", place_path: "/tmp/t1" });
+		const t1 = await client.agents.createTower({ place_key: "/work/repo-t1", folder: "/tmp/t1" });
 		const resyncs = makeQueue<ResyncData>();
 		const stream = client.events({
 			towerId: t1.id,
@@ -181,7 +181,7 @@ describe("events stream", () => {
 			await srv1.stop("SIGTERM");
 			const srv2 = await startServer(home);
 			const client2 = createClient({ baseUrl: srv2.url, tokenFile: srv2.humanTokenFile });
-			await client2.agents.createTower({ place_key: "/work/repo-t2", place_path: "/tmp/t2" });
+			await client2.agents.createTower({ place_key: "/work/repo-t2", folder: "/tmp/t2" });
 
 			allowReconnect = true;
 			const resync = await resyncs.next();
@@ -271,7 +271,7 @@ describe("events stream", () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		const tower = await human.agents.createTower({ place_key: "/work/repo-t1", place_path: "/work/repo-t1" });
+		const tower = await human.agents.createTower({ place_key: "/work/repo-t1", folder: "/work/repo-t1" });
 		const pilot = await mintTokenFile(srv, {
 			role: "pilot",
 			tower_id: tower.id,
