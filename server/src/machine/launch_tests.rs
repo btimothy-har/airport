@@ -332,8 +332,8 @@ async fn continued_restart_rejects_sibling_worktree() {
     let err2 = launch_flight(&h.state, &client2, &h.tower, &flight, spec2, move |_| {
         Ok(fid_cont2)
     })
-        .await
-        .unwrap_err();
+    .await
+    .unwrap_err();
     assert!(!err2.still_running);
     assert!(err2.message.contains("went back into") && err2.message.contains("osprey-2"));
     assert!(

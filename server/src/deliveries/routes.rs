@@ -207,9 +207,7 @@ pub async fn create_delivery(
         TokenRole::Pilot => {
             let expected_sender = auth
                 .identity
-                .flight_callsign
-                .as_ref()
-                .map(airport_protocol::Callsign::as_str)
+                .callsign()
                 .or(auth.identity.terminal_key.as_deref());
             req.kind == DeliveryKind::Direct
                 && auth.identity.tower_id.as_deref() == Some(tower_trim)

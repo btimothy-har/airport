@@ -203,9 +203,7 @@ pub fn resolve_caller(store: &Store, id: &AuthIdentity) -> Result<CallerScope, S
                 TokenRole::Pilot => {
                     let fid = id.callsign().unwrap_or("");
                     let fk = id
-                        .flight_callsign
-                        .as_ref()
-                        .map(airport_protocol::Callsign::as_str)
+                        .callsign()
                         .filter(|f| !f.is_empty())
                         .map(|f| format!("{tid}\0{f}"));
                     (format!("{tid}/{fid}@{tk}"), fk, Some(tower_place))

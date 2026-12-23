@@ -92,8 +92,8 @@ async fn exit_and_not_started_with_failing_kill_are_not_still_running_and_releas
         let err = launch_flight(&h.state, &client, &h.tower, &flight, h.spec(), move |_| {
             Ok(fid)
         })
-            .await
-            .unwrap_err();
+        .await
+        .unwrap_err();
         assert!(
             !err.still_running,
             "reason={reason} with failing kill must not set still_running"
@@ -190,8 +190,8 @@ async fn terminal_run_transport_drop_sets_still_running_true() {
     let err = launch_flight(&h.state, &client, &h.tower, &flight, h.spec(), |_| {
         Ok(airport_protocol::FlightId::new("fl_0000000000000001"))
     })
-        .await
-        .unwrap_err();
+    .await
+    .unwrap_err();
     assert!(
         err.still_running,
         "transport error on terminal.run must set still_running = true"
