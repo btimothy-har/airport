@@ -76,10 +76,18 @@ async fn happy_path_writes_role_spawns_mints_token_closes_stale_conn_and_records
     let recorded: Arc<Mutex<Option<UpsertFlightRequest>>> = Arc::new(Mutex::new(None));
     let recorded_cb = Arc::clone(&recorded);
     let fid_cb = fid.clone();
-    let addr = launch_flight(&h.state, &client, &h.tower, &flight, spec, move |next| {
-        *recorded_cb.lock().unwrap() = Some(next.clone());
-        Ok(fid_cb)
-    })
+    let addr = launch_flight(
+        &h.state,
+        &client,
+        &h.tower,
+        &fid,
+        &flight,
+        spec,
+        move |next| {
+            *recorded_cb.lock().unwrap() = Some(next.clone());
+            Ok(fid_cb)
+        },
+    )
     .await
     .unwrap();
 
@@ -278,9 +286,15 @@ async fn continued_restart_rejects_sibling_worktree() {
     let fid_cont_cb = fid_cont.clone();
     let mut spec = h.spec();
     spec.restart = Some(&LaunchRestart::Continued);
-    let err = launch_flight(&h.state, &client, &h.tower, &flight, spec, move |_| {
-        Ok(fid_cont_cb)
-    })
+    let err = launch_flight(
+        &h.state,
+        &client,
+        &h.tower,
+        &fid_cont,
+        &flight,
+        spec,
+        move |_| Ok(fid_cont_cb),
+    )
     .await
     .unwrap_err();
     assert!(!err.still_running);
@@ -323,9 +337,15 @@ async fn continued_restart_rejects_sibling_worktree() {
     let mut spec2 = h.spec();
     spec2.restart = Some(&LaunchRestart::Continued);
     let fid_cont2 = fid_cont.clone();
-    let err2 = launch_flight(&h.state, &client2, &h.tower, &flight, spec2, move |_| {
-        Ok(fid_cont2)
-    })
+    let err2 = launch_flight(
+        &h.state,
+        &client2,
+        &h.tower,
+        &fid_cont,
+        &flight,
+        spec2,
+        move |_| Ok(fid_cont2),
+    )
     .await
     .unwrap_err();
     assert!(!err2.still_running);

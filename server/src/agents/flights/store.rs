@@ -205,6 +205,26 @@ pub fn upsert_flight(
     req: UpsertFlightRequest,
     expected_terminal: Option<&str>,
 ) -> Result<FlightRecord, StoreError> {
+    upsert_flight_with_id(
+        store,
+        events_tx,
+        tower_id,
+        flight_id,
+        req,
+        expected_terminal,
+        None,
+    )
+}
+
+pub fn upsert_flight_with_id(
+    store: &Store,
+    events_tx: &broadcast::Sender<ServerEvent>,
+    tower_id: &str,
+    flight_id: &str,
+    req: UpsertFlightRequest,
+    expected_terminal: Option<&str>,
+    pre_minted_id: Option<FlightId>,
+) -> Result<FlightRecord, StoreError> {
     validate_tower_identifier("tower id", tower_id).map_err(StoreError::BadRequest)?;
     let expected = parse_expected_terminal(expected_terminal)?;
     let by_flight_id = crate::identifiers::is_flight_id_shape(flight_id);

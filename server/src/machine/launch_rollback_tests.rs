@@ -29,9 +29,16 @@ async fn early_exit_runs_end_terminal_revokes_token_and_releases_only_failed_ses
     })
     .await;
 
-    let err = launch_flight(&h.state, &client, &h.tower, &flight, h.spec(), move |_| {
-        Ok(fid)
-    })
+    let fid_cb = fid.clone();
+    let err = launch_flight(
+        &h.state,
+        &client,
+        &h.tower,
+        &fid,
+        &flight,
+        h.spec(),
+        move |_| Ok(fid_cb),
+    )
     .await
     .unwrap_err();
     assert!(!err.still_running);
@@ -89,9 +96,16 @@ async fn exit_and_not_started_with_failing_kill_are_not_still_running_and_releas
         })
         .await;
 
-        let err = launch_flight(&h.state, &client, &h.tower, &flight, h.spec(), move |_| {
-            Ok(fid)
-        })
+        let fid_cb = fid.clone();
+        let err = launch_flight(
+            &h.state,
+            &client,
+            &h.tower,
+            &fid,
+            &flight,
+            h.spec(),
+            move |_| Ok(fid_cb),
+        )
         .await
         .unwrap_err();
         assert!(
