@@ -7,7 +7,9 @@ use crate::plans::contract::{
     CheckerItemStatus, CheckerLaterStatus, CheckerNewBlocking, CreateFlightPlanRequest,
     PlanHoldReason, PlanItemDisposition, PlanItemKind, PlanState, PlanStepState, PlanText,
 };
-use crate::plans::rules::{MAX_TEXT, end_flight_step, new_flight_plan, start_flight_step};
+use crate::plans::rules::{
+    MAX_TEXT, answer_flight_items, end_flight_step, new_flight_plan, start_flight_step,
+};
 use crate::plans::seams::{CheckFailureKind, CheckNextAction, EndStepDecision};
 use crate::plans::test_helpers::{
     ans, build_step, design_step, first_look, item, later_look, single_build_plan, start_check,
@@ -130,14 +132,22 @@ fn design_first_look_estimates_are_kept_when_design_passes_on_later_look() {
     assert_eq!(out1.next_action, CheckNextAction::HoldForPilot);
     assert_eq!(out1.plan.steps[1].estimate_lines, Some(320));
 
-    let EndStepDecision::StartCheck { plan: p2, .. } = end_flight_step(
+    let answered = answer_flight_items(
         &out1.plan,
         "design",
-        "clarified".into(),
-        vec![ans("B1", PlanItemDisposition::Fixed, None, None)],
-        140,
+        vec![ans(
+            "B1",
+            PlanItemDisposition::Fixed,
+            &["doc.md:10"],
+            None,
+            None,
+        )],
+        135,
     )
-    .unwrap() else {
+    .unwrap();
+    let EndStepDecision::StartCheck { plan: p2, .. } =
+        end_flight_step(&answered, "design", "clarified".into(), 140).unwrap()
+    else {
         panic!("expected look 2");
     };
     let out2 = apply_check_report(
@@ -272,17 +282,31 @@ fn later_look_validation_refuses_missing_extra_unknown_unfixed_and_undeclared_it
         130,
     )
     .unwrap();
-    let EndStepDecision::StartCheck { plan: p2, .. } = end_flight_step(
+    let answered = answer_flight_items(
         &out1.plan,
         "build",
-        "fixed".into(),
         vec![
-            ans("B1", PlanItemDisposition::Fixed, None, None),
-            ans("S1", PlanItemDisposition::Ignored, None, None),
+            ans(
+                "B1",
+                PlanItemDisposition::Fixed,
+                &["src/a.rs:1"],
+                None,
+                None,
+            ),
+            ans(
+                "S1",
+                PlanItemDisposition::Ignored,
+                &[],
+                Some("out of scope"),
+                None,
+            ),
         ],
-        140,
+        135,
     )
-    .unwrap() else {
+    .unwrap();
+    let EndStepDecision::StartCheck { plan: p2, .. } =
+        end_flight_step(&answered, "build", "fixed".into(), 140).unwrap()
+    else {
         panic!("expected look 2");
     };
 

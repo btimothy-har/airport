@@ -251,6 +251,9 @@ mod paths {
     #[utoipa::path(post, path = "/api/v1/plans/{plan_id}/steps/{step_id}/start", params(("plan_id" = i64, Path), ("step_id" = String, Path)), request_body = StartPlanStepRequest, responses((status = 200, body = StartPlanStepResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn start_plan_step() {}
 
+    #[utoipa::path(post, path = "/api/v1/plans/{plan_id}/steps/{step_id}/answers", params(("plan_id" = i64, Path), ("step_id" = String, Path)), request_body = AnswerPlanItemsRequest, responses((status = 200, body = Plan), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn answer_plan_items() {}
+
     #[utoipa::path(post, path = "/api/v1/plans/{plan_id}/steps/{step_id}/end", params(("plan_id" = i64, Path), ("step_id" = String, Path)), request_body = EndPlanStepRequest, responses((status = 200, body = EndPlanStepResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn end_plan_step() {}
 
@@ -344,7 +347,7 @@ impl Modify for SecurityAddon {
         paths::act_on_plan,
         paths::list_folder_claims, paths::claim_folder, paths::release_folder_claim,
         paths::create_flight_plan, paths::get_plan_by_flight, paths::get_plan_item,
-        paths::start_plan_step, paths::end_plan_step,
+        paths::start_plan_step, paths::answer_plan_items, paths::end_plan_step,
         paths::list_places, paths::resolve_place, paths::put_place, paths::patch_place, paths::delete_place,
         paths::machine_open_tower, paths::machine_new_flight,
         paths::machine_start_flight, paths::machine_close_flight, paths::machine_park_flight,
@@ -396,7 +399,7 @@ impl Modify for SecurityAddon {
         PlanActRequest,
         FolderClaim, FolderClaimHolder, FolderClaimListResponse, FolderClaimConflictResponse,
         PlanItemKind, PlanItemState, PlanItemEvent, PlanItemHistoryEntry, PlanItem,
-        PlanItemDisposition, PlanItemAnswer, PlanStepCheckState, PlanStepPatch,
+        PlanItemDisposition, PlanItemAnswer, AnswerPlanItemsRequest, PlanStepCheckState, PlanStepPatch,
         CheckerFirstLookItem, CheckerFirstLookReport, CheckerItemStatus, CheckerLaterStatus,
         CheckerNewBlocking, CheckerLaterLookReport, CheckerReport,
         StartPlanStepRequest, StartPlanStepResponse, EndPlanStepRequest, EndStepOutcome,
@@ -446,7 +449,7 @@ mod tests {
             .values()
             .map(|item| item.as_object().expect("path item").len())
             .sum();
-        assert_eq!(op_count, 88);
+        assert_eq!(op_count, 89);
     }
 
     #[tokio::test]
@@ -566,6 +569,7 @@ mod tests {
                 "/api/v1/plans/{plan_id}/steps/{step_id}/items/{item_id}",
             ),
             ("post", "/api/v1/plans/{plan_id}/steps/{step_id}/start"),
+            ("post", "/api/v1/plans/{plan_id}/steps/{step_id}/answers"),
             ("post", "/api/v1/plans/{plan_id}/steps/{step_id}/end"),
             ("get", "/api/v1/tickets"),
             ("post", "/api/v1/tickets"),

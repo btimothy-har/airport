@@ -37,14 +37,22 @@ fn looks_one_and_two_return_blocking_to_pilot_and_look_three_holds_for_controlle
     assert_eq!(out1.plan.state, PlanState::Active);
     assert_eq!(out1.plan.steps[0].state, PlanStepState::Held);
 
-    let EndStepDecision::StartCheck { plan: p2, .. } = end_flight_step(
+    let p1_ans = answer_flight_items(
         &out1.plan,
         "build",
-        "fixed".into(),
-        vec![ans("B1", PlanItemDisposition::Fixed, None, None)],
-        140,
+        vec![ans(
+            "B1",
+            PlanItemDisposition::Fixed,
+            &["foo.rs:1"],
+            None,
+            None,
+        )],
+        135,
     )
-    .unwrap() else {
+    .unwrap();
+    let EndStepDecision::StartCheck { plan: p2, .. } =
+        end_flight_step(&p1_ans, "build", "fixed".into(), 140).unwrap()
+    else {
         panic!("expected StartCheck for look 2");
     };
     let out2 = apply_check_report(
@@ -66,14 +74,22 @@ fn looks_one_and_two_return_blocking_to_pilot_and_look_three_holds_for_controlle
     assert_eq!(out2.next_action, CheckNextAction::HoldForPilot);
     assert_eq!(out2.plan.state, PlanState::Active);
 
-    let EndStepDecision::StartCheck { plan: p3, .. } = end_flight_step(
+    let p2_ans = answer_flight_items(
         &out2.plan,
         "build",
-        "fixed again".into(),
-        vec![ans("B1", PlanItemDisposition::Fixed, None, None)],
-        160,
+        vec![ans(
+            "B1",
+            PlanItemDisposition::Fixed,
+            &["foo.rs:2"],
+            None,
+            None,
+        )],
+        155,
     )
-    .unwrap() else {
+    .unwrap();
+    let EndStepDecision::StartCheck { plan: p3, .. } =
+        end_flight_step(&p2_ans, "build", "fixed again".into(), 160).unwrap()
+    else {
         panic!("expected StartCheck for look 3");
     };
     let out3 = apply_check_report(
@@ -181,29 +197,37 @@ fn declined_blocking_item_holds_for_controller_approve_and_refuse() {
     )
     .unwrap();
 
-    let err = end_flight_step(
+    let err = answer_flight_items(
         &out1.plan,
         "build",
-        "no".into(),
-        vec![ans("B1", PlanItemDisposition::Declined, Some("   "), None)],
+        vec![ans(
+            "B1",
+            PlanItemDisposition::Declined,
+            &[],
+            Some("   "),
+            None,
+        )],
         140,
     )
     .unwrap_err();
     assert!(matches!(err, StoreError::BadRequest(_)));
 
-    let EndStepDecision::HeldForController { plan: held, reason } = end_flight_step(
+    let answered = answer_flight_items(
         &out1.plan,
         "build",
-        "out of scope".into(),
         vec![ans(
             "B1",
             PlanItemDisposition::Declined,
+            &[],
             Some("handled upstream"),
             None,
         )],
-        145,
+        142,
     )
-    .unwrap() else {
+    .unwrap();
+    let EndStepDecision::HeldForController { plan: held, reason } =
+        end_flight_step(&answered, "build", "out of scope".into(), 145).unwrap()
+    else {
         panic!("expected HeldForController for declined blocking item");
     };
     assert_eq!(reason, PlanHoldReason::Declined);
@@ -273,19 +297,22 @@ fn answer_flight_hold_rejects_stale_hold_number() {
         130,
     )
     .unwrap();
-    let EndStepDecision::HeldForController { plan: held, .. } = end_flight_step(
+    let answered = answer_flight_items(
         &out1.plan,
         "build",
-        "decline".into(),
         vec![ans(
             "B1",
             PlanItemDisposition::Declined,
+            &[],
             Some("not needed"),
             None,
         )],
-        140,
+        135,
     )
-    .unwrap() else {
+    .unwrap();
+    let EndStepDecision::HeldForController { plan: held, .. } =
+        end_flight_step(&answered, "build", "decline".into(), 140).unwrap()
+    else {
         panic!("expected HeldForController");
     };
     assert_eq!(held.holds, 1);
@@ -349,7 +376,7 @@ fn checker_failed_continue_rolls_back_look_and_refuse_is_conflict() {
     assert_eq!(resumed.steps[0].looks, None);
     assert_eq!(resumed.steps[0].state, PlanStepState::Open);
     let EndStepDecision::StartCheck { info, .. } =
-        end_flight_step(&resumed, "build", "retry".into(), vec![], 160).unwrap()
+        end_flight_step(&resumed, "build", "retry".into(), 160).unwrap()
     else {
         panic!("expected StartCheck");
     };

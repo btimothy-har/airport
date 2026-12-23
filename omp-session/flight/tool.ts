@@ -14,13 +14,14 @@ export interface ToolDeps {
 	send: (text: string) => void;
 }
 
-const OPS = ["file", "start", "end", "item", "status", "add", "move", "drop", "criteria", "objective"] as const;
+const OPS = ["file", "start", "answer", "end", "item", "status", "add", "move", "drop", "criteria", "objective"] as const;
 const DISPOSITIONS = ["fixed", "declined", "actioned", "ignored", "duplicate"] as const;
 
 /** What each op cannot run without; the others are optional. */
 const NEEDS: Record<(typeof OPS)[number], string[]> = {
 	file: ["objectives", "steps"],
 	start: ["id"],
+	answer: ["id", "answers"],
 	end: ["id", "result"],
 	item: ["item"],
 	status: [],
@@ -69,21 +70,22 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 			.optional()
 			.describe("file: the steps in order, each `step` a `kind` or `kind:id`, with its goal, criteria, and optional line estimate"),
 		base: z.string().optional().describe("file: the branch the work is measured from; origin's default branch when omitted"),
-		id: z.string().optional().describe("start, end, item, move, drop, criteria: the step's id (the kind's name when the step has no id of its own)"),
+		id: z.string().optional().describe("start, answer, end, item, move, drop, criteria: the step's id (the kind's name when the step has no id of its own)"),
 		item: z.string().optional().describe("item: the item id whose evidence and history to read (e.g. S1, B1)"),
 		spec: z.string().optional().describe("start: the spec sheet a build is held to"),
 		result: z.string().optional().describe("end: the step's result in your own words; the step's instructions say what to cover"),
 		answers: z
 			.array(
 				z.object({
-					id: z.string(),
+					item: z.string(),
 					disposition: z.enum(DISPOSITIONS),
+					places: strings.optional(),
 					reason: z.string().optional(),
 					duplicate_of: z.string().optional(),
 				}),
 			)
 			.optional()
-			.describe("end: one answer per open item by id (fixed; declined with reason; actioned; ignored; duplicate with duplicate_of)"),
+			.describe("answer: one or more answers for open items (fixed/actioned with places; declined/ignored with reason; duplicate with duplicate_of)"),
 		step: z.string().optional().describe("add: the new step, a `kind` or `kind:id`"),
 		goal: z.string().optional().describe("add: the new step's goal"),
 		criteria: strings.optional().describe("add: the new step's criteria; criteria: the step's new criteria in full"),
@@ -96,7 +98,7 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 		name: "flightplan",
 		label: "Flight plan",
 		description:
-			"File the flight plan for the work you were given and fly it step by step: the server supplies each step's instructions and runs every check when you end a step. Read skill://flightplan before the first call. Ops: file, start, end, item, status, add, move, drop, criteria, objective.",
+			"File the flight plan for the work you were given and fly it step by step: the server supplies each step's instructions and runs every check when you end a step. Read skill://flightplan before the first call. Ops: file, start, answer, end, item, status, add, move, drop, criteria, objective.",
 		loadMode: "essential",
 		parameters,
 		execute: async (_toolCallId, rawParams, signal, _onUpdate, ctx) => {
@@ -143,15 +145,28 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 						return textOut(wasOpen ? `${stepLabel(step)} is open: its instructions are sent again, as it was started` : `${stepLabel(step)} open`);
 					}
 
-					case "end": {
-						const answers: ItemAnswer[] | undefined = params.answers?.map(answer => ({
-							id: answer.id,
+					case "answer": {
+						const mapped: ItemAnswer[] = params.answers!.map(answer => ({
+							item: answer.item,
 							disposition: answer.disposition,
+							...(answer.places !== undefined ? { places: answer.places } : {}),
 							...(answer.reason !== undefined ? { reason: answer.reason } : {}),
 							...(answer.duplicate_of !== undefined ? { duplicateOf: answer.duplicate_of } : {}),
 						}));
+						return replyFrom(await plans.answer(deps.flightId, id, mapped), plan => {
+							const step = stepIn(plan, id);
+							const openCount = (step.items ?? []).filter(item => item.state === "open" || item.state === "still_standing").length;
+							const remaining = openCount === 0 ? "all items answered; call flightplan end" : `${openCount} open item(s) remaining`;
+							return textOut(`recorded ${mapped.length} answer(s) on ${stepLabel(step)}; ${remaining}`);
+						});
+					}
+
+					case "end": {
+						if (params.answers !== undefined) {
+							return fail("end does not take answers; record item answers with flightplan answer first");
+						}
 						try {
-							const ended = await plans.end(deps.flightId, id, params.result!, answers, signal);
+							const ended = await plans.end(deps.flightId, id, params.result!, signal);
 							if ("why" in ended) return fail(ended.why);
 							const formatted = formatEndResult(ended.plan.steps.find(step => step.id === id) ?? id, ended);
 							return formatted.ok ? textOut(formatted.text) : fail(formatted.why);

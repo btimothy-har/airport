@@ -6,7 +6,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
-use airport_machine::copies::mkdir_0700;
+use airport_machine::copies::{is_valid_checkout_name, mkdir_0700};
 use airport_machine::host::{Env, user_shell, write_file_0600};
 use airport_machine::launch::new_run_id;
 use airport_machine::patch::{PatchError, capture_tree, changed_paths};
@@ -47,6 +47,8 @@ pub struct CheckRequest {
     pub worktree: PathBuf,
     /// Parent directory outside `worktree` under which each run gets a private `check-<id>/` folder.
     pub run_dir: PathBuf,
+    /// Optional caller-supplied check ID; generated with `new_run_id()` when `None`.
+    pub check_id: Option<String>,
     pub instructions: String,
     pub schema: Value,
     pub tools: Vec<String>,
@@ -92,12 +94,10 @@ impl fmt::Display for CheckerError {
         match self {
             Self::InvalidInput(msg) => write!(f, "invalid checker request: {msg}"),
             Self::Io(msg) => write!(f, "checker I/O error: {msg}"),
-            Self::OmpNotFound => {
-                write!(
-                    f,
-                    "cannot start check: omp was not found on the server's PATH"
-                )
-            }
+            Self::OmpNotFound => write!(
+                f,
+                "cannot start check: omp was not found on the server's PATH"
+            ),
             Self::Herdr(err) => write!(f, "Herdr error: {err}"),
             Self::StartUncertain {
                 check_id,
@@ -200,6 +200,13 @@ fn validate_request(req: &CheckRequest) -> Result<PathBuf, CheckerError> {
     if req.model.as_deref().is_some_and(|m| m.trim().is_empty()) {
         return Err(CheckerError::InvalidInput("model must not be blank".into()));
     }
+    if let Some(id) = req.check_id.as_deref()
+        && !is_valid_checkout_name(id)
+    {
+        return Err(CheckerError::InvalidInput(format!(
+            "invalid check_id: {id:?}"
+        )));
+    }
     for tool in &req.tools {
         if tool.is_empty() || tool.chars().any(|c| c.is_whitespace() || c == ',') {
             return Err(CheckerError::InvalidInput(format!(
@@ -227,12 +234,9 @@ fn validate_request(req: &CheckRequest) -> Result<PathBuf, CheckerError> {
     Ok(worktree)
 }
 
-/// Starts a screenless `omp -p --output-schema` check run in a tab-less Herdr terminal (with no
-/// parent when called from outside a Herdr terminal, as `airport-server` is).
-///
-/// Writes `schema.json`, `prompt.txt`, and `result.json` into a private `check-<id>/` folder under
-/// `req.run_dir`; the caller owns removing that folder once finished. Errors never give the folder's
-/// path: their text reaches the pilot.
+/// Starts a screenless `omp -p --output-schema` check in a tab-less Herdr terminal. Writes
+/// `schema.json`, `prompt.txt`, and `result.json` into a private `check-<id>/` under `req.run_dir`
+/// (caller removes it); errors never include the folder path because their text reaches the pilot.
 pub async fn start_check(
     client: &HerdrClient,
     req: &CheckRequest,
@@ -250,7 +254,10 @@ pub async fn start_check(
     }
     let server_path = server_path_with_omp(env).ok_or(CheckerError::OmpNotFound)?;
 
-    let check_id = new_run_id().map_err(CheckerError::Io)?;
+    let check_id = match &req.check_id {
+        Some(id) => id.clone(),
+        None => new_run_id().map_err(CheckerError::Io)?,
+    };
     let per_run_dir = canon_run_dir.join(format!("check-{check_id}"));
     create_private_dir(&per_run_dir)?;
 
@@ -342,10 +349,7 @@ async fn read_output_tail(client: &HerdrClient, terminal: &str) -> Option<String
     };
     let count = joined.chars().count();
     let tail = if count > MAX_REASON_TAIL_CHARS {
-        joined
-            .chars()
-            .skip(count - MAX_REASON_TAIL_CHARS)
-            .collect::<String>()
+        joined.chars().skip(count - MAX_REASON_TAIL_CHARS).collect()
     } else {
         joined
     };
@@ -481,17 +485,14 @@ pub async fn collect_check(
 }
 
 #[cfg(test)]
-#[path = "checker_tests.rs"]
-mod tests;
-
-#[cfg(test)]
 #[path = "checker_collect_tests.rs"]
 mod collect_tests;
-
 #[cfg(test)]
 #[path = "checker_live_tests.rs"]
 mod live_tests;
-
 #[cfg(test)]
 #[path = "checker_path_tests.rs"]
 mod path_tests;
+#[cfg(test)]
+#[path = "checker_tests.rs"]
+mod tests;

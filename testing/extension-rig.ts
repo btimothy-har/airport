@@ -293,6 +293,7 @@ export async function boot(
 		["shared", "report-filing.ts"],
 		["controller", "register.ts"],
 		["controller", "look.ts"],
+		["controller", "window.ts"],
 		["controller", "updates.ts"],
 		["controller", "flight-tool.ts"],
 		["controller", "flightplan-tool.ts"],
@@ -422,7 +423,7 @@ export async function boot(
 			},
 			setTimeout: (run, ms, ...args) => {
 				const timer = { run: () => run(...args), ms, cleared: false };
-				const kept = ms === ACCEPT_MS ? timeouts : ms === LINGER_MS ? lingers : delayed;
+				const kept = env.AIRPORT_ROLE === "controller" ? delayed : ms === ACCEPT_MS ? timeouts : ms === LINGER_MS ? lingers : delayed;
 				kept.push(timer);
 				return timer;
 			},

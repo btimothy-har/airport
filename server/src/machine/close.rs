@@ -191,6 +191,11 @@ pub async fn close_flight(
                 user_home,
                 shell,
             };
+            let _ = airport_machine::copies::cleanup_nested_checkouts(
+                &wc.path,
+                &std::collections::HashSet::new(),
+                &SystemRunner,
+            );
             let res = remove_copy(&copy_ctx, &copy_repo, &wc);
             (res.line, res.patch_path.map(|p| p.display().to_string()))
         })

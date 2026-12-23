@@ -94,7 +94,8 @@ export interface SessionStore {
 	planByFlight(space: string, flightId: string): Promise<Plan | undefined>;
 	planFileFlight(space: string, flightId: string, input: FileInput): Promise<{ plan: Plan } | { why: string }>;
 	planStartStep(space: string, flightId: string, stepId: string, spec?: string): Promise<StartStepResult | { why: string }>;
-	planEndStep(space: string, flightId: string, stepId: string, result: string, answers?: ItemAnswer[], signal?: AbortSignal): Promise<EndStepResult | { why: string }>;
+	planAnswerItems(space: string, flightId: string, stepId: string, answers: ItemAnswer[]): Promise<{ plan: Plan } | { why: string }>;
+	planEndStep(space: string, flightId: string, stepId: string, result: string, signal?: AbortSignal): Promise<EndStepResult | { why: string }>;
 	planItem(space: string, flightId: string, stepId: string, itemId: string): Promise<{ item: Item } | { why: string }>;
 	planActFlight(space: string, flightId: string, act: Act, who: Who): Promise<{ plan: Plan } | { why: string }>;
 	// Scratchpad

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use crate::machine::checker::{
     self, CheckHandle, CheckOutcome as RunnerOutcome, CheckerError, parse_result_file,
 };
+use crate::machine::checker_checkout;
 use crate::machine::plan_checks::{CheckKey, PlanCheckCoordinator};
 use crate::machine::plan_checks_apply::{check_current_key, clean_detail};
 use crate::machine::plan_checks_recovery::{
@@ -112,8 +113,13 @@ impl PlanCheckCoordinator {
             return;
         };
         if check_current_key(&rec.plan, key).is_err() {
-            if let Some((term, _)) = self.find_herdr_checker(key) {
-                end_if_present(&client, &term, &self.shutdown_tx, self.poll_interval).await;
+            if let Some((term, check_id)) = self.find_herdr_checker(key)
+                && end_if_present(&client, &term, &self.shutdown_tx, self.poll_interval).await
+            {
+                let _ = fs::remove_dir_all(&run_dir);
+                if let Ok(wt) = self.flight_worktree(&rec.owner) {
+                    checker_checkout::remove_checkout(wt, check_id).await;
+                }
             }
             self.answer_waiter_if_not_current(key, &rec.plan);
             return;
@@ -262,6 +268,11 @@ impl PlanCheckCoordinator {
                     .await
                     {
                         let _ = fs::remove_dir_all(&run_dir);
+                        checker_checkout::remove_checkout(
+                            worktree.clone(),
+                            handle.check_id.clone(),
+                        )
+                        .await;
                     }
                     self.answer_waiter_if_not_current(key, &r.plan);
                     return;
@@ -276,6 +287,11 @@ impl PlanCheckCoordinator {
                     .await
                     {
                         let _ = fs::remove_dir_all(&run_dir);
+                        checker_checkout::remove_checkout(
+                            worktree.clone(),
+                            handle.check_id.clone(),
+                        )
+                        .await;
                     }
                     self.fail_waiter(key, StoreError::NotFound("plan not found".into()));
                     return;
@@ -393,11 +409,17 @@ impl PlanCheckCoordinator {
         if fs::rename(run_dir, &left).is_err() || fs::remove_dir(&left).is_ok() {
             return; // no checker was started
         }
+        let worktree = get_plan(&self.store, key.plan_id)
+            .ok()
+            .flatten()
+            .and_then(|r| self.flight_worktree(&r.owner).ok());
         let checks = entries(&left);
         let coord = Arc::clone(self);
         tokio::spawn(async move {
             if let Some(client) = coord.herdr_until_stop().await {
-                coord.end_checkers(&client, checks).await;
+                coord
+                    .end_checkers(&client, checks, worktree.as_deref())
+                    .await;
             }
         });
     }
