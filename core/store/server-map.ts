@@ -13,7 +13,7 @@ import type {
 import { SERVER_OLDER_MESSAGE } from "../format/text.ts";
 import type { Entry as ScratchpadEntry } from "./scratchpad.ts";
 import { AirportError, type Flight, type Tower } from "./store.ts";
-import type { ListedTicket, LogEntry, LogKind, Note, SessionRow, Ticket, TicketDetail } from "./tickets/types.ts";
+import type { ListedTicket, LogEntry, LogKind, Note, SessionRow, Ticket, TicketDetail, TicketLink } from "./tickets/types.ts";
 
 export function toFlight(rec: FlightRecord): Flight {
 	return {
@@ -174,10 +174,20 @@ export function toTicketView(view: ServerTicketView): TicketDetail {
 		if (mapped.note) notes.push(mapped.note);
 		if (mapped.log) log.push(mapped.log);
 	}
+	const links: TicketLink[] = view.links.map(link => ({
+		id: link.id,
+		ticketId: link.ticket_id,
+		kind: link.kind,
+		value: link.value,
+		author: link.author,
+		updateId: link.update_id ?? null,
+		at: link.at,
+	}));
 	return {
 		...ticket,
 		notes,
 		log,
+		links,
 		children: view.children.map(c => ({ id: c.id, state: c.state, title: c.title })),
 		...(view.parent_ref ? { above: { id: view.parent_ref.id, state: view.parent_ref.state, title: view.parent_ref.title } } : {}),
 		after: view.waits_for.map(w => ({ id: w.id, state: w.state, title: w.title, closedAs: w.closed_as ?? null })),
