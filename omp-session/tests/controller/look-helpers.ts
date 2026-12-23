@@ -1,9 +1,19 @@
 /**
- * Shared helpers for the controller's pushed-inbox notifier tests (`look.test.ts`, `look-moments.test.ts`, `look-guards.test.ts`).
+ * Shared helpers for the controller's pushed-inbox notifier tests (`look.test.ts`, `look-moments.test.ts`, `look-guards.test.ts`, `window.test.ts`).
  */
 import { createClient } from "../../../client/index.ts";
 import type { Rig } from "../../../testing/extension-rig.ts";
+import { UNREAD_CUSTOM_TYPE } from "../../controller/look.ts";
+import { unreadLine } from "../../controller/updates.ts";
+import { ASIDE_CUSTOM_DELIVERY } from "../../shared/turns.ts";
 
+export const customUnread = (count: number) => [
+	{ customType: UNREAD_CUSTOM_TYPE, content: unreadLine(count), display: true, attribution: "agent" },
+	ASIDE_CUSTOM_DELIVERY,
+];
+
+export const activeTimers = (rig: Rig, ms?: number) =>
+	rig.delayed.filter(t => !t.cleared && (ms === undefined || t.ms === ms));
 export const pilotClient = async (rig: Rig, flightId = "a", terminal = "t7") => {
 	const srv = rig.server!;
 	const mint = await srv.admin.http.mintToken({ role: "pilot", tower_id: rig.space, flight_id: flightId, terminal_key: terminal });
