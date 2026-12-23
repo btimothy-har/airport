@@ -172,15 +172,15 @@ async function setupWorld() {
 	const t1 = await mkTower(s.url, s.humanToken, "/work/repo-t1");
 	const t2 = await mkTower(s.url, s.humanToken, "/work/repo-t2");
 	const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t1, terminal_key: "ctrl1" });
-	await mkFlight(s.url, ctrl1, t1, "f1", "term1", "/work/repo-t1");
-	await mkFlight(s.url, ctrl1, t1, "f2", "term2", "/work/repo-t1");
+	const f1 = await mkFlight(s.url, ctrl1, t1, "f1", "term1", "/work/repo-t1");
+	const f2 = await mkFlight(s.url, ctrl1, t1, "f2", "term2", "/work/repo-t1");
 	const pilot1a = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term1" });
 	const pilot1a2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term1b" });
 	const pilot1b = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f2", terminal_key: "term2" });
 	const ctrl2 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t2, terminal_key: "ctrl2" });
 	await mkFlight(s.url, ctrl2, t2, "f9", "term9", "/work/repo-t2");
 	const pilot2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t2, flight_id: "f9", terminal_key: "term9" });
-	return { ...s, t1, t2, ctrl1, pilot1a, pilot1a2, pilot1b, ctrl2, pilot2 };
+	return { ...s, t1, t2, f1Id: f1.id, f2Id: f2.id, ctrl1, pilot1a, pilot1a2, pilot1b, ctrl2, pilot2 };
 }
 
 describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () => {
@@ -336,7 +336,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 
 			const assignedEv = await ctrlSse.nextEvent();
 			expect(assignedEv.type).toBe("ticket_assigned");
-			expect(assignedEv.data as TicketAssignedEventData).toEqual({ ticket_id: t1.id, assigned_to: "term1" });
+			expect(assignedEv.data as TicketAssignedEventData).toEqual({ ticket_id: t1.id, assigned_to: "term1", flight_id: w.f1Id, callsign: "f1" });
 
 			// Re-assign t2 to withdrawn term1 with wait=true and withdraw delivery -> restores term2 AND term1's withdrawal row!
 			const withdrawPromise = api<AssignTicketResponse>(
@@ -363,8 +363,8 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 				if (e.type === "ticket_assigned") assignedEvents.push(e.data as TicketAssignedEventData);
 			}
 			expect(assignedEvents).toEqual([
-				{ ticket_id: t2.id, assigned_to: "term1" },
-				{ ticket_id: t2.id, assigned_to: "term2" },
+				{ ticket_id: t2.id, assigned_to: "term1", flight_id: w.f1Id, callsign: "f1" },
+				{ ticket_id: t2.id, assigned_to: "term2", flight_id: w.f2Id, callsign: "f2" },
 			]);
 		} finally {
 			pilotSse.close();
@@ -410,14 +410,14 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			expect(a1.body.delivery_id).not.toBeNull();
 			let ev = await sse.nextEvent();
 			while (ev.type !== "ticket_assigned") ev = await sse.nextEvent();
-			expect(ev.data as TicketAssignedEventData).toEqual({ ticket_id: t1.id, assigned_to: "term1" });
+			expect(ev.data as TicketAssignedEventData).toEqual({ ticket_id: t1.id, assigned_to: "term1", flight_id: w.f1Id, callsign: "f1" });
 
 			const w1 = await api<Ticket>(w.url, `/api/v1/tickets/${t1.id}/assignment`, "DELETE", bearer(w.ctrl1));
 			expect(w1.status).toBe(200);
 			expect(w1.body.assigned_to).toBeNull();
 			ev = await sse.nextEvent();
 			while (ev.type !== "ticket_assigned") ev = await sse.nextEvent();
-			expect(ev.data as TicketAssignedEventData).toEqual({ ticket_id: t1.id, assigned_to: null });
+			expect(ev.data as TicketAssignedEventData).toEqual({ ticket_id: t1.id, assigned_to: null, flight_id: null, callsign: null });
 			expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "DELETE", bearer(w.ctrl1))).status).toBe(200);
 
 			// Direct claim by withdrawn term1 is refused with 403.

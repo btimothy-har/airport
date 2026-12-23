@@ -98,6 +98,8 @@ pub struct TicketMetadataUpdatedEventData {
 pub struct TicketAssignedEventData {
     pub ticket_id: i64,
     pub assigned_to: Option<String>,
+    pub flight_id: Option<airport_protocol::FlightId>,
+    pub callsign: Option<airport_protocol::Callsign>,
 }
 
 /// ID-only notification emitted when a ticket is created; carries no agent-written title or body.
