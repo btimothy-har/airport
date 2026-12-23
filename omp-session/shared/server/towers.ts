@@ -78,7 +78,7 @@ export function serverTowers(client: AirportClient): TowersDomain {
 			try {
 				const rows = await client.agents.listSessions(space, key);
 				const exact = rows.find(rec => rec.key === key);
-				return exact ? toSessionRow(exact) : undefined;
+				return exact ? toSessionRow({ ...exact, terminal: exact.terminal ?? "" }) : undefined;
 			} catch (error) {
 				if (error instanceof ClientError && error.status === 404) return undefined;
 				sessionAirportError(error);
