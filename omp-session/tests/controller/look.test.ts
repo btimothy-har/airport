@@ -561,4 +561,114 @@ describe("the controller's pushed inbox notifier", () => {
 		await waitFor(() => controller.sent.length === 2);
 		expect(controller.sent[1]).toEqual([unreadLine(2), { attribution: "agent" }]);
 	});
+
+	test("starting a new turn during postTurn cancels any armed afterTurn timer and prevents mid-turn arming", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		await controller.fire("session_start");
+		await waitForLive(controller);
+		const pilot = await pilotClient(controller);
+
+		// Turn 1 ends (postTurn=true) with no armed timer yet, then Turn 2 starts immediately before idle.
+		controller.idle = () => false;
+		await controller.fire("before_agent_start", { systemPrompt: [] });
+		await controller.fire("agent_end", { willContinue: false });
+		await controller.fire("before_agent_start", { systemPrompt: [] });
+
+		// A push arriving mid-Turn 2 must NOT arm an afterTurn timer before Turn 2's own agent_end.
+		await pilot.messageBoard.createTopic(controller.space, { title: "Mid-turn 2", text: "body" });
+		await Bun.sleep(150);
+		expect(controller.delayed.filter(t => !t.cleared)).toEqual([]);
+		expect(controller.sent).toEqual([]);
+	});
+
+	test("a late zero SSE push after a read does not cancel the armed post-read afterTurn refresh timer", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		const realFetch = globalThis.fetch;
+		let holdZero = false;
+		let heldZeroChunk: Uint8Array | undefined;
+		let sseController: TransformStreamDefaultController<Uint8Array> | undefined;
+		const decoder = new TextDecoder();
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			const resp = await realFetch(input, init);
+			if (!url.includes("/api/v1/events") || !resp.body) return resp;
+			const filtered = resp.body.pipeThrough(
+				new TransformStream<Uint8Array, Uint8Array>({
+					transform(chunk, ctrl) {
+						sseController = ctrl;
+						const text = decoder.decode(chunk, { stream: true });
+						if (holdZero && text.includes('"total":0')) {
+							heldZeroChunk = chunk;
+							return;
+						}
+						if (holdZero) return;
+						ctrl.enqueue(chunk);
+					},
+				}),
+			);
+			return new Response(filtered, { status: resp.status, headers: resp.headers });
+		}) as typeof fetch;
+
+		try {
+			await controller.fire("session_start");
+			await waitForLive(controller);
+			const pilot = await pilotClient(controller);
+			await pilot.messageBoard.createTopic(controller.space, { title: "First", text: "body-1" });
+			await waitFor(() => controller.sent.length === 1);
+
+			controller.idle = () => false;
+			await controller.fire("before_agent_start", { systemPrompt: [] });
+			holdZero = true;
+			await controller.run("flight", { op: "updates" });
+			await pilot.messageBoard.createTopic(controller.space, { title: "Second", text: "body-2" });
+			await controller.fire("agent_end", { willContinue: false });
+			await waitFor(() => heldZeroChunk !== undefined);
+
+			// Release the late total=0 SSE frame after agent_end armed afterTurn; it must NOT cancel the refresh timer.
+			sseController!.enqueue(heldZeroChunk!);
+			await new Promise(resolve => setImmediate(resolve));
+			await new Promise(resolve => setImmediate(resolve));
+			expect(controller.delayed.filter(t => !t.cleared)).toHaveLength(1);
+
+			controller.idle = () => true;
+			for (const timer of controller.delayed.filter(t => !t.cleared)) await timer.run();
+			await waitFor(() => controller.sent.length === 2);
+			expect(controller.sent[1]).toEqual([unreadLine(1), { attribution: "agent" }]);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
+
+	test("an async sendUserMessage rejection does not overwrite a newer pending count with the failed count", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		let firstReject: ((err: Error) => void) | undefined;
+		controller.deliver = () => {
+			if (!firstReject) {
+				const { promise, reject } = Promise.withResolvers<void>();
+				firstReject = reject;
+				return promise;
+			}
+			return undefined;
+		};
+		await controller.fire("session_start");
+		await waitForLive(controller);
+		const pilot = await pilotClient(controller);
+
+		// Message 1 starts an idle deliver(1) whose promise has not rejected yet.
+		await pilot.messageBoard.createTopic(controller.space, { title: "First", text: "body-1" });
+		await waitFor(() => firstReject !== undefined);
+		controller.idle = () => false;
+
+		// Message 2 arrives while busy -> pendingCounts becomes 2; then deliver(1) rejects asynchronously.
+		await pilot.messageBoard.createTopic(controller.space, { title: "Second", text: "body-2" });
+		await Bun.sleep(150);
+		firstReject!(new Error("omp busy"));
+		await Promise.resolve();
+		await Promise.resolve();
+
+		await controller.fire("agent_end", { willContinue: false });
+		controller.idle = () => true;
+		for (const timer of controller.delayed.filter(t => !t.cleared)) await timer.run();
+		expect(controller.sent.at(-1)).toEqual([unreadLine(2), { attribution: "agent" }]);
+	});
 });
