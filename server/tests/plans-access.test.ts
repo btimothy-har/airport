@@ -71,14 +71,11 @@ async function setupWorld() {
 	const t1 = await mkTower("/repo/one");
 	const t2 = await mkTower("/repo/two");
 
-	const mint = (opts: { role: "controller" | "pilot"; tower_id: string; flight_id?: string | null; terminal_key: string }) =>
-		mintTokenFile(srv, { role: opts.role, tower_id: opts.tower_id, flight_id: opts.flight_id ?? null, terminal_key: opts.terminal_key }).then(r => r.token);
+	const mint = (opts: { role: "controller" | "pilot"; tower_id: string; flight_id?: string | null; terminal_key?: string }) =>
+		mintTokenFile(srv, { role: opts.role, tower_id: opts.tower_id, flight_id: opts.flight_id ?? null }).then(r => r.token);
 
-	const ctrl1 = await mint({ role: "controller", tower_id: t1, terminal_key: "ctrl:t1" });
-	const ctrl2 = await mint({ role: "controller", tower_id: t2, terminal_key: "ctrl:t2" });
-	const pilot1 = await mint({ role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term-f1" });
-	const pilot2 = await mint({ role: "pilot", tower_id: t1, flight_id: "f2", terminal_key: "term-f2" });
-	const pilotOtherTower = await mint({ role: "pilot", tower_id: t2, flight_id: "f1", terminal_key: "term-t2-f1" });
+	const ctrl1 = await mint({ role: "controller", tower_id: t1 });
+	const ctrl2 = await mint({ role: "controller", tower_id: t2 });
 
 	const putFlight = async (tower: string, tok: string, id: string, terminal: string, wt: string) => {
 		const res = await fetch(`${url}/api/v1/towers/${tower}/flights/${id}`, {
@@ -87,16 +84,20 @@ async function setupWorld() {
 			body: JSON.stringify({
 				callsign: id, title: id, charter: "work",
 				repo: { key: "/repo/one", label: "repo", main: "/repo/one", folder: null },
-				effort: "med", terminal, launched: Date.now(),
+				effort: "med", terminal, launched: 1000,
 				copy: { kind: "full", path: wt, branch: `wt/${id}`, base: "main" },
 			}),
 		});
 		expect(res.status).toBe(200);
+		const body = (await res.json()) as { id: string };
+		return body.id;
 	};
-	await putFlight(t1, ctrl1, "f1", "term-f1", "/wt/f1");
-	await putFlight(t1, ctrl1, "f2", "term-f2", "/wt/f2");
-	await putFlight(t2, ctrl2, "f1", "term-t2-f1", "/wt/t2-f1");
-
+	const f1Id = await putFlight(t1, ctrl1, "f1", "term-f1", "/wt/f1");
+	const f2Id = await putFlight(t1, ctrl1, "f2", "term-f2", "/wt/f2");
+	const otherF1Id = await putFlight(t2, ctrl2, "f1", "term-t2-f1", "/wt/t2-f1");
+	const pilot1 = await mint({ role: "pilot", tower_id: t1, flight_id: f1Id });
+	const pilot2 = await mint({ role: "pilot", tower_id: t1, flight_id: f2Id });
+	const pilotOtherTower = await mint({ role: "pilot", tower_id: t2, flight_id: otherF1Id });
 	const regSess = async (tok: string, tower: string, key: string, terminal: string, omp_session_id: string, worktree: string) => {
 		const res = await fetch(`${url}/api/v1/towers/${tower}/sessions`, {
 			method: "POST",
@@ -109,12 +110,12 @@ async function setupWorld() {
 	await regSess(pilot2, t1, `${t1}/f2@term-f2`, "term-f2", "sess-f2", "/wt/f2");
 	await regSess(pilotOtherTower, t2, `${t2}/f1@term-t2-f1`, "term-t2-f1", "sess-t2-f1", "/wt/t2-f1");
 
-	return { srv, url, human, t1, t2, ctrl1, ctrl2, pilot1, pilot2, pilotOtherTower, mint, regSess };
+	return { srv, url, human, t1, t2, f1Id, ctrl1, ctrl2, pilot1, pilot2, pilotOtherTower, mint, putFlight, regSess };
 }
 
 describe("plan access, session ownership, and SSE isolation", () => {
 	test("a pilot cannot PATCH its own session to another flight's or tower's omp_session_id, and re-registering keeps the claim", async () => {
-		const { url, human, t1, t2, pilot1, pilot2, pilotOtherTower, mint, regSess } = await setupWorld();
+		const { url, human, t1, t2, f1Id, ctrl1, pilot1, pilot2, pilotOtherTower, mint, putFlight } = await setupWorld();
 		for (const [label, tok, tower, key, terminal] of [
 			["same-tower other flight", pilot2, t1, `${t1}/f2@term-f2`, "term-f2"],
 			["other-tower pilot", pilotOtherTower, t2, `${t2}/f1@term-t2-f1`, "term-t2-f1"],
@@ -139,7 +140,8 @@ describe("plan access, session ownership, and SSE isolation", () => {
 			key: `${t1}/f1@term-f1`, terminal: "term-f1", worktree: "/wt/f1", omp_session_id: "sess-f1",
 		});
 
-		const pilot1Restarted = await mint({ role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term-f1b" });
+		const pilot1Restarted = await mint({ role: "pilot", tower_id: t1, flight_id: f1Id, terminal_key: "term-f1b" });
+		await putFlight(t1, ctrl1, "f1", "term-f1b", "/wt/f1");
 		const restarted = await fetch(`${url}/api/v1/towers/${t1}/sessions`, {
 			method: "POST",
 			headers: { ...bearer(pilot1Restarted), "content-type": "application/json" },

@@ -91,14 +91,18 @@ async function mintToken(
 	role: "controller" | "pilot",
 	tower_id: string,
 	flight_id?: string,
+	flightOpts?: { title?: string; terminal?: string },
 ): Promise<string> {
+	let resolvedFlightId: string | null = flight_id ?? null;
+	if (role === "pilot" && flight_id) {
+		resolvedFlightId = await putTestFlight(baseUrl, humanToken, tower_id, flight_id, flightOpts);
+	}
 	const res = await req<{ token_file: string }>(`${baseUrl}/api/v1/tokens`, humanToken, {
 		method: "POST",
 		body: JSON.stringify({
 			role,
 			tower_id,
-			flight_id: flight_id ?? null,
-			terminal_key: role === "controller" ? `controller:${tower_id}` : "p1",
+			flight_id: resolvedFlightId,
 		}),
 	});
 	expect(res.status).toBe(201);
@@ -185,8 +189,7 @@ describe("controller inbox read and mark", () => {
 
 		const t1 = await createTower(url, humanToken, "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", t1);
-		await req(`${url}/api/v1/towers/${t1}/flights/f1`, humanToken, { method: "PUT", body: JSON.stringify({ callsign: "f1", title: "F1", charter: "c", terminal: "p1", launched: Date.now(), repo: { key: "/work/p1", label: "p1", main: "/work/p1" }, copy: { kind: "full", path: "/tmp/wt-f1", branch: "b", base: "main" } }) });
-		const pilot = await mintToken(url, humanToken, "pilot", t1, "f1");
+		const pilot = await mintToken(url, humanToken, "pilot", t1, "f1", { title: "first flight" });
 
 		// 1. Pilot files a new ticket in t1's place -> unread update.
 		const tkt = await req<{ id: number }>(`${url}/api/v1/tickets`, pilot, {
@@ -306,8 +309,7 @@ describe("controller inbox read and mark", () => {
 		const { url, humanToken } = await startServer(home);
 		const t1 = await createTower(url, humanToken, "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", t1);
-		await req(`${url}/api/v1/towers/${t1}/flights/f1`, humanToken, { method: "PUT", body: JSON.stringify({ callsign: "f1", title: "F1", charter: "c", terminal: "p1", launched: Date.now(), repo: { key: "/work/p1", label: "p1", main: "/work/p1" }, copy: { kind: "full", path: "/tmp/wt-f1", branch: "b", base: "main" } }) });
-		const pilot = await mintToken(url, humanToken, "pilot", t1, "f1");
+		const pilot = await mintToken(url, humanToken, "pilot", t1, "f1", { title: "first flight" });
 
 		const tkt = await req<{ id: number }>(`${url}/api/v1/tickets`, pilot, {
 			method: "POST",
@@ -338,9 +340,7 @@ describe("controller inbox read and mark", () => {
 		const { url, humanToken } = await startServer(home);
 		const t1 = await createTower(url, humanToken, "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", t1);
-		const pilot = await mintToken(url, humanToken, "pilot", t1, "f1");
-
-		await putTestFlight(url, humanToken, t1, "f1", { title: "first flight" });
+		const pilot = await mintToken(url, humanToken, "pilot", t1, "f1", { title: "first flight" });
 
 		// Mark read with huge future cursors.
 		const marked = await req<InboxUnreadCounts>(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {

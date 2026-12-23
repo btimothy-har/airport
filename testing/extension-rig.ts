@@ -3,6 +3,7 @@
  * over a real server and real git repositories, with a scripted `pi` and context.
  */
 import { expect } from "bun:test";
+import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -54,7 +55,7 @@ export const CONTROLLER_ENV = { AIRPORT_ROLE: "controller", AIRPORT_SPACE: SPACE
 export const FLIGHT_ENV = { AIRPORT_ROLE: "flight", AIRPORT_SPACE: SPACE, AIRPORT_FLIGHT: "a", AIRPORT_REPO: ALPHA.key, AIRPORT_REPO_LABEL: ALPHA.label, AIRPORT_MAIN: ALPHA.main, HC_TERMINAL_ID: "t7" };
 export const SERVER_FLIGHT_ENV = { ...FLIGHT_ENV, AIRPORT_REPO: ALPHA.main };
 export const ROLE_VARS = ["AIRPORT_ROLE", "AIRPORT_HOME", "AIRPORT_SPACE", "AIRPORT_FLIGHT", "AIRPORT_REPO", "AIRPORT_REPO_LABEL", "AIRPORT_MAIN", "HC_TERMINAL_ID"];
-const ENV_NAMES = [...ROLE_VARS, "AIRPORT_FLIGHT_TITLE", "AIRPORT_PID", "OMPCODE", "HOME", "PATH", "HC_PROBE", SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV, ADMIN_TOKEN_FILE_ENV];
+const ENV_NAMES = [...ROLE_VARS, "AIRPORT_FLIGHT_TITLE", "AIRPORT_PID", "AIRPORT_RUN_ID", "OMPCODE", "HOME", "PATH", "HC_PROBE", SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV, ADMIN_TOKEN_FILE_ENV];
 export const WORK_TOOLS = ["edit", "write", "ast_edit", "eval", "checkpoint", "rewind", "ask", "wait"];
 export const TICKET_OPS = ["list", "read", "file", "claim", "block", "note", "done", "release", "ready", "close", "under", "after", "label", "colour"];
 export const FLIGHT_OPS = ["new", "start", "assign", "send", "close", "status", "sessions", "updates", "watch", "checkpoints"];
@@ -201,8 +202,8 @@ export interface BootServerOptions {
 	reportsEnabled?: boolean;
 	/** Override the place (key, path, label, repo) of the created tower; defaults to `ALPHA`. Pass `repo: null` for a plain-folder tower. */
 	place?: { key: string; path: string; label: string; repo?: { key: string; label: string; main: string } | null };
-	/** Seed the pilot's flight record when booting a flight role. Defaults to `true`. */
-	seedFlight?: boolean;
+	/** Optional title for the flight seeded when `AIRPORT_ROLE === "flight"`. */
+	flightTitle?: string;
 }
 
 export interface Rig {
@@ -348,7 +349,8 @@ export async function boot(
 		try {
 			const running = opts.running ?? (ownServer = await startServer(path.join(dir, "server")));
 			const admin = createClient({ baseUrl: running.url, token: running.humanToken });
-			if (ownServer && tower) {
+			let mintTowerId = effectiveSpace;
+			if (ownServer) {
 				const place = opts.place;
 				const created = await admin.agents.createTower({
 					place_key: place?.key ?? ALPHA.main,
@@ -356,32 +358,47 @@ export async function boot(
 					label: TOWER.label,
 				});
 				effectiveSpace = created.id;
+				mintTowerId = effectiveSpace;
 				await admin.agents.updateTower(effectiveSpace, {
 					space_folder: place?.path ?? ALPHA.main,
 					...(place?.repo === null ? {} : { repo: place?.repo ?? { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main } }),
 					reports_enabled: opts.reportsEnabled ?? true,
 				});
 			}
-			if (env.AIRPORT_ROLE === "flight" && tower && opts.seedFlight !== false) {
-				const flightCallsign = env.AIRPORT_FLIGHT ?? "a";
-				const terminal = env.HC_TERMINAL_ID ?? "t7";
-				const existing = await admin.agents.listFlights(effectiveSpace);
-				if (!existing.some(f => f.callsign === flightCallsign)) {
-					await admin.agents.upsertFlight(effectiveSpace, flightCallsign, {
-						callsign: flightCallsign,
-						title: env.AIRPORT_FLIGHT_TITLE ?? "Test task",
-						charter: "work",
-						repo: { key: ALPHA.main, label: ALPHA.label, main: ALPHA.main, folder: null },
+			let pilotFlightId: string | undefined;
+			if (env.AIRPORT_ROLE === "flight") {
+				const callsign = env.AIRPORT_FLIGHT ?? "a";
+				const existing = (await admin.agents.listFlights(mintTowerId)).find(f => f.callsign === callsign);
+				if (existing) {
+					pilotFlightId = existing.id;
+				} else {
+					const createdFlight = await admin.agents.upsertFlight(mintTowerId, callsign, {
+						callsign,
+						title: opts.flightTitle ?? `Flight ${callsign}`,
+						charter: "Work",
+						repo: opts.place?.repo ?? { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
 						effort: "med",
-						terminal,
-						launched: Date.now(),
-						copy: { kind: "full", path: dir, branch: `wt/${flightCallsign}`, base: "refs/remotes/origin/main" },
+						terminal: env.HC_TERMINAL_ID ?? "t7",
+						launched: NOW,
+						copy: { kind: "full", path: path.join(dir, `wt-${callsign}`), branch: `wt/${callsign}`, base: "main" },
 					});
+					pilotFlightId = createdFlight.id;
 				}
 			}
 			const { tokenFile } = await mintTokenFile(running, env.AIRPORT_ROLE === "flight"
-				? { role: "pilot", tower_id: effectiveSpace, flight_id: env.AIRPORT_FLIGHT ?? "a", terminal_key: env.HC_TERMINAL_ID ?? "t7" }
-				: { role: "controller", tower_id: effectiveSpace, terminal_key: `controller:${effectiveSpace}` });
+				? { role: "pilot", tower_id: mintTowerId, flight_id: pilotFlightId! }
+				: { role: "controller", tower_id: mintTowerId });
+			if (ownServer && !tower) {
+				// Remove the tower row after minting so the session keeps a real role-scoped token while seeing no tower.
+				const db = new Database(path.join(running.home, "airport.db"), { create: false });
+				try {
+					db.run("PRAGMA foreign_keys = OFF");
+					db.run("DELETE FROM tower_state WHERE tower_id = ?", [effectiveSpace]);
+					db.run("DELETE FROM towers WHERE id = ?", [effectiveSpace]);
+				} finally {
+					db.close();
+				}
+			}
 			if (opts.directUrl) serverVars[SERVER_URL_ENV] = running.url;
 			else serverVars[SERVER_URL_FILE_ENV] = running.urlFile;
 			serverVars[TOKEN_FILE_ENV] = tokenFile;
@@ -401,7 +418,7 @@ export async function boot(
 		OMPCODE: "1",
 		...serverVars,
 		...env,
-		...(ownServer && tower && env.AIRPORT_SPACE !== undefined && env.AIRPORT_SPACE.trim() !== "" ? { AIRPORT_SPACE: effectiveSpace } : {}),
+		...(ownServer && env.AIRPORT_SPACE !== undefined && env.AIRPORT_SPACE.trim() !== "" ? { AIRPORT_SPACE: effectiveSpace } : {}),
 	};
 	for (const name of ENV_NAMES) {
 		if (vars[name] === undefined) delete process.env[name];

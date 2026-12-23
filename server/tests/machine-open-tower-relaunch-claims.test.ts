@@ -61,7 +61,7 @@ describe("POST /api/v1/machine/towers/open — relaunch errors/claims, argv/env,
 		const rival = await readJson<{ id: string }>(
 			await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: "/other", folder: "/other", workspace_id: "sp-rival" }),
 		);
-		const rivalTok = await mintTokenFile(srv, { role: "controller", tower_id: rival.id, flight_id: null, terminal_key: `controller:${rival.id}` });
+		const rivalTok = await mintTokenFile(srv, { role: "controller", tower_id: rival.id, flight_id: null });
 		expect((await fetch(`${srv.url}/api/v1/towers/${rival.id}`, {
 			method: "PATCH",
 			headers: { ...auth, "content-type": "application/json" },

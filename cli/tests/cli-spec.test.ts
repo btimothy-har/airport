@@ -48,7 +48,7 @@ describeCli("airport CLI behaviour specs", target => {
 		// Controller `place show` with no folder defaults to its tower's own folder.
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
 		const nestedTower = await admin.agents.createTower({ place_key: sub, folder: sub, label: "team-a" });
-		const minted = await admin.http.mintToken({ role: "controller", tower_id: nestedTower.id, flight_id: null, terminal_key: `controller:${nestedTower.id}` });
+		const minted = await admin.http.mintToken({ role: "controller", tower_id: nestedTower.id, flight_id: null });
 		const ctrlShow = await f.run(target, ["place", "show"], {
 			env: { AIRPORT_ROLE: "controller", AIRPORT_SPACE: nestedTower.id, AIRPORT_TOKEN_FILE: minted.token_file, AIRPORT_ADMIN_TOKEN_FILE: "" },
 		});

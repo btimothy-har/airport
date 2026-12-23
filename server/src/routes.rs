@@ -356,7 +356,7 @@ async fn stream_events(
             }
             None => match (
                 auth.identity.tower_id.as_deref(),
-                auth.identity.flight_id.as_deref(),
+                auth.identity.callsign(),
                 auth.identity.terminal_key.as_deref(),
             ) {
                 (Some(t), Some(f), Some(k)) => Some(format!("{t}/{f}@{k}")),

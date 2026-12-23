@@ -111,14 +111,7 @@ async function openBuild() {
 		folder: repo.main,
 		label: repo.label,
 	})).id;
-	const rig = await boot(
-		{ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId, AIRPORT_REPO: repo.main, AIRPORT_REPO_LABEL: repo.label, AIRPORT_MAIN: repo.main },
-		{ server: { running }, tower: false },
-	);
-	const ctrl = await mintController(rig);
-	const pilot = createClient({ baseUrl: running.url, tokenFile: rig.server!.tokenFile });
-
-	await ctrl.agents.upsertFlight(towerId, "a", {
+	await admin.agents.upsertFlight(towerId, "a", {
 		callsign: "a",
 		title: "a",
 		charter: "work",
@@ -128,6 +121,11 @@ async function openBuild() {
 		launched: Date.now(),
 		copy: { kind: "full", path: wt, branch: "wt/a", base: "main" },
 	});
+	const rig = await boot(
+		{ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId, AIRPORT_REPO: repo.main, AIRPORT_REPO_LABEL: repo.label, AIRPORT_MAIN: repo.main },
+		{ server: { running }, tower: false },
+	);
+	const pilot = createClient({ baseUrl: running.url, tokenFile: rig.server!.tokenFile });
 	await pilot.agents.registerSession(towerId, {
 		key: `${towerId}/a@t7`,
 		terminal: "t7",

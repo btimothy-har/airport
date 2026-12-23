@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { components } from "../../client/schema.d.ts";
-import { api, bearer, mintToken, mkFlight, mkTicket, postUpdate } from "./tickets-fixture.ts";
+import { api, bearer, mintToken, mkFlight, mkTicket, postUpdate, setFlightTerminal } from "./tickets-fixture.ts";
 import { testServerEnv } from "../../testing/server.ts";
 
 type AssignResp = components["schemas"]["AssignTicketResponse"];
@@ -108,10 +108,8 @@ async function setupWorld() {
 	const t1 = await mkTower(s.url, s.humanToken, "/work/repo-t1");
 	const t2 = await mkTower(s.url, s.humanToken, "/work/repo-t2");
 	const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t1, terminal_key: "ctrl1" });
-	await mkFlight(s.url, ctrl1, t1, "f1", "term1", "/work/repo-t1");
-	await mkFlight(s.url, ctrl1, t1, "f2", "term2", "/work/repo-t1");
-	const pilot1a = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term1" });
 	const pilot1a2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term1b" });
+	const pilot1a = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term1" });
 	const pilot1b = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f2", terminal_key: "term2" });
 	const ctrl2 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t2, terminal_key: "ctrl2" });
 	await mkFlight(s.url, ctrl2, t2, "f9", "term9", "/work/repo-t2");
@@ -494,6 +492,7 @@ describe("releasing, claiming, and closing", () => {
 		const assigned = await assignTicket(w.url, w.ctrl1, t.id, { terminal_key: "term2", seen_holder: `${w.t1}/f1@term1` });
 		expect(assigned.body.ticket.assigned_to).toBe("term2");
 
+		await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1b");
 		const rel = await mustUpdate(w.url, w.pilot1a2, t.id, { state: "ready", text: "released from sibling terminal" });
 		expect(rel.ticket).toMatchObject({ state: "ready", holder: null, assigned_to: null });
 	});
@@ -919,6 +918,7 @@ describe("controller news, state, and session rows", () => {
 		expect(wtOnly.status).toBe(200);
 		expect(wtOnly.body).toMatchObject({ key: `${w.t1}/f1@term1`, terminal: "term1", worktree: "/work/wt-1", omp_session_id: "omp-1" });
 
+		await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term2");
 		const second = await regSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@term2`, "term2", "run-2");
 		expect(second.status).toBe(201);
 		expect((await patchSession(w.url, w.ctrl1, w.t1, first.body.id, { worktree: "/work/wt-old" })).status).toBe(409);

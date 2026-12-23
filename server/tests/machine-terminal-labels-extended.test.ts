@@ -66,12 +66,12 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		const human = srv.humanToken;
 		const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
 
-		await putFlight(srv, tw1, repo, "keep-1", "t-keep", wtKeep);
-		await putFlight(srv, tw1, repo, "stale-1", "t-stale", wtKeep);
-		await putFlight(srv, tw1, repo, "bare-1", "t-bare", wtKeep);
-		const pKeep = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "keep-1", terminal_key: "t-keep" })).token;
-		const pStale = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "stale-1", terminal_key: "t-stale" })).token;
-		const pBare = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "bare-1", terminal_key: "t-bare" })).token;
+		const keepId = await putFlight(srv, tw1, repo, "keep-1", "t-keep", wtKeep);
+		const staleId = await putFlight(srv, tw1, repo, "stale-1", "t-stale", wtKeep);
+		const bareId = await putFlight(srv, tw1, repo, "bare-1", "t-bare", wtKeep);
+		const pKeep = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: keepId })).token;
+		const pStale = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: staleId })).token;
+		const pBare = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: bareId })).token;
 
 		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/keep-1@t-keep`, terminal: "t-keep", run_id: "r1" });
 		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/stale-1@t-stale`, terminal: "t-stale", run_id: "r1" });
@@ -125,12 +125,12 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		await standIn.waitConnected();
 		const human = srv.humanToken;
 		const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
-		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null, terminal_key: `controller:${tw1}` })).token;
-		await putFlight(srv, tw1, repo, "target-1", "t-target", wt);
-		await putFlight(srv, tw1, repo, "holder-1", "t-holder", wt);
+		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null })).token;
+		const targetId = await putFlight(srv, tw1, repo, "target-1", "t-target", wt);
+		const holderId = await putFlight(srv, tw1, repo, "holder-1", "t-holder", wt);
 		await putFlight(srv, tw1, repo, "rival-1", "t-rival", wt);
-		const pHolder = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "holder-1", terminal_key: "t-holder" })).token;
-		const pTarget = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "target-1", terminal_key: "t-target" })).token;
+		const pHolder = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: holderId })).token;
+		const pTarget = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: targetId })).token;
 		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, pTarget, { key: `${tw1}/target-1@t-target`, terminal: "t-target", run_id: "r1", worktree: wt });
 
 		const tkHeld = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "held", body: "b" }));
@@ -280,7 +280,7 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		await standIn.waitConnected();
 		const backdated = Date.now() - 120_000;
 		const rival = await createTower(srv, srv.humanToken, { place_key: "/other", folder: "/other", workspace_id: "sp-gone" });
-		const rivalTok = await mintTokenFile(srv, { role: "controller", tower_id: rival, flight_id: null, terminal_key: `controller:${rival}` });
+		const rivalTok = await mintTokenFile(srv, { role: "controller", tower_id: rival, flight_id: null });
 		expect((await fetch(`${srv.url}/api/v1/towers/${rival}`, {
 			method: "PATCH",
 			headers: hdrs(srv.humanToken),

@@ -25,7 +25,18 @@ const api = (url: string, token: string | null, method: string, route: string, b
 	});
 
 async function mintToken(url: string, human: string, role: "controller" | "pilot", towerId: string, terminalKey: string, flightId?: string): Promise<string> {
-	const res = await api(url, human, "POST", "/api/v1/tokens", { role, tower_id: towerId, flight_id: flightId ?? null, terminal_key: terminalKey });
+	let resolvedFlightId: string | null = flightId ?? null;
+	if (role === "pilot" && flightId) {
+		const fl = await api(url, human, "PUT", `/api/v1/towers/${towerId}/flights/${flightId}`, {
+			callsign: flightId, title: flightId, charter: "c", terminal: terminalKey, launched: 1000,
+			repo: { key: `/work/${towerId}`, label: "repo", main: `/work/${towerId}` },
+			copy: { kind: "full", path: `/work/${towerId}/wt-${flightId}`, branch: `wt/${flightId}`, base: "main" },
+		});
+		expect(fl.status).toBe(200);
+		const flBody = (await fl.json()) as { id: string };
+		resolvedFlightId = flBody.id;
+	}
+	const res = await api(url, human, "POST", "/api/v1/tokens", { role, tower_id: towerId, flight_id: resolvedFlightId });
 	expect(res.status).toBe(201);
 	const body = (await res.json()) as { token_file: string };
 	return fs.readFileSync(body.token_file, "utf8").trim();

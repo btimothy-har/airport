@@ -11,6 +11,7 @@ import {
 	mkTicket,
 	mkTower,
 	postUpdate,
+	setFlightTerminal,
 } from "./tickets-fixture.ts";
 
 type ErrBody = components["schemas"]["ErrorResponse"];
@@ -95,7 +96,8 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			expect(created.body.assigned_to).toBeNull();
 			expect(created.body.rank).toBeNull();
 
-			const ev = await sse.nextEvent();
+			let ev = await sse.nextEvent();
+			while (ev.type === "inbox_unread_updated") ev = await sse.nextEvent();
 			expect(ev.type).toBe("ticket_created");
 			expect(ev.tower_id).toBe(w.t1);
 			expect(ev.data as TicketCreatedEventData).toEqual({
@@ -853,7 +855,9 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect((await postUpdate(w.url, w.pilot1b, t1.id, { state: "done", text: "other note" })).status).toBe(403);
 		expect((await postUpdate(w.url, w.pilot1a, t1.id, { state: "ready", text: "release done" })).status).toBe(403);
 		expect((await postUpdate(w.url, w.pilot1a, t1.id, { state: "claimed", text: "self reclaim" })).status).toBe(409);
+		await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1b");
 		expect((await postUpdate(w.url, w.pilot1a2, t1.id, { state: "claimed", text: "stale assign" })).status).toBe(409);
+		await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1");
 		expect((await postUpdate(w.url, w.pilot1b, t1.id, { state: "claimed", text: "other claim" })).status).toBe(409);
 
 		// Controller and human may note on a done ticket.

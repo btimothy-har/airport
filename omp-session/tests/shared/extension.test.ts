@@ -256,7 +256,7 @@ describe("the environment", () => {
 		expect((await flight.server!.admin.tickets.get(1)).ticket).toMatchObject({ place_key: ALPHA.main, place_label: ALPHA.label, filed_by: sessionName });
 		await flight.server!.admin.tickets.postUpdate(1, { state: "ready", text: "" });
 		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
-		expect((await flight.run("ticket", { op: "list" })).text).toBe(`${LISTING}\n#1 [claimed] t · held by a (you) · Test task · last: claimed`);
+		expect((await flight.run("ticket", { op: "list" })).text).toBe(`${LISTING}\n#1 [claimed] t · held by a (you) · Flight a · last: claimed`);
 		expect(await flight.fire("tool_call", { toolName: "bash" }, flight.ctx({ cwd: main }))).toMatchObject({ block: true });
 		unchanged(await flight.fire("tool_call", { toolName: "bash" }, flight.ctx({ cwd: flight.dir })));
 	});

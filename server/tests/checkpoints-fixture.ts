@@ -103,11 +103,11 @@ export async function mintPilot(
 		}),
 	});
 	expect(putFlight.status).toBe(200);
+	const fl = (await putFlight.json()) as { id: string };
 	const minted = await mintTokenFile(srv, {
 		role: "pilot",
 		tower_id: towerId,
-		flight_id: flightId,
-		terminal_key: terminalKey,
+		flight_id: fl.id,
 	});
 	if (register) {
 		await registerSession(srv, towerId, minted.token, key, terminalKey, ompSessionId);
@@ -139,7 +139,6 @@ export async function setupTower(placeKey = "/work/project-a") {
 		role: "controller",
 		tower_id: towerId,
 		flight_id: null,
-		terminal_key: ctrlTerminal,
 	});
 	await registerSession(srv, towerId, ctrl.token, ctrlKey, ctrlTerminal, "omp-row-initial");
 	return { home, srv, towerId, ctrlKey, ctrl: ctrl.token };

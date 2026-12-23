@@ -271,7 +271,7 @@ describe("report", () => {
 		git(repo.main, "config", "user.name", "Alice Example");
 		const rig = await boot(
 			{ ...SERVER_FLIGHT_ENV, AIRPORT_REPO: repo.main, AIRPORT_REPO_LABEL: repo.label, AIRPORT_MAIN: repo.main },
-			{ server: { place: { key: repo.main, path: repo.main, label: repo.label, repo: { key: repo.key, label: repo.label, main: repo.main } } } },
+			{ server: { flightTitle: "Other task", place: { key: repo.main, path: repo.main, label: repo.label, repo: { key: repo.key, label: repo.label, main: repo.main } } } },
 		);
 		await rig.server!.admin.tickets.create({ place_key: repo.main, place_label: repo.label, title: "Rework billing parser", body: "b" });
 		scriptReporter(rig, summaryFile({ happened: 'Flight a of tower alpha: Alice Example of exampleorg worked on ledger-svc in Orders API, on host git.example.invalid; ticket "Rework billing parser".' }));

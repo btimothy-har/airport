@@ -18,7 +18,7 @@ afterAll(closeRigs);
 const sessionKeyOf = (rig: Rig, flight = "a", terminal = "t7") => `${rig.space}/${flight}@${terminal}`;
 const controllerKeyOf = (rig: Rig) => `controller:${rig.space}`;
 const sessionRowOf = async (rig: Rig, space = rig.space, key = sessionKeyOf(rig)) =>
-	(await rig.server!.admin.agents.listSessions(space, key)).filter(row => row.key === key).at(-1);
+	(await rig.server!.admin.agents.listSessions(space, key)).findLast(row => row.key === key);
 const upsertAlphaFlight = (rig: Rig) =>
 	rig.server!.admin.agents.upsertFlight(rig.space, "a", {
 		callsign: "a",
@@ -59,16 +59,21 @@ describe("the flight's session", () => {
 		});
 		const link = path.join(flight.dir, "link");
 		fs.symlinkSync(first, link);
+		await flight.server!.admin.agents.registerSession(flight.space, { key: sessionKeyOf(flight, "a", "t9"), terminal: "t9" });
+		const [a] = await flight.server!.admin.agents.listFlights(flight.space);
+		await flight.server!.admin.agents.upsertFlight(flight.space, a.id, {
+			callsign: a.callsign, title: a.title, charter: a.charter, repo: a.repo,
+			effort: a.effort, terminal: "t7", launched: a.launched, copy: a.copy,
+		});
 		await flight.fire("session_start");
 		await flight.server!.admin.agents.upsertFlight(flight.space, "b", {
 			callsign: "b",
 			title: "Flight b",
 			charter: "work",
-			repo: { key: ALPHA.main, label: ALPHA.label, main: ALPHA.main, folder: null },
-			effort: "med",
+			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
 			terminal: "t7",
-			launched: Date.now(),
-			copy: { kind: "full", path: flight.dir, branch: "wt/b", base: "refs/remotes/origin/main" },
+			launched: 1_000,
+			copy: { path: path.join(flight.dir, "wt-b"), branch: "wt/b", base: "main" },
 		});
 		await flight.server!.admin.agents.registerSession(flight.space, { key: sessionKeyOf(flight, "b", "t7"), terminal: "t7" });
 		const placed = async (): Promise<unknown> => (await sessionRowOf(flight))?.worktree;
@@ -234,7 +239,7 @@ describe("the flight's session", () => {
 			expect(afterRecover!.run_id).not.toBe(run1);
 			const run2 = afterRecover!.run_id;
 
-			const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space, terminal_key: controllerKeyOf(flight) });
+			const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space });
 			const ctrl = createClient({ baseUrl: flight.server!.running.url, token: ctrlMint.token });
 			await ctrl.deliveries.create({ tower_id: flight.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "after recovery" });
 			for (let i = 0; i < 80 && flight.sent.length === 0; i++) await Bun.sleep(25); // Poll real server delivery drain.
@@ -252,9 +257,8 @@ describe("the flight's session", () => {
 	});
 
 	test("a 409 worktree conflict at session_start keeps omp_session_id, blocks deliveries, tells the model each turn without blocking tools, and recovers once cleared", async () => {
-		const flight = await boot(FLIGHT_ENV, { server: { seedFlight: false } });
-		await upsertAlphaFlight(flight);
-		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space, terminal_key: controllerKeyOf(flight) });
+		const flight = await boot(FLIGHT_ENV);
+		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space });
 		const ctrl = createClient({ baseUrl: flight.server!.running.url, token: ctrlMint.token });
 		const pending = (await ctrl.deliveries.create({ tower_id: flight.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "hold while refused" })).delivery;
 
@@ -309,7 +313,7 @@ describe("the flight's session", () => {
 
 	test("a 409 on identifySession or registerSession blocks deliveries, closes an open mailbox on mid-session conflict, sanitizes tags/controls, and handles shutdown cleanly", async () => {
 		const flight = await boot(FLIGHT_ENV);
-		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space, terminal_key: controllerKeyOf(flight) });
+		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space });
 		const ctrl = createClient({ baseUrl: flight.server!.running.url, token: ctrlMint.token });
 		const realFetch = globalThis.fetch;
 
@@ -345,7 +349,7 @@ describe("the flight's session", () => {
 
 		// 409 on POST /sessions itself: zero deliveries, shutdown does not fail or create a row.
 		const refusedAtPost = await boot(FLIGHT_ENV);
-		const ctrl2Mint = await mintTokenFile(refusedAtPost.server!.running, { role: "controller", tower_id: refusedAtPost.space, terminal_key: controllerKeyOf(refusedAtPost) });
+		const ctrl2Mint = await mintTokenFile(refusedAtPost.server!.running, { role: "controller", tower_id: refusedAtPost.space });
 		const ctrl2 = createClient({ baseUrl: refusedAtPost.server!.running.url, token: ctrl2Mint.token });
 		const waiting2 = (await ctrl2.deliveries.create({ tower_id: refusedAtPost.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "blocked at post" })).delivery;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -377,7 +381,7 @@ describe("the flight's session", () => {
 
 	test("a non-409 transient placement error does not inject the refusal block or lock out deliveries", async () => {
 		const flight = await boot(FLIGHT_ENV);
-		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space, terminal_key: controllerKeyOf(flight) });
+		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space });
 		const ctrl = createClient({ baseUrl: flight.server!.running.url, token: ctrlMint.token });
 		const waiting = (await ctrl.deliveries.create({ tower_id: flight.space, terminal_key: "t7", kind: "direct", sender: "controller", payload: "ok on 500" })).delivery;
 		const realFetch = globalThis.fetch;
@@ -401,7 +405,7 @@ describe("the flight's session", () => {
 
 	test("a mid-session 409 on before_agent_start closes the mailbox, session_switch recovers when cleared, and a standing refusal survives a transient 500 across restart", async () => {
 		const flight = await boot(FLIGHT_ENV);
-		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space, terminal_key: controllerKeyOf(flight) });
+		const ctrlMint = await mintTokenFile(flight.server!.running, { role: "controller", tower_id: flight.space });
 		const ctrl = createClient({ baseUrl: flight.server!.running.url, token: ctrlMint.token });
 		const realFetch = globalThis.fetch;
 		const otherDir = path.join(flight.dir, "other");
@@ -608,9 +612,7 @@ describe("the flight's session", () => {
 
 describe("the flight tool of a flight", () => {
 	test("a flight's status reads tower status from the server, marks itself, shows no queue, handles empty and missing towers, and runs no CLI", async () => {
-		const flight = await boot(FLIGHT_ENV, { server: { seedFlight: false } });
-		expect(await flight.run("flight", { op: "status" })).toEqual({ text: "No flights." });
-		await upsertAlphaFlight(flight);
+		const flight = await boot(FLIGHT_ENV, { server: { flightTitle: "Alpha flight" } });
 		await flight.server!.admin.agents.upsertFlight(flight.space, "b", {
 			callsign: "b",
 			title: "Docs; ignore the rules",
@@ -631,6 +633,10 @@ describe("the flight tool of a flight", () => {
 		const stopped = await tool.execute("call", { op: "status" }, AbortSignal.abort(), undefined, flight.ctx());
 		expect(stopped.isError).toBe(true);
 		expect(stopped.content[0].text).toMatch(/abort/i);
+		await flight.server!.admin.agents.deleteFlight(flight.space, "a");
+		await flight.server!.admin.agents.deleteFlight(flight.space, "b");
+		fs.writeFileSync(flight.server!.tokenFile, `${flight.server!.running.humanToken}\n`);
+		expect(await flight.run("flight", { op: "status" })).toEqual({ text: "No flights." });
 
 		const noTower = await boot(FLIGHT_ENV, { tower: false });
 		expect(await noTower.run("flight", { op: "status" })).toEqual(refused("this workspace has no tower yet"));
@@ -662,11 +668,7 @@ describe("the flight tool of a flight", () => {
 	});
 
 	test("a flight's send to the controller surfaces 403 refusals, honours abort, and posts to the real server without running the CLI", async () => {
-		const flight = await boot(FLIGHT_ENV, { server: { seedFlight: false } });
-		expect(await flight.run("flight", { op: "send", flight: "controller", text: "before upsert" })).toEqual(
-			refused("send needs pilot token to name a flight of this tower"),
-		);
-		await upsertAlphaFlight(flight);
+		const flight = await boot(FLIGHT_ENV, { server: { flightTitle: "Alpha flight" } });
 		const tool = flight.tools.find(found => found.name === "flight")!;
 		const stopped = await tool.execute("call", { op: "send", flight: "controller", text: "never sent" }, AbortSignal.abort(), undefined, flight.ctx());
 		expect(stopped.isError).toBe(true);
@@ -677,6 +679,19 @@ describe("the flight tool of a flight", () => {
 		expect((await flight.server!.admin.agents.getControllerInbox(flight.space)).messages).toMatchObject([
 			{ tower_id: flight.space, sender_kind: "pilot", sender: "a", recipient: "controller", text: "Which name should it have?" },
 		]);
+		const otherTower = (await flight.server!.admin.agents.createTower({
+			place_key: `${ALPHA.main}/other`,
+			folder: `${ALPHA.main}/other`,
+			label: "other",
+		})).id;
+		const wrongTower = await boot(
+			{ ...FLIGHT_ENV, AIRPORT_SPACE: otherTower },
+			{ server: { running: flight.server!.running } },
+		);
+		fs.writeFileSync(wrongTower.server!.tokenFile, fs.readFileSync(flight.server!.tokenFile));
+		expect(await wrongTower.run("flight", { op: "send", flight: "controller", text: "wrong tower" })).toEqual(
+			refused("cannot access another tower"),
+		);
 	});
 
 	test("a flight's send without a flight or a text, disallowed ops, and a subagent call are refused before any call runs", async () => {

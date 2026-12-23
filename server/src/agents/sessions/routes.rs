@@ -169,7 +169,13 @@ fn resolve_pilot_caller<'a>(
             "pilot token missing terminal_key",
         ));
     };
-    let Some(own_flight) = auth.identity.flight_id.as_deref().filter(|s| !s.is_empty()) else {
+    let Some(own_flight) = auth
+        .identity
+        .flight_id
+        .as_ref()
+        .map(|f| f.as_str())
+        .filter(|s| !s.is_empty())
+    else {
         return Err(api_error(
             StatusCode::FORBIDDEN,
             "forbidden",

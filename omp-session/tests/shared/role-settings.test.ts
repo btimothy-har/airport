@@ -151,8 +151,14 @@ describe("per-role host settings overlays on pinned omp", () => {
 		const running = await startServer(mkHome());
 		const admin = createClient({ baseUrl: running.url, token: running.humanToken });
 		const towerId = (await admin.agents.createTower({ place_key: ALPHA.main, folder: ALPHA.main, label: TOWER.label })).id;
-		const ctrlMint = await mintTokenFile(running, { role: "controller", tower_id: towerId, terminal_key: "t1" });
-		const pilotMint = await mintTokenFile(running, { role: "pilot", tower_id: towerId, flight_id: "a", terminal_key: "t7" });
+		const seededFlight = await admin.agents.upsertFlight(towerId, "a", {
+			callsign: "a", title: "Flight a", charter: "Work",
+			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+			effort: "med", terminal: "t7", launched: Date.now(),
+			copy: { kind: "full", path: path.join(home, "wt-a"), branch: "wt/a", base: "main" },
+		});
+		const ctrlMint = await mintTokenFile(running, { role: "controller", tower_id: towerId });
+		const pilotMint = await mintTokenFile(running, { role: "pilot", tower_id: towerId, flight_id: seededFlight.id });
 
 		const ctrlEnv = {
 			AIRPORT_ROLE: "controller",

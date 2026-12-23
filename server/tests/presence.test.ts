@@ -102,11 +102,26 @@ async function mkTower(url: string, tok: string, place = "t1") {
 	return (await res.json()) as { id: string };
 }
 
-async function mint(url: string, tok: string, body: Record<string, unknown>) {
+async function mint(url: string, tok: string, body: Record<string, unknown>, seedFlight = true) {
+	const { terminal_key, ...reqBody } = body;
+	if (seedFlight && reqBody.role === "pilot" && typeof reqBody.tower_id === "string" && typeof reqBody.flight_id === "string") {
+		const fl = await fetch(`${url}/api/v1/towers/${reqBody.tower_id}/flights/${reqBody.flight_id}`, {
+			method: "PUT",
+			headers: jsonBearer(tok),
+			body: JSON.stringify({
+				callsign: reqBody.flight_id, title: reqBody.flight_id, charter: "c", terminal: typeof terminal_key === "string" ? terminal_key : "p1", launched: 1000,
+				repo: { key: `/work/r-${reqBody.tower_id}`, label: "r", main: `/work/p-${reqBody.tower_id}` },
+				copy: { kind: "full", path: `/work/wt-${reqBody.flight_id}`, branch: `wt/${reqBody.flight_id}`, base: "main" },
+			}),
+		});
+		expect(fl.status).toBe(200);
+		const flBody = (await fl.json()) as { id: string };
+		reqBody.flight_id = flBody.id;
+	}
 	const res = await fetch(`${url}/api/v1/tokens`, {
 		method: "POST",
 		headers: jsonBearer(tok),
-		body: JSON.stringify(body),
+		body: JSON.stringify(reqBody),
 	});
 	expect(res.status).toBe(201);
 	const data = (await res.json()) as MintResp;
@@ -201,20 +216,6 @@ async function waitForSseClose(home: string) {
 	throw new Error("server did not observe the SSE disconnect");
 }
 
-async function putFlight(url: string, token: string, towerId: string, callsign: string, terminal: string) {
-	const res = await fetch(`${url}/api/v1/towers/${towerId}/flights/${callsign}`, {
-		method: "PUT",
-		headers: jsonBearer(token),
-		body: JSON.stringify({
-			callsign, title: callsign, charter: "test",
-			repo: { key: "/work/r-t1", label: "r", main: "/work/p-t1" },
-			effort: "med", terminal, launched: 1000,
-			copy: { kind: "full", path: `/work/wt-${callsign}`, branch: `b-${callsign}`, base: "main" },
-		}),
-	});
-	expect(res.status).toBe(200);
-}
-
 describe("server session presence", () => {
 	test("sessions start live, survive SSE disconnect, and refuse stale or Herdr-ended runs", async () => {
 		const home = mkHome();
@@ -224,7 +225,6 @@ describe("server session presence", () => {
 		const { id: towerId } = await mkTower(url, humanToken);
 		const ctrl = await mint(url, humanToken, { role: "controller", tower_id: towerId, terminal_key: `controller:${towerId}` });
 		const pilot = await mint(url, humanToken, { role: "pilot", tower_id: towerId, flight_id: "f1", terminal_key: "p1" });
-		await putFlight(url, humanToken, towerId, "f1", "p1");
 		const key = `${towerId}/f1@p1`;
 		const query = `?tower_id=${towerId}&session_key=${encodeURIComponent(key)}`;
 		const register = (run_id?: string) => registerSession(url, pilot.raw, towerId, { key, terminal: "p1", run_id });
@@ -275,7 +275,6 @@ describe("server session presence", () => {
 		await standIn.waitConnected();
 		const { id: towerId } = await mkTower(url, humanToken);
 		const pilot = await mint(url, humanToken, { role: "pilot", tower_id: towerId, flight_id: "f1", terminal_key: "p1" });
-		await putFlight(url, humanToken, towerId, "f1", "p1");
 		const key = `${towerId}/f1@p1`;
 		expect((await registerSession(url, pilot.raw, towerId, { key, terminal: "p1", run_id: "r1" })).status).toBe(201);
 		const sameRun = await registerSession(url, pilot.raw, towerId, { key, terminal: "p1" });
@@ -311,13 +310,6 @@ describe("server session presence", () => {
 			flight_id: null,
 			terminal_key: `controller:${towerId}`,
 		});
-		const pilot = await mint(url, humanToken, {
-			role: "pilot",
-			tower_id: towerId,
-			flight_id: "falcon-10",
-			terminal_key: "p1",
-		});
-
 		const putRes = await fetch(`${url}/api/v1/towers/${towerId}/flights/falcon-10`, {
 			method: "PUT",
 			headers: jsonBearer(ctrl.raw),
@@ -334,10 +326,14 @@ describe("server session presence", () => {
 		});
 		expect(putRes.status).toBe(200);
 		const flightBefore = (await putRes.json()) as Record<string, unknown>;
+		const pilot = await mint(url, humanToken, {
+			role: "pilot",
+			tower_id: towerId,
+			flight_id: flightBefore.id,
+		}, false);
 		expect("presence" in flightBefore).toBe(false);
 		const towerBefore = (await (await fetch(`${url}/api/v1/towers/${towerId}`, { headers: bearer(humanToken) })).json()) as Record<string, unknown>;
 		expect("controller_presence" in towerBefore).toBe(false);
-
 		expect((await registerSession(url, pilot.raw, towerId, { key: `${towerId}/falcon-10@p1`, terminal: "p1", run_id: "r1" })).status).toBe(201);
 		const flightsAfter = (await (await fetch(`${url}/api/v1/towers/${towerId}/flights`, { headers: bearer(ctrl.raw) })).json()) as {
 			flights: Array<{ presence?: string; run_id?: string }>;
@@ -360,10 +356,7 @@ describe("server session presence", () => {
 		const { id: towerId } = await mkTower(url, humanToken);
 		const { id: otherTowerId } = await mkTower(url, humanToken, "t2");
 		const p1 = await mint(url, humanToken, { role: "pilot", tower_id: towerId, flight_id: "falcon-10", terminal_key: "p1" });
-		const p1New = await mint(url, humanToken, { role: "pilot", tower_id: towerId, flight_id: "falcon-10", terminal_key: "p1b" });
 		const p2 = await mint(url, humanToken, { role: "pilot", tower_id: otherTowerId, flight_id: "heron-20", terminal_key: "p2" });
-		await putFlight(url, humanToken, towerId, "falcon-10", "p1");
-		await putFlight(url, humanToken, otherTowerId, "heron-20", "p2");
 
 		expect(
 			(await registerSession(url, p1.raw, towerId, { key: `${towerId}/falcon-10@p1`, terminal: "p1", run_id: "r1", worktree: "/work/wt-shared" })).status,
@@ -402,6 +395,7 @@ describe("server session presence", () => {
 			expect(patchBody.message).toBe(expectedMsg);
 		}
 		// Same flight registering a new terminal in its own working copy and continuing its omp_session_id is allowed.
+		const p1New = await mint(url, humanToken, { role: "pilot", tower_id: towerId, flight_id: "falcon-10", terminal_key: "p1b" });
 		expect(
 			(
 				await registerSession(url, p1New.raw, towerId, {

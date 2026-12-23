@@ -175,19 +175,9 @@ describe("omp-session against the server", () => {
 		flight.sessionId = "omp-2";
 		await flight.fire("session_switch", {}, flight.ctx({ cwd: moved }));
 
-		// Register a second flight `<space>/a0@t70` so both sessions exist; sessionRow must match exact key.
-		await flight.server!.admin.agents.upsertFlight(flight.space, "a0", {
-			callsign: "a0",
-			title: "Flight a0",
-			charter: "work",
-			repo: { key: ALPHA.main, label: ALPHA.label, main: ALPHA.main, folder: null },
-			effort: "med",
-			terminal: "t70",
-			launched: Date.now(),
-			copy: { kind: "full", path: moved, branch: "wt/a0", base: "refs/remotes/origin/main" },
-		});
-		await flight.server!.admin.agents.registerSession(flight.space, { key: `${flight.space}/a0@t70`, terminal: "t70" });
-		await flight.server!.admin.agents.updateSession(flight.space, `${flight.space}/a0@t70`, { terminal: "t70", omp_session_id: "omp-sibling" });
+		// Register a prefix-matching sibling after `<space>/a@t7` so it lists first (newest first); sessionRow must still match exact key.
+		await flight.server!.admin.agents.registerSession(flight.space, { key: `${sessionName}0`, terminal: "t70", run_id: "run_0000000000000099" });
+		await flight.server!.admin.agents.updateSession(flight.space, `${sessionName}0`, { terminal: "t70", omp_session_id: "omp-sibling" });
 		const store = openSessionStore({ [SERVER_URL_FILE_ENV]: flight.server!.running.urlFile, [TOKEN_FILE_ENV]: flight.server!.tokenFile });
 		expect(await store.sessionRow(flight.space, sessionName)).toEqual({
 			key: sessionName,
@@ -686,19 +676,6 @@ describe("omp-session against the server", () => {
 		return { controller, flight };
 	}
 
-	async function registerFlightA(controller: Rig, flight: Rig) {
-		await controller.server!.admin.agents.upsertFlight(controller.space, "a", {
-			callsign: "a",
-			title: "Test task",
-			charter: "work",
-			repo: { key: ALPHA.main, label: ALPHA.label, main: ALPHA.main, folder: null },
-			effort: "med",
-			terminal: "t7",
-			launched: Date.now(),
-			copy: { kind: "full", path: flight.dir, branch: "wt/a", base: "refs/remotes/origin/main" },
-		});
-	}
-
 	test("flight watch persists the controller's look interval on the server", async () => {
 		const { controller } = await bootPair();
 		expect(await controller.run("flight", { op: "watch", seconds: 45 })).toEqual({ text: "pushed notices are on" });
@@ -707,7 +684,6 @@ describe("omp-session against the server", () => {
 
 	test("a pushed inbox notice counts unread updates without quoting agent text or moving the server cursors", async () => {
 		const { controller, flight } = await bootPair();
-		await registerFlightA(controller, flight);
 		expect(await flight.run("ticket", { op: "file", title: "Server news task", text: "body" })).toEqual({
 			text: "filed #1: the controller decides when it is ready",
 		});
@@ -738,7 +714,6 @@ describe("omp-session against the server", () => {
 
 	test("flight updates shows ticket news without quoting blocked reasons, quotes pilot messages below the marking line, and advances both cursors", async () => {
 		const { controller, flight } = await bootPair();
-		await registerFlightA(controller, flight);
 		expect(await flight.run("ticket", { op: "file", title: "Server news task", text: "body" })).toEqual({
 			text: "filed #1: the controller decides when it is ready",
 		});
@@ -767,7 +742,6 @@ describe("omp-session against the server", () => {
 
 	test("flight updates shows a pilot's let-go line and labels an unlisted message author as closed when status is requested", async () => {
 		const { controller, flight } = await bootPair();
-		await registerFlightA(controller, flight);
 		expect(await controller.run("ticket", { op: "file", title: "Release test", text: "body" })).toEqual({ text: "filed #1" });
 		expect(await controller.run("ticket", { op: "ready", ticket: 1 })).toEqual({ text: "ready, in this order: #1" });
 		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
