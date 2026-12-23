@@ -45,8 +45,7 @@ export function renderDelivery(delivery: Delivery): RenderResult {
 			return { ok: true, message: envelope(delivery.sender, delivery.nonce, delivery.payload) };
 		}
 		case "assignment": {
-			// The server's ticket-assign route sets sender to `controller:<tower_id>`, whereas direct controller creates use `"controller"`.
-			if (delivery.sender !== CONTROLLER_SENDER && delivery.sender !== `${CONTROLLER_SENDER}:${delivery.tower_id}`) {
+			if (delivery.sender !== CONTROLLER_SENDER) {
 				return { ok: false, reason: "with a sender it does not know" };
 			}
 			if (typeof delivery.payload !== "object" || delivery.payload === null || Array.isArray(delivery.payload)) {
@@ -82,7 +81,8 @@ export function createServerMailbox(s: AirportSession, hooks?: { onRunEnded?: ()
 	let drainAgain = false;
 	// Entries waiting on omp's `message_start` for an idle hand-off; drain claims no new row while non-empty so two plain sends never race.
 	const waiting = new Map<string, (mode?: AckMode) => void>();
-
+	// Delivery IDs already handed to omp in this process, preventing double delivery if a same-process run rotation resets a claimed plan_check before message_start.
+	const handed = new Set<number>();
 	const told = (error: unknown): void => {
 		session?.ui.notify(scrub(`the airport's mailbox: ${error instanceof Error ? error.message : String(error)}`), "error");
 	};
@@ -123,10 +123,10 @@ export function createServerMailbox(s: AirportSession, hooks?: { onRunEnded?: ()
 			else finish();
 		};
 		waiting.set(closing, end);
+		handed.add(id);
 		try {
 			pi.sendUserMessage(message, { attribution: "agent" }).catch(() => end("failed"));
 		} catch {
-			// Synchronous throw, like rejection, means omp did not take the message: ack `failed`.
 			end("failed");
 		}
 		return promise;
@@ -165,6 +165,10 @@ export function createServerMailbox(s: AirportSession, hooks?: { onRunEnded?: ()
 				if (!session) break;
 				const claimed = await claimNext(pending);
 				if (!claimed) break;
+				if (handed.has(claimed.id)) {
+					await safeAck(claimed.id, "idle_started");
+					continue;
+				}
 				const rendered = renderDelivery(claimed);
 				if (!rendered.ok) {
 					await safeAck(claimed.id, "failed");

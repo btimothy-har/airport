@@ -95,10 +95,11 @@ pub(super) fn str_to_sender_kind(s: &str) -> rusqlite::Result<DeliverySenderKind
 }
 
 pub(super) fn project_sender(sender_kind: DeliverySenderKind, callsign: Option<String>) -> String {
+    use crate::agents::identities::store::project_agent_sender;
+    use airport_protocol::AgentKind;
     match sender_kind {
         DeliverySenderKind::Controller => "controller".to_string(),
         DeliverySenderKind::Program => "airport".to_string(),
         DeliverySenderKind::Human => "human".to_string(),
-        DeliverySenderKind::Pilot => callsign.unwrap_or_default(),
     }
 }

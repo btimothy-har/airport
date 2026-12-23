@@ -92,7 +92,17 @@ export function registerFlight(s: AirportSession): void {
 			runEnded = true;
 		},
 	});
-
+	const baseRepair = s.repairMailbox;
+	s.repairMailbox = () => {
+		if (!registered && refusedReason === undefined) {
+			void ensureRegistered().then(
+				() => baseRepair?.(),
+				() => baseRepair?.(),
+			);
+			return;
+		}
+		baseRepair?.();
+	};
 	pi.on("session_start", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return;
 		if (ended) {

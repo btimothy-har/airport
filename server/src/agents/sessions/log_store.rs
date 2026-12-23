@@ -9,7 +9,6 @@ use crate::agents::sessions::store::{
 };
 use crate::agents::towers::store::{require_active_tower, require_tower};
 use crate::contract::ServerEvent;
-use crate::deliveries::reset::reset_claimed_plan_check_deliveries_tx;
 use crate::identifiers::{is_session_id_shape, mint_session_id};
 use crate::store::{Store, StoreError, internal, now_ms};
 use airport_protocol::AgentKind;
@@ -266,7 +265,7 @@ pub fn register_session(
     let cfg = store.cfg();
     let now = now_ms();
 
-    let (view, replaced_run, event, reset_events) = store.with_conn(|conn| {
+    let (view, replaced_run, events) = store.with_conn(|conn| {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(internal)?;
         require_active_tower(&tx, tower_id)?;
 
@@ -307,7 +306,7 @@ pub fn register_session(
             .optional()
             .map_err(internal)?;
 
-        let (view, replaced_run, ev, reset_evs) = match live {
+        let (view, replaced_run, evs) = match live {
             // Transition 2: live session & (req.run_id is None OR matches live.run_id) -> update in place.
             Some((live_id, live_run))
                 if req_run_id.is_none() || req_run_id.as_deref() == Some(live_run.as_str()) =>
@@ -326,7 +325,7 @@ pub fn register_session(
                     )
                     .map_err(internal)?;
                 }
-                (load_session_view_conn(&tx, &live_id)?, None, None, Vec::new())
+                (load_session_view_conn(&tx, &live_id)?, None, Vec::new())
             }
             // Transition 3 & 4: replace live session (if any) and insert a fresh session row.
             live_opt => {
@@ -360,19 +359,13 @@ pub fn register_session(
                         .map_err(internal)?;
                 }
                 let view = load_session_view_conn(&tx, &new_id)?;
-                let ev = insert_presence_event(&tx, cfg, tower_id, &view, now)?;
-                let reset_evs = reset_claimed_plan_check_deliveries_tx(
-                    &tx,
-                    cfg,
-                    tower_id,
-                    &agent.id,
-                    now,
-                )?;
-                (view, replaced, Some(ev), reset_evs)
+                let mut evs = vec![insert_presence_event(&tx, cfg, tower_id, &view, now)?];
+                evs.extend(crate::deliveries::reset::reset_claimed_plan_check_deliveries_tx(&tx, cfg, tower_id, &agent.id, now)?);
+                (view, replaced, evs)
             }
         };
         tx.commit().map_err(internal)?;
-        Ok((view, replaced_run, ev, reset_evs))
+        Ok((view, replaced_run, evs))
     })?;
 
     let started_run = event.is_some();

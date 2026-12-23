@@ -398,7 +398,6 @@ pub fn upsert_flight(
                 removed: false,
             }),
         )?;
-        let _ = current_terminal;
         tx.commit().map_err(internal)?;
         let _ = events_tx.send(event);
         Ok(saved)

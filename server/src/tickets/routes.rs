@@ -213,6 +213,13 @@ pub(crate) async fn assign_ticket_op(
     wait: bool,
 ) -> Result<AssignTicketResponse, Response> {
     let caller = store::resolve_caller(&state.store, &auth.identity).map_err(map_err)?;
+    let delivery_actors = crate::deliveries::store::resolve_ticket_assignment_actors(
+        &state.store,
+        ticket_id,
+        &caller,
+        &req.terminal_key,
+    )
+    .map_err(map_err)?;
     let rec = store::record_assignment(
         &state.store,
         &state.events_tx,
@@ -272,50 +279,20 @@ pub(crate) async fn assign_ticket_op(
         armed: true,
     });
 
-    let (recipient_agent_id, sender_kind, sender_agent_id) = state
-        .store
-        .with_conn(|conn| {
-            use crate::agents::identities::store::controller_agent_id_conn;
-            use rusqlite::OptionalExtension;
-            let recipient: Option<String> = conn
-                .query_row(
-                    "SELECT a.id
-                     FROM agents a
-                     JOIN agent_state s ON s.agent_id = a.id
-                     JOIN flights f ON f.id = a.flight_id
-                     JOIN flight_state fs ON fs.flight_id = f.id
-                     WHERE a.tower_id = ?1 AND a.kind = 'pilot' AND fs.status = 'open' AND s.terminal = ?2",
-                    rusqlite::params![&tower_id, &rec.terminal_key],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(|e| crate::store::StoreError::Internal(e.to_string()))?;
-            let recipient = recipient.ok_or_else(|| {
-                crate::store::StoreError::NotFound(format!(
-                    "pilot agent for terminal '{}' not found in tower '{tower_id}'",
-                    rec.terminal_key
-                ))
-            })?;
-            let (sk, sa) = if auth.identity.role == crate::auth::TokenRole::Human {
-                (airport_protocol::DeliverySenderKind::Human, None)
-            } else {
-                let ctrl = controller_agent_id_conn(conn, &tower_id)?.ok_or_else(|| {
-                    crate::store::StoreError::NotFound(format!(
-                        "controller agent not found for tower '{tower_id}'"
-                    ))
-                })?;
-                (airport_protocol::DeliverySenderKind::Controller, Some(ctrl))
-            };
-            Ok((airport_protocol::AgentId::new(recipient), sk, sa))
-        })
-        .map_err(map_err)?;
-
+    let actors = delivery_actors
+        .filter(|a| a.tower_id == tower_id)
+        .ok_or_else(|| {
+            map_err(crate::store::StoreError::NotFound(format!(
+                "pilot agent for target '{}' not found in tower '{tower_id}'",
+                rec.terminal_key
+            )))
+        })?;
     let deliv_req = CreateDeliveryRequest {
         tower_id,
-        recipient_agent_id,
+        recipient_agent_id: actors.recipient_agent_id,
         kind: DeliveryKind::Assignment,
-        sender_kind,
-        sender_agent_id,
+        sender_kind: actors.sender_kind,
+        sender_agent_id: actors.sender_agent_id,
         payload: json!({
             "ticket_id": ticket_id,
             "sent_back": rec.sent_back,

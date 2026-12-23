@@ -52,7 +52,13 @@ describe("POST /api/v1/machine/towers/{tower_id}/messages", () => {
 		const r2 = await api<SendRes>(srv, pilotA, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: "wren-2", text: "  hi  " });
 		const a2 = await p2;
 		expect(r2).toEqual({ status: 200, body: { delivery_id: a2.id, outcome: "queued_aside", text: "sent to wren-2" } });
-		expect(a2.payload).toBe("hi");
+		expect(a2).toMatchObject({
+			recipient_agent_id: wren.pilot_agent_id,
+			sender_kind: "pilot",
+			sender_agent_id: owl.pilot_agent_id,
+			sender: "owl-1",
+			payload: "hi",
+		});
 
 		const p3 = ackNext(srv, pilotB, wren.pilot_agent_id, "failed");
 		const r3 = await api<Err>(srv, pilotA, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: "wren-2", text: "fail" });

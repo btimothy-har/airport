@@ -213,11 +213,6 @@ describe("renderDelivery", () => {
 			MESSAGE("0123456789ab", assignText(42, false, "focus on tests")),
 		],
 		[
-			"assignment with tower-scoped controller actor sender",
-			sampleDelivery({ kind: "assignment", sender: `controller:${SPACE}`, payload: { ticket_id: 42, sent_back: true, text: null } }),
-			MESSAGE("0123456789ab", assignText(42, true, "")),
-		],
-		[
 			"assignment with omitted text",
 			sampleDelivery({ kind: "assignment", sender: "controller", payload: { ticket_id: 7, sent_back: false } }),
 			MESSAGE("0123456789ab", assignText(7, false, "")),
@@ -237,6 +232,7 @@ describe("renderDelivery", () => {
 		["plan_hold non-controller sender", sampleDelivery({ kind: "plan_hold", sender_kind: "pilot", sender_agent_id: PEER_AGENT_ID, sender: "wren-74", payload: "hi" }), "with a sender it does not know"],
 		["plan_hold non-string payload", sampleDelivery({ kind: "plan_hold", payload: 123 }), "with a payload it does not understand"],
 		["assignment non-controller sender", sampleDelivery({ kind: "assignment", sender_kind: "pilot", sender_agent_id: PEER_AGENT_ID, sender: "wren-74", payload: { ticket_id: 1, sent_back: false } }), "with a sender it does not know"],
+		["assignment tower-scoped controller actor sender", sampleDelivery({ kind: "assignment", sender: `controller:${SPACE}`, payload: { ticket_id: 42, sent_back: true, text: null } }), "with a sender it does not know"],
 		["assignment another tower controller sender", sampleDelivery({ kind: "assignment", sender: "controller:other-tower", payload: { ticket_id: 1, sent_back: false } }), "with a sender it does not know"],
 		["assignment non-positive ticket_id", sampleDelivery({ kind: "assignment", payload: { ticket_id: 0, sent_back: false } }), "with a payload it does not understand"],
 		["assignment non-boolean sent_back", sampleDelivery({ kind: "assignment", payload: { ticket_id: 1, sent_back: "no" } }), "with a payload it does not understand"],
@@ -279,7 +275,7 @@ describe("flight server mailbox", () => {
 		const peer = await mintPeer(rig, "b", "t9");
 		rig.idle = () => false;
 
-		// Real server ticket-assign path (`PUT /api/v1/tickets/{id}/assignment`) emits sender `controller:<space>`.
+		// Real server ticket-assign path (`PUT /api/v1/tickets/{id}/assignment`) emits sender `controller`.
 		const ticket = await ctrl.tickets.create({
 			place_key: ALPHA.main,
 			place_label: ALPHA.label,

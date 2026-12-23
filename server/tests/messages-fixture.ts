@@ -217,11 +217,11 @@ export async function ackNext(
 	token: string,
 	recipientAgentId: string,
 	mode: "idle_started" | "queued_aside" | "failed",
-): Promise<{ id: number; payload: unknown }> {
+): Promise<components["schemas"]["Delivery"]> {
 	const row = await waitNextPending(srv, token, recipientAgentId, "no pending delivery appeared");
-	await api(srv, token, "POST", `/api/v1/deliveries/${row.id}/claim`);
+	const claimed = await api<components["schemas"]["Delivery"]>(srv, token, "POST", `/api/v1/deliveries/${row.id}/claim`);
 	await api(srv, token, "POST", `/api/v1/deliveries/${row.id}/ack`, { mode });
-	return { id: row.id, payload: row.payload };
+	return claimed.body;
 }
 
 export async function withdrawNext(srv: RunningServer, token: string, recipientAgentId: string): Promise<number> {

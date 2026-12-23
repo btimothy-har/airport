@@ -506,12 +506,15 @@ async fn stream_events(
         let _close_guard = close_guard;
         let _conn_guard = conn_guard;
         let mut last_sent_id = plan.latest_id;
-        if let Some(reason) = plan.resync {
-            if !send_or_shutdown(
-                &tx,
-                &mut shutdown_rx,
-                &mut close_rx,
-                sse_frame(&resync_event(reason, plan.latest_id)),
+        let matches = |ev: &ServerEvent| {
+            matches_event_for_caller(
+                &store,
+                ev,
+                &identity,
+                caller_agent_id.as_ref(),
+                own_place.as_deref(),
+                tower_id.as_deref(),
+                scope.as_ref(),
             )
             .await
             {
@@ -540,15 +543,7 @@ async fn stream_events(
                 crate::agents::towers::notifier::InboxNotifier::initial_inbox_unread_event(
                     &store, ctrl_tower, clock, &herdr,
                 )
-            && matches_event_for_caller(
-                &store,
-                &ev,
-                &identity,
-                caller_agent_id.as_ref(),
-                own_place.as_deref(),
-                tower_id.as_deref(),
-                scope.as_ref(),
-            )
+            && matches(&ev)
             && !send_or_shutdown(&tx, &mut shutdown_rx, &mut close_rx, sse_frame(&ev)).await
         {
             return;
@@ -570,16 +565,7 @@ async fn stream_events(
                             }
                             last_sent_id = ev.id;
                         }
-                        if matches_event_for_caller(
-                            &store,
-                            &ev,
-                            &identity,
-                            caller_agent_id.as_ref(),
-                            own_place.as_deref(),
-                            tower_id.as_deref(),
-                            scope.as_ref(),
-                        ) && !send_or_shutdown(&tx, &mut shutdown_rx, &mut close_rx, sse_frame(&ev)).await
-                        {
+                        if matches(&ev) && !send_or_shutdown(&tx, &mut shutdown_rx, &mut close_rx, sse_frame(&ev)).await {
                             break;
                         }
                     }

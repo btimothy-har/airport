@@ -24,6 +24,24 @@ fn bad_request(msg: impl Into<String>) -> Response {
     api_error(StatusCode::BAD_REQUEST, "bad_request", msg)
 }
 
+fn resolve_controller_agent(
+    state: &AppState,
+    tower_id: &str,
+) -> Result<airport_protocol::AgentId, Response> {
+    match state
+        .store
+        .with_conn(|conn| controller_agent_id_conn(conn, tower_id))
+    {
+        Ok(Some(id)) => Ok(id),
+        Ok(None) => Err(api_error(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "controller agent not found for tower",
+        )),
+        Err(e) => Err(map_err(e)),
+    }
+}
+
 pub async fn send_message(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -81,19 +99,9 @@ pub async fn send_message(
             return bad_request(msg);
         }
         if req.to == CONTROLLER_SENDER {
-            let ctrl_agent = match state
-                .store
-                .with_conn(|conn| controller_agent_id_conn(conn, &tower_id))
-            {
-                Ok(Some(id)) => id,
-                Ok(None) => {
-                    return api_error(
-                        StatusCode::NOT_FOUND,
-                        "not_found",
-                        "controller agent not found for tower",
-                    );
-                }
-                Err(e) => return map_err(e),
+            let ctrl_agent = match resolve_controller_agent(&state, &tower_id) {
+                Ok(id) => id,
+                Err(resp) => return resp,
             };
             if let Err(e) = messages_store::insert_message(
                 &state.store,
@@ -124,19 +132,9 @@ pub async fn send_message(
         if let Err(msg) = check_text("send", &req.text, false, false) {
             return bad_request(msg);
         }
-        let ctrl_agent = match state
-            .store
-            .with_conn(|conn| controller_agent_id_conn(conn, &tower_id))
-        {
-            Ok(Some(id)) => id,
-            Ok(None) => {
-                return api_error(
-                    StatusCode::NOT_FOUND,
-                    "not_found",
-                    "controller agent not found for tower",
-                );
-            }
-            Err(e) => return map_err(e),
+        let ctrl_agent = match resolve_controller_agent(&state, &tower_id) {
+            Ok(id) => id,
+            Err(resp) => return resp,
         };
         (ctrl_agent, req.text)
     };

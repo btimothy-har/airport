@@ -4,7 +4,7 @@ use crate::messages::contract::{DirectMessage, MessageEventData, MessageSenderKi
 use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, internal, now_ms};
 use crate::text::{MAX_TEXT, scrub_output};
 use airport_protocol::{AgentId, AgentKind};
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 use tokio::sync::broadcast;
 
 pub const MESSAGES_DDL: &str = "
@@ -47,10 +47,11 @@ fn str_to_sender_kind(s: &str) -> rusqlite::Result<MessageSenderKind> {
 }
 
 fn project_sender(sender_kind: MessageSenderKind, callsign: Option<String>) -> Option<String> {
+    use crate::agents::identities::store::project_agent_sender;
     match sender_kind {
         MessageSenderKind::Program => None,
-        MessageSenderKind::Controller => Some("controller".to_string()),
-        MessageSenderKind::Pilot => callsign,
+        MessageSenderKind::Controller => project_agent_sender(AgentKind::Controller, None),
+        MessageSenderKind::Pilot => project_agent_sender(AgentKind::Pilot, callsign),
     }
 }
 
@@ -79,33 +80,6 @@ pub struct NewMessage<'a> {
     pub at: i64,
 }
 
-fn load_agent_display_tx(
-    tx: &Transaction<'_>,
-    tower_id: &str,
-    agent_id: &AgentId,
-    role_label: &str,
-) -> Result<(AgentKind, Option<String>), StoreError> {
-    let row: Option<(String, Option<String>)> = tx
-        .query_row(
-            "SELECT a.kind, f.callsign
-             FROM agents a
-             LEFT JOIN flights f ON f.id = a.flight_id
-             WHERE a.id = ?1 AND a.tower_id = ?2",
-            params![agent_id.as_str(), tower_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()
-        .map_err(internal)?;
-    let Some((kind_s, callsign)) = row else {
-        return Err(StoreError::NotFound(format!(
-            "{role_label} agent '{}' not found in tower '{tower_id}'",
-            agent_id.as_str()
-        )));
-    };
-    let kind = AgentKind::parse(&kind_s)
-        .ok_or_else(|| StoreError::Internal(format!("unknown agent kind '{kind_s}'")))?;
-    Ok((kind, callsign))
-}
 
 pub(crate) fn insert_message_tx(
     tx: &Transaction<'_>,
@@ -146,10 +120,20 @@ pub(crate) fn insert_message_tx(
         ));
     }
     require_tower(tx, msg.tower_id)?;
-    let _ = load_agent_display_tx(tx, msg.tower_id, msg.recipient_agent_id, "recipient")?;
+    let _ = crate::agents::identities::store::load_agent_in_tower_conn(
+        tx,
+        msg.tower_id,
+        msg.recipient_agent_id,
+        "recipient",
+    )?;
     let sender_display = match msg.sender_agent_id {
         Some(sid) => {
-            let (kind, callsign) = load_agent_display_tx(tx, msg.tower_id, sid, "sender")?;
+            let (kind, callsign) = crate::agents::identities::store::load_agent_in_tower_conn(
+                tx,
+                msg.tower_id,
+                sid,
+                "sender",
+            )?;
             let expected_kind = match msg.sender_kind {
                 MessageSenderKind::Controller => AgentKind::Controller,
                 MessageSenderKind::Pilot => AgentKind::Pilot,

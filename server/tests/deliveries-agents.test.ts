@@ -240,4 +240,50 @@ describe("deliveries and messages bound to agent IDs", () => {
 			).status,
 		).toBe(404);
 	});
+
+	test("assigning a ticket to a terminal with a token but no open flight returns 404 without recording or emitting ticket_assigned", async () => {
+		const { home, srv, towerId, ctrlToken, putFlight } = await setupTower("deliv-assign-404");
+		const repo = path.join(home, "repo");
+		await putFlight("owl-1", "t1");
+		const owlTok = (await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: "owl-1", terminal_key: "t1" })).token;
+		await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: "ghost-1", terminal_key: "term-no-flight" });
+		const created = await api<{ id: number }>(srv, srv.humanToken, "POST", "/api/v1/tickets", {
+			place_key: repo,
+			place_label: "Repo",
+			title: "Assign check",
+			body: "body",
+		});
+		expect(created.status).toBe(201);
+		expect((await api(srv, ctrlToken, "POST", `/api/v1/tickets/${created.body.id}/updates`, { state: "ready", text: "go" })).status).toBe(201);
+
+		const ac = new AbortController();
+		const sseRes = await fetch(`${srv.url}/api/v1/events?tower_id=${towerId}&scope=ticket_assigned,message_created`, {
+			headers: { authorization: `Bearer ${ctrlToken}` },
+			signal: ac.signal,
+		});
+		expect(sseRes.status).toBe(200);
+		const reader = sseRes.body!.getReader();
+		const dec = new TextDecoder();
+		let chunks = "";
+		const readUntilSentinel = (async () => {
+			while (!chunks.includes("event: message_created")) {
+				const { value, done } = await reader.read();
+				if (done) break;
+				chunks += dec.decode(value, { stream: true });
+			}
+			ac.abort();
+		})();
+
+		const assignRes = await api(srv, ctrlToken, "PUT", `/api/v1/tickets/${created.body.id}/assignment`, {
+			terminal_key: "term-no-flight",
+		});
+		expect(assignRes.status).toBe(404);
+		// Sentinel event flushes the SSE stream deterministically with no fixed sleep.
+		expect((await api(srv, owlTok, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: "controller", text: "sentinel" })).status).toBe(200);
+		await readUntilSentinel;
+
+		const ticketAfter = await api<{ ticket: { assigned_to: string | null } }>(srv, ctrlToken, "GET", `/api/v1/tickets/${created.body.id}`);
+		expect(ticketAfter.body.ticket.assigned_to).toBeNull();
+		expect(chunks).not.toContain("event: ticket_assigned");
+	});
 });
