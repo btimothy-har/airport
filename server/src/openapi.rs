@@ -407,8 +407,10 @@ pub fn openapi_json() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::body::Body;
-    use axum::http::{Method, Request, StatusCode};
+    use axum::{
+        body::Body,
+        http::{Method, Request, StatusCode},
+    };
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 

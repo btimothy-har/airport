@@ -8,8 +8,8 @@ use std::time::Duration;
 use airport_machine::launch::FLIGHT_TEMPLATE;
 use airport_machine::{HerdrClient, HerdrEndpoint, env_of};
 use airport_protocol::{
-    Callsign, FlightEffort, FlightId, FlightRecord, FlightStatus, PlaceRef, Tower, WorkingCopyKind,
-    WorkingCopyRecord,
+    AgentId, Callsign, FlightEffort, FlightId, FlightRecord, FlightStatus, PlaceRef, Tower,
+    WorkingCopyKind, WorkingCopyRecord,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};

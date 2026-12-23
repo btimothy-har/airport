@@ -1,8 +1,8 @@
 use super::*;
 use airport_machine::{StatusState, TerminalStatus};
 use airport_protocol::{
-    Callsign, FlightEffort, FlightId, FlightStatus, PlaceRef, Ticket, TicketState, WorkingCopyKind,
-    WorkingCopyRecord,
+    AgentId, Callsign, FlightEffort, FlightId, FlightStatus, PlaceRef, Ticket, TicketState,
+    WorkingCopyKind, WorkingCopyRecord,
 };
 use http_body_util::BodyExt;
 use std::collections::BTreeMap;

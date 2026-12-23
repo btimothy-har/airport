@@ -14,19 +14,26 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use std::collections::HashMap;
 use tokio::sync::broadcast;
 
+pub use crate::agents::sessions::log_store::update_session;
 pub(crate) use crate::agents::sessions::log_store::{
     end_sessions_for_agents_tx, mark_terminal_sessions_ended,
 };
 
-fn str_to_presence(s: &str) -> rusqlite::Result<SessionPresence> {
-    match s {
-        "live" => Ok(SessionPresence::Live),
-        "ended" => Ok(SessionPresence::Ended),
-        _ => Err(rusqlite::Error::InvalidColumnType(
-            5,
-            "presence".into(),
-            rusqlite::types::Type::Text,
-        )),
+pub(crate) fn project_session_key(
+    tower_id: &str,
+    kind: AgentKind,
+    callsign: Option<&str>,
+    agent_id: &AgentId,
+    terminal: Option<&str>,
+) -> String {
+    match kind {
+        AgentKind::Controller => format!("{tower_id}/controller"),
+        AgentKind::Pilot => format!(
+            "{tower_id}/{}@{}",
+            callsign.unwrap_or(""),
+            terminal.unwrap_or("")
+        ),
+        AgentKind::Checker => format!("{tower_id}/checker/{agent_id}"),
     }
 }
 
@@ -46,7 +53,7 @@ pub(crate) fn str_to_reason(s: &str) -> rusqlite::Result<SessionEndedReason> {
         "closed" => Ok(SessionEndedReason::Closed),
         "tower_ended" => Ok(SessionEndedReason::TowerEnded),
         _ => Err(rusqlite::Error::InvalidColumnType(
-            7,
+            12,
             "ended_reason".into(),
             rusqlite::types::Type::Text,
         )),

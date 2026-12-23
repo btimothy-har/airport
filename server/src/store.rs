@@ -534,17 +534,19 @@ pub(crate) fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
         .transpose()?;
     let ctrl_term: Option<String> = r.get(11)?;
     let controller = r
-        .get::<_, Option<String>>(11)?
-        .map(|s| {
-            serde_json::from_str(&s).map_err(|e| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    11,
-                    rusqlite::types::Type::Text,
-                    Box::new(e),
-                )
-            })
-        })
-        .transpose()?;
+        .get::<_, Option<String>>(10)?
+        .zip(ctrl_term.as_ref())
+        .zip(r.get::<_, Option<String>>(12)?)
+        .zip(r.get::<_, Option<i64>>(13)?)
+        .map(
+            |(((aid, terminal), tab), since)| airport_protocol::ControllerRecord {
+                agent_id: Some(airport_protocol::AgentId::new(aid)),
+                terminal: terminal.clone(),
+                tab,
+                since,
+                launched: since,
+            },
+        );
     Ok(Tower {
         id: r.get(0)?,
         place_key: r.get(1)?,

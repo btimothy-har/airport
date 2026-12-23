@@ -124,11 +124,30 @@ pub fn validate_create_request(
     req: &CreateCompactionCheckpointRequest,
     caller: CheckpointCaller<'_>,
 ) -> Result<ValidatedCreateRequest, StoreError> {
-    let session_key = validate_id("session_key", &req.session_key, MAX_ID_CHARS)?;
-    if is_controller && req.flight_id.is_some() {
-        return Err(StoreError::BadRequest(
-            "controller checkpoints must not specify flight_id".into(),
-        ));
+    let session_id = match req.session_id.as_ref() {
+        Some(sid) => Some(SessionId::new(validate_id(
+            "session_id",
+            sid.as_str(),
+            MAX_ID_CHARS,
+        )?)),
+        None => None,
+    };
+    let session_key =
+        validate_optional_id("session_key", req.session_key.as_deref(), MAX_ID_CHARS)?;
+    match caller {
+        CheckpointCaller::Controller if req.flight_id.is_some() => {
+            return Err(StoreError::BadRequest(
+                "controller checkpoints must not specify flight_id".into(),
+            ));
+        }
+        CheckpointCaller::Pilot(own_flight)
+            if req.flight_id.as_deref().is_some_and(|f| f != own_flight) =>
+        {
+            return Err(StoreError::Forbidden(
+                "pilots may only create checkpoints for their own flight".into(),
+            ));
+        }
+        _ => {}
     }
     let _omp_session_id = validate_optional_id(
         "omp_session_id",
@@ -294,6 +313,190 @@ fn row_to_summary(r: &rusqlite::Row<'_>) -> rusqlite::Result<CompactionCheckpoin
     })
 }
 
+fn is_controller_session_key(tower_id: &str, sk: &str) -> bool {
+    sk == format!("controller:{tower_id}") || sk == format!("{tower_id}/controller")
+}
+
+fn parse_pilot_session_key<'a>(tower_id: &str, sk: &'a str) -> Option<(&'a str, &'a str)> {
+    let rest = sk.strip_prefix(tower_id)?.strip_prefix('/')?;
+    let (callsign, terminal) = rest.split_once('@')?;
+    if callsign.is_empty() || terminal.is_empty() {
+        return None;
+    }
+    Some((callsign, terminal))
+}
+
+fn pilot_agent_id_by_callsign(
+    tx: &Transaction<'_>,
+    tower_id: &str,
+    callsign: &str,
+) -> Result<Option<AgentId>, StoreError> {
+    tx.query_row(
+        "SELECT a.id
+         FROM agents a
+         JOIN flights f ON f.id = a.flight_id
+         JOIN flight_state fs ON fs.flight_id = f.id
+         WHERE a.tower_id = ?1 AND a.kind = 'pilot' AND (f.callsign = ?2 OR f.id = ?2)
+         ORDER BY (fs.status = 'open') DESC, f.created_at DESC, a.created_at DESC
+         LIMIT 1",
+        params![tower_id, callsign],
+        |r| Ok(AgentId::new(r.get::<_, String>(0)?)),
+    )
+    .optional()
+    .map_err(internal)
+}
+
+fn fetch_session_by_id(
+    tx: &Transaction<'_>,
+    tower_id: &str,
+    session_id: &SessionId,
+) -> Result<Option<ResolvedSession>, StoreError> {
+    tx.query_row(
+        "SELECT s.id, a.id, a.kind, f.callsign, s.terminal, s.omp_session_id
+         FROM sessions s
+         JOIN agents a ON a.id = s.agent_id
+         LEFT JOIN flights f ON f.id = a.flight_id
+         WHERE s.id = ?1 AND a.tower_id = ?2",
+        params![session_id.as_str(), tower_id],
+        row_to_resolved_session,
+    )
+    .optional()
+    .map_err(internal)
+}
+
+fn resolve_session_for_agent(
+    tx: &Transaction<'_>,
+    tower_id: &str,
+    agent_id: &AgentId,
+) -> Result<ResolvedSession, StoreError> {
+    let current: Option<String> = tx
+        .query_row(
+            "SELECT current_session_id FROM agent_state WHERE agent_id = ?1",
+            params![agent_id.as_str()],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(internal)?
+        .flatten();
+    if let Some(sid) = current
+        && let Some(resolved) = fetch_session_by_id(tx, tower_id, &SessionId::new(sid))?
+    {
+        return Ok(resolved);
+    }
+    tx.query_row(
+        "SELECT s.id, a.id, a.kind, f.callsign, s.terminal, s.omp_session_id
+         FROM sessions s
+         JOIN agents a ON a.id = s.agent_id
+         LEFT JOIN flights f ON f.id = a.flight_id
+         WHERE s.agent_id = ?1 AND a.tower_id = ?2
+         ORDER BY s.started_at DESC, s.id DESC
+         LIMIT 1",
+        params![agent_id.as_str(), tower_id],
+        row_to_resolved_session,
+    )
+    .optional()
+    .map_err(internal)?
+    .ok_or_else(|| StoreError::Conflict("agent has no session for checkpoint".into()))
+}
+
+fn resolve_checkpoint_session(
+    tx: &Transaction<'_>,
+    tower_id: &str,
+    caller: CheckpointCaller<'_>,
+    req: &ValidatedCreateRequest,
+) -> Result<ResolvedSession, StoreError> {
+    if let Some(sid) = &req.session_id {
+        let resolved = fetch_session_by_id(tx, tower_id, sid)?.ok_or_else(|| {
+            StoreError::NotFound(format!(
+                "session '{}' not found for tower '{tower_id}'",
+                sid.as_str()
+            ))
+        })?;
+        match caller {
+            CheckpointCaller::Human => {}
+            CheckpointCaller::Controller if resolved.agent_kind != AgentKind::Controller => {
+                return Err(StoreError::Forbidden(
+                    "controller checkpoints must reference this tower's controller session".into(),
+                ));
+            }
+            CheckpointCaller::Pilot(own_callsign)
+                if resolved.flight_callsign.as_deref() != Some(own_callsign) =>
+            {
+                return Err(StoreError::Forbidden(
+                    "pilots may only create checkpoints for their own flight".into(),
+                ));
+            }
+            _ => {}
+        }
+        return Ok(resolved);
+    }
+
+    if let Some(sk) = &req.session_key {
+        if is_controller_session_key(tower_id, sk) {
+            if matches!(caller, CheckpointCaller::Pilot(_)) {
+                return Err(StoreError::Forbidden(
+                    "pilot checkpoints must use their own flight session_key".into(),
+                ));
+            }
+            let agent_id = controller_agent_id_conn(tx, tower_id)?.ok_or_else(|| {
+                StoreError::Conflict("agent has no session for checkpoint".into())
+            })?;
+            return resolve_session_for_agent(tx, tower_id, &agent_id);
+        }
+        if let Some((callsign, _terminal)) = parse_pilot_session_key(tower_id, sk) {
+            match caller {
+                CheckpointCaller::Controller => {
+                    return Err(StoreError::Forbidden(
+                        "controller checkpoints must use this tower's controller session_key"
+                            .into(),
+                    ));
+                }
+                CheckpointCaller::Pilot(own_callsign) if callsign != own_callsign => {
+                    return Err(StoreError::Forbidden(
+                        "pilot checkpoints must use their own flight session_key".into(),
+                    ));
+                }
+                _ => {}
+            }
+            let agent_id =
+                pilot_agent_id_by_callsign(tx, tower_id, callsign)?.ok_or_else(|| {
+                    StoreError::NotFound(format!("session '{sk}' not found for tower '{tower_id}'"))
+                })?;
+            return resolve_session_for_agent(tx, tower_id, &agent_id);
+        }
+        return match caller {
+            CheckpointCaller::Controller => Err(StoreError::Forbidden(
+                "controller checkpoints must use this tower's controller session_key".into(),
+            )),
+            CheckpointCaller::Pilot(_) => Err(StoreError::Forbidden(
+                "pilot checkpoints must use their own flight session_key".into(),
+            )),
+            CheckpointCaller::Human => Err(StoreError::BadRequest(format!(
+                "invalid session_key '{sk}' for tower '{tower_id}'"
+            ))),
+        };
+    }
+
+    match caller {
+        CheckpointCaller::Human => Err(StoreError::BadRequest(
+            "human checkpoints must specify session_id or session_key".into(),
+        )),
+        CheckpointCaller::Controller => {
+            let agent_id = controller_agent_id_conn(tx, tower_id)?.ok_or_else(|| {
+                StoreError::Conflict("agent has no session for checkpoint".into())
+            })?;
+            resolve_session_for_agent(tx, tower_id, &agent_id)
+        }
+        CheckpointCaller::Pilot(own_callsign) => {
+            let agent_id =
+                pilot_agent_id_by_callsign(tx, tower_id, own_callsign)?.ok_or_else(|| {
+                    StoreError::Conflict("agent has no session for checkpoint".into())
+                })?;
+            resolve_session_for_agent(tx, tower_id, &agent_id)
+        }
+    }
+}
+
 pub fn create_checkpoint(
     store: &Store,
     tower_id: &str,
@@ -403,30 +606,45 @@ pub fn list_checkpoints(
                 conditions.push("f.id = ?".to_string());
                 bind_values.push(req_flight.to_string());
             }
-            Some(flight) => {
-                let total: i64 = conn
-                    .query_row(
-                        "SELECT COUNT(*) FROM compaction_checkpoints WHERE tower_id = ?1 AND flight_id = ?2",
-                        params![tower_id, flight],
-                        |r| r.get(0),
-                    )
-                    .map_err(internal)?;
-                let mut stmt = conn
-                    .prepare(&format!(
-                        "SELECT {SELECT_COLS} FROM compaction_checkpoints
-                         WHERE tower_id = ?1 AND flight_id = ?2
-                         ORDER BY seq DESC
-                         LIMIT ?3"
-                    ))
-                    .map_err(internal)?;
-                let rows = stmt
-                    .query_map(params![tower_id, flight, limit], row_to_summary)
-                    .map_err(internal)?
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(internal)?;
-                (total, rows)
-            }
-        };
+            conditions.push("f.callsign = ?".to_string());
+            bind_values.push(own_callsign.to_string());
+        } else if let Some(req_flight) = filter.flight_id {
+            conditions.push("(f.id = ? OR f.callsign = ?)".to_string());
+            bind_values.push(req_flight.to_string());
+            bind_values.push(req_flight.to_string());
+        }
+
+        if let Some(sid) = filter.session_id {
+            conditions.push("c.session_id = ?".to_string());
+            bind_values.push(sid.as_str().to_string());
+        }
+        if let Some(aid) = filter.agent_id {
+            conditions.push("a.id = ?".to_string());
+            bind_values.push(aid.as_str().to_string());
+        }
+
+        let where_sql = conditions.join(" AND ");
+        let total: i64 = conn
+            .query_row(
+                &format!("SELECT COUNT(*) {FROM_JOIN} WHERE {where_sql}"),
+                params_from_iter(bind_values.iter()),
+                |r| r.get(0),
+            )
+            .map_err(internal)?;
+
+        let mut list_params: Vec<&dyn ToSql> =
+            bind_values.iter().map(|s| s as &dyn ToSql).collect();
+        list_params.push(&limit);
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT {SELECT_COLS} {FROM_JOIN} WHERE {where_sql} ORDER BY c.seq DESC LIMIT ?"
+            ))
+            .map_err(internal)?;
+        let mut rows = stmt
+            .query_map(params_from_iter(list_params), row_to_summary)
+            .map_err(internal)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(internal)?;
         rows.reverse();
         let more = (total - rows.len() as i64).max(0);
         Ok(CompactionCheckpointListResponse {

@@ -113,7 +113,6 @@ fn tower_place_key(conn: &Connection, tower_id: &str) -> Result<String, StoreErr
     .ok_or_else(|| StoreError::NotFound(format!("tower '{tower_id}' not found")))
 }
 
-
 pub fn create_tower(
     store: &Store,
     req: crate::agents::towers::CreateTowerRequest,
@@ -624,7 +623,6 @@ pub(crate) fn clear_terminal_activity_marks(
         Ok(towers)
     })
 }
-
 
 fn parse_ticket_state(s: &str) -> Option<crate::tickets::TicketState> {
     match s {

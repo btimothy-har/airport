@@ -3,8 +3,8 @@ use crate::agents::sessions::RegisterSessionRequest;
 use crate::agents::sessions::store as sessions_store;
 use airport_machine::{CoreInfo, Snapshot, StatusState, StreamEvent, TerminalStatus};
 use airport_protocol::{
-    Callsign, CreateTowerRequest, FlightEffort, FlightId, FlightStatus, PlaceRef, WorkingCopyKind,
-    WorkingCopyRecord,
+    AgentId, Callsign, CreateTowerRequest, FlightEffort, FlightId, FlightStatus, PlaceRef,
+    WorkingCopyKind, WorkingCopyRecord,
 };
 use http_body_util::BodyExt;
 use std::collections::BTreeMap;
