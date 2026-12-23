@@ -152,6 +152,7 @@ describe("Herdr feed automatic reconciliation", () => {
 
 		const tk1 = await holdTicket(srv.url, tok, pilot1, "/tmp/p1", "claimed", { terminal_key: "p1", seen_holder: `${t1}/f1@p1` });
 		const tk2 = await holdTicket(srv.url, tok, pilot1, "/tmp/p1", "blocked", { terminal_key: "p2", seen_holder: `${t1}/f1@p1` });
+		await putFlight(srv.url, tok, t1, "fo", "p1");
 		const tkOrphan = await holdTicket(srv.url, tok, pilotOrphan, "/tmp/p1", "blocked");
 		const tk3 = await holdTicket(srv.url, tok, pilot2, "/tmp/p1", "claimed", { terminal_key: "p2", seen_holder: `${t1}/f2@p2` });
 		const tk4 = await holdTicket(srv.url, tok, pilot3, "/tmp/p1", "claimed");
@@ -304,13 +305,13 @@ describe("Herdr feed automatic reconciliation", () => {
 		const t1Res = await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1", folder: "/tmp/p1" });
 		expect(t1Res.status).toBe(201);
 		const t1 = ((await t1Res.json()) as { id: string }).id;
+		await putFlight(srv.url, tok, t1, "f1", "p_fin");
+		await putFlight(srv.url, tok, t1, "f2", "p_absent");
+		await putFlight(srv.url, tok, t1, "f3", "p_live");
 		const pilotFin = (await mintTokenFile(srv, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "p_fin" })).token;
 		const tk = await holdTicket(srv.url, tok, pilotFin, "/tmp/p1", "claimed");
 
 		// Registering a session whose terminal Herdr already reports finished settles immediately and releases its ticket.
-		await putFlight(srv.url, tok, t1, "f1", "p_fin");
-		await putFlight(srv.url, tok, t1, "f2", "p_absent");
-		await putFlight(srv.url, tok, t1, "f3", "p_live");
 		const regFin = await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f1@p_fin`, terminal: "p_fin", run_id: "r1" });
 		expect(regFin.status).toBe(201);
 		expect(await regFin.json()).toMatchObject({ key: `${t1}/f1@p_fin`, run_id: "r1", presence: "ended", ended_reason: "process_gone" });

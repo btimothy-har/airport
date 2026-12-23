@@ -165,6 +165,7 @@ describe("agents client", () => {
 		const srv = await startServer(mkHome());
 		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
 		const tower = await admin.agents.createTower({ place_key: "/tmp/t1", folder: "/tmp/t1" });
+		await admin.agents.upsertFlight(tower.id, "a", { callsign: "a", title: "A", charter: "c", terminal: "t7", launched: Date.now(), repo: { key: "/tmp/t1", label: "t1", main: "/tmp/t1" }, copy: { kind: "full", path: "/tmp/wt-a", branch: "b", base: "main" } });
 		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: tower.id, flight_id: "a", terminal_key: "t7" });
 		const pilot = createClient({ baseUrl: srv.url, tokenFile: pilotMint.token_file });
 		const ticket = await pilot.tickets.create({ place_key: "/tmp/t1", place_label: "t1", title: "inbox item", body: "b" });
@@ -175,7 +176,7 @@ describe("agents client", () => {
 		expect(plain.updates[0].ticket_id).toBe(ticket.id);
 
 		const withStatus = await admin.agents.getControllerInbox(tower.id, { includeStatus: true });
-		expect(withStatus.status).toMatchObject({ tower_id: tower.id, flights: [] });
+		expect(withStatus.status).toMatchObject({ tower_id: tower.id });
 
 		const remaining = await admin.agents.markInboxRead(tower.id, {
 			cursor: plain.cursor,

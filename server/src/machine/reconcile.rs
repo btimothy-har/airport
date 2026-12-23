@@ -176,18 +176,21 @@ fn find_orphan_holders(
     tower_id: &str,
     mut term_matches: impl FnMut(&str, &str, &str) -> bool,
 ) -> Result<Vec<String>, StoreError> {
-    let prefix = format!("{tower_id}/");
     store.with_conn(|conn| {
         let mut stmt = conn
             .prepare(
-                "SELECT DISTINCT holder FROM tickets
-                 WHERE holder IS NOT NULL AND state IN ('claimed', 'blocked')
-                   AND instr(holder, ?1) = 1
-                 ORDER BY holder ASC",
+                "SELECT DISTINCT hf.tower_id || '/' || hf.callsign || '@' || COALESCE(hast.terminal, '')
+                 FROM tickets t
+                 JOIN flights hf ON hf.id = t.holding_flight_id
+                 JOIN agents ha ON ha.id = t.holding_agent_id
+                 JOIN agent_state hast ON hast.agent_id = ha.id
+                 WHERE t.holder_kind = 'flight' AND t.state IN ('claimed', 'blocked')
+                   AND hf.tower_id = ?1
+                 ORDER BY 1 ASC",
             )
             .map_err(internal)?;
         let holders = stmt
-            .query_map(params![prefix], |r| r.get::<_, String>(0))
+            .query_map(params![tower_id], |r| r.get::<_, String>(0))
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;

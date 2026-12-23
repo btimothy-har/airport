@@ -45,7 +45,7 @@ impl TestDb {
             .with_conn(|conn| {
                 conn.execute_batch("PRAGMA synchronous = OFF;")
                     .map_err(internal)?;
-                crate::tickets::actors::seed_test_world(conn, PLACE_A, PLACE_B)
+                crate::tickets::test_support::seed_test_world(conn, PLACE_A, PLACE_B)
             })
             .expect("seed test towers");
         let (events_tx, _) = broadcast::channel(64);

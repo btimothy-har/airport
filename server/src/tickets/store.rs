@@ -3,7 +3,8 @@ use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
 pub use crate::tickets::actors::{CallerScope, resolve_caller};
 pub(crate) use crate::tickets::actors::{
-    StoredTicket, TICKET_FROM, TICKET_SELECT, holder_belongs_to_other_tower, row_to_stored_ticket,
+    HOLDER_DISPLAY_SQL, StoredTicket, TICKET_FROM, TICKET_SELECT, holder_belongs_to_other_tower,
+    row_to_stored_ticket,
 };
 use crate::tickets::contract::{
     CloseReason, CreateTicketRequest, LabelColour, LabelName, ListedTicket, Ticket,
@@ -660,8 +661,10 @@ pub fn list_tickets(
             .prepare(&format!(
                 "SELECT {TICKET_SELECT} {TICKET_FROM}
                  WHERE (?1 = 0 OR t.state <> 'closed')
-                   AND (?2 IS NULL OR EXISTS (
-                       SELECT 1 FROM ticket_labels g WHERE g.ticket_id = t.id AND g.label = ?2
+                   AND (?2 IS NULL OR {HOLDER_DISPLAY_SQL} = ?2)
+                   AND (?3 IS NULL OR COALESCE(aast.terminal, af.callsign) = ?3)
+                   AND (?4 IS NULL OR EXISTS (
+                       SELECT 1 FROM ticket_labels g WHERE g.ticket_id = t.id AND g.label = ?4
                    ))
                  ORDER BY (t.state <> 'ready') ASC,
                           CASE t.state WHEN 'ready' THEN t.rank END ASC,
@@ -669,7 +672,12 @@ pub fn list_tickets(
             ))
             .map_err(internal)?
             .query_map(
-                params![i64::from(open_only), label_param],
+                params![
+                    i64::from(open_only),
+                    holder_param,
+                    assigned_param,
+                    label_param
+                ],
                 row_to_stored_ticket,
             )
             .map_err(internal)?
@@ -682,24 +690,6 @@ pub fn list_tickets(
                     .is_none_or(|ps| ps.iter().any(|p| p == &s.ticket.place_key))
             })
             .filter(|s| state_strs.is_empty() || state_strs.contains(&state_to_str(s.ticket.state)))
-            .filter(|s| {
-                holder_param.as_deref().is_none_or(|h| {
-                    s.ticket.holder.as_deref() == Some(h)
-                        || s.holding_flight_id
-                            .as_ref()
-                            .map(airport_protocol::FlightId::as_str)
-                            == Some(h)
-                })
-            })
-            .filter(|s| {
-                assigned_param.as_deref().is_none_or(|a| {
-                    s.ticket.assigned_to.as_deref() == Some(a)
-                        || s.assigned_flight_id
-                            .as_ref()
-                            .map(airport_protocol::FlightId::as_str)
-                            == Some(a)
-                })
-            })
             .collect();
         let mut out = Vec::with_capacity(tickets.len());
         for stored in tickets {

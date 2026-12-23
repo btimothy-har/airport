@@ -59,6 +59,14 @@ pub struct CallerScope {
     pub terminal_key: Option<String>,
 }
 
+pub(crate) const HOLDER_DISPLAY_SQL: &str = "
+    CASE t.holder_kind
+        WHEN 'human' THEN 'human'
+        WHEN 'controller' THEN 'controller:' || ha.tower_id
+        WHEN 'flight' THEN hf.tower_id || '/' || hf.callsign || '@' || COALESCE(hast.terminal, '')
+        ELSE NULL
+    END";
+
 pub(crate) const TICKET_SELECT: &str = "
     t.id, t.place_key, t.place_label, t.title, t.body, t.state, t.rank, t.filed_by,
     CASE t.holder_kind
@@ -384,67 +392,4 @@ pub(crate) fn release_tickets_for_tower_tx(
         now,
     )?;
     Ok((released.into_iter().map(|t| t.id).collect(), events))
-}
-
-#[cfg(test)]
-pub(crate) fn seed_test_world(
-    conn: &Connection,
-    place_a: &str,
-    place_b: &str,
-) -> Result<(), StoreError> {
-    for (i, (id, place)) in [("t1", place_a), ("t2", place_b)].into_iter().enumerate() {
-        let ag = format!("ag_c{:015x}", i + 1);
-        conn.execute(
-            "INSERT INTO towers (id, place_key, folder, label, created_at) VALUES (?1, ?2, ?2, '', 1000)",
-            params![id, place],
-        )
-        .map_err(internal)?;
-        conn.execute(
-            "INSERT INTO tower_state (tower_id, ended_at) VALUES (?1, NULL)",
-            params![id],
-        )
-        .map_err(internal)?;
-        conn.execute(
-            "INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES (?1, ?2, NULL, 'controller', 1000)",
-            params![ag, id],
-        )
-        .map_err(internal)?;
-        conn.execute(
-            "INSERT INTO agent_state (agent_id, present, since, terminal) VALUES (?1, 1, 1000, ?2)",
-            params![ag, format!("ctrl-{}", i + 1)],
-        )
-        .map_err(internal)?;
-    }
-    for (i, (tw, cs, term)) in [
-        ("t1", "f1", "p1"),
-        ("t1", "f2", "p2"),
-        ("t2", "f1", "p3"),
-        ("t2", "f2", "p4"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let (fid, aid) = (format!("fl_{:016x}", i + 1), format!("ag_p{:015x}", i + 1));
-        conn.execute(
-            "INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, effort, created_at) VALUES (?1, ?2, ?3, ?3, 'c', '{\"key\":\"/k\",\"label\":\"p\",\"main\":\"/m\"}', 'med', 1000)",
-            params![fid, tw, cs],
-        )
-        .map_err(internal)?;
-        conn.execute(
-            "INSERT INTO flight_state (flight_id, status, copy_json, launched, closed_at) VALUES (?1, 'open', '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"main\"}', 1000, NULL)",
-            params![fid],
-        )
-        .map_err(internal)?;
-        conn.execute(
-            "INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES (?1, ?2, ?3, 'pilot', 1000)",
-            params![aid, tw, fid],
-        )
-        .map_err(internal)?;
-        conn.execute(
-            "INSERT INTO agent_state (agent_id, present, since, terminal) VALUES (?1, 1, 1000, ?2)",
-            params![aid, term],
-        )
-        .map_err(internal)?;
-    }
-    Ok(())
 }

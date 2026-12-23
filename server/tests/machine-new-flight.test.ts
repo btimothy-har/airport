@@ -269,12 +269,12 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 			launched: 100,
 			copy: { kind: "full", path: path.join(home, "old-wt-heron"), branch: "wt/old-heron", base: "main" },
 		});
-		await human.agents.deleteFlight(tower.id, oldHeron.id);
 		const pilotHeron = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "heron-13", terminal_key: "t0" });
 		const pilotHeronClient = createClient({ baseUrl: srv.url, token: pilotHeron.token });
 		const tk = await human.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Held", body: "b" });
 		await human.tickets.postUpdate(tk.id, { state: "ready", text: "r" });
 		await pilotHeronClient.tickets.postUpdate(tk.id, { state: "claimed", text: "c" });
+		await human.agents.deleteFlight(tower.id, oldHeron.id);
 		// Validation (400) and conflict (409) errors create no flight row or worktree.
 		const flightsBeforeErrors = (await human.agents.listFlights(tower.id)).map(f => f.id);
 		const wtsBeforeErrors = listWts();

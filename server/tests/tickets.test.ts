@@ -7,6 +7,7 @@ import {
 	bearer,
 	createTicketHarness,
 	mintToken,
+	mkFlight,
 	mkTicket,
 	mkTower,
 	postUpdate,
@@ -454,6 +455,8 @@ describe("tickets lifecycle HTTP behaviour", () => {
 			tower_id: tA,
 			terminal_key: "ctrl-a",
 		});
+		await mkFlight(s.url, s.humanToken, tA, "f1", "p", "/work/demo-a");
+		await mkFlight(s.url, s.humanToken, tAB, "f1", "p", "/work/demo-ab");
 		const pilotA = await mintToken(s.url, s.humanToken, {
 			role: "pilot",
 			tower_id: tA,

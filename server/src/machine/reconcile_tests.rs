@@ -163,31 +163,8 @@ fn ensure_test_flight(
         "INSERT OR IGNORE INTO tower_state (tower_id, ended_at) VALUES (?1, NULL)",
         params![tower_id],
     );
-    let fid = format!("fl_{tower_id}_{callsign}_{terminal}");
-    let aid = format!("ag_{tower_id}_{callsign}_{terminal}");
-    c.execute(
-        "INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, effort, created_at)
-         VALUES (?1, ?2, ?3, ?3, 'c', '{\"key\":\"/tmp/p1\",\"label\":\"p1\",\"main\":\"/tmp/p1\"}', 'med', 1000)",
-        params![fid, tower_id, callsign],
-    )
-    .unwrap();
-    c.execute(
-        "INSERT INTO flight_state (flight_id, status, copy_json, launched, closed_at)
-         VALUES (?1, 'open', '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"main\"}', 1000, NULL)",
-        params![fid],
-    )
-    .unwrap();
-    c.execute(
-        "INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES (?1, ?2, ?3, 'pilot', 1000)",
-        params![aid, tower_id, fid],
-    )
-    .unwrap();
-    c.execute(
-        "INSERT INTO agent_state (agent_id, present, since, terminal) VALUES (?1, 1, 1000, ?2)",
-        params![aid, terminal],
-    )
-    .unwrap();
-    (fid, aid)
+    crate::tickets::test_support::seed_flight_with_agent(c, tower_id, callsign, terminal, true)
+        .unwrap()
 }
 
 fn seed_ticket(deps: &ReconcileDeps, holder: &str, assigned_to: Option<&str>) -> i64 {
@@ -248,7 +225,7 @@ fn settle_and_guard_cases() {
     let tk_same = seed_ticket(&deps, "t1/f1@p1", Some("p1"));
     let tk_other_assign = seed_ticket(&deps, "t1/f1@p1", Some("p2"));
     let tk_other_tower = seed_ticket(&deps, "t2/f1@p9", Some("p9"));
-    let tk_other_suffix = seed_ticket(&deps, "t1/f4@p9", Some("p9"));
+    let tk_other_suffix = seed_ticket(&deps, "t1/f8@p9", Some("p9"));
     while rx.try_recv().is_ok() {}
 
     // Guard table: disconnected, live, Other("starting"), controller: placeholder, stale run_id.
@@ -557,7 +534,7 @@ fn reconcile_snapshot_spares_newer_sessions_spans_towers_and_continues_past_faul
             )
             .map_err(internal)?;
             c.execute_batch(
-                "CREATE TRIGGER abort_a BEFORE UPDATE ON tickets WHEN OLD.holder = 't1/a@p1' BEGIN SELECT RAISE(ABORT, 'fault'); END;",
+                "CREATE TRIGGER abort_a BEFORE UPDATE ON tickets WHEN OLD.holding_flight_id = (SELECT id FROM flights WHERE tower_id = 't1' AND callsign = 'a') BEGIN SELECT RAISE(ABORT, 'fault'); END;",
             )
             .map_err(internal)
         })

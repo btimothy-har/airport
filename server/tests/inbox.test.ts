@@ -185,6 +185,7 @@ describe("controller inbox read and mark", () => {
 
 		const t1 = await createTower(url, humanToken, "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", t1);
+		await req(`${url}/api/v1/towers/${t1}/flights/f1`, humanToken, { method: "PUT", body: JSON.stringify({ callsign: "f1", title: "F1", charter: "c", terminal: "p1", launched: Date.now(), repo: { key: "/work/p1", label: "p1", main: "/work/p1" }, copy: { kind: "full", path: "/tmp/wt-f1", branch: "b", base: "main" } }) });
 		const pilot = await mintToken(url, humanToken, "pilot", t1, "f1");
 
 		// 1. Pilot files a new ticket in t1's place -> unread update.
@@ -195,7 +196,6 @@ describe("controller inbox read and mark", () => {
 		expect(tkt.status).toBe(201);
 
 		// 2. Pilot sends direct message to controller -> unread pilot message.
-		await putTestFlight(url, humanToken, t1, "f1", { title: "first flight" });
 		await sendDirectMessage(url, pilot, t1, "controller", "need ruling");
 
 		// 3. Herdr finishes the registered session -> unread ended condition.
@@ -306,6 +306,7 @@ describe("controller inbox read and mark", () => {
 		const { url, humanToken } = await startServer(home);
 		const t1 = await createTower(url, humanToken, "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", t1);
+		await req(`${url}/api/v1/towers/${t1}/flights/f1`, humanToken, { method: "PUT", body: JSON.stringify({ callsign: "f1", title: "F1", charter: "c", terminal: "p1", launched: Date.now(), repo: { key: "/work/p1", label: "p1", main: "/work/p1" }, copy: { kind: "full", path: "/tmp/wt-f1", branch: "b", base: "main" } }) });
 		const pilot = await mintToken(url, humanToken, "pilot", t1, "f1");
 
 		const tkt = await req<{ id: number }>(`${url}/api/v1/tickets`, pilot, {
@@ -313,7 +314,6 @@ describe("controller inbox read and mark", () => {
 			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: "keep unread", body: "b" }),
 		});
 		expect(tkt.status).toBe(201);
-		await putTestFlight(url, humanToken, t1, "f1", { title: "first flight" });
 		await sendDirectMessage(url, pilot, t1, "controller", "mark me only");
 
 		const before = await req<ControllerInboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl);

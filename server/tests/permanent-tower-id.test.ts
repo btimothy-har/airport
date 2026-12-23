@@ -82,8 +82,8 @@ async function workspaceFixture() {
 		create: (slug: string, workspace_id?: string | null, place = `/work/${slug}`) =>
 			request("/towers", "POST", { place_key: place, folder: place, workspace_id }),
 		patch: (id: string, body: object, token?: string) => request(`/towers/${id}`, "PATCH", body, token),
-		mint: (role: "controller" | "pilot", tower_id: string) => mintTokenFile(server, {
-			role, tower_id, terminal_key: "terminal", flight_id: role === "pilot" ? "flight" : null,
+		mint: (role: "controller" | "pilot", tower_id: string, flight_id = "owl-10") => mintTokenFile(server, {
+			role, tower_id, terminal_key: "p2", flight_id: role === "pilot" ? flight_id : null,
 		}),
 	};
 }
@@ -261,6 +261,7 @@ test("ending a tower enforces auth and flights, cleans state atomically, is idem
 		expect((await request(`/tickets/${made.id}/updates`, "POST", { state: "claimed", text: "" }, holderToken)).status).toBe(201);
 		return made.id;
 	};
+	expect((await request(`/towers/${t2}/flights/owl-10`, "PUT", { ...flightBody, repo: { key: "/work/other", label: "other", main: "/work/other" } })).status).toBe(200);
 	const orphanId = await claimTicket("/work/repo", "Orphan", pilot.token);
 	const controllerHeldId = await claimTicket("/work/repo", "Controller-held", ctrl.token);
 	const blockedId = await claimTicket("/work/repo", "Blocked", pilot.token);

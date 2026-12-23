@@ -137,7 +137,7 @@ describe("tickets holder, assignee, and withdrawals by flight and agent id", () 
 		expect(takeover.body.ticket.holder).toBe(`${w.t1}/f1@term1`);
 	});
 
-	test("assigning to a terminal with no open flight returns 404, and list filters accept both display text and opaque flight id", async () => {
+	test("assigning to a nonexistent or closed flight terminal returns 404, and HTTP sessions list returns held tickets when an earlier session exists", async () => {
 		const s = await startServer();
 		const t1 = await mkTower(s.url, s.humanToken, "/work/repo-filter");
 		const ctrl = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t1, terminal_key: "ctrl1" });
@@ -154,28 +154,60 @@ describe("tickets holder, assignee, and withdrawals by flight and agent id", () 
 		});
 		expect(missing.status).toBe(404);
 
-		// Claim by f1 and assign to f2; list filter matches opaque FlightId and rejects the other flight's ID.
+		// Close f2 without creating a replacement on its terminal -> assigning to term-o8 returns 404.
+		expect((await api(s.url, `/api/v1/towers/${t1}/flights/osprey-8`, "DELETE", bearer(ctrl))).status).toBe(204);
+		const closedTarget = await api<ErrBody>(s.url, `/api/v1/tickets/${tk.id}/assignment`, "PUT", bearer(ctrl), {
+			terminal_key: "term-o8",
+		});
+		expect(closedTarget.status).toBe(404);
+
+		// Register an earlier session + current session for f1 while tk is claimed, then list sessions over HTTP.
 		await postUpdate(s.url, pilot1, tk.id, { state: "claimed", text: "working" });
 		expect(
 			(
-				await api(s.url, `/api/v1/tickets/${tk.id}/assignment`, "PUT", bearer(ctrl), {
-					terminal_key: "term-o8",
-					seen_holder: `${t1}/heron-7@term-h7`,
+				await api(s.url, `/api/v1/towers/${t1}/sessions`, "POST", bearer(ctrl), {
+					key: `${t1}/heron-7@term-h7-old`,
+					terminal: "term-h7-old",
+					run_id: "run-old",
 				})
 			).status,
-		).toBe(200);
+		).toBe(201);
+		expect(
+			(
+				await api(s.url, `/api/v1/towers/${t1}/sessions`, "POST", bearer(ctrl), {
+					key: `${t1}/heron-7@term-h7`,
+					terminal: "term-h7",
+					run_id: "run-cur",
+				})
+			).status,
+		).toBe(201);
 
-		const byHolderId = await api<TicketListResponse>(s.url, `/api/v1/tickets?holder=${encodeURIComponent(f1.id)}`, "GET", bearer(ctrl));
-		expect(byHolderId.status).toBe(200);
-		expect(byHolderId.body.tickets.map(r => r.ticket.id)).toEqual([tk.id]);
+		const sess = await api<{ sessions: Array<{ name: string; held_tickets: number[] }> }>(
+			s.url,
+			`/api/v1/machine/towers/${t1}/sessions`,
+			"GET",
+			bearer(ctrl),
+		);
+		expect(sess.status).toBe(200);
+		expect(sess.body.sessions.some(row => row.name === "heron-7" && row.held_tickets.includes(tk.id))).toBe(true);
 
-		const byWrongHolderId = await api<TicketListResponse>(s.url, `/api/v1/tickets?holder=${encodeURIComponent(f2.id)}`, "GET", bearer(ctrl));
-		expect(byWrongHolderId.body.tickets).toEqual([]);
+		// List filters match display text only (not raw opaque FlightId).
+		const byDisplay = await api<TicketListResponse>(
+			s.url,
+			`/api/v1/tickets?holder=${encodeURIComponent(`${t1}/heron-7@term-h7`)}`,
+			"GET",
+			bearer(ctrl),
+		);
+		expect(byDisplay.status).toBe(200);
+		expect(byDisplay.body.tickets.map(r => r.ticket.id)).toEqual([tk.id]);
 
-		const byAssignId = await api<TicketListResponse>(s.url, `/api/v1/tickets?assigned_to=${encodeURIComponent(f2.id)}`, "GET", bearer(ctrl));
-		expect(byAssignId.body.tickets.map(r => r.ticket.id)).toEqual([tk.id]);
-
-		const byWrongAssignId = await api<TicketListResponse>(s.url, `/api/v1/tickets?assigned_to=${encodeURIComponent(f1.id)}`, "GET", bearer(ctrl));
-		expect(byWrongAssignId.body.tickets).toEqual([]);
+		const byRawId = await api<TicketListResponse>(
+			s.url,
+			`/api/v1/tickets?holder=${encodeURIComponent(f1.id)}`,
+			"GET",
+			bearer(ctrl),
+		);
+		expect(byRawId.body.tickets).toEqual([]);
+		expect(f2.id).toMatch(/^fl_[0-9a-f]{16}$/);
 	});
 });

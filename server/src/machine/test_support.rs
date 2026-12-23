@@ -304,45 +304,14 @@ impl LaunchHarness {
                 let (fid, aid) = if let Some(pair) = found {
                     pair
                 } else {
-                    let fid = format!("fl_{tower_id}_{callsign}_{term}");
-                    let aid = format!("ag_{tower_id}_{callsign}_{term}");
-                    c.execute(
-                        "INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, effort, created_at)
-                         VALUES (?1, ?2, ?3, ?3, 'c', '{\"key\":\"/k\",\"label\":\"p\",\"main\":\"/m\"}', 'med', 1000)",
-                        rusqlite::params![fid, tower_id, callsign],
-                    )
-                    .map_err(internal)?;
                     let has_open: bool = c
                         .query_row(
-                            "SELECT EXISTS(
-                                SELECT 1 FROM flights f
-                                JOIN flight_state fs ON fs.flight_id = f.id AND fs.status = 'open'
-                                WHERE f.tower_id = ?1 AND f.callsign = ?2
-                            )",
+                            "SELECT EXISTS(SELECT 1 FROM flights f JOIN flight_state fs ON fs.flight_id = f.id AND fs.status = 'open' WHERE f.tower_id = ?1 AND f.callsign = ?2)",
                             rusqlite::params![tower_id, callsign],
                             |r| r.get(0),
                         )
                         .unwrap_or(false);
-                    let status = if has_open { "closed" } else { "open" };
-                    c.execute(
-                        "INSERT INTO flight_state (flight_id, status, copy_json, launched, closed_at)
-                         VALUES (?1, ?2, '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"main\"}', 1000, CASE WHEN ?2 = 'closed' THEN 1000 ELSE NULL END)",
-                        rusqlite::params![fid, status],
-                    )
-                    .map_err(internal)?;
-                    c.execute(
-                        "INSERT INTO agents (id, tower_id, flight_id, kind, created_at)
-                         VALUES (?1, ?2, ?3, 'pilot', 1000)",
-                        rusqlite::params![aid, tower_id, fid],
-                    )
-                    .map_err(internal)?;
-                    c.execute(
-                        "INSERT INTO agent_state (agent_id, present, since, terminal)
-                         VALUES (?1, 1, 1000, ?2)",
-                        rusqlite::params![aid, term],
-                    )
-                    .map_err(internal)?;
-                    (fid, aid)
+                    crate::tickets::test_support::seed_flight_with_agent(c, tower_id, callsign, term, !has_open)?
                 };
                 c.execute(
                     "INSERT INTO tickets (id, place_key, place_label, title, body, state, holder_kind, holding_flight_id, holding_agent_id, filed_by, created_at, updated_at)

@@ -224,23 +224,21 @@ pub(crate) fn settle_session_for_restart(
     })
 }
 
-/// Lists open, unclaimed ticket ids in `place_key` still assigned to `terminal`.
+/// Lists open, unclaimed ticket ids in `place_key` still assigned to `flight_id`.
 pub(crate) fn open_assigned_tickets(
     store: &Store,
     place_key: &str,
-    terminal: &str,
+    flight_id: &airport_protocol::FlightId,
 ) -> Result<Vec<i64>, StoreError> {
     store.with_conn(|conn| {
         let mut stmt = conn
             .prepare(
-                "SELECT t.id FROM tickets t
-                 JOIN agents a ON a.flight_id = t.assigned_flight_id AND a.kind = 'pilot'
-                 JOIN agent_state ast ON ast.agent_id = a.id
-                 WHERE ast.terminal = ?1 AND t.place_key = ?2 AND t.holder_kind IS NULL AND t.state != 'closed'
-                 ORDER BY t.id ASC",
+                "SELECT id FROM tickets
+                 WHERE assigned_flight_id = ?1 AND place_key = ?2 AND holder_kind IS NULL AND state != 'closed'
+                 ORDER BY id ASC",
             )
             .map_err(internal)?;
-        stmt.query_map(params![terminal, place_key], |r| r.get(0))
+        stmt.query_map(params![flight_id.as_str(), place_key], |r| r.get(0))
             .map_err(internal)?
             .collect::<Result<Vec<i64>, _>>()
             .map_err(internal)

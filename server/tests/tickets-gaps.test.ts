@@ -103,21 +103,6 @@ async function mkTower(url: string, tok: string, placeKey = "/work/repo-t1"): Pr
 	expect(r.status).toBe(201);
 	return r.body.id;
 }
-async function putFlight(url: string, tok: string, tower: string, callsign: string, terminal: string): Promise<string> {
-	const r = await api<{ id: string }>(url, `/api/v1/towers/${tower}/flights/${encodeURIComponent(callsign)}`, "PUT", bearer(tok), {
-		callsign,
-		title: callsign,
-		charter: "Work",
-		terminal,
-		launched: 1,
-		repo: { key: "/work/repo", label: "repo", main: "/work/repo" },
-		copy: { path: `/tmp/wt-${callsign}`, branch: `wt/${callsign}`, base: "main" },
-	});
-	expect(r.status).toBe(200);
-	return r.body.id;
-}
-
-
 async function setupWorld() {
 	const s = await startAt();
 	const t1 = await mkTower(s.url, s.humanToken, "/work/repo-t1");
@@ -872,16 +857,15 @@ describe("controller news, state, and session rows", () => {
 
 	test("condition marks isolate across towers and survive a server restart", async () => {
 		const w = await setupWorld();
-		const f1T1 = await putFlight(w.url, w.humanToken, w.t1, "f1", "term1");
-		const f2T1 = await putFlight(w.url, w.humanToken, w.t1, "f2", "term2");
-		const f1T2 = await putFlight(w.url, w.humanToken, w.t2, "f1", "term1");
+		const f1T2 = (await mkFlight(w.url, w.humanToken, w.t2, "f1", "term1", "/work/repo")).id;
 		const db = new Database(path.join(w.home, "airport.db"));
 		try {
+			const fid = (t: string, cs: string) => db.query<{ id: string }, [string, string]>("SELECT id FROM flights WHERE tower_id = ? AND callsign = ?").get(t, cs)!.id;
 			const ctrl1Agent = db.query<{ id: string }, [string]>("SELECT id FROM agents WHERE tower_id = ? AND kind = 'controller'").get(w.t1)!.id;
 			const ctrl2Agent = db.query<{ id: string }, [string]>("SELECT id FROM agents WHERE tower_id = ? AND kind = 'controller'").get(w.t2)!.id;
 			db.run(
 				"INSERT INTO controller_condition_acks (agent_id, flight_id, condition) VALUES (?, ?, 'blocked'), (?, ?, 'ended'), (?, ?, 'blocked')",
-				[ctrl1Agent, f1T1, ctrl1Agent, f2T1, ctrl2Agent, f1T2],
+				[ctrl1Agent, fid(w.t1, "f1"), ctrl1Agent, fid(w.t1, "f2"), ctrl2Agent, f1T2],
 			);
 		} finally {
 			db.close();
@@ -927,7 +911,6 @@ describe("controller news, state, and session rows", () => {
 
 	test("re-registering a session ends the prior session id and worktree-only PATCH preserves omp_session_id", async () => {
 		const w = await setupWorld();
-		await putFlight(w.url, w.humanToken, w.t1, "f1", "term1");
 		const first = await regSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@term1`, "term1");
 		expect(first.status).toBe(201);
 		expect((await patchSession(w.url, w.ctrl1, w.t1, first.body.id, { omp_session_id: "omp-1" })).status).toBe(200);
@@ -946,10 +929,9 @@ describe("controller news, state, and session rows", () => {
 
 	test("session PATCH ignores missing key, case mismatches, and wildcards, list isolates by prefix and tower, and DELETE sessions is 405", async () => {
 		const w = await setupWorld();
-		await putFlight(w.url, w.humanToken, w.t1, "f1", "term1");
-		await putFlight(w.url, w.humanToken, w.t1, "fix-build", "term1");
-		await putFlight(w.url, w.humanToken, w.t1, "fixxbuild", "term2");
-		await putFlight(w.url, w.humanToken, w.t2, "fix-build", "term9");
+		await mkFlight(w.url, w.humanToken, w.t1, "fix-build", "term1", "/work/repo");
+		await mkFlight(w.url, w.humanToken, w.t1, "fixxbuild", "term2", "/work/repo");
+		await mkFlight(w.url, w.humanToken, w.t2, "fix-build", "term9", "/work/repo");
 		const list = (tower: string, tok: string, prefix?: string) =>
 			api<SessionList>(
 				w.url,
