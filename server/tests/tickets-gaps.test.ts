@@ -807,7 +807,7 @@ describe("controller news, state, and session rows", () => {
 		expect(
 			(
 				await api(w.url, `/api/v1/towers/${w.t1}/flights/f1`, "PUT", bearer(w.ctrl1), {
-					id: "f1",
+					callsign: "f1",
 					title: "f1",
 					charter: "work",
 					repo: { key: "/work/repo-t1", label: "Repo T1", main: "/work/repo-t1", folder: null },

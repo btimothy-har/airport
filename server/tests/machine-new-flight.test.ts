@@ -251,10 +251,9 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		const patchedTower = await human.agents.createTower({ place_key: repoC, folder: repoC, label: "repo-c" });
 		const patchedCtrl = await mintTokenFile(srv, { role: "controller", tower_id: patchedTower.id, flight_id: null, terminal_key: `controller:${patchedTower.id}` });
 		const patchedCtrlClient = createClient({ baseUrl: srv.url, token: patchedCtrl.token });
-		await patchedCtrlClient.agents.updateTower(patchedTower.id, { repo: { key: repoB, label: "repo-b", main: repoB } });
-		const patchedRes = await postNew(patchedTower.id, { id: "escape-1", title: "Escape", charter: "No" }, patchedCtrl.token);
-		expect(patchedRes.status).toBe(400);
-		expect(((await patchedRes.json()) as ErrorBody).message).toContain("a tower works in its own folder");
+		await expect(
+			patchedCtrlClient.agents.updateTower(patchedTower.id, { repo: { key: repoB, label: "repo-b", main: repoB } }),
+		).rejects.toThrow("tower repo.main must match tower folder");
 
 		// Client newFlight smoke (auto callsign pick).
 		const auto = await human.machine.newFlight(tower.id, { title: "Auto", charter: "Go" });

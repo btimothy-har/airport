@@ -679,7 +679,7 @@ describe("omp-session against the server", () => {
 
 	async function registerFlightA(controller: Rig, flight: Rig) {
 		await controller.server!.admin.agents.upsertFlight(controller.space, "a", {
-			id: "a",
+			callsign: "a",
 			title: "Flight a",
 			charter: "work",
 			repo: { key: ALPHA.main, label: ALPHA.label, main: ALPHA.main, folder: null },

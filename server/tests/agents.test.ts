@@ -990,7 +990,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		expect(res.status).toBe(200);
 		expect((await res.json()) as ScrubContextResponse).toEqual({
 			reports_enabled: true,
-			place_paths: ["/work/repo-t1", "/tmp/folder-t1", "/tmp/space-t1", "/tmp/repo-a", "/tmp/repo-b"],
+			place_paths: ["/work/repo-t1", "/tmp/folder-t1", "/tmp/space-t1", "/tmp/repo-b"],
 			worktrees: ["/tmp/wt/falcon-10", "/tmp/wt/heron-20", "/tmp/wt/extra"],
 			flight_titles: ["Secret Flight Title", "Second Flight"],
 			ticket_titles: [],

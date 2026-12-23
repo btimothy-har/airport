@@ -157,7 +157,7 @@ test("human patches set, replace, and clear a workspace, leaving it alone when o
 	const firstId = ((await firstRes.json()) as { id: string }).id;
 	for (const [body, expected] of [
 		[{ workspace_id: "one" }, "one"],
-		[{ label: "First" }, "one"],
+		[{ reports_enabled: true }, "one"],
 		[{ workspace_id: " two " }, "two"],
 		[{ workspace_id: null }, null],
 	] as const) {
