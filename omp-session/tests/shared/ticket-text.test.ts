@@ -169,9 +169,9 @@ describe("ticket: reading", () => {
 			`#4 [done] four · branch feature/y · ${PULL} · last: done`,
 			"#5 [new] five · last: note",
 			"#7 [closed] seven · last: closed",
-			`#8 [claimed] other 0 · held by a (you) · a · last: claimed`,
-			`#9 [claimed] other 1 · held by ab · ab · last: claimed`,
-			`#10 [claimed] other 2 · held by a (you) · a · last: claimed`,
+			`#8 [claimed] other 0 · held by a (you) · Flight a · last: claimed`,
+			`#9 [claimed] other 1 · held by ${sessionOf(flight, "ab", "t7")} · last: claimed`,
+			`#10 [claimed] other 2 · held by a (you) · Flight a · last: claimed`,
 			`#11 [claimed] other 3 · held by ${sp2}/a@t7 · last: claimed`,
 			`#${merged} [closed] merged · branch feature/z · ${PULL} · last: closed`,
 		];
@@ -199,13 +199,11 @@ describe("ticket: reading", () => {
 		await flight.server!.admin.agents.upsertFlight(flight.space, "c", mkFlight("c", "t8", "Old door"));
 		const earlier = await claimTicket(flight, sessionOf(flight, "c", "t8"), { title: "earlier" });
 		await flight.server!.admin.agents.deleteFlight(flight.space, "c");
-		await flight.server!.admin.agents.upsertFlight(flight.space, "a", mkFlight("a", "t7", "Mend the roof"));
 		await flight.server!.admin.agents.upsertFlight(flight.space, "c", mkFlight("c", "t9", "Paint the door"));
 		const sp2 = await foreignTower(flight, "sp2");
 		const mine = await claimTicket(flight, sessionOf(flight), { title: "mine" });
 		const peer = await claimTicket(flight, sessionOf(flight, "c", "t9"), { title: "peer" });
 		const unlisted = await claimTicket(flight, sessionOf(flight, "d", "t3"), { title: "unlisted" });
-		await flight.server!.admin.agents.deleteFlight(flight.space, "d");
 		const foreign = await claimTicket(flight, `${sp2}/c@t9`, { title: "foreign" });
 		const lines = [
 			`#${earlier} [claimed] earlier · held by ${sessionOf(flight, "c", "t8")} · last: claimed`,
@@ -257,7 +255,7 @@ describe("ticket: reading", () => {
 		await ctrl.tickets.postUpdate(ready, { state: "ready", text: "" });
 		const held = await claimTicket(controller, sessionOf(controller), { title: "alpha two" });
 
-		const all = [LISTING, "r:", `#${ready} [ready] alpha ready · last: promoted`, "#1 [new] alpha one", `#${held} [claimed] alpha two · held by a · a · last: claimed`];
+		const all = [LISTING, "r:", `#${ready} [ready] alpha ready · last: promoted`, "#1 [new] alpha one", `#${held} [claimed] alpha two · held by ${sessionOf(controller)} · last: claimed`];
 		expect(await controller.run("ticket", { op: "list" })).toEqual({ text: all.join("\n") });
 		expect(await controller.run("ticket", { op: "list", state: "ready" })).toEqual({ text: [LISTING, "r:", `#${ready} [ready] alpha ready · last: promoted`].join("\n") });
 		expect(await controller.run("ticket", { op: "list", state: "new" })).toEqual({ text: [LISTING, "r:", "#1 [new] alpha one"].join("\n") });

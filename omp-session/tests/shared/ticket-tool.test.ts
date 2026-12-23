@@ -600,9 +600,11 @@ describe("ticket: the controller's operations", () => {
 		const admin = controller.server!.admin;
 		const mine = await fileTicket(controller);
 		const otherHolder = sessionOf(controller, "b", "t3");
+		const otherClient = await asClient(controller, otherHolder);
+		const selfClient = await asClient(controller, sessionOf(controller));
 		const held = await claimTicket(controller, otherHolder);
 		const finished = await claimTicket(controller);
-		await (await asClient(controller, otherHolder)).tickets.postUpdate(held, { state: "claimed", text: "started", branch: "feature/z" });
+		await otherClient.tickets.postUpdate(held, { state: "claimed", text: "started", branch: "feature/z" });
 		expect(await controller.run("ticket", { op: "note", ticket: held, text: "  hold on  " })).toEqual({ text: `noted on #${held}` });
 		expect(await controller.run("ticket", { op: "note", ticket: mine, text: "a thought" })).toEqual({ text: `noted on #${mine}` });
 		const heldView = await admin.tickets.get(held);
@@ -612,7 +614,7 @@ describe("ticket: the controller's operations", () => {
 		expect(controller.gitCalls()).toEqual([]);
 
 		expect(await controller.run("ticket", { op: "close", ticket: mine, as: "dropped" })).toEqual({ text: `closed #${mine} as dropped` });
-		await (await asClient(controller, sessionOf(controller))).tickets.postUpdate(finished, { state: "done", text: "done", pull: PULL });
+		await selfClient.tickets.postUpdate(finished, { state: "done", text: "done", pull: PULL });
 		expect(await controller.run("ticket", { op: "close", ticket: finished, as: "merged" })).toEqual({ text: `closed #${finished} as merged` });
 		const closed = await Promise.all([mine, finished].map(id => admin.tickets.get(id)));
 		expect(closed.map(v => [v.ticket.state, v.ticket.closed_as])).toEqual([["closed", "dropped"], ["closed", "merged"]]);
@@ -624,9 +626,10 @@ describe("ticket: the controller's operations", () => {
 	test("the controller closes a done ticket with no pull request as completed, read and list show it, and a ticket with an open ticket under it is refused for completed too", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const admin = controller.server!.admin;
+		const pilotClient = await asClient(controller, sessionOf(controller));
 		const explored = await claimTicket(controller, sessionOf(controller), { title: "An exploration" });
 		const parent = await fileTicket(controller, { title: "A parent" });
-		await (await asClient(controller, sessionOf(controller))).tickets.postUpdate(explored, { state: "done", text: "the report" });
+		await pilotClient.tickets.postUpdate(explored, { state: "done", text: "the report" });
 		const child = await fileTicket(controller, { parent });
 		expect((await controller.run("ticket", { op: "close", ticket: parent, as: "completed" })).isError).toBe(true);
 		expect(await controller.run("ticket", { op: "close", ticket: explored, as: "completed" })).toEqual({ text: `closed #${explored} as completed` });
