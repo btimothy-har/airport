@@ -4,11 +4,12 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use airport_machine::HerdrError;
-use airport_machine::host::{ProcessEnv, user_shell};
+use airport_machine::host::{ProcessEnv, env_of, user_shell};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
 
+use super::path_tests::{write_decoy_shell_path, write_script};
 use super::{CheckRequest, CheckerError, start_check};
 use crate::machine::test_support::{spawn_herdr, unique_temp_dir, wire_terminal};
 
@@ -61,6 +62,13 @@ pub(super) fn finished_terminal(
         v["signal"] = json!(sig);
     }
     v
+}
+
+fn write_fake_omp(bin_dir: &std::path::Path) -> PathBuf {
+    write_script(
+        &bin_dir.join("omp"),
+        "#!/bin/sh\nif [ \"$1\" = config ] && [ \"$2\" = get ] && [ \"$3\" = modelRoles ]; then printf '%s\\n' \"$FAKE_ROLES_JSON\"; exit 0; fi\nif [ \"$PRINT_ENV\" = 1 ]; then env; exit 0; fi\nprintf '%s\\n' \"$@\"\n",
+    )
 }
 
 #[tokio::test]
@@ -129,7 +137,9 @@ async fn start_check_rejects_invalid_inputs_including_symlink_containment_before
     }
 
     for (label, req) in cases {
-        let err = start_check(&client, &req).await.expect_err(label);
+        let err = start_check(&client, &req, &ProcessEnv)
+            .await
+            .expect_err(label);
         assert!(
             matches!(err, CheckerError::InvalidInput(_)),
             "{label}: {err}"
@@ -154,13 +164,19 @@ async fn start_check_launches_login_shell_with_ownership_labels_mode_0700_and_fi
     })
     .await;
 
+    let fake_omp = write_fake_omp(&dir.join("bin"));
+    let shell = user_shell(&ProcessEnv);
+    let server_env = env_of(&[
+        ("PATH", fake_omp.parent().unwrap().to_str().unwrap()),
+        ("SHELL", &shell),
+    ]);
     let mut req = sample_request(wt.clone(), runs.clone());
     req.model = Some(" stub/m ".into());
     req.labels.insert("airport.role".into(), "flight".into());
     req.labels.insert("airport.check".into(), "forged".into());
     req.labels.insert("custom".into(), "ok".into());
     req.env.insert("CUSTOM_VAR".into(), "1".into());
-    let handle = start_check(&client, &req).await.unwrap();
+    let handle = start_check(&client, &req, &server_env).await.unwrap();
 
     assert_eq!(handle.terminal, "t42");
     assert!(handle.check_id.starts_with("run_"));
@@ -207,6 +223,10 @@ async fn start_check_launches_login_shell_with_ownership_labels_mode_0700_and_fi
     assert_eq!(argv[7], "stub/m");
     assert_eq!(argv[8], "read,bash");
     assert_eq!(
+        argv[9],
+        fake_omp.parent().unwrap().to_string_lossy().as_ref()
+    );
+    assert_eq!(
         serde_json::from_str::<Value>(&fs::read_to_string(argv[4].as_str().unwrap()).unwrap())
             .unwrap(),
         sample_schema()
@@ -226,14 +246,21 @@ async fn start_check_cleans_up_on_rpc_error_and_returns_context_on_uncertain_err
     let runs_proto = dir.join("runs-proto");
     fs::create_dir_all(&wt).unwrap();
 
+    let fake_omp = write_fake_omp(&dir.join("bin"));
+    let server_env = env_of(&[("PATH", fake_omp.parent().unwrap().to_str().unwrap())]);
+
     // Definite RPC refusal: per_run_dir is deleted.
     let (c_rpc, _) = spawn_herdr(&dir, |_, _| {
         json!({"error": {"code": -32000, "message": "spawn failed", "data": {"kind": "spawn_failed"}}})
     })
     .await;
-    let err = start_check(&c_rpc, &sample_request(wt.clone(), runs_rpc.clone()))
-        .await
-        .unwrap_err();
+    let err = start_check(
+        &c_rpc,
+        &sample_request(wt.clone(), runs_rpc.clone()),
+        &server_env,
+    )
+    .await
+    .unwrap_err();
     assert!(matches!(err, CheckerError::Herdr(HerdrError::Rpc { .. })));
     assert_eq!(fs::read_dir(&runs_rpc).unwrap().count(), 0);
 
@@ -253,7 +280,7 @@ async fn start_check_cleans_up_on_rpc_error_and_returns_context_on_uncertain_err
     });
     let c_bad =
         airport_machine::HerdrClient::new(airport_machine::HerdrEndpoint::from_socket(sock));
-    match start_check(&c_bad, &sample_request(wt, runs_proto))
+    match start_check(&c_bad, &sample_request(wt, runs_proto), &server_env)
         .await
         .unwrap_err()
     {
@@ -275,24 +302,8 @@ async fn start_check_cleans_up_on_rpc_error_and_returns_context_on_uncertain_err
 fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_env() {
     let dir = unique_temp_dir("checker-roles");
     let bin = dir.join("bin");
-    fs::create_dir_all(&bin).unwrap();
-    let fake_omp = bin.join("omp");
-    fs::write(
-        &fake_omp,
-        "#!/bin/sh\nif [ \"$1\" = config ] && [ \"$2\" = get ] && [ \"$3\" = modelRoles ]; then printf '%s\\n' \"$FAKE_ROLES_JSON\"; exit 0; fi\nif [ \"$PRINT_ENV\" = 1 ]; then env; exit 0; fi\nprintf '%s\\n' \"$@\"\n",
-    )
-    .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&fake_omp, fs::Permissions::from_mode(0o755)).unwrap();
-    }
-
-    let path_env = format!(
-        "{}:{}",
-        bin.display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
+    write_fake_omp(&bin);
+    let path_env = write_decoy_shell_path(&dir.join("decoy"));
     let special = dir.join("dir with 'quote' and $var");
     fs::create_dir_all(&special).unwrap();
 
@@ -372,6 +383,7 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
                 out.to_str().unwrap(),
                 explicit,
                 tools,
+                bin.to_str().unwrap(),
             ])
             .env_clear()
             .env("PATH", &path_env)
@@ -462,6 +474,7 @@ fn checker_shell_script_resolves_roles_tools_special_paths_and_strips_identity_e
         env_out.to_str().unwrap(),
         "",
         "",
+        bin.to_str().unwrap(),
     ])
     .env_clear()
     .env("PATH", &path_env)

@@ -7,7 +7,7 @@ use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 use airport_machine::copies::mkdir_0700;
-use airport_machine::host::{ProcessEnv, user_shell, write_file_0600};
+use airport_machine::host::{Env, user_shell, write_file_0600};
 use airport_machine::launch::new_run_id;
 use airport_machine::patch::{PatchError, capture_tree, changed_paths};
 use airport_machine::run::CommandRunner;
@@ -15,6 +15,8 @@ use airport_machine::text::prompt_line;
 use airport_machine::{HerdrClient, HerdrError, RpcErrorKind, RunTerminal, TerminalState};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::machine::checker_path::server_path_with_omp;
 
 pub(crate) const CHECKER_ROLE_KEY: &str = "airport.role";
 pub(crate) const CHECKER_ROLE_VAL: &str = "checker";
@@ -24,8 +26,9 @@ const MAX_RESULT_BYTES: u64 = 256 * 1024;
 
 // A checker has no airport identity and never talks to Herdr or airport-server, so unset every
 // variable whose name starts with AIRPORT_, HC_, or HERDR_ before starting omp.
-const CHECKER_SHELL_SCRIPT: &str = r#"eval "$(env | awk -F= '/^(AIRPORT_|HC_|HERDR_)[A-Za-z0-9_]*=/{print "unset " $1}')"
-schema="$1"; prompt="$2"; out="$3"; explicit_model="$4"; tools="$5"
+const CHECKER_SHELL_SCRIPT: &str = r#"schema="$1"; prompt="$2"; out="$3"; explicit_model="$4"; tools="$5"; server_path="$6"
+if [ -n "$server_path" ]; then export PATH="$server_path${PATH:+:$PATH}"; fi
+eval "$(env | awk -F= '/^(AIRPORT_|HC_|HERDR_)[A-Za-z0-9_]*=/{print "unset " $1}')"
 set -- -p --no-extensions --no-skills --no-rules --no-context-files --no-title --no-session --no-tools
 if [ -n "$tools" ]; then set -- "$@" "--tools=$tools"; fi
 if [ -n "$explicit_model" ]; then
@@ -73,6 +76,7 @@ pub enum CheckOutcome {
 pub enum CheckerError {
     InvalidInput(String),
     Io(String),
+    OmpNotFound,
     Herdr(HerdrError),
     /// Herdr may have started the terminal before the error occurred (timeout or protocol error);
     /// `per_run_dir` is kept on disk and `check_id` matches the `airport.check` terminal label.
@@ -88,6 +92,12 @@ impl fmt::Display for CheckerError {
         match self {
             Self::InvalidInput(msg) => write!(f, "invalid checker request: {msg}"),
             Self::Io(msg) => write!(f, "checker I/O error: {msg}"),
+            Self::OmpNotFound => {
+                write!(
+                    f,
+                    "cannot start check: omp was not found on the server's PATH"
+                )
+            }
             Self::Herdr(err) => write!(f, "Herdr error: {err}"),
             Self::StartUncertain {
                 check_id,
@@ -226,6 +236,7 @@ fn validate_request(req: &CheckRequest) -> Result<PathBuf, CheckerError> {
 pub async fn start_check(
     client: &HerdrClient,
     req: &CheckRequest,
+    env: &(dyn Env + Sync),
 ) -> Result<CheckHandle, CheckerError> {
     let worktree = validate_request(req)?;
     mkdir_0700(&req.run_dir)
@@ -237,6 +248,7 @@ pub async fn start_check(
             "run_dir must be outside the working copy".into(),
         ));
     }
+    let server_path = server_path_with_omp(env).ok_or(CheckerError::OmpNotFound)?;
 
     let check_id = new_run_id().map_err(CheckerError::Io)?;
     let per_run_dir = canon_run_dir.join(format!("check-{check_id}"));
@@ -262,7 +274,7 @@ pub async fn start_check(
 
     let run_req = RunTerminal {
         argv: vec![
-            user_shell(&ProcessEnv),
+            user_shell(env),
             "-lc".into(),
             CHECKER_SHELL_SCRIPT.into(),
             "checker".into(),
@@ -275,6 +287,7 @@ pub async fn start_check(
                 .unwrap_or_default()
                 .into(),
             req.tools.join(","),
+            server_path,
         ],
         cwd: Some(worktree.to_string_lossy().into_owned()),
         labels,
@@ -478,3 +491,7 @@ mod collect_tests;
 #[cfg(test)]
 #[path = "checker_live_tests.rs"]
 mod live_tests;
+
+#[cfg(test)]
+#[path = "checker_path_tests.rs"]
+mod path_tests;

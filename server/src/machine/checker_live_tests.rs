@@ -13,6 +13,7 @@ use super::{
 };
 use crate::machine::plan_checks::CHECKER_TOOLS;
 use crate::machine::test_support::unique_temp_dir;
+use airport_machine::host::env_of;
 use airport_machine::{
     HerdrClient, HerdrEndpoint, HerdrError, RpcErrorKind, RunTerminal, TerminalState,
 };
@@ -244,6 +245,10 @@ impl LiveRig {
             env: BTreeMap::from([("ANTHROPIC_BASE_URL".into(), provider_url.to_string())]),
         }
     }
+
+    fn server_env(&self) -> std::collections::HashMap<String, String> {
+        env_of(&[("PATH", &self.path_env), ("SHELL", "/bin/sh")])
+    }
 }
 
 impl Drop for LiveRig {
@@ -266,9 +271,13 @@ async fn run_to_outcome(
     script: Vec<ScriptReply>,
 ) -> (CheckOutcome, Arc<Mutex<Vec<Value>>>) {
     let provider = start_provider(script).await;
-    let handle = start_check(&rig.client, &rig.request(repo, &provider.url))
-        .await
-        .unwrap();
+    let handle = start_check(
+        &rig.client,
+        &rig.request(repo, &provider.url),
+        &rig.server_env(),
+    )
+    .await
+    .unwrap();
     let waited = rig
         .client
         .wait_terminal(&handle.terminal, Duration::from_secs(60))
@@ -385,9 +394,13 @@ async fn live_checker_collects_unattended_finish_removes_terminal_and_touches_no
         json!({"data": {"verdict": "pass", "summary": "unattended"}}),
     )])
     .await;
-    let handle = start_check(&rig.client, &rig.request(&repo, &provider.url))
-        .await
-        .unwrap();
+    let handle = start_check(
+        &rig.client,
+        &rig.request(&repo, &provider.url),
+        &rig.server_env(),
+    )
+    .await
+    .unwrap();
 
     // Wait for completion without calling collect_check or terminal.wait.
     let deadline = Instant::now() + Duration::from_secs(60);

@@ -4,6 +4,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use airport_machine::host::ProcessEnv;
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions, SystemRunner};
 use airport_machine::{HerdrClient, HerdrEndpoint, HerdrError};
 use serde_json::json;
@@ -448,10 +449,14 @@ async fn a_check_folder_that_cannot_be_made_is_reported_without_its_path() {
     fs::write(dir.join("plain.txt"), "x").unwrap();
     let (client, _) = spawn_herdr(&dir, |_, _| json!({"result": {}})).await;
 
-    let err = start_check(&client, &sample_request(wt, dir.join("plain.txt/run")))
-        .await
-        .expect_err("a file is in the way")
-        .to_string();
+    let err = start_check(
+        &client,
+        &sample_request(wt, dir.join("plain.txt/run")),
+        &ProcessEnv,
+    )
+    .await
+    .expect_err("a file is in the way")
+    .to_string();
 
     assert!(err.contains("cannot create the check's folder"), "{err}");
     assert!(!err.contains("plain.txt"), "{err}");
