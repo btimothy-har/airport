@@ -1,7 +1,7 @@
-export type Condition = "ended" | "blocked" | "error" | "unplaced" | "shared" | "unregistered" | "held" | "idle";
+export type Condition = "ended" | "blocked" | "error" | "unregistered" | "held" | "idle";
 export const DEFAULT_SESSIONS = 20;
 export const MAX_SESSIONS = 50;
-/** Where tickets live. A repository: `key` the real path of its git common dir, `main` its main checkout. A folder in no repository: `key` is `folder:<real path>`, `main` the folder, `folder` set. */
+/** Where tickets live. A repository: `key` the real path of its git common dir, `main` its main checkout. A folder in no repository: `key` is the folder's real path, `main` the folder, `folder` set. */
 export interface Repo { key: string; label: string; main: string; folder?: true }
 /** A flight's effort, in the words of omp's `task` tool; how a launch turns it into omp's arguments is `launchFlight`'s. */
 export const EFFORTS = ["lo", "med", "hi"] as const;

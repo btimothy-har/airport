@@ -1,5 +1,6 @@
 use crate::agents::towers::contract::{InboxUnreadCounts, InboxUnreadEventData};
-use crate::agents::towers::store::{ClockConfig, read_inbox_conn};
+use crate::agents::towers::inbox_store::{read_inbox_conn, unread_conditions_conn};
+use crate::agents::towers::store::ClockConfig;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::messages::MessageSenderKind;
 use crate::store::{Store, now_ms};
@@ -142,14 +143,8 @@ impl InboxNotifier {
                 continue;
             };
             let conditions = match self.store.with_conn(|conn| {
-                super::store::unread_conditions_conn(
-                    conn,
-                    &tower_id,
-                    &place_key,
-                    self.clock,
-                    &self.herdr,
-                )
-                .map(|c| c.len())
+                unread_conditions_conn(conn, &tower_id, &place_key, self.clock, &self.herdr)
+                    .map(|c| c.len())
             }) {
                 Ok(n) => n,
                 Err(_) => {
