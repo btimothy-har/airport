@@ -1,5 +1,6 @@
 pub mod assign;
 pub mod checker;
+mod checker_path;
 pub mod close;
 pub mod contract;
 pub mod feed;

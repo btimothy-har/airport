@@ -10,6 +10,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 
 use airport_machine::herdr::{HerdrError, RpcErrorKind};
+use airport_machine::host::ProcessEnv;
 use airport_machine::patch::base_commit;
 use airport_machine::run::SystemRunner;
 
@@ -324,7 +325,7 @@ impl PlanCheckCoordinator {
             if now_ms() >= deadline_ms {
                 return Err(StartError::HerdrUnreachable);
             }
-            match checker::start_check(client, &req).await {
+            match checker::start_check(client, &req, &ProcessEnv).await {
                 Ok(h) => break h,
                 Err(CheckerError::Herdr(_)) => {
                     tokio::select! {
