@@ -213,7 +213,7 @@ describe("flight checkpoints tool", () => {
 			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
 			terminal: "t7",
 			launched: 1_000,
-			copy: { path: `${controller.dir}/wt-a`, branch: "wt/a", base: "main" },
+			copy: { kind: "full", path: `${controller.dir}/wt-a`, branch: "wt/a", base: "main" },
 		});
 		const pilot = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: controller.space }, { server: { running: controller.server!.running } });
 		pilot.sessionId = "omp-pilot-1";

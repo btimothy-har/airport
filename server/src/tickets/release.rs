@@ -1,6 +1,6 @@
 use crate::contract::ServerEvent;
 use crate::store::{StoreConfig, StoreError, internal};
-use crate::tickets::actors::{ActorRef, HOLDER_DISPLAY_SQL};
+use crate::tickets::actors::ActorRef;
 use crate::tickets::store::{StoredTicket, TICKET_FROM, TICKET_SELECT, row_to_stored_ticket};
 use airport_protocol::{AgentId, FlightId};
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -39,7 +39,6 @@ pub(crate) fn release_tickets_for_tower_tx(
 pub(crate) enum ReleaseTarget {
     Flight(FlightId),
     Agent(AgentId),
-    Human,
 }
 
 pub(crate) fn release_target_for_agent_tx(
@@ -65,44 +64,87 @@ pub(crate) fn release_target_for_agent_tx(
     )
 }
 
-pub(crate) fn resolve_holder_target_tx(
+pub(crate) fn parse_release_target_ids(
+    flight_id: Option<FlightId>,
+    agent_id: Option<AgentId>,
+) -> Result<(Option<FlightId>, Option<AgentId>), StoreError> {
+    use crate::tickets::text::validate_non_empty;
+    match (flight_id, agent_id) {
+        (Some(fid), None) => Ok((
+            Some(FlightId::new(validate_non_empty(
+                fid.as_str(),
+                "flight_id",
+            )?)),
+            None,
+        )),
+        (None, Some(aid)) => Ok((
+            None,
+            Some(AgentId::new(validate_non_empty(aid.as_str(), "agent_id")?)),
+        )),
+        _ => Err(StoreError::BadRequest(
+            "release-all requires exactly one of flight_id or agent_id".into(),
+        )),
+    }
+}
+
+pub(crate) fn resolve_release_target_tx(
     tx: &rusqlite::Transaction<'_>,
-    holder: &str,
+    caller_tower_id: Option<&str>,
+    flight_id: Option<&FlightId>,
+    agent_id: Option<&AgentId>,
 ) -> Result<Option<ReleaseTarget>, StoreError> {
-    if holder == "human" {
-        return Ok(Some(ReleaseTarget::Human));
+    if let Some(fid) = flight_id {
+        let tower_id: Option<String> = tx
+            .query_row(
+                "SELECT tower_id FROM flights WHERE id = ?1",
+                params![fid.as_str()],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(internal)?;
+        let Some(tid) = tower_id else {
+            return Ok(None);
+        };
+        if caller_tower_id.is_some_and(|caller_tid| caller_tid != tid) {
+            return Err(StoreError::Forbidden(
+                "controllers may release only holders of their own tower".into(),
+            ));
+        }
+        return Ok(Some(ReleaseTarget::Flight(fid.clone())));
     }
-    if let Some(tid) = holder.strip_prefix("controller:") {
-        return Ok(
-            crate::agents::identities::store::controller_agent_id_conn(tx, tid)?
-                .map(ReleaseTarget::Agent),
-        );
+    if let Some(aid) = agent_id {
+        let row: Option<(String, String, Option<String>)> = tx
+            .query_row(
+                "SELECT tower_id, kind, flight_id FROM agents WHERE id = ?1",
+                params![aid.as_str()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(internal)?;
+        let Some((tid, kind, fid)) = row else {
+            return Ok(None);
+        };
+        if caller_tower_id.is_some_and(|caller_tid| caller_tid != tid) {
+            return Err(StoreError::Forbidden(
+                "controllers may release only holders of their own tower".into(),
+            ));
+        }
+        return Ok(match (kind.as_str(), fid) {
+            ("pilot", Some(fid)) => Some(ReleaseTarget::Flight(FlightId::new(fid))),
+            ("controller", _) => Some(ReleaseTarget::Agent(aid.clone())),
+            _ => None,
+        });
     }
-    let fid: Option<String> = tx
-        .query_row(
-            &format!(
-                "SELECT DISTINCT t.holding_flight_id {TICKET_FROM}
-                 WHERE t.state IN ('claimed', 'blocked')
-                   AND t.holding_flight_id IS NOT NULL
-                   AND {HOLDER_DISPLAY_SQL} = ?1
-                 LIMIT 1"
-            ),
-            params![holder],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(internal)?;
-    Ok(fid.map(FlightId::new).map(ReleaseTarget::Flight))
+    Ok(None)
 }
 
 pub(crate) fn held_tickets_for_target_tx(
     tx: &rusqlite::Transaction<'_>,
     target: &ReleaseTarget,
 ) -> Result<Vec<StoredTicket>, StoreError> {
-    let (clause, bind): (&str, Option<&str>) = match target {
-        ReleaseTarget::Flight(fid) => ("AND t.holding_flight_id = ?1", Some(fid.as_str())),
-        ReleaseTarget::Agent(aid) => ("AND t.holding_agent_id = ?1", Some(aid.as_str())),
-        ReleaseTarget::Human => ("AND t.holder_kind = 'human'", None),
+    let (clause, bind) = match target {
+        ReleaseTarget::Flight(fid) => ("AND t.holding_flight_id = ?1", fid.as_str()),
+        ReleaseTarget::Agent(aid) => ("AND t.holding_agent_id = ?1", aid.as_str()),
     };
     let sql = format!(
         "SELECT {TICKET_SELECT} {TICKET_FROM}
@@ -110,11 +152,8 @@ pub(crate) fn held_tickets_for_target_tx(
          ORDER BY t.id ASC"
     );
     let mut stmt = tx.prepare(&sql).map_err(internal)?;
-    let rows = match bind {
-        Some(v) => stmt.query_map(params![v], row_to_stored_ticket),
-        None => stmt.query_map([], row_to_stored_ticket),
-    };
-    rows.map_err(internal)?
+    stmt.query_map(params![bind], row_to_stored_ticket)
+        .map_err(internal)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(internal)
 }

@@ -84,7 +84,7 @@ describe("tickets client", () => {
 		const fetched = await ctrl.tickets.get(child.id);
 		expect(fetched.updates.map(u => u.state)).toEqual(["new", "ready", "claimed"]);
 
-		const released = await ctrl.tickets.releaseAll({ holder: `${t1.id}/f1@p1`, reason: "flight closed" });
+		const released = await ctrl.tickets.releaseAll({ flight_id: flight.id, reason: "flight closed" });
 		expect(released.map(t => t.id)).toEqual([child.id]);
 		expect(released[0]!.state).toBe("ready");
 
@@ -118,7 +118,7 @@ describe("tickets client", () => {
 
 		await expect(pilot.tickets.get(99999)).rejects.toThrow(TicketError);
 		await expect(pilot.tickets.get(99999)).rejects.toMatchObject({ status: 404, code: "not_found" });
-		await expect(pilot.tickets.releaseAll({ holder: `${t1.id}/f1@p1`, reason: "nope" })).rejects.toMatchObject({
+		await expect(pilot.tickets.releaseAll({ flight_id: flight.id, reason: "nope" })).rejects.toMatchObject({
 			status: 403,
 			code: "forbidden",
 		});

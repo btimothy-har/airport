@@ -6,9 +6,8 @@ use airport_protocol::{AgentId, AgentKind};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use tokio::sync::broadcast;
 
-use crate::agents::sessions::store::{
-    insert_presence_event, mark_terminal_sessions_ended, project_session_key,
-};
+use crate::agents::sessions::log_store::mark_terminal_sessions_ended;
+use crate::agents::sessions::store::{insert_presence_event, project_session_key};
 use crate::agents::towers::store::require_active_tower;
 use crate::connections::ConnectionRegistry;
 use crate::contract::ServerEvent;
@@ -104,7 +103,7 @@ fn reconcile_matching(
                      JOIN agents a ON a.id = s.agent_id
                      LEFT JOIN flights f ON f.id = a.flight_id
                      WHERE a.tower_id = ?1 AND a.kind != 'checker' AND s.ended_at IS NULL AND s.terminal IS NOT NULL
-                     ORDER BY s.started_at ASC, s.id ASC",
+                     ORDER BY s.started_at ASC, s.rowid ASC",
                 )
                 .map_err(internal)?;
             stmt.query_map(params![&tower_id], |r| {
@@ -305,7 +304,7 @@ pub(crate) fn release_orphan_holder(
                  FROM sessions s
                  JOIN agents a ON a.id = s.agent_id
                  WHERE a.flight_id = ?1 AND a.kind = 'pilot' AND s.ended_at IS NULL
-                 ORDER BY s.started_at DESC, s.id DESC
+                 ORDER BY s.started_at DESC, s.rowid DESC
                  LIMIT 1",
                 params![flight_id.as_str()],
                 |r| Ok((r.get(0)?, r.get(1)?)),

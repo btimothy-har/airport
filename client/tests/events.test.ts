@@ -50,7 +50,7 @@ describe("events stream", () => {
 					repo: { key: `/work/repo-${tag}`, label: `repo-${tag}`, main: `/tmp/${tag}` },
 					terminal: "p1",
 					launched: Date.now(),
-					copy: { path: `/tmp/wt-${tag}-f1`, branch: "wt/f1", base: "main" },
+					copy: { kind: "full", path: `/tmp/wt-${tag}-f1`, branch: "wt/f1", base: "main" },
 				})
 			).pilot_agent_id;
 		const pilot1 = await upsertPilot(t1.id, "t1");
@@ -316,7 +316,7 @@ describe("events stream", () => {
 			terminal: "p1",
 			launched: 1,
 			repo: { key: "/work/repo-t1", label: "repo-t1", main: "/work/repo-t1" },
-			copy: { path: "/tmp/wt-f1", branch: "wt/f1", base: "main" },
+			copy: { kind: "full", path: "/tmp/wt-f1", branch: "wt/f1", base: "main" },
 		});
 		const pilot = await mintTokenFile(srv, {
 			role: "pilot",

@@ -551,7 +551,7 @@ pub(crate) fn evaluate_flight_conditions(
         };
         if let Some((condition, hold_number)) = entry {
             out.push(InboxConditionEntry {
-                flight_id: Some(airport_protocol::FlightId::new(flight_id)),
+                flight_id: airport_protocol::FlightId::new(flight_id),
                 flight_terminal,
                 condition,
                 hold_number,

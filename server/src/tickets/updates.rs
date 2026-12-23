@@ -11,7 +11,7 @@ use crate::tickets::contract::{
 };
 use crate::tickets::links::insert_link_tx;
 use crate::tickets::release::{
-    ReleaseTarget, held_tickets_for_target_tx, resolve_holder_target_tx,
+    ReleaseTarget, held_tickets_for_target_tx, parse_release_target_ids, resolve_release_target_tx,
 };
 use crate::tickets::store::{
     CallerScope, NewUpdate, StoredTicket, check_place_access, event_tower_for_place,
@@ -20,7 +20,7 @@ use crate::tickets::store::{
 };
 use crate::tickets::text::{
     MAX_BODY_LEN, MAX_BRANCH_LEN, MAX_PULL_LEN, close_to_str, state_to_str, validate_body,
-    validate_non_empty, validate_optional_single_line,
+    validate_optional_single_line,
 };
 use airport_protocol::FlightId;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -544,19 +544,11 @@ pub fn release_all_tickets(
             "pilots cannot call release-all".into(),
         ));
     }
-    let holder = validate_non_empty(&req.holder, "holder")?;
+    let (flight_id, agent_id) = parse_release_target_ids(req.flight_id, req.agent_id)?;
     let reason = validate_body(
         &req.reason,
         &format!("a release needs a reason of 1 to {MAX_BODY_LEN} characters"),
     )?;
-    if let Some(tid) = &caller.tower_id {
-        let prefix = format!("{tid}/");
-        if !holder.starts_with(&prefix) {
-            return Err(StoreError::Forbidden(
-                "controllers may release only holders of their own tower".into(),
-            ));
-        }
-    }
     let now = now_ms();
     let cfg = store.cfg();
 
@@ -565,7 +557,13 @@ pub fn release_all_tickets(
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
         let actor_ref = ActorRef::from_caller(caller);
-        let Some(target) = resolve_holder_target_tx(&tx, &holder)? else {
+        let Some(target) = resolve_release_target_tx(
+            &tx,
+            caller.tower_id.as_deref(),
+            flight_id.as_ref(),
+            agent_id.as_ref(),
+        )?
+        else {
             return Ok(Vec::new());
         };
         let (released, events) = release_tickets_for_target_tx(

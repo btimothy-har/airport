@@ -31,7 +31,7 @@ async function putFlight(url: string, tok: string, towerId: string, flightId: st
 		effort: "med",
 		terminal: `term-${flightId}`,
 		launched: 1700000000000,
-		copy: { path: `/tmp/wt/${flightId}`, branch: `wt/${flightId}`, base: "refs/remotes/origin/main" },
+		copy: { kind: "full", path: `/tmp/wt/${flightId}`, branch: `wt/${flightId}`, base: "refs/remotes/origin/main" },
 	});
 	expect(r.status).toBe(200);
 	return r.body.id;
@@ -162,10 +162,11 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 		expect(news.body.cursor).toBe(5);
 
 		expect((await postUpdate(w.url, w.pilot1a, ticket.id, { state: "claimed", text: "" })).status).toBe(201);
+		const f1Id = await flightId(w.url, w.ctrl1, w.t1, "f1");
 		expect(
 			(
 				await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.humanToken), {
-					holder: `${w.t1}/f1@term1`,
+					flight_id: f1Id,
 					reason: "flight session ended",
 				})
 			).status,
@@ -267,8 +268,9 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 		const w = await setupWorld();
 		const t1b = await mkTower(w.url, w.humanToken, "/work/repo-t1b");
 		const ctrl1b = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: t1b, terminal_key: "ctrl-1b" });
-		await mkFlight(w.url, ctrl1b, t1b, "fb", "term-1b", "/work/repo-t1b");
-		const pilot1bOther = await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: t1b, flight_id: "fb", terminal_key: "term-1b" });
+		const f1Id = await flightId(w.url, w.ctrl1, w.t1, "f1");
+		const fb = await mkFlight(w.url, ctrl1b, t1b, "fb", "term-1b", "/work/repo-t1b");
+		const pilot1bOther = await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: t1b, flight_id: fb.id, terminal_key: "term-1b" });
 		expect((await getInbox(w.url, w.ctrl1, w.t1)).status).toBe(200);
 		expect((await getInbox(w.url, ctrl1b, t1b)).status).toBe(200);
 
@@ -287,7 +289,7 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 		expect(
 			(
 				await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
-					holder: `${w.t1}/f1@term1`,
+					flight_id: f1Id,
 					reason: "the flight was closed",
 				})
 			).status,
@@ -302,7 +304,7 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 		expect(
 			(
 				await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.humanToken), {
-					holder: `${w.t1}/f1@term1`,
+					flight_id: f1Id,
 					reason: "the flight's session ended",
 				})
 			).status,
@@ -322,7 +324,7 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 		expect(
 			(
 				await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.humanToken), {
-					holder: `${t1b}/fb@term-1b`,
+					flight_id: fb.id,
 					reason: "the flight's session ended",
 				})
 			).status,
@@ -330,7 +332,6 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 		const otherRelId = (await api<TicketView>(w.url, `/api/v1/tickets/${tOtherTower.id}`, "GET", bearer(ctrl1b))).body.updates.at(-1)!.id;
 		// 6. Controller self-claims tSelf, assigns to f1 (pilot takes over claimed -> claimed), then release-all -> news for t1.
 		expect((await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "claimed", text: "self claim 3" })).status).toBe(201);
-		const f1Id = await flightId(w.url, w.ctrl1, w.t1, "f1");
 		expect(
 			(
 				await api(w.url, `/api/v1/tickets/${tSelf.id}/assignment`, "PUT", bearer(w.ctrl1), {
@@ -343,7 +344,7 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 		expect(
 			(
 				await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
-					holder: `${w.t1}/f1@term1`,
+					flight_id: f1Id,
 					reason: "the flight was closed",
 				})
 			).status,

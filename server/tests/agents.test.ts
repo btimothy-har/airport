@@ -291,7 +291,7 @@ describe("agents flights endpoints", () => {
 				"blank copy.base",
 				"falcon-10",
 				sampleFlight("falcon-10", {
-					copy: { path: "/tmp/wt/f", branch: "wt/f", base: "   " },
+					copy: { kind: "full", path: "/tmp/wt/f", branch: "wt/f", base: "   " },
 				}),
 			],
 		];
@@ -890,10 +890,11 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		).json();
 		expect(t1AfterClear.conditions).toEqual([{ flight_id: f2Id, flight_terminal: "f2@t2", condition: "ended" }]);
 
-		// Invalid cursor, blank flight_terminal, negative message_cursor, hold_number on non-held, and hold_number < 1 return 400.
+		// Invalid cursor, blank or missing flight_id, negative message_cursor, hold_number on non-held, and hold_number < 1 return 400.
 		for (const badBody of [
 			{ cursor: -1 },
-			{ conditions: [{ flight_terminal: "   ", condition: "idle" }] },
+			{ conditions: [{ flight_id: "   ", flight_terminal: "f1@t1", condition: "idle" }] },
+			{ conditions: [{ flight_terminal: "f1@t1", condition: "idle" }] },
 			{ message_cursor: -1 },
 			{ conditions: [{ flight_id: f1Id, flight_terminal: "f1@t1", condition: "idle", hold_number: 1 }] },
 			{ conditions: [{ flight_id: f1Id, flight_terminal: "f1@t1", condition: "held", hold_number: 0 }] },

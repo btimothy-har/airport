@@ -69,7 +69,7 @@ describe("omp-session against the server", () => {
 			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
 			terminal: "t7",
 			launched: 1_000,
-			copy: { path: "/tmp/wt-a", branch: "wt/a", base: "main" },
+			copy: { kind: "full", path: "/tmp/wt-a", branch: "wt/a", base: "main" },
 		});
 
 		const flight = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: controller.space }, { server: { running: controller.server!.running } });
@@ -129,7 +129,7 @@ describe("omp-session against the server", () => {
 			repo: { key: BRAVO.key, label: BRAVO.label, main: BRAVO.main },
 			terminal: "t9",
 			launched: 1_000,
-			copy: { path: "/tmp/wt-b", branch: "wt/b", base: "main" },
+			copy: { kind: "full", path: "/tmp/wt-b", branch: "wt/b", base: "main" },
 		});
 		const created = await flight.server!.admin.tickets.create({
 			place_key: ALPHA.main,
@@ -451,7 +451,7 @@ describe("omp-session against the server", () => {
 			repo: { key: BRAVO.key, label: BRAVO.label, main: BRAVO.main },
 			terminal: "t9",
 			launched: 1_000,
-			copy: { path: "/tmp/wt-b", branch: "wt/b", base: "main" },
+			copy: { kind: "full", path: "/tmp/wt-b", branch: "wt/b", base: "main" },
 		});
 		await controller.server!.admin.tickets.create({
 			place_key: BRAVO.main,
@@ -800,13 +800,14 @@ describe("omp-session against the server", () => {
 			baseUrl: controller.server!.running.url,
 			token: fs.readFileSync(controller.server!.tokenFile, "utf8").trim(),
 		});
+		const flightId = (await controller.server!.admin.agents.listFlights(flight.space)).find(f => f.callsign === "a")!.id;
 		await controllerClient.tickets.releaseAll({
-			holder: `${flight.space}/a@t7`,
+			flight_id: flightId,
 			reason: "the flight's session ended",
 		});
 		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
 		await controller.server!.admin.tickets.releaseAll({
-			holder: `${flight.space}/a@t7`,
+			flight_id: flightId,
 			reason: "the flight's session ended",
 		});
 
@@ -1046,7 +1047,7 @@ describe("omp-session against the server", () => {
 			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
 			terminal: "t7",
 			launched: 1_000,
-			copy: { path: "/tmp/wt-a", branch: "wt/a", base: "main" },
+			copy: { kind: "full", path: "/tmp/wt-a", branch: "wt/a", base: "main" },
 		});
 		const flight = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: controller.space }, { server: { running: controller.server!.running } });
 		expect(await flight.run("flight", { op: "send", flight: "controller", text: "ready for review" })).toEqual({
@@ -1100,7 +1101,7 @@ describe("omp-session against the server", () => {
 				repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
 				terminal: "t7",
 				launched: 1_000,
-				copy: { path: wtPath, branch: "wt/a", base: "main" },
+				copy: { kind: "full", path: wtPath, branch: "wt/a", base: "main" },
 			});
 			await admin.agents.upsertFlight(towerId, "b", {
 				callsign: "b",
@@ -1109,7 +1110,7 @@ describe("omp-session against the server", () => {
 				repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
 				terminal: "t8",
 				launched: 1_000,
-				copy: { path: path.join(home, "wt-b"), branch: "wt/b", base: "main" },
+				copy: { kind: "full", path: path.join(home, "wt-b"), branch: "wt/b", base: "main" },
 			});
 
 			const flightA = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId }, { server: { running: srv } });

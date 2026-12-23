@@ -294,21 +294,6 @@ pub(crate) fn agent_by_tower_and_role_conn(
     .map_err(internal)
 }
 
-/// Looks up the pilot agent record for a flight by opaque `FlightId`.
-#[allow(dead_code)]
-pub(crate) fn agent_by_flight_conn(
-    conn: &rusqlite::Connection,
-    flight_id: &FlightId,
-) -> Result<Option<AgentRecord>, StoreError> {
-    conn.query_row(
-        &format!("{AGENT_SELECT} WHERE a.flight_id = ?1 AND a.kind = 'pilot'"),
-        params![flight_id.as_str()],
-        row_to_agent,
-    )
-    .optional()
-    .map_err(internal)
-}
-
 /// Looks up the `AgentId` associated with a token ID (`None` for human tokens or missing tokens).
 pub(crate) fn agent_by_token_id_conn(
     conn: &rusqlite::Connection,

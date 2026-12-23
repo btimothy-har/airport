@@ -15,7 +15,7 @@ interface SessionView {
 
 interface InboxResponse {
 	counts: { total: number; updates: number; messages: number; conditions: number };
-	conditions: Array<{ flight_id?: string; flight_terminal: string; condition: string; hold_number?: number }>;
+	conditions: Array<{ flight_id: string; flight_terminal: string; condition: string; hold_number?: number }>;
 }
 
 const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../../target/debug/airport-server");

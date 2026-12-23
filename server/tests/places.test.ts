@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Database } from "bun:sqlite";
 import { cleanupTestServers, mkHome, startServer } from "../../testing/server.ts";
 
 afterEach(cleanupTestServers);
@@ -228,7 +227,7 @@ describe("server place settings", () => {
 		}
 	});
 
-	test("WorkingCopyRecord round-trips kind and subfolder and reads legacy rows without kind as full", async () => {
+	test("WorkingCopyRecord round-trips kind and subfolder and rejects invalid subfolder", async () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const towerRes = await api(srv.url, srv.humanToken, "POST", "/api/v1/towers", { place_key: "/repos/alpha/areas/team-a", folder: "/repos/alpha/areas/team-a" });
@@ -258,30 +257,9 @@ describe("server place settings", () => {
 		});
 		expect(badSub.status).toBe(400);
 
-		const db = new Database(path.join(home, "airport.db"));
-		db.run(
-			"INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, effort, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)",
-			["fl_0000000000000012", sp1, "heron-12", "Second", "Second", JSON.stringify(baseFlight.repo), 1002],
-		);
-		db.run(
-			"INSERT INTO flight_state (flight_id, status, copy_json, launched, closed_at) VALUES (?, 'open', ?, ?, NULL)",
-			["fl_0000000000000012", JSON.stringify({ path: "/wt/second", branch: "wt/second", base: "refs/heads/main" }), 1002],
-		);
-		db.run(
-			"INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES (?, ?, ?, 'pilot', ?)",
-			["ag_0000000000000012", sp1, "fl_0000000000000012", 1002],
-		);
-		db.run(
-			"INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab) VALUES (?, 0, ?, NULL, ?, NULL)",
-			["ag_0000000000000012", 1002, "t3"],
-		);
-		db.close();
-
 		const list = await api(srv.url, srv.humanToken, "GET", `/api/v1/towers/${sp1}/flights`);
 		expect(list.status).toBe(200);
 		const flights = ((await list.json()) as { flights: { id: string; callsign: string; copy: { kind: string; subfolder?: string } }[] }).flights;
 		expect(flights.find(f => f.callsign === "heron-10")?.copy).toMatchObject({ kind: "partial", subfolder: "areas/team-a" });
-		expect(flights.find(f => f.callsign === "heron-12")?.copy).toMatchObject({ kind: "full" });
-		expect(flights.find(f => f.callsign === "heron-12")?.copy.subfolder).toBeUndefined();
 	});
 });

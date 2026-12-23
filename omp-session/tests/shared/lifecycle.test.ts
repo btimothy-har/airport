@@ -22,7 +22,7 @@ describe("session names", () => {
 		repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
 		terminal: "t7",
 		launched: NOW,
-		copy: { path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" },
+		copy: { kind: "full" as const, path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" },
 	});
 
 	test("a controller's session is named after its workspace in capitals, the home tower's HOME, and a flight's after its id in capitals and its title, at start and after a switch, each name marked once", async () => {

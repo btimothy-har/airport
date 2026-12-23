@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ListedTicket as ServerListedTicket, Ticket as ServerTicket, TicketUpdate as ServerTicketUpdate, TicketView as ServerTicketView } from "../../../client/index.ts";
-import { SERVER_OLDER_MESSAGE } from "../../format/text.ts";
-import { requireUpdateKind, toListedTicket, toNewsEntry, toTicketView } from "../../store/server-map.ts";
-import { AirportError } from "../../store/store.ts";
+import { toListedTicket, toNewsEntry, toTicketView } from "../../store/server-map.ts";
 function sampleTicket(overrides: Partial<ServerTicket> = {}): ServerTicket {
 	return {
 		id: 1,
@@ -108,27 +106,5 @@ describe("core/store/server-map explicit update kinds", () => {
 			labels: [],
 		});
 		expect(listed.latest).toEqual(expectedLatest);
-	});
-
-	test("missing update kind from an older server throws SERVER_OLDER_MESSAGE with server_older kind", () => {
-		const withoutKind = { ...sampleUpdate() } as Partial<ServerTicketUpdate>;
-		delete withoutKind.kind;
-		const stale = withoutKind as ServerTicketUpdate;
-		const expected = new AirportError(SERVER_OLDER_MESSAGE, "server_older");
-
-		for (const call of [
-			() => requireUpdateKind(stale),
-			() => toListedTicket({ ticket: sampleTicket(), latest_update: stale, done_by: null, under: null, open_waits_for: [], labels: [] }),
-			() => toTicketView({ ticket: sampleTicket(), updates: [stale], links: [], children: [], parent_ref: null, waits_for: [], labels: [] }),
-			() => toNewsEntry(stale),
-		]) {
-			try {
-				call();
-				expect.unreachable("should have thrown");
-			} catch (err) {
-				expect(err).toEqual(expected);
-				expect((err as AirportError).kind).toBe("server_older");
-			}
-		}
 	});
 });

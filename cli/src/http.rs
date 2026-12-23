@@ -549,7 +549,7 @@ mod tests {
             Ok(RawResponse {
                 status: 200,
                 reason: "OK".into(),
-                body: r#"{"status":"ok","commit":"abc1234"}"#.into(),
+                body: r#"{"status":"ok","commit":"abc1234","api_version":1}"#.into(),
             }),
             Ok(RawResponse {
                 status: 204,

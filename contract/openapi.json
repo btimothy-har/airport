@@ -6539,6 +6539,7 @@
       "ConditionEntry": {
         "type": "object",
         "required": [
+          "flight_id",
           "flight_terminal",
           "condition"
         ],
@@ -6547,14 +6548,7 @@
             "$ref": "#/components/schemas/FlightCondition"
           },
           "flight_id": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/FlightId"
-              }
-            ]
+            "$ref": "#/components/schemas/FlightId"
           },
           "flight_terminal": {
             "type": "string"
@@ -7821,7 +7815,7 @@
       "InboxConditionEntry": {
         "type": "object",
         "required": [
-          "flight_terminal",
+          "flight_id",
           "condition"
         ],
         "properties": {
@@ -7829,14 +7823,7 @@
             "$ref": "#/components/schemas/InboxCondition"
           },
           "flight_id": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/FlightId"
-              }
-            ]
+            "$ref": "#/components/schemas/FlightId"
           },
           "flight_terminal": {
             "type": "string"
@@ -9699,19 +9686,36 @@
       "ReleaseAllTicketsRequest": {
         "type": "object",
         "required": [
-          "holder",
           "reason"
         ],
         "properties": {
-          "holder": {
-            "type": "string"
+          "agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
+          "flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
+            ]
           },
           "reason": {
             "type": "string",
             "maxLength": 8000,
             "minLength": 1
           }
-        }
+        },
+        "additionalProperties": false
       },
       "ReleaseAllTicketsResponse": {
         "type": "object",
@@ -11587,6 +11591,7 @@
       "WorkingCopyRecord": {
         "type": "object",
         "required": [
+          "kind",
           "path",
           "branch",
           "base"

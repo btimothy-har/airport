@@ -105,8 +105,8 @@ describe("append-only sessions log, omp uniqueness, and condition ack resets", (
 		// Acknowledge active "unregistered" condition for both f1 and f2 (launched=1000 is past the 15s grace window);
 		// reject removed "unplaced"/"shared" and unknown fields with 400.
 		for (const badBody of [
-			{ conditions: [{ flight_terminal: "falcon-11@t1", condition: "unplaced" }] },
-			{ conditions: [{ flight_terminal: "falcon-11@t1", condition: "shared" }] },
+			{ conditions: [{ flight_id: f1.id, flight_terminal: "falcon-11@t1", condition: "unplaced" }] },
+			{ conditions: [{ flight_id: f1.id, flight_terminal: "falcon-11@t1", condition: "shared" }] },
 			{ unknown_field: true },
 		]) {
 			const res = await fetch(`${url}/api/v1/towers/${tower.id}/inbox/read`, {
@@ -121,8 +121,8 @@ describe("append-only sessions log, omp uniqueness, and condition ack resets", (
 			headers: { ...bearer(token), "content-type": "application/json" },
 			body: JSON.stringify({
 				conditions: [
-					{ flight_terminal: "falcon-11@t1", condition: "unregistered" },
-					{ flight_terminal: "heron-22@t2", condition: "unregistered" },
+					{ flight_id: f1.id, flight_terminal: "falcon-11@t1", condition: "unregistered" },
+					{ flight_id: f2.id, flight_terminal: "heron-22@t2", condition: "unregistered" },
 				],
 			}),
 		});
@@ -170,7 +170,7 @@ describe("append-only sessions log, omp uniqueness, and condition ack resets", (
 		const pid = ((await planRes.json()) as { id: number }).id;
 		expect((await fetch(`${url}/api/v1/plans/${pid}/steps/r/start`, { method: "POST", headers: f1Jh, body: JSON.stringify({}) })).status).toBe(200);
 		expect((await fetch(`${url}/api/v1/plans/${pid}/act`, { method: "POST", headers: f1Jh, body: JSON.stringify({ by: "pilot", act: { op: "drop", id: "r", reason: "skip" } }) })).status).toBe(200);
-		expect((await fetch(`${url}/api/v1/towers/${tower.id}/inbox/read`, { method: "POST", headers: jh, body: JSON.stringify({ conditions: [{ flight_terminal: "falcon-11@t1", condition: "held", hold_number: 1 }] }) })).status).toBe(200);
+		expect((await fetch(`${url}/api/v1/towers/${tower.id}/inbox/read`, { method: "POST", headers: jh, body: JSON.stringify({ conditions: [{ flight_id: f1.id, flight_terminal: "falcon-11@t1", condition: "held", hold_number: 1 }] }) })).status).toBe(200);
 		const sameRun = (await (await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, { method: "POST", headers: jh, body: JSON.stringify({ agent_id: f1.pilot_agent_id, terminal: "t1", run_id: "r1", worktree: "/wt/falcon-11" }) })).json()) as SessionView;
 		expect(sameRun.id).toBe(s1.id);
 		const stateAfterSameRun = (await (await fetch(`${url}/api/v1/towers/${tower.id}/controller`, { headers: bearer(token) })).json()) as ControllerState;

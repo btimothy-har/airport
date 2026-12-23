@@ -232,4 +232,55 @@ describe("agents identity, uniqueness, and nullable terminal", () => {
 		).json()) as ControllerInboxResponse;
 		expect(inboxAfter.conditions).toContainEqual({ flight_id: flight.id, flight_terminal: "owl-10@term-11", condition: "unregistered" });
 	});
+
+	test("inbox condition ack requires flight_id and sticks after the flight terminal changes", async () => {
+		const { url, token } = await startServer();
+		const tower = (await (
+			await fetch(`${url}/api/v1/towers`, {
+				method: "POST",
+				headers: { ...bearer(token), "content-type": "application/json" },
+				body: JSON.stringify({ place_key: "/repo/ag-moved-term" }),
+			})
+		).json()) as Tower;
+
+		const createRes = await fetch(`${url}/api/v1/towers/${tower.id}/flights/wren-10?expected_terminal=none`, {
+			method: "PUT",
+			headers: { ...bearer(token), "content-type": "application/json" },
+			body: JSON.stringify(sampleUpsert("wren-10", "term-wren-1")),
+		});
+		expect(createRes.status).toBe(200);
+		const flight = (await createRes.json()) as FlightRecord;
+
+		const missingId = await fetch(`${url}/api/v1/towers/${tower.id}/inbox/read`, {
+			method: "POST",
+			headers: { ...bearer(token), "content-type": "application/json" },
+			body: JSON.stringify({
+				conditions: [{ flight_terminal: "wren-10@term-wren-1", condition: "unregistered" }],
+			}),
+		});
+		expect(missingId.status).toBe(400);
+
+		const moveRes = await fetch(`${url}/api/v1/towers/${tower.id}/flights/wren-10`, {
+			method: "PUT",
+			headers: { ...bearer(token), "content-type": "application/json" },
+			body: JSON.stringify(sampleUpsert("wren-10", "term-wren-2")),
+		});
+		expect(moveRes.status).toBe(200);
+
+		const ackRes = await fetch(`${url}/api/v1/towers/${tower.id}/inbox/read`, {
+			method: "POST",
+			headers: { ...bearer(token), "content-type": "application/json" },
+			body: JSON.stringify({
+				conditions: [{ flight_id: flight.id, flight_terminal: "wren-10@term-wren-1", condition: "unregistered" }],
+			}),
+		});
+		expect(ackRes.status).toBe(200);
+		expect(await ackRes.json()).toMatchObject({ conditions: 0 });
+
+		const inboxAfter = (await (
+			await fetch(`${url}/api/v1/towers/${tower.id}/inbox`, { headers: bearer(token) })
+		).json()) as ControllerInboxResponse;
+		expect(inboxAfter.counts.conditions).toBe(0);
+		expect(inboxAfter.conditions).toEqual([]);
+	});
 });

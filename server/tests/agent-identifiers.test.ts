@@ -106,7 +106,7 @@ function sampleFlight(callsign: string) {
 		effort: "med",
 		terminal: `term-${callsign}`,
 		launched: 1700000000000,
-		copy: { path: `/tmp/wt/${callsign}`, branch: `wt/${callsign}`, base: "refs/remotes/origin/main" },
+		copy: { kind: "full", path: `/tmp/wt/${callsign}`, branch: `wt/${callsign}`, base: "refs/remotes/origin/main" },
 	};
 }
 

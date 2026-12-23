@@ -31,7 +31,6 @@ pub enum WorkingCopyKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct WorkingCopyRecord {
-    #[serde(default)]
     pub kind: WorkingCopyKind,
     pub path: String,
     pub branch: String,
@@ -441,7 +440,7 @@ mod tests {
     fn working_copy_record_ignores_unknown_fields_and_omits_them() {
         for raw in [
             r#"{"kind":"full","path":"/w","branch":"wt/1","base":"main","custom":null}"#,
-            r#"{"path":"/w","branch":"wt/1","base":"main","custom":"cmd","extra":123}"#,
+            r#"{"kind":"full","path":"/w","branch":"wt/1","base":"main","custom":"cmd","extra":123}"#,
         ] {
             let rec: WorkingCopyRecord = serde_json::from_str(raw).unwrap();
             assert_eq!(rec.kind, WorkingCopyKind::Full);

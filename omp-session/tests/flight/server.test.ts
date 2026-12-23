@@ -66,7 +66,7 @@ async function upsertPilot(admin: AirportClient, towerId: string, callsign = "a"
 		repo: { key: ALPHA.main, label: ALPHA.label, main: ALPHA.main },
 		terminal,
 		launched: Date.now(),
-		copy: { path: `/tmp/wt-${towerId}-${callsign}`, branch: `wt/${callsign}`, base: "main" },
+		copy: { kind: "full", path: `/tmp/wt-${towerId}-${callsign}`, branch: `wt/${callsign}`, base: "main" },
 	});
 	return { flightId: flight.id, pilotAgentId: flight.pilot_agent_id };
 }

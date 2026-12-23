@@ -51,10 +51,8 @@ fn inbox_to_flight_condition(c: InboxCondition) -> FlightCondition {
 }
 
 fn validate_inbox_condition_entry(entry: &InboxConditionEntry) -> Result<(), StoreError> {
-    if entry.flight_terminal.trim().is_empty() {
-        return Err(StoreError::BadRequest(
-            "flight_terminal must be non-empty".into(),
-        ));
+    if entry.flight_id.as_str().trim().is_empty() {
+        return Err(StoreError::BadRequest("flight_id must be non-empty".into()));
     }
     if let Some(n) = entry.hold_number {
         if entry.condition != InboxCondition::Held {
@@ -101,28 +99,6 @@ fn read_inbox_row(
         .unwrap_or((None, 0, 0)))
 }
 
-fn resolve_flight_id_for_ft(
-    conn: &Connection,
-    tower_id: &str,
-    flight_terminal: &str,
-) -> Result<Option<String>, StoreError> {
-    let Some((callsign, terminal)) = flight_terminal.split_once('@') else {
-        return Ok(None);
-    };
-    conn.query_row(
-        "SELECT f.id
-         FROM flights f
-         JOIN flight_state fs ON fs.flight_id = f.id AND fs.status = 'open'
-         JOIN agents a ON a.flight_id = f.id AND a.kind = 'pilot'
-         JOIN agent_state ast ON ast.agent_id = a.id
-         WHERE f.tower_id = ?1 AND f.callsign = ?2 AND ast.terminal = ?3",
-        params![tower_id, callsign, terminal],
-        |r| r.get(0),
-    )
-    .optional()
-    .map_err(internal)
-}
-
 type AckRow = (String, String, InboxCondition, Option<i64>);
 
 fn read_ack_rows(
@@ -167,7 +143,7 @@ fn read_controller_state(conn: &Connection, tower_id: &str) -> Result<Controller
         .into_iter()
         .map(
             |(flight_id, flight_terminal, cond, hold_number)| ConditionEntry {
-                flight_id: Some(airport_protocol::FlightId::new(flight_id)),
+                flight_id: airport_protocol::FlightId::new(flight_id),
                 flight_terminal,
                 condition: inbox_to_flight_condition(cond),
                 hold_number,
@@ -240,14 +216,7 @@ pub(crate) fn unread_conditions_conn(
         evaluate_flight_conditions(conn, tower_id, place_key, clock, herdr, now_ms())?
             .into_iter()
             .filter(|c| {
-                let key = (
-                    c.flight_id
-                        .as_ref()
-                        .map(|f| f.as_str().to_string())
-                        .unwrap_or_default(),
-                    c.condition,
-                    c.hold_number,
-                );
+                let key = (c.flight_id.as_str().to_string(), c.condition, c.hold_number);
                 !acked.contains(&key)
             })
             .collect(),
@@ -346,15 +315,8 @@ pub fn mark_inbox_read(
         if !req.conditions.is_empty() {
             let current = evaluate_flight_conditions(&tx, tower_id, &tower_place, clock, herdr, now_ms())?;
             for entry in &req.conditions {
-                let target_fid = match &entry.flight_id {
-                    Some(fid) => Some(fid.as_str().to_string()),
-                    None => resolve_flight_id_for_ft(&tx, tower_id, &entry.flight_terminal)?,
-                };
-                let Some(flight_id) = target_fid else {
-                    continue;
-                };
                 let matches_current = current.iter().any(|c| {
-                    c.flight_id.as_ref().map(|f| f.as_str()) == Some(flight_id.as_str())
+                    c.flight_id == entry.flight_id
                         && c.condition == entry.condition
                         && c.hold_number == entry.hold_number
                 });
@@ -362,25 +324,19 @@ pub fn mark_inbox_read(
                     tx.execute(
                         "INSERT OR REPLACE INTO controller_condition_acks (agent_id, flight_id, condition, hold_number)
                          VALUES (?1, ?2, ?3, ?4)",
-                        params![agent_id.as_str(), flight_id, inbox_condition_to_str(entry.condition), entry.hold_number],
+                        params![agent_id.as_str(), entry.flight_id.as_str(), inbox_condition_to_str(entry.condition), entry.hold_number],
                     )
                     .map_err(internal)?;
                 }
             }
         }
         for entry in &req.cleared_conditions {
-            let target_fid = match &entry.flight_id {
-                Some(fid) => Some(fid.as_str().to_string()),
-                None => resolve_flight_id_for_ft(&tx, tower_id, &entry.flight_terminal)?,
-            };
-            if let Some(flight_id) = target_fid {
-                tx.execute(
-                    "DELETE FROM controller_condition_acks
-                     WHERE agent_id = ?1 AND flight_id = ?2 AND condition = ?3 AND hold_number IS ?4",
-                    params![agent_id.as_str(), flight_id, inbox_condition_to_str(entry.condition), entry.hold_number],
-                )
-                .map_err(internal)?;
-            }
+            tx.execute(
+                "DELETE FROM controller_condition_acks
+                 WHERE agent_id = ?1 AND flight_id = ?2 AND condition = ?3 AND hold_number IS ?4",
+                params![agent_id.as_str(), entry.flight_id.as_str(), inbox_condition_to_str(entry.condition), entry.hold_number],
+            )
+            .map_err(internal)?;
         }
         let counts = read_inbox_conn(&tx, tower_id, clock, herdr)?.counts;
         tx.commit().map_err(internal)?;

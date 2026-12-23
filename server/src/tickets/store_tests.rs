@@ -474,7 +474,8 @@ fn release_all_failing_on_second_ticket_rolls_back_first_ticket_too() {
             db.release_all(
                 &ctrl,
                 ReleaseAllTicketsRequest {
-                    holder: "t1/f1@p1".into(),
+                    flight_id: Some(airport_protocol::FlightId::new("fl_0000000000000001")),
+                    agent_id: None,
                     reason: "session ended".into(),
                 },
             )
@@ -838,7 +839,8 @@ fn seeded_randomized_ticket_operations_preserve_all_invariants() {
                 let idx = rng.usize(pilots.len());
                 let caller = pick_caller(&mut rng, if idx < 2 { &ctrl_a } else { &ctrl_b }, &all);
                 let req = ReleaseAllTicketsRequest {
-                    holder: pilots[idx].actor.clone(),
+                    flight_id: pilots[idx].flight_id.clone(),
+                    agent_id: None,
                     reason: format!("session ended {step}"),
                 };
                 if let Ok(released) = assert_not_internal(db.release_all(caller, req), &ctx)

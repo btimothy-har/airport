@@ -108,6 +108,7 @@ describe("server-backed flight updates", () => {
 						updates: [],
 						messages: [],
 						conditions: allConditions.map((condition, i) => ({
+							flight_id: `fl_${String(i).padStart(16, "0")}`,
 							flight_terminal: `f${i}@t${i}`,
 							condition,
 							...(condition === "held" ? { hold_number: 2 } : {}),
@@ -135,6 +136,7 @@ describe("server-backed flight updates", () => {
 			expect(out.text).toContain("- Flight f5 is idle: read its ticket's log");
 			expect(markedBody).toMatchObject({
 				conditions: allConditions.map((condition, i) => ({
+					flight_id: `fl_${String(i).padStart(16, "0")}`,
 					flight_terminal: `f${i}@t${i}`,
 					condition,
 					...(condition === "held" ? { hold_number: 2 } : {}),

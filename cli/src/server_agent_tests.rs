@@ -227,7 +227,7 @@ fn status_health_probe_down_off_and_restart_check_exact_args() {
     fs::write(&plist, "<plist/>").unwrap();
 
     b.net = FakeNet(
-        Some(r#"{"status":"ok","commit":"abcdef1234567890"}"#),
+        Some(r#"{"status":"ok","commit":"abcdef1234567890","api_version":1}"#),
         RefCell::new(Vec::new()),
     );
     let up = |_: &str, a: &[&str]| {
