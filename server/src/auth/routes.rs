@@ -234,8 +234,8 @@ pub async fn mint_token(
             }
             if req
                 .flight_id
-                .as_deref()
-                .map(str::trim)
+                .as_ref()
+                .map(|f| f.as_str().trim())
                 .filter(|s| !s.is_empty())
                 .is_none()
             {

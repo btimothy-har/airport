@@ -48,12 +48,8 @@ fn terminal_belongs_to_tower(
 ) -> Result<bool, StoreError> {
     let found: Option<i64> = conn
         .query_row(
-            "SELECT 1 FROM tokens t
-             JOIN agents a ON a.id = t.agent_id
-             JOIN agent_state ast ON ast.agent_id = a.id
-             WHERE a.tower_id = ?1
-               AND (ast.terminal = ?2 OR (t.role = 'controller' AND ('controller:' || a.tower_id) = ?2))
-               AND t.revoked_at IS NULL
+            "SELECT 1 FROM tokens t JOIN agents a ON a.id = t.agent_id JOIN agent_state ast ON ast.agent_id = a.id
+             WHERE a.tower_id = ?1 AND t.revoked_at IS NULL AND (ast.terminal = ?2 OR (t.role = 'controller' AND ('controller:' || a.tower_id) = ?2))
              UNION ALL
              SELECT 1 FROM sessions s JOIN agents a ON a.id = s.agent_id WHERE a.tower_id = ?1 AND s.terminal = ?2
              UNION ALL
@@ -105,10 +101,7 @@ fn derive_sent_back(
              JOIN agent_state ast ON ast.agent_id = a.id
              WHERE f.tower_id = ?1 AND f.callsign = ?2 AND ast.terminal = ?3 AND fs.status = 'open'
              UNION ALL
-             SELECT 1 FROM tokens t
-             JOIN agents a ON a.id = t.agent_id
-             JOIN agent_state ast ON ast.agent_id = a.id
-             JOIN flights f ON f.id = a.flight_id
+             SELECT 1 FROM tokens t JOIN agents a ON a.id = t.agent_id JOIN agent_state ast ON ast.agent_id = a.id JOIN flights f ON f.id = a.flight_id
              WHERE a.tower_id = ?1 AND f.callsign = ?2 AND ast.terminal = ?3 AND t.revoked_at IS NULL
              LIMIT 1",
             params![done_tower, done_flight, terminal_key],
@@ -127,9 +120,7 @@ fn derive_sent_back(
              JOIN agent_state ast ON ast.agent_id = a.id
              WHERE ast.terminal = ?1 AND fs.status = 'open'
              UNION ALL
-             SELECT 1 FROM tokens t
-             JOIN agents a ON a.id = t.agent_id
-             JOIN agent_state ast ON ast.agent_id = a.id
+             SELECT 1 FROM tokens t JOIN agents a ON a.id = t.agent_id JOIN agent_state ast ON ast.agent_id = a.id
              WHERE a.flight_id IS NOT NULL AND ast.terminal = ?1 AND t.revoked_at IS NULL
              LIMIT 1",
             params![terminal_key],

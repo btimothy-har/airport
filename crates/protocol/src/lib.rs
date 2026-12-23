@@ -335,7 +335,7 @@ pub struct MintTokenRequest {
     #[serde(default)]
     pub tower_id: Option<String>,
     #[serde(default)]
-    pub flight_id: Option<String>,
+    pub flight_id: Option<FlightId>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

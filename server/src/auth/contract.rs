@@ -14,6 +14,12 @@ pub struct AuthIdentity {
     pub terminal_key: Option<String>,
 }
 
+impl AuthIdentity {
+    pub fn callsign(&self) -> Option<&str> {
+        self.flight_callsign.as_ref().map(Callsign::as_str)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct TokenRecord {
     pub token_id: String,

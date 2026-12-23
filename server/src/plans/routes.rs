@@ -47,7 +47,7 @@ pub fn routes() -> Router<AppState> {
 pub(super) fn owner_from_identity(id: &AuthIdentity) -> PlanOwner {
     PlanOwner {
         tower_id: id.tower_id.clone(),
-        flight_id: id.flight_callsign.as_ref().map(|c| c.as_str().to_string()),
+        flight_id: id.callsign().map(str::to_string),
         terminal_key: id.terminal_key.clone(),
     }
 }
@@ -61,11 +61,7 @@ pub(super) fn in_plan_scope(owner: &PlanOwner, id: &AuthIdentity) -> bool {
                 return false;
             }
             if owner.flight_id.is_some() {
-                owner.flight_id.as_deref()
-                    == id
-                        .flight_callsign
-                        .as_ref()
-                        .map(airport_protocol::Callsign::as_str)
+                owner.flight_id.as_deref() == id.callsign()
             } else if owner.terminal_key.is_some() {
                 owner.terminal_key == id.terminal_key
             } else {

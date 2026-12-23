@@ -8101,9 +8101,13 @@
             ]
           },
           "flight_id": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
             ]
           },
           "role": {

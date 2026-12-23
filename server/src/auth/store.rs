@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS tokens (
     CHECK ((role = 'human' AND agent_id IS NULL) OR (role IN ('controller', 'pilot') AND agent_id IS NOT NULL))
 );
 CREATE INDEX IF NOT EXISTS idx_tokens_agent_id ON tokens (agent_id) WHERE agent_id IS NOT NULL;";
+pub type RevokedTokens = Vec<(String, Option<String>)>;
+
 #[derive(Debug, Clone)]
 pub struct StoredAuth {
     pub token_id: String,

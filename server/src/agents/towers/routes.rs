@@ -268,12 +268,7 @@ pub async fn get_tower_status(
     }
     let not_pilot = auth.identity.role != TokenRole::Pilot;
     let pilot_flight_id = (auth.identity.role == TokenRole::Pilot)
-        .then_some(
-            auth.identity
-                .flight_callsign
-                .as_ref()
-                .map(airport_protocol::Callsign::as_str),
-        )
+        .then_some(auth.identity.callsign())
         .flatten();
     let mut status = match store::get_tower_status(
         &state.store,

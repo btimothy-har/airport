@@ -1623,7 +1623,7 @@ export interface components {
         MessageSenderKind: "controller" | "pilot" | "program";
         MintTokenRequest: {
             agent_id?: null | components["schemas"]["AgentId"];
-            flight_id?: string | null;
+            flight_id?: null | components["schemas"]["FlightId"];
             role: components["schemas"]["TokenRole"];
             tower_id?: string | null;
         };

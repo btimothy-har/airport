@@ -414,11 +414,6 @@ pub fn upsert_flight(
     })
 }
 
-pub struct DeleteFlightOutcome {
-    pub ended_plan: Option<i64>,
-    pub revoked_tokens: Vec<(String, Option<String>)>,
-}
-
 /// Deletes the flight, revokes its pilot tokens, and ends its open plan.
 pub fn delete_flight(
     store: &Store,
@@ -426,7 +421,7 @@ pub fn delete_flight(
     tower_id: &str,
     flight_id: &str,
     expected_terminal: Option<&str>,
-) -> Result<DeleteFlightOutcome, StoreError> {
+) -> Result<(Option<i64>, crate::auth::store::RevokedTokens), StoreError> {
     let expected = parse_expected_terminal(expected_terminal)?;
     let cfg = store.cfg();
     let at = now_ms();
@@ -513,9 +508,6 @@ pub fn delete_flight(
             plan_id
         });
         let _ = events_tx.send(event);
-        Ok(DeleteFlightOutcome {
-            ended_plan: ended_plan_id,
-            revoked_tokens,
-        })
+        Ok((ended_plan_id, revoked_tokens))
     })
 }

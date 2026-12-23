@@ -23,7 +23,14 @@ pub async fn park_flight(
     auth: AuthUser,
     Path((tower_id, flight_id)): Path<(String, String)>,
 ) -> Response {
-    if let Err(resp) = require_human_or_own_flight(&auth, &tower_id, &flight_id) {
+    if auth.identity.role == crate::auth::TokenRole::Controller {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "controllers cannot perform this action",
+        );
+    }
+    if let Err(resp) = crate::agents::require_tower_access(&auth, &tower_id, true) {
         return resp;
     }
 
@@ -41,6 +48,9 @@ pub async fn park_flight(
         Ok(f) => f,
         Err(resp) => return resp,
     };
+    if let Err(resp) = require_human_or_own_flight(&auth, &tower.id, &flight.id) {
+        return resp;
+    }
     let live = match read_live_terminals(&state) {
         Ok(t) => t,
         Err(resp) => return resp,

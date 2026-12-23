@@ -78,12 +78,19 @@ pub(super) fn resolve_mint_target(
     if let Some(raw) = req.tower_id.as_deref() {
         validate_tower_identifier("tower_id", raw).map_err(StoreError::BadRequest)?;
     }
-    if let Some(raw) = req.flight_id.as_deref() {
+    if let Some(raw) = req.flight_id.as_ref().map(FlightId::as_str) {
         validate_agent_identifier("flight_id", raw).map_err(StoreError::BadRequest)?;
     }
     let agent_id = require_non_empty("agent_id", req.agent_id.as_ref().map(AgentId::as_str))?;
     let tower_id = require_non_empty("tower_id", req.tower_id.as_deref())?;
-    let flight_id = require_non_empty("flight_id", req.flight_id.as_deref())?;
+    let flight_id = require_non_empty("flight_id", req.flight_id.as_ref().map(FlightId::as_str))?;
+    if let Some(fid) = flight_id.as_deref()
+        && !crate::identifiers::is_flight_id_shape(fid)
+    {
+        return Err(StoreError::BadRequest(
+            "flight_id must be a flight id (fl_...)".into(),
+        ));
+    }
 
     match req.role {
         TokenRole::Human => {
@@ -154,16 +161,14 @@ pub(super) fn resolve_mint_target(
                     tower_id: String,
                     kind: String,
                     flight_id: Option<String>,
-                    callsign: Option<String>,
                     status: Option<String>,
                     terminal: Option<String>,
                 }
                 let row: Option<PilotAgentRow> = conn
                     .query_row(
-                        "SELECT a.id, a.tower_id, a.kind, a.flight_id, f.callsign, fs.status, ast.terminal
+                        "SELECT a.id, a.tower_id, a.kind, a.flight_id, fs.status, ast.terminal
                          FROM agents a
-                         LEFT JOIN flights f ON f.id = a.flight_id
-                         LEFT JOIN flight_state fs ON fs.flight_id = f.id
+                         LEFT JOIN flight_state fs ON fs.flight_id = a.flight_id
                          LEFT JOIN agent_state ast ON ast.agent_id = a.id
                          WHERE a.id = ?1",
                         params![aid],
@@ -173,9 +178,8 @@ pub(super) fn resolve_mint_target(
                                 tower_id: r.get(1)?,
                                 kind: r.get(2)?,
                                 flight_id: r.get(3)?,
-                                callsign: r.get(4)?,
-                                status: r.get(5)?,
-                                terminal: r.get(6)?,
+                                status: r.get(4)?,
+                                terminal: r.get(5)?,
                             })
                         },
                     )
@@ -186,7 +190,6 @@ pub(super) fn resolve_mint_target(
                     tower_id: agent_tower,
                     kind,
                     flight_id: agent_fid,
-                    callsign,
                     status,
                     terminal,
                 }) = row
@@ -212,7 +215,6 @@ pub(super) fn resolve_mint_target(
                 }
                 if let Some(fid) = flight_id.as_deref()
                     && agent_fid.as_deref() != Some(fid)
-                    && callsign.as_deref() != Some(fid)
                 {
                     return Err(StoreError::BadRequest(
                         "flight_id does not match agent".into(),
@@ -245,7 +247,7 @@ pub(super) fn resolve_mint_target(
                      JOIN flight_state fs ON fs.flight_id = f.id
                      JOIN agents a ON a.flight_id = f.id AND a.kind = 'pilot'
                      JOIN agent_state ast ON ast.agent_id = a.id
-                     WHERE f.tower_id = ?1 AND (f.id = ?2 OR (f.callsign = ?2 AND fs.status = 'open'))
+                     WHERE f.tower_id = ?1 AND f.id = ?2
                      LIMIT 1",
                     params![tid, fid],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),

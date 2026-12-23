@@ -149,15 +149,7 @@ pub(crate) fn require_pilot_session(
             "pilots can only update their own terminal session",
         ));
     }
-    if !pilot_session_key_matches(
-        tower_id,
-        auth.identity
-            .flight_callsign
-            .as_ref()
-            .map(airport_protocol::Callsign::as_str),
-        own_term,
-        key,
-    ) {
+    if !pilot_session_key_matches(tower_id, auth.identity.callsign(), own_term, key) {
         return Err(api_error(
             StatusCode::FORBIDDEN,
             "forbidden",

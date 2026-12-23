@@ -379,7 +379,7 @@ async fn external_post_deliveries_refuses_plan_check_for_all_roles() {
         .unwrap()
         .trim()
         .to_string();
-    flights_store::upsert_flight(
+    let seeded = flights_store::upsert_flight(
         &state.store,
         &state.events_tx,
         &tower.id,
@@ -414,7 +414,7 @@ async fn external_post_deliveries_refuses_plan_check_for_all_roles() {
             role: TokenRole::Pilot,
             agent_id: None,
             tower_id: Some(tower.id.clone()),
-            flight_id: Some("bird-1".into()),
+            flight_id: Some(seeded.id),
         },
     )
     .unwrap();

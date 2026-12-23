@@ -10,7 +10,7 @@ use crate::machine::test_support::{LaunchHarness, spawn_herdr, wire_terminal};
 #[tokio::test]
 async fn early_exit_runs_end_terminal_revokes_token_and_releases_only_failed_session_ticket() {
     let h = LaunchHarness::new("exit-log", true);
-    h.seed_flight("tw_1", "falcon-10", "t_0");
+    let fid = h.seed_flight("tw_1", "falcon-10", "t_0");
     let flight = h.flight("falcon-10", None).to_upsert();
     h.seed_claimed_ticket(1, "tw_1/falcon-10@t_bad");
     h.seed_claimed_ticket(2, "tw_1/falcon-10@t_prev");
@@ -29,9 +29,11 @@ async fn early_exit_runs_end_terminal_revokes_token_and_releases_only_failed_ses
     })
     .await;
 
-    let err = launch_flight(&h.state, &client, &h.tower, &flight, h.spec(), |_| Ok(()))
-        .await
-        .unwrap_err();
+    let err = launch_flight(&h.state, &client, &h.tower, &flight, h.spec(), move |_| {
+        Ok(fid)
+    })
+    .await
+    .unwrap_err();
     assert!(!err.still_running);
     assert_eq!(err.message, "flight falcon-10 did not start (exit 1)");
 
@@ -70,11 +72,10 @@ async fn early_exit_runs_end_terminal_revokes_token_and_releases_only_failed_ses
 async fn exit_and_not_started_with_failing_kill_are_not_still_running_and_release_ticket() {
     for (idx, reason) in ["exit", "not_started"].into_iter().enumerate() {
         let h = LaunchHarness::new(&format!("exited-kill-{idx}"), true);
-        h.seed_flight("tw_1", "falcon-10", "t_0");
+        let fid = h.seed_flight("tw_1", "falcon-10", "t_0");
         let flight = h.flight("falcon-10", None).to_upsert();
         h.seed_claimed_ticket(10, "tw_1/falcon-10@t_dead");
         h.seed_claimed_ticket(11, "tw_1/falcon-10@t_earlier");
-
         let reason_s = reason.to_string();
         let (client, _) = spawn_herdr(&h.dir, move |m, _| match m {
             "terminal.run" => json!({ "result": wire_terminal("t_dead") }),
@@ -88,7 +89,9 @@ async fn exit_and_not_started_with_failing_kill_are_not_still_running_and_releas
         })
         .await;
 
-        let err = launch_flight(&h.state, &client, &h.tower, &flight, h.spec(), |_| Ok(()))
+        let err = launch_flight(&h.state, &client, &h.tower, &flight, h.spec(), move |_| {
+            Ok(fid)
+        })
             .await
             .unwrap_err();
         assert!(
@@ -145,7 +148,7 @@ async fn record_failure_sets_still_running_when_kill_fails_and_missing_template_
         &h_no_tpl.tower,
         &h_no_tpl.flight("falcon-10", None).to_upsert(),
         h_no_tpl.spec(),
-        |_| Ok(()),
+        |_| Ok(airport_protocol::FlightId::new("fl_0000000000000001")),
     )
     .await
     .unwrap_err();
@@ -184,7 +187,9 @@ async fn terminal_run_transport_drop_sets_still_running_true() {
         }
     });
     let client = HerdrClient::new(airport_machine::HerdrEndpoint::from_socket(sock));
-    let err = launch_flight(&h.state, &client, &h.tower, &flight, h.spec(), |_| Ok(()))
+    let err = launch_flight(&h.state, &client, &h.tower, &flight, h.spec(), |_| {
+        Ok(airport_protocol::FlightId::new("fl_0000000000000001"))
+    })
         .await
         .unwrap_err();
     assert!(

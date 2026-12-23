@@ -285,7 +285,6 @@ pub async fn handle_new_flight(
         };
         let mut spec = LaunchSpec::new(&tlabel, &main_path, Some(&copy.path));
         spec.parent = parent_terminal.as_deref();
-        spec.record_before_wait = true;
         let recorded = Arc::new(Mutex::new(None::<FlightRecord>));
         let upsert_conflict = Arc::new(AtomicBool::new(false));
         let (store_cb, events_cb, tower_id_cb) = (
@@ -310,8 +309,9 @@ pub async fn handle_new_flight(
                     Some("none"),
                 ) {
                     Ok(saved) => {
+                        let fid = saved.id.clone();
                         *recorded_cb.lock().unwrap() = Some(saved);
-                        Ok(())
+                        Ok(fid)
                     }
                     Err(StoreError::Conflict(msg)) => {
                         conflict_cb.store(true, Ordering::SeqCst);
@@ -341,31 +341,18 @@ pub async fn handle_new_flight(
                     .into_response()
             }
             Err(err) => {
-                if !err.still_running
-                    && let Some(created) = recorded.lock().unwrap().take()
-                    && let Ok(settlement) =
-                        crate::agents::flights::close_store::settle_and_delete_flight(
-                            &state.store,
-                            &tower.id,
-                            &created.id,
-                            &created.callsign,
-                            &created.terminal,
-                        )
+                let mut err_msg = err.message;
+                if let Some(created) = recorded.lock().unwrap().take()
+                    && let Some(note) = crate::machine::launch_files::close_failed_new_flight(
+                        &state,
+                        &tower.id,
+                        &created,
+                        err.still_running,
+                    )
                 {
-                    for (tok_id, tok_file) in settlement.revoked_tokens {
-                        state.connections.close_token(&tok_id);
-                        if let Some(path) = tok_file {
-                            let _ = std::fs::remove_file(path);
-                        }
-                    }
-                    for (sk, rid) in settlement.ended_sessions {
-                        state.connections.close_session_run(&tower.id, &sk, &rid);
-                    }
-                    for ev in settlement.events {
-                        let _ = state.events_tx.send(ev);
-                    }
+                    err_msg.push_str(&note);
                 }
-                let msg = drop_worktree(err.message, err.still_running).await;
+                let msg = drop_worktree(err_msg, err.still_running).await;
                 if upsert_conflict.load(Ordering::SeqCst)
                     || err.kind == LaunchErrorKind::SharedWorktree
                 {

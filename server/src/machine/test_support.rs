@@ -277,7 +277,7 @@ impl LaunchHarness {
         }
     }
 
-    pub(crate) fn seed_flight(&self, tower_id: &str, callsign: &str, terminal: &str) {
+    pub(crate) fn seed_flight(&self, tower_id: &str, callsign: &str, terminal: &str) -> FlightId {
         let mut req = self.flight(callsign, None).to_upsert();
         req.terminal = terminal.into();
         req.launched = 1000;
@@ -289,7 +289,8 @@ impl LaunchHarness {
             req,
             None,
         )
-        .unwrap();
+        .unwrap()
+        .id
     }
     pub(crate) fn spec(&self) -> LaunchSpec<'_> {
         let mut s = LaunchSpec::new("repo-a", &self.main, Some(&self.worktree));
