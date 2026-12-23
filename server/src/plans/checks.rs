@@ -9,7 +9,7 @@ pub use super::checks_failures::{
 use crate::plans::contract::{
     CheckerFirstLookReport, CheckerItemStatus, CheckerLaterLookReport, CheckerReport, Plan,
     PlanActor, PlanHoldReason, PlanItem, PlanItemEvent, PlanItemHistoryEntry, PlanItemKind,
-    PlanItemState, PlanLogEntry, PlanLogWhat, PlanState, PlanStepKind, PlanStepState,
+    PlanItemState, PlanLogEntry, PlanLogWhat, PlanState, PlanStep, PlanStepKind, PlanStepState,
 };
 use crate::plans::items::{
     check_report_text, is_item_open, next_item_id, resolve_design_estimates,
@@ -56,15 +56,20 @@ fn check_blocking_count(count: usize) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// Takes the paths of the check's files out of a step a pilot reads.
+pub fn hide_step_check_paths(step: &mut PlanStep) {
+    if let Some(patch) = &mut step.patch {
+        patch.file = None;
+    }
+    if let Some(cs) = &mut step.check_state {
+        cs.result_file = None;
+    }
+}
+
 /// Takes the paths of the check's files out of a plan a pilot reads.
 pub fn hide_check_paths(plan: &mut Plan) {
     for step in &mut plan.steps {
-        if let Some(patch) = &mut step.patch {
-            patch.file = None;
-        }
-        if let Some(cs) = &mut step.check_state {
-            cs.result_file = None;
-        }
+        hide_step_check_paths(step);
     }
 }
 

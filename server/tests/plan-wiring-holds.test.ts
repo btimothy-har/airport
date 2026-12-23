@@ -46,8 +46,8 @@ describe("flight-keyed plan holds, answers, and size notices", () => {
 		expect(inbox.conditions.some(c => c.condition === "held" && c.hold_number === 1)).toBe(true);
 
 		const ackRefuse = ackPlanHold(ctx.srv, ctx.pilot, "t1");
-		const refused = await api<AnswerRes>(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/flights/owl-1/plan-answer`, {
-			action: "refuse", holds: 1, words: "Please fix it here",
+		const refused = await api<AnswerRes>(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/plans/${planId}/answer`, {
+			action: "refuse", hold: 1, words: "Please fix it here",
 		});
 		expect(refused.status).toBe(200);
 		expect(String((await ackRefuse).payload)).toContain("Please fix it here");
@@ -57,8 +57,8 @@ describe("flight-keyed plan holds, answers, and size notices", () => {
 		})).status).toBe(200);
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "declining again" });
 		const ackApprove = ackPlanHold(ctx.srv, ctx.pilot, "t1");
-		const approved = await api<AnswerRes>(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/flights/owl-1/plan-answer`, {
-			action: "approve", holds: 2, words: "Accepted upstream",
+		const approved = await api<AnswerRes>(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/plans/${planId}/answer`, {
+			action: "approve", hold: 2, words: "Accepted upstream",
 		});
 		await ackApprove;
 		expect(approved.body.plan.state).toBe("complete");
@@ -155,8 +155,8 @@ describe("flight-keyed plan holds, answers, and size notices", () => {
 		expect(inbox.conditions.some(c => c.condition === "held" && c.hold_number === 1)).toBe(true);
 
 		const ack = ackPlanHold(ctx.srv, ctx.pilot, "t1");
-		const approved = await api<AnswerRes>(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/flights/owl-1/plan-answer`, {
-			action: "approve", holds: 1, words: "Ship with known issue",
+		const approved = await api<AnswerRes>(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/plans/${planId}/answer`, {
+			action: "approve", hold: 1, words: "Ship with known issue",
 		});
 		await ack;
 		expect(approved.body.plan.state).toBe("complete");

@@ -10,7 +10,6 @@ import {
 	type ErrBody,
 	mutatePlanDoc,
 	type Plan,
-	type PlanItem,
 	setFlightFolderFlag,
 	setupFlight,
 	type StartRes,
@@ -72,9 +71,9 @@ describe("flight-keyed plan filing, routes, and step kinds", () => {
 		expect(ended.body.suggestions).toEqual([{ id: "S1", title: "Extract helper" }]);
 		expect(JSON.stringify(ended.body)).not.toContain("secret suggestion evidence");
 
-		const item = await api<PlanItem>(ctx.srv, ctx.pilot, "GET", `/api/v1/plans/${planId}/steps/build/items/S1`);
-		expect(item.status).toBe(200);
-		expect(item.body.evidence).toBe("secret suggestion evidence");
+		const step = await api<Plan["steps"][number]>(ctx.srv, ctx.pilot, "GET", `/api/v1/plans/${planId}/steps/build`);
+		expect(step.status).toBe(200);
+		expect(step.body.items?.find(i => i.id === "S1")?.evidence).toBe("secret suggestion evidence");
 
 		const pending = (await api<Deliveries>(ctx.srv, ctx.pilot, "GET", "/api/v1/deliveries?terminal_key=t1&state=pending")).body.deliveries ?? [];
 		expect(pending.some(d => d.kind === "plan_check")).toBe(false);
@@ -306,6 +305,76 @@ describe("flight-keyed plan filing, routes, and step kinds", () => {
 		});
 		expect(second.status).toBe(201);
 		expect(second.body.holds).toBe(1);
+	});
+
+	test("GET /api/v1/plans/{plan_id} and /steps/{step_id} enforce scope, redact check paths for pilot, and remove /items/{item_id}", async () => {
+		let finishChecker!: () => void;
+		const ctx = await setupFlight(({ resultFile, finish }) => {
+			finishChecker = () => {
+				fs.writeFileSync(resultFile, JSON.stringify({ summary: "ok", items: [] }));
+				finish(0);
+			};
+		});
+		const otherPilot = (await mintTokenFile(ctx.srv, {
+			role: "pilot", tower_id: ctx.towerId, flight_id: "jay-2", terminal_key: "t2",
+		})).token;
+		const otherCtrl = (await mintTokenFile(ctx.srv, {
+			role: "controller", tower_id: "tw_other", flight_id: null, terminal_key: "controller:tw_other",
+		})).token;
+
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
+			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
+		})).body.id;
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
+		const endP = api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "done" });
+
+		let ctrlPlan = await api<Plan>(ctx.srv, ctx.ctrl, "GET", `/api/v1/plans/${planId}`);
+		while (!ctrlPlan.body.steps[0]?.check_state?.result_file) {
+			await Bun.sleep(15); // waiting for live server to record checker state
+			ctrlPlan = await api<Plan>(ctx.srv, ctx.ctrl, "GET", `/api/v1/plans/${planId}`);
+		}
+
+		for (const [label, tok] of [["human", ctx.srv.humanToken], ["controller", ctx.ctrl]] as const) {
+			const planRes = await api<Plan>(ctx.srv, tok, "GET", `/api/v1/plans/${planId}`);
+			expect(planRes.status, `${label} plan`).toBe(200);
+			expect(planRes.body.steps[0]!.check_state?.result_file, `${label} plan result_file`).toContain("plan-checks");
+			expect(planRes.body.steps[0]!.patch?.file, `${label} plan patch`).toContain("plan-checks");
+
+			const stepRes = await api<Plan["steps"][number]>(ctx.srv, tok, "GET", `/api/v1/plans/${planId}/steps/build`);
+			expect(stepRes.status, `${label} step`).toBe(200);
+			expect(stepRes.body.id, `${label} step id`).toBe("build");
+			expect(stepRes.body.check_state?.result_file, `${label} step result_file`).toContain("plan-checks");
+			expect(stepRes.body.patch?.file, `${label} step patch`).toContain("plan-checks");
+		}
+
+		const pilotPlan = await api<Plan>(ctx.srv, ctx.pilot, "GET", `/api/v1/plans/${planId}`);
+		expect(pilotPlan.status).toBe(200);
+		expect(pilotPlan.body.steps[0]!.check_state?.result_file).toBeUndefined();
+		expect(pilotPlan.body.steps[0]!.patch?.file).toBeUndefined();
+		expect(JSON.stringify(pilotPlan.body)).not.toContain("plan-checks");
+
+		const pilotStep = await api<Plan["steps"][number]>(ctx.srv, ctx.pilot, "GET", `/api/v1/plans/${planId}/steps/build`);
+		expect(pilotStep.status).toBe(200);
+		expect(pilotStep.body.check_state?.result_file).toBeUndefined();
+		expect(pilotStep.body.patch?.file).toBeUndefined();
+		expect(JSON.stringify(pilotStep.body)).not.toContain("plan-checks");
+
+		for (const [label, tok] of [["other pilot", otherPilot], ["other controller", otherCtrl]] as const) {
+			expect((await api(ctx.srv, tok, "GET", `/api/v1/plans/${planId}`)).status, `${label} plan`).toBe(403);
+			expect((await api(ctx.srv, tok, "GET", `/api/v1/plans/${planId}/steps/build`)).status, `${label} step`).toBe(403);
+		}
+		expect((await api(ctx.srv, ctx.ctrl, "GET", "/api/v1/plans/999999")).status).toBe(404);
+		expect((await api(ctx.srv, ctx.ctrl, "GET", `/api/v1/plans/${planId}/steps/nope`)).status).toBe(404);
+		expect((await api(ctx.srv, ctx.ctrl, "GET", "/api/v1/plans/999999/steps/build")).status).toBe(404);
+
+		const oldItemRoute = await fetch(`${ctx.srv.url}/api/v1/plans/${planId}/steps/build/items/B1`, {
+			headers: { authorization: `Bearer ${ctx.pilot}` },
+		});
+		expect(oldItemRoute.status).toBe(404);
+
+		finishChecker();
+		expect((await endP).status).toBe(200);
 	});
 });
 

@@ -7,9 +7,7 @@ use crate::plans::contract::{
 };
 use crate::plans::items::record_step_patch;
 use crate::plans::rules::{new_flight_plan, start_flight_step};
-use crate::plans::store::{
-    PlanOwner, create_flight_plan, get_plan_by_flight, get_plan_item, update_flight_plan,
-};
+use crate::plans::store::{PlanOwner, create_flight_plan, get_plan_by_flight, update_flight_plan};
 use crate::plans::test_helpers::{build_step, first_look, item, single_build_plan, start_check};
 use crate::store::{Store, StoreConfig, StoreError};
 use std::collections::BTreeMap;
@@ -139,7 +137,7 @@ fn flight_keyed_store_enforces_ownership_writes_updates_and_skips_noop_events() 
     assert_eq!(unchanged.id, created.id);
     assert!(rx.try_recv().is_err(), "no-op must emit no event");
 
-    // Mutate to add item B1, verify persistence and get_plan_item retrieval.
+    // Mutate to add item B1 and verify persistence.
     let (updated, _) = update_flight_plan(
         &store,
         &tx,
@@ -169,15 +167,9 @@ fn flight_keyed_store_enforces_ownership_writes_updates_and_skips_noop_events() 
         .unwrap()
         .unwrap();
     assert_eq!(fetched.plan.id, updated.id);
-    let (_, fetched_item) = get_plan_item(&store, updated.id, "build", "B1")
-        .unwrap()
-        .unwrap();
-    assert_eq!(fetched_item.kind, PlanItemKind::Blocking);
-    assert_eq!(fetched_item.state, PlanItemState::Open);
-    assert!(
-        get_plan_item(&store, updated.id, "build", "B99")
-            .unwrap()
-            .is_none()
-    );
+    assert_eq!(fetched.plan.steps[0].items.len(), 1);
+    assert_eq!(fetched.plan.steps[0].items[0].id, "B1");
+    assert_eq!(fetched.plan.steps[0].items[0].kind, PlanItemKind::Blocking);
+    assert_eq!(fetched.plan.steps[0].items[0].state, PlanItemState::Open);
     let _ = std::fs::remove_dir_all(&home);
 }

@@ -49,7 +49,7 @@ describe("flightplan tool", () => {
 		};
 		const suggestionsOnly = await w.run({ op: "end", id: "build", result: "Done." });
 		expect(suggestionsOnly.isError).toBe(false);
-		expect(suggestionsOnly.text).toContain("build has open suggestions (no blocking items). Use flightplan item to read an item's evidence. Record an answer for each open suggestion with flightplan answer (actioned with places, ignored with reason, or duplicate with duplicate_of), then call flightplan end.");
+		expect(suggestionsOnly.text).toContain("build has open suggestions (no blocking items). Use flightplan step to read an item's evidence. Record an answer for each open suggestion with flightplan answer (actioned with places, ignored with reason, or duplicate with duplicate_of), then call flightplan end.");
 		expect(suggestionsOnly.text).toContain(AGENT_TEXT_MARK);
 		expect(suggestionsOnly.text).toContain("summary:\n| Looks good with two suggestions.");
 		expect(suggestionsOnly.text).toContain('- S1 "Extract helper"');

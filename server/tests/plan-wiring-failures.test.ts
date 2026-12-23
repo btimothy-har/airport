@@ -125,8 +125,8 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 		fs.writeFileSync(staleMarker, "leftover");
 
 		const ack = ackPlanHold(ctx.srv, ctx.pilot, "t1");
-		await api<AnswerRes>(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/flights/owl-1/plan-answer`, {
-			action: "continue", holds: 1, words: "Try again",
+		await api<AnswerRes>(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/plans/${planId}/answer`, {
+			action: "continue", hold: 1, words: "Try again",
 		});
 		await ack;
 

@@ -46,7 +46,7 @@ export interface MachineClient {
 	): Promise<AssignFlightResponse>;
 	answerPlan(
 		towerId: string,
-		flightId: string,
+		planId: number,
 		req: AnswerPlanRequest,
 		opts?: { signal?: AbortSignal },
 	): Promise<AnswerPlanResponse>;
@@ -134,10 +134,10 @@ export function createMachineClient(http: HttpClient): MachineClient {
 			});
 		},
 
-		answerPlan(towerId, flightId, req, opts) {
+		answerPlan(towerId, planId, req, opts) {
 			return http.request<AnswerPlanResponse>({
 				method: "POST",
-				path: `/api/v1/machine/towers/${encodeSegment(towerId)}/flights/${encodeSegment(flightId)}/plan-answer`,
+				path: `/api/v1/machine/towers/${encodeSegment(towerId)}/plans/${encodeSegment(planId)}/answer`,
 				body: req,
 				signal: opts?.signal,
 				timeoutMs: MACHINE_DELIVERY_TIMEOUT_MS,

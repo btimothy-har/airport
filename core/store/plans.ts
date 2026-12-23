@@ -101,7 +101,9 @@ export function nextText(plan: Plan): string {
 		: step.state === "open"
 			? `end ${name}`
 			: step.state === "held"
-				? `answer open items and end ${name}`
+				? (step.items ?? []).some(item => item.state === "open" || item.state === "still_standing")
+					? `answer open items and end ${name}`
+					: `end ${name}`
 				: `wait for the check of ${name}`;
 }
 

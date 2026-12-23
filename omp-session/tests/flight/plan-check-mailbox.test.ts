@@ -176,12 +176,11 @@ describe("flight mailbox plan_check delivery", () => {
 				"last check: build look 1: found blocking items",
 				"summary:",
 				"| One blocking, one suggestion",
-				'- B1 "Fix edge case"',
-				"  | full blocking evidence",
-				"Suggestions:",
-				'- S1 "Extract helper"',
 			].join("\n"),
 		);
+		expect(status.text).toContain('- B1 [blocking, open] "Fix edge case"');
+		expect(status.text).toContain('- S1 [suggestion, open] "Extract helper"');
+		expect(status.text).not.toContain("full blocking evidence");
 		expect(status.text).not.toContain("secret suggestion evidence");
 		expect((await pilot.deliveries.list("t7", "pending")).filter(row => row.kind === "plan_check")).toEqual([]);
 	}, 20_000);
