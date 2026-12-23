@@ -6,6 +6,7 @@ use crate::agents::sessions::store::{end_sessions_for_agents_tx, insert_presence
 use crate::agents::towers::store::{require_active_tower, require_tower};
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::deliveries::moves::move_plan_check_deliveries_tx;
+use crate::events::insert_event_tx;
 use crate::identifiers::validate_tower_identifier;
 use crate::plans::store::end_plan_of_closed_flight_tx;
 use crate::store::{Store, StoreError, internal, now_ms};

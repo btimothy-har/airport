@@ -1,6 +1,7 @@
 //! Flight-keyed plan persistence helpers sharing the `flight_plans` table with `store.rs`.
 
 use crate::contract::{EventType, ServerEvent, ServerEventData};
+use crate::events::insert_event_tx;
 use crate::plans::contract::{CreateFlightPlanRequest, Plan, PlanState};
 use crate::plans::rules::new_flight_plan;
 use crate::plans::store::{

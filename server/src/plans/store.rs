@@ -1,4 +1,5 @@
 use crate::contract::{EventType, ServerEvent, ServerEventData};
+use crate::events::insert_event_tx;
 use crate::plans::contract::{Plan, PlanActor, PlanEventData, PlanState};
 pub use crate::plans::flight_store::{create_flight_plan, get_plan_by_flight, update_flight_plan};
 use crate::plans::rules::{PlanChange, apply_act};
