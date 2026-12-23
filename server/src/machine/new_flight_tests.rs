@@ -116,8 +116,8 @@ async fn done_ticket_with_later_controller_note_still_reserves_finishing_flight_
         .store
         .with_conn(|c| {
             c.execute(
-                "INSERT INTO tickets (id, place_key, place_label, title, body, state, holder, filed_by, created_at, updated_at)
-                 VALUES (1, ?1, 'repo-a', 'Done', 'B', 'done', NULL, 'controller:tw_1', 1000, 2000)",
+                "INSERT INTO tickets (id, place_key, place_label, title, body, state, filed_by, created_at, updated_at)
+                 VALUES (1, ?1, 'repo-a', 'Done', 'B', 'done', 'controller:tw_1', 1000, 2000)",
                 [&main_s],
             )
             .map_err(internal)?;

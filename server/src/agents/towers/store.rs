@@ -429,32 +429,14 @@ pub fn end_tower(
         )
         .map_err(internal)?;
 
-        let (holder_prefix, ctrl_holder) =
-            (format!("{tower_id}/"), format!("controller:{tower_id}"));
-        let holders: Vec<String> = tx
-            .prepare("SELECT DISTINCT holder FROM tickets WHERE state IN ('claimed', 'blocked') AND holder IS NOT NULL ORDER BY holder ASC")
-            .map_err(internal)?
-            .query_map([], |r| r.get(0))
-            .map_err(internal)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(internal)?;
-        let (mut released_tickets, mut events) = (Vec::new(), Vec::new());
-        for holder in holders
-            .into_iter()
-            .filter(|h| h.starts_with(&holder_prefix) || h == &ctrl_holder)
-        {
-            let (tickets, evs) = crate::tickets::updates::release_tickets_for_holder_tx(
-                &tx,
-                cfg,
-                &holder,
-                "human",
-                "tower ended",
-                Some(tower_id),
-                now,
-            )?;
-            released_tickets.extend(tickets.into_iter().map(|t| t.id));
-            events.extend(evs);
-        }
+        let (mut released_tickets, events) = crate::tickets::actors::release_tickets_for_tower_tx(
+            &tx,
+            cfg,
+            tower_id,
+            "human",
+            "tower ended",
+            now,
+        )?;
         released_tickets.sort_unstable();
 
         let updated = tx.query_row(&select_sql, params![tower_id], row_to_tower).map_err(internal)?;
@@ -497,11 +479,11 @@ pub(crate) fn evaluate_flight_conditions(
                         END)
                         FROM tickets t
                         WHERE (t.state IN ('claimed', 'blocked')
-                               AND t.holder = (f.tower_id || '/' || f.callsign || '@' || COALESCE(past.terminal, '')))
+                               AND t.holding_flight_id = f.id)
                            OR (t.place_key = ?2
                                AND t.state = 'ready'
-                               AND t.holder IS NULL
-                               AND t.assigned_to IN (COALESCE(past.terminal, ''), f.callsign, f.tower_id || '/' || f.callsign || '@' || COALESCE(past.terminal, '')))
+                               AND t.holder_kind IS NULL
+                               AND t.assigned_flight_id = f.id)
                     ) AS work_since
              FROM flights f
              JOIN flight_state fs ON fs.flight_id = f.id AND fs.status = 'open'
@@ -624,18 +606,6 @@ pub(crate) fn clear_terminal_activity_marks(
     })
 }
 
-fn parse_ticket_state(s: &str) -> Option<crate::tickets::TicketState> {
-    match s {
-        "new" => Some(crate::tickets::TicketState::New),
-        "ready" => Some(crate::tickets::TicketState::Ready),
-        "claimed" => Some(crate::tickets::TicketState::Claimed),
-        "blocked" => Some(crate::tickets::TicketState::Blocked),
-        "done" => Some(crate::tickets::TicketState::Done),
-        "closed" => Some(crate::tickets::TicketState::Closed),
-        _ => None,
-    }
-}
-
 fn parse_plan_state(s: &str) -> Option<crate::plans::PlanState> {
     match s {
         "active" => Some(crate::plans::PlanState::Active),
@@ -715,15 +685,6 @@ pub(crate) fn read_tower_status_conn(
         cond_map.insert(c.flight_terminal, (c.condition, c.hold_number));
     }
 
-    struct StatusTicketRow {
-        id: i64,
-        title: String,
-        state: String,
-        holder: Option<String>,
-        assigned_to: Option<String>,
-        place_key: String,
-        done_by: Option<String>,
-    }
     struct StatusSessionRow {
         run_id: String,
         worktree: Option<String>,
@@ -732,41 +693,12 @@ pub(crate) fn read_tower_status_conn(
         omp_session_id: Option<String>,
     }
 
-    let mut ticket_stmt = conn
-        .prepare(
-            "SELECT t.id, t.title, t.state, t.holder, t.assigned_to, t.place_key
-             FROM tickets t
-             WHERE t.state != 'closed'
-              AND (t.place_key = ?1 OR substr(t.holder, 1, length(?2) + 1) = (?2 || '/'))
-             ORDER BY t.id ASC",
-        )
-        .map_err(internal)?;
-    let mut ticket_rows: Vec<StatusTicketRow> = ticket_stmt
-        .query_map(params![tower.place_key, tower_id], |r| {
-            Ok(StatusTicketRow {
-                id: r.get(0)?,
-                title: r.get(1)?,
-                state: r.get(2)?,
-                holder: r.get(3)?,
-                assigned_to: r.get(4)?,
-                place_key: r.get(5)?,
-                done_by: None,
-            })
-        })
-        .map_err(internal)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(internal)?;
-    drop(ticket_stmt);
-    for row in &mut ticket_rows {
-        if row.state == "done" {
-            row.done_by = crate::tickets::reserved::latest_done_author(conn, row.id)?;
-        }
-    }
+    let ticket_rows =
+        crate::tickets::actors::load_tower_status_tickets(conn, &tower.place_key, tower_id)?;
 
     let flight_records = list_flights_conn(conn, tower_id)?;
     let mut flights = Vec::with_capacity(flight_records.len());
     for fr in flight_records {
-        let sk = format!("{tower_id}/{}@{}", fr.callsign, fr.terminal);
         let ft = format!("{}@{}", fr.callsign, fr.terminal);
         let sess: Option<StatusSessionRow> = conn
             .query_row(
@@ -860,20 +792,14 @@ pub(crate) fn read_tower_status_conn(
             .map(|&(c, h)| (Some(c), h))
             .unwrap_or((None, None));
 
-        let flight_holder_prefix = format!("{tower_id}/{}@", fr.callsign);
         let mut holds = Vec::new();
         let mut assigned = Vec::new();
         for row in &ticket_rows {
-            let Some(st) = parse_ticket_state(&row.state) else {
-                continue;
-            };
+            let st = row.state;
             if matches!(
                 st,
                 crate::tickets::TicketState::Claimed | crate::tickets::TicketState::Blocked
-            ) && row
-                .holder
-                .as_deref()
-                .is_some_and(|h| h.starts_with(&flight_holder_prefix))
+            ) && row.holding_flight_id.as_ref() == Some(&fr.id)
             {
                 holds.push(TowerStatusTicketRef {
                     id: row.id,
@@ -883,11 +809,7 @@ pub(crate) fn read_tower_status_conn(
                     done_by: row.done_by.clone(),
                 });
             }
-            if row.place_key == tower.place_key
-                && row.assigned_to.as_deref().is_some_and(|a| {
-                    a == fr.terminal.as_str() || a == fr.callsign.as_str() || a == sk.as_str()
-                })
-            {
+            if row.place_key == tower.place_key && row.assigned_flight_id.as_ref() == Some(&fr.id) {
                 assigned.push(TowerStatusTicketRef {
                     id: row.id,
                     title: row.title.clone(),
@@ -930,9 +852,7 @@ pub(crate) fn read_tower_status_conn(
         if row.place_key != tower.place_key {
             continue;
         }
-        let Some(st) = parse_ticket_state(&row.state) else {
-            continue;
-        };
+        let st = row.state;
         let item = TowerStatusTicketRef {
             id: row.id,
             title: row.title,
@@ -941,7 +861,7 @@ pub(crate) fn read_tower_status_conn(
             done_by: row.done_by,
         };
         match st {
-            crate::tickets::TicketState::Ready if row.holder.is_none() => ready.push(item),
+            crate::tickets::TicketState::Ready if !row.has_holder => ready.push(item),
             crate::tickets::TicketState::New => fresh.push(item),
             crate::tickets::TicketState::Done => done.push(item),
             _ => {}

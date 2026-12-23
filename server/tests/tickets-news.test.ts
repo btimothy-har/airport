@@ -7,6 +7,7 @@ import {
 	bearer,
 	createTicketHarness,
 	mintToken,
+	mkFlight,
 	mkTicket,
 	mkTower,
 	postUpdate,
@@ -103,6 +104,7 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 		for (const place of ["/work/demo-a", "/work/demo-ab"] as const) {
 			const tower = await mkTower(url, humanToken, place);
 			const controller = await mintToken(url, humanToken, { role: "controller", tower_id: tower, terminal_key: "c" });
+			await mkFlight(url, controller, tower, "f1", "p", place);
 			const pilot = await mintToken(url, humanToken, { role: "pilot", tower_id: tower, flight_id: "f1", terminal_key: "p" });
 			const ticket = await mkTicket(url, controller, { place_key: place, place_label: place });
 			expect((await postUpdate(url, controller, ticket.id, { state: "ready", text: "Ready" })).status).toBe(201);
@@ -269,12 +271,8 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 		const w = await setupWorld();
 		const t1b = await mkTower(w.url, w.humanToken, "/work/repo-t1b");
 		const ctrl1b = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: t1b, terminal_key: "ctrl-1b" });
-		const pilot1bOther = await mintToken(w.url, w.humanToken, {
-			role: "pilot",
-			tower_id: t1b,
-			flight_id: "fb",
-			terminal_key: "term-1b",
-		});
+		await mkFlight(w.url, ctrl1b, t1b, "fb", "term-1b", "/work/repo-t1b");
+		const pilot1bOther = await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: t1b, flight_id: "fb", terminal_key: "term-1b" });
 		expect((await getInbox(w.url, w.ctrl1, w.t1)).status).toBe(200);
 		expect((await getInbox(w.url, ctrl1b, t1b)).status).toBe(200);
 

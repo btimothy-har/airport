@@ -5,7 +5,7 @@ use crate::tickets::contract::{
     CloseReason, PostTicketUpdateRequest, PostTicketUpdateResponse, ReleaseAllTicketsRequest,
     Ticket, TicketLinkKind, TicketState, TicketUpdateKind, TicketUpdatedEventData,
 };
-use crate::tickets::links::{TICKET_SELECT, insert_link_tx};
+use crate::tickets::links::insert_link_tx;
 use crate::tickets::store::{
     CallerScope, NewUpdate, StoredTicket, check_place_access, event_tower_for_place,
     event_tower_or_newest_for_place, holder_belongs_to_other_tower, insert_update_tx,
@@ -21,23 +21,13 @@ use tokio::sync::broadcast;
 fn is_withdrawn(conn: &Connection, ticket_id: i64, terminal_key: &str) -> Result<bool, StoreError> {
     let found: Option<i64> = conn
         .query_row(
-            "SELECT 1 FROM ticket_withdrawals WHERE ticket_id = ?1 AND terminal_key = ?2",
-            params![ticket_id, terminal_key],
+            "SELECT 1 FROM ticket_withdrawals WHERE ticket_id = ?1 AND flight_id = ?2",
+            params![ticket_id, flight_id.as_str()],
             |r| r.get(0),
         )
         .optional()
         .map_err(internal)?;
     Ok(found.is_some())
-}
-
-fn same_holder_or_flight(caller: &CallerScope, stored: &StoredTicket) -> bool {
-    if stored.ticket.holder.as_deref() == Some(caller.actor.as_str()) {
-        return true;
-    }
-    matches!(
-        (&caller.flight_key, &stored.holder_flight),
-        (Some(cf), Some(hf)) if cf == hf
-    )
 }
 
 fn place_in_ready_queue(
@@ -109,16 +99,15 @@ fn plan_transition(
     }
 
     let is_admin = matches!(caller.role, TokenRole::Human | TokenRole::Controller);
-    let is_holder_or_flight = same_holder_or_flight(caller, stored);
-    let is_exact_holder = stored.ticket.holder.as_deref() == Some(caller.actor.as_str());
-    let is_assigned_to_caller = caller.terminal_key.is_some()
-        && stored.ticket.assigned_to.as_deref() == caller.terminal_key.as_deref();
+    let is_holder = is_same_holder(caller, stored);
+    let is_assigned_to_caller =
+        caller.flight_id.is_some() && stored.assigned_flight_id == caller.flight_id;
     let holder_desc = stored.ticket.holder.as_deref().unwrap_or("another session");
 
     let check_withdrawal = || -> Result<(), StoreError> {
         if caller.role == TokenRole::Pilot
-            && let Some(tk) = &caller.terminal_key
-            && is_withdrawn(tx, ticket_id, tk)?
+            && let Some(fid) = &caller.flight_id
+            && is_withdrawn(tx, ticket_id, fid)?
         {
             return Err(StoreError::Forbidden(
                 "assignment was withdrawn for this terminal".into(),
@@ -160,9 +149,9 @@ fn plan_transition(
                 && req.pull.is_none()
             {
                 Ok(TransitionAction::ClaimNoOp)
-            } else if is_exact_holder || (is_admin && !is_holder_or_flight) {
+            } else if is_holder || is_admin {
                 Ok(TransitionAction::SameState { rerank: false })
-            } else if is_holder_or_flight || is_assigned_to_caller {
+            } else if is_assigned_to_caller {
                 check_withdrawal()?;
                 Ok(TransitionAction::Claim {
                     preserve_claimed_at: false,
@@ -175,7 +164,7 @@ fn plan_transition(
             }
         }
         (TicketState::Blocked, TicketState::Blocked) | (TicketState::Done, TicketState::Done) => {
-            if !is_holder_or_flight && !is_admin {
+            if !is_holder && !is_admin {
                 return Err(StoreError::Forbidden(
                     "only the ticket holder or controller may post a same-state update".into(),
                 ));
@@ -203,17 +192,17 @@ fn plan_transition(
             })
         }
         (TicketState::Blocked, TicketState::Claimed) => {
-            if !is_holder_or_flight && !is_assigned_to_caller {
+            if !is_holder && !is_assigned_to_caller {
                 return Err(StoreError::Conflict(format!(
                     "ticket #{ticket_id} is held by {holder_desc}"
                 )));
             }
-            if !is_exact_holder {
+            if !is_holder {
                 check_withdrawal()?;
             }
             Ok(TransitionAction::Claim {
-                preserve_claimed_at: is_exact_holder,
-                takeover: !is_exact_holder,
+                preserve_claimed_at: is_holder,
+                takeover: !is_holder,
             })
         }
         (TicketState::Done, TicketState::Claimed) => {
@@ -229,29 +218,23 @@ fn plan_transition(
             })
         }
         (TicketState::Claimed, TicketState::Blocked) => {
-            if !is_holder_or_flight {
+            if !is_holder {
                 return Err(StoreError::Forbidden(format!(
                     "ticket #{ticket_id} is held by {holder_desc}"
                 )));
-            }
-            if !is_exact_holder {
-                check_withdrawal()?;
             }
             Ok(TransitionAction::HolderState)
         }
         (TicketState::Claimed | TicketState::Blocked, TicketState::Done) => {
-            if !is_holder_or_flight {
+            if !is_holder {
                 return Err(StoreError::Forbidden(format!(
                     "ticket #{ticket_id} is held by {holder_desc}"
                 )));
             }
-            if !is_exact_holder {
-                check_withdrawal()?;
-            }
             Ok(TransitionAction::Done)
         }
         (TicketState::Claimed | TicketState::Blocked, TicketState::Ready) => {
-            if !is_holder_or_flight {
+            if !is_holder {
                 return Err(StoreError::Conflict(format!(
                     "ticket #{ticket_id} is held by {holder_desc}; holder must let go or use release-all"
                 )));
@@ -274,7 +257,7 @@ fn plan_transition(
             }
             if matches!(cur, TicketState::Claimed | TicketState::Blocked)
                 && caller.role == TokenRole::Controller
-                && !is_holder_or_flight
+                && !is_holder
             {
                 let own_tower_holder = caller.tower_id.as_deref().is_some_and(|tid| {
                     let prefix = format!("{tid}/");
@@ -444,28 +427,27 @@ pub fn post_ticket_update(
                 } else {
                     now
                 };
+                let (hkind, hfid, haid) = caller_holder_cols(caller);
                 tx.execute(
-                    "UPDATE tickets SET state = 'claimed', holder = ?1, holder_flight = ?2, assigned_to = NULL,
-                            claimed_at = ?3, updated_at = ?4
-                     WHERE id = ?5",
-                    params![
-                        caller.actor,
-                        caller.flight_key,
-                        claimed_at,
-                        now,
-                        ticket_id
-                    ],
+                    "UPDATE tickets SET state = 'claimed', holder_kind = ?1, holding_flight_id = ?2,
+                            holding_agent_id = ?3, assigned_flight_id = NULL,
+                            claimed_at = ?4, updated_at = ?5
+                     WHERE id = ?6",
+                    params![hkind.as_str(), hfid, haid, claimed_at, now, ticket_id],
                 )
                 .map_err(internal)?;
             }
             TransitionAction::HolderState => {
+                let (hkind, hfid, haid) = caller_holder_cols(caller);
                 tx.execute(
-                    "UPDATE tickets SET state = ?1, holder = ?2, holder_flight = ?3, updated_at = ?4
-                     WHERE id = ?5",
+                    "UPDATE tickets SET state = ?1, holder_kind = ?2, holding_flight_id = ?3,
+                            holding_agent_id = ?4, updated_at = ?5
+                     WHERE id = ?6",
                     params![
                         state_to_str(req.state),
-                        caller.actor,
-                        caller.flight_key,
+                        hkind.as_str(),
+                        hfid,
+                        haid,
                         now,
                         ticket_id
                     ],
@@ -474,8 +456,9 @@ pub fn post_ticket_update(
             }
             TransitionAction::Done => {
                 tx.execute(
-                    "UPDATE tickets SET state = 'done', holder = NULL, holder_flight = NULL,
-                            assigned_to = NULL, claimed_at = NULL, updated_at = ?1
+                    "UPDATE tickets SET state = 'done', holder_kind = NULL, holding_flight_id = NULL,
+                            holding_agent_id = NULL, assigned_flight_id = NULL, claimed_at = NULL,
+                            updated_at = ?1
                      WHERE id = ?2",
                     params![now, ticket_id],
                 )
@@ -483,8 +466,9 @@ pub fn post_ticket_update(
             }
             TransitionAction::Release { .. } => {
                 tx.execute(
-                    "UPDATE tickets SET state = 'ready', holder = NULL, holder_flight = NULL,
-                            assigned_to = NULL, claimed_at = NULL, updated_at = ?1,
+                    "UPDATE tickets SET state = 'ready', holder_kind = NULL, holding_flight_id = NULL,
+                            holding_agent_id = NULL, assigned_flight_id = NULL, claimed_at = NULL,
+                            updated_at = ?1,
                             rank = COALESCE(rank, (SELECT COALESCE(MAX(rank), 0) + 1 FROM tickets WHERE place_key = ?2 AND state = 'ready'))
                      WHERE id = ?3",
                     params![now, stored.ticket.place_key, ticket_id],
@@ -497,8 +481,8 @@ pub fn post_ticket_update(
             TransitionAction::Close(reason) => {
                 tx.execute(
                     "UPDATE tickets SET state = 'closed', closed_as = ?1,
-                            holder = NULL, holder_flight = NULL, assigned_to = NULL, claimed_at = NULL,
-                            updated_at = ?2
+                            holder_kind = NULL, holding_flight_id = NULL, holding_agent_id = NULL,
+                            assigned_flight_id = NULL, claimed_at = NULL, updated_at = ?2
                      WHERE id = ?3",
                     params![close_to_str(reason), now, ticket_id],
                 )
@@ -624,30 +608,48 @@ pub(crate) fn release_tickets_for_holder_tx(
     event_tower_id: Option<&str>,
     now: i64,
 ) -> Result<(Vec<Ticket>, Vec<ServerEvent>), StoreError> {
-    let held = tx
+    let held: Vec<StoredTicket> = tx
         .prepare(&format!(
-            "SELECT {TICKET_SELECT} FROM tickets t
-             WHERE t.holder = ?1 AND t.state IN ('claimed', 'blocked')
+            "SELECT {TICKET_SELECT} {TICKET_FROM}
+             WHERE t.state IN ('claimed', 'blocked')
              ORDER BY t.id ASC"
         ))
         .map_err(internal)?
-        .query_map(params![holder], row_to_stored_ticket)
+        .query_map([], row_to_stored_ticket)
         .map_err(internal)?
         .collect::<Result<Vec<_>, _>>()
-        .map_err(internal)?;
+        .map_err(internal)?
+        .into_iter()
+        .filter(|s| {
+            s.ticket.holder.as_deref() == Some(holder)
+                || s.holding_flight_id.as_ref().map(FlightId::as_str) == Some(holder)
+        })
+        .collect();
+    release_stored_tickets_tx(tx, cfg, held, author, reason, event_tower_id, now)
+}
 
-    let holder_terminal = holder.rsplit_once('@').map(|(_, tk)| tk);
+pub(crate) fn release_stored_tickets_tx(
+    tx: &Transaction<'_>,
+    cfg: StoreConfig,
+    held: Vec<StoredTicket>,
+    author: &str,
+    reason: &str,
+    event_tower_id: Option<&str>,
+    now: i64,
+) -> Result<(Vec<Ticket>, Vec<ServerEvent>), StoreError> {
     let mut released = Vec::with_capacity(held.len());
     let mut events = Vec::with_capacity(held.len());
     for stored in held {
         let tid = stored.ticket.id;
+        let hfid = stored.holding_flight_id.as_ref().map(FlightId::as_str);
         tx.execute(
-            "UPDATE tickets SET state = 'ready', holder = NULL, holder_flight = NULL,
-                    assigned_to = CASE WHEN assigned_to = ?4 THEN NULL ELSE assigned_to END,
+            "UPDATE tickets SET state = 'ready', holder_kind = NULL, holding_flight_id = NULL,
+                    holding_agent_id = NULL,
+                    assigned_flight_id = CASE WHEN assigned_flight_id = ?4 THEN NULL ELSE assigned_flight_id END,
                     claimed_at = NULL, updated_at = ?1,
                     rank = COALESCE(rank, (SELECT COALESCE(MAX(rank), 0) + 1 FROM tickets WHERE place_key = ?2 AND state = 'ready'))
              WHERE id = ?3",
-            params![now, stored.ticket.place_key, tid, holder_terminal],
+            params![now, stored.ticket.place_key, tid, hfid],
         )
         .map_err(internal)?;
         let update = insert_update_tx(

@@ -286,13 +286,68 @@ impl LaunchHarness {
 
     pub(crate) fn seed_claimed_ticket(&self, ticket_id: i64, holder: &str) {
         let main_s = self.main.to_string_lossy().into_owned();
+        let (tower_id, rest) = holder.split_once('/').expect("holder tower/callsign@term");
+        let (callsign, term) = rest.split_once('@').expect("holder callsign@term");
         self.state
             .store
             .with_conn(|c| {
+                let found: Option<(String, String)> = c
+                    .query_row(
+                        "SELECT f.id, a.id FROM flights f
+                         JOIN agents a ON a.flight_id = f.id AND a.kind = 'pilot'
+                         JOIN agent_state ast ON ast.agent_id = a.id
+                         WHERE f.tower_id = ?1 AND f.callsign = ?2 AND ast.terminal = ?3",
+                        rusqlite::params![tower_id, callsign, term],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .ok();
+                let (fid, aid) = if let Some(pair) = found {
+                    pair
+                } else {
+                    let fid = format!("fl_{tower_id}_{callsign}_{term}");
+                    let aid = format!("ag_{tower_id}_{callsign}_{term}");
+                    c.execute(
+                        "INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, effort, created_at)
+                         VALUES (?1, ?2, ?3, ?3, 'c', '{\"key\":\"/k\",\"label\":\"p\",\"main\":\"/m\"}', 'med', 1000)",
+                        rusqlite::params![fid, tower_id, callsign],
+                    )
+                    .map_err(internal)?;
+                    let has_open: bool = c
+                        .query_row(
+                            "SELECT EXISTS(
+                                SELECT 1 FROM flights f
+                                JOIN flight_state fs ON fs.flight_id = f.id AND fs.status = 'open'
+                                WHERE f.tower_id = ?1 AND f.callsign = ?2
+                            )",
+                            rusqlite::params![tower_id, callsign],
+                            |r| r.get(0),
+                        )
+                        .unwrap_or(false);
+                    let status = if has_open { "closed" } else { "open" };
+                    c.execute(
+                        "INSERT INTO flight_state (flight_id, status, copy_json, launched, closed_at)
+                         VALUES (?1, ?2, '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"main\"}', 1000, CASE WHEN ?2 = 'closed' THEN 1000 ELSE NULL END)",
+                        rusqlite::params![fid, status],
+                    )
+                    .map_err(internal)?;
+                    c.execute(
+                        "INSERT INTO agents (id, tower_id, flight_id, kind, created_at)
+                         VALUES (?1, ?2, ?3, 'pilot', 1000)",
+                        rusqlite::params![aid, tower_id, fid],
+                    )
+                    .map_err(internal)?;
+                    c.execute(
+                        "INSERT INTO agent_state (agent_id, present, since, terminal)
+                         VALUES (?1, 1, 1000, ?2)",
+                        rusqlite::params![aid, term],
+                    )
+                    .map_err(internal)?;
+                    (fid, aid)
+                };
                 c.execute(
-                    "INSERT INTO tickets (id, place_key, place_label, title, body, state, holder, filed_by, created_at, updated_at)
-                     VALUES (?1, ?2, 'repo-a', 'T', 'B', 'claimed', ?3, 'controller:tw_1', 1000, 1000)",
-                    rusqlite::params![ticket_id, main_s, holder],
+                    "INSERT INTO tickets (id, place_key, place_label, title, body, state, holder_kind, holding_flight_id, holding_agent_id, filed_by, created_at, updated_at)
+                     VALUES (?1, ?2, 'repo-a', 'T', 'B', 'claimed', 'flight', ?3, ?4, 'controller:tw_1', 1000, 1000)",
+                    rusqlite::params![ticket_id, main_s, fid, aid],
                 )
                 .map_err(internal)
             })
@@ -304,7 +359,18 @@ impl LaunchHarness {
             .store
             .with_conn(|c| {
                 c.query_row(
-                    "SELECT state, holder FROM tickets WHERE id = ?1",
+                    "SELECT t.state,
+                            CASE t.holder_kind
+                                WHEN 'human' THEN 'human'
+                                WHEN 'controller' THEN 'controller:' || ha.tower_id
+                                WHEN 'flight' THEN hf.tower_id || '/' || hf.callsign || '@' || COALESCE(hast.terminal, '')
+                                ELSE NULL
+                            END
+                     FROM tickets t
+                     LEFT JOIN agents ha ON ha.id = t.holding_agent_id
+                     LEFT JOIN agent_state hast ON hast.agent_id = ha.id
+                     LEFT JOIN flights hf ON hf.id = t.holding_flight_id
+                     WHERE t.id = ?1",
                     [ticket_id],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )

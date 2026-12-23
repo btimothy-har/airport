@@ -1,3 +1,4 @@
+pub(crate) mod actors;
 pub mod contract;
 pub(crate) mod links;
 #[cfg(test)]

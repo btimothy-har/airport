@@ -47,7 +47,9 @@ async function openSse(url: string, tok: string, scope?: string) {
 					buf = buf.slice(sep + 2);
 					if (!raw.trim() || raw.startsWith(":")) continue;
 					for (const line of raw.split("\n")) {
-						if (line.startsWith("data:")) return JSON.parse(line.slice(5).trim()) as ServerEvent;
+						if (!line.startsWith("data:")) continue;
+						const ev = JSON.parse(line.slice(5).trim()) as ServerEvent;
+						if (ev.type !== "inbox_unread_updated") return ev;
 					}
 				}
 				const { value, done } = await reader.read();
@@ -329,10 +331,10 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		await postUpdate(w.url, w.ctrl1, child.id, { state: "ready", text: "ready" });
 		await postUpdate(w.url, w.pilot1a, child.id, { state: "claimed", text: "start" });
 
-		// Same-flight second session takes over
-		const takeover = await postUpdate(w.url, w.pilot1a2, child.id, { state: "claimed", text: "continuing" });
-		expect(takeover.status).toBe(201);
-		expect(takeover.body.ticket.holder).toBe(`${w.t1}/f1@term1b`);
+		// Same-flight second session is the same holder; a non-empty claimed update is a note, keeping holder.
+		const sameFlight = await postUpdate(w.url, w.pilot1a2, child.id, { state: "claimed", text: "continuing" });
+		expect(sameFlight.status).toBe(201);
+		expect(sameFlight.body.ticket.holder).toBe(`${w.t1}/f1@term1`);
 
 		// blocked -> claimed -> done -> re-claim -> release -> claim -> done
 		expect((await postUpdate(w.url, w.pilot1a2, child.id, { state: "blocked", text: "waiting" })).status).toBe(201);
@@ -350,14 +352,7 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		expect((await postUpdate(w.url, w.pilot1b, child.id, { state: "done", text: "not mine" })).status).toBe(403);
 
 		expect((await postUpdate(w.url, w.pilot1a2, child.id, { state: "claimed", text: "unassigned" })).status).toBe(409);
-		expect(
-			(
-				await api(w.url, `/api/v1/tickets/${child.id}/assignment`, "PUT", bearer(w.ctrl1), {
-					terminal_key: "term1b",
-					text: "rework",
-				})
-			).status,
-		).toBe(200);
+		expect((await api(w.url, `/api/v1/tickets/${child.id}/assignment`, "PUT", bearer(w.ctrl1), { terminal_key: "term1", text: "rework" })).status).toBe(200);
 		expect((await postUpdate(w.url, w.pilot1a2, child.id, { state: "claimed", text: "rework" })).status).toBe(201);
 		expect((await postUpdate(w.url, w.pilot1a2, child.id, { state: "blocked", text: "pause" })).status).toBe(201);
 		expect((await postUpdate(w.url, w.pilot1b, child.id, { state: "blocked", text: "nope" })).status).toBe(403);
@@ -728,11 +723,13 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		await post(w.ctrl1, { state: "ready", text: "context" }, "note");
 		await post(w.pilot1a, { state: "claimed", text: "" }, "claim");
 		await post(w.pilot1a, { state: "claimed", text: "progress" }, "note");
-		await post(w.pilot1a2, { state: "claimed", text: "taking over" }, "takeover");
-		await post(w.pilot1a2, { state: "claimed", text: "note right after takeover" }, "note");
-		await post(w.pilot1a2, { state: "blocked", text: "waiting" }, "block");
-		await post(w.pilot1a2, { state: "claimed", text: "resumed" }, "claim");
-		await post(w.pilot1a2, { state: "blocked", text: "waiting again" }, "block");
+		expect((await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), { terminal_key: "term2", seen_holder: `${w.t1}/f1@term1` })).status).toBe(200);
+		await post(w.pilot1b, { state: "claimed", text: "taking over" }, "takeover");
+		await post(w.pilot1b, { state: "claimed", text: "note right after takeover" }, "note");
+		await post(w.pilot1b, { state: "blocked", text: "waiting" }, "block");
+		await post(w.pilot1b, { state: "claimed", text: "resumed" }, "claim");
+		await post(w.pilot1b, { state: "blocked", text: "waiting again" }, "block");
+		expect((await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), { terminal_key: "term1", seen_holder: `${w.t1}/f2@term2` })).status).toBe(200);
 		await post(w.pilot1a, { state: "claimed", text: "takeover blocked" }, "takeover");
 		await post(w.pilot1a, { state: "done", text: "finished" }, "done");
 		await post(w.ctrl1, { state: "ready", text: "reopen" }, "return");
@@ -835,13 +832,9 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		const t1 = await mkTicket(w.url, w.ctrl1, { title: "Done lifecycle" });
 		await postUpdate(w.url, w.ctrl1, t1.id, { state: "ready", text: "ready" });
 		await postUpdate(w.url, w.pilot1a, t1.id, { state: "claimed", text: "start" });
-		const preDoneAssign = await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), {
-			terminal_key: "term1b",
-			seen_holder: `${w.t1}/f1@term1`,
-			text: "handover",
-		});
+		const preDoneAssign = await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), { terminal_key: "term2", seen_holder: `${w.t1}/f1@term1`, text: "handover" });
 		expect(preDoneAssign.status).toBe(200);
-		expect(preDoneAssign.body).toMatchObject({ recorded: true, ticket: { assigned_to: "term1b" } });
+		expect(preDoneAssign.body).toMatchObject({ recorded: true, ticket: { assigned_to: "term2" } });
 
 		const done = await postUpdate(w.url, w.pilot1a, t1.id, { state: "done", text: "shipped" });
 		expect(done.status).toBe(201);
@@ -978,10 +971,16 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		const withBranch = await postUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: " ", branch: "feat/x" });
 		expect(withBranch.status).toBe(400);
 
-		// Another terminal of the same flight claiming with empty text is a real takeover, not a no-op.
-		const takeover = await postUpdate(w.url, w.pilot1a2, t.id, { state: "claimed", text: "  " });
+		// Another session of the same flight claiming with empty text is also a no-op (same flight holder).
+		const sameFlightNoop = await postUpdate(w.url, w.pilot1a2, t.id, { state: "claimed", text: "  " });
+		expect(sameFlightNoop.status).toBe(201);
+		expect(sameFlightNoop.body.ticket.holder).toBe(`${w.t1}/f1@term1`);
+		expect(sameFlightNoop.body.update.id).toBe(claimed.body.update.id);
+		// A different assigned flight claiming with empty text is a real takeover.
+		expect((await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), { terminal_key: "term2", seen_holder: `${w.t1}/f1@term1` })).status).toBe(200);
+		const takeover = await postUpdate(w.url, w.pilot1b, t.id, { state: "claimed", text: "  " });
 		expect(takeover.status).toBe(201);
-		expect(takeover.body.ticket.holder).toBe(`${w.t1}/f1@term1b`);
+		expect(takeover.body.ticket.holder).toBe(`${w.t1}/f2@term2`);
 		expect(takeover.body.update.id).not.toBe(claimed.body.update.id);
 	});
 
@@ -991,12 +990,9 @@ describe("tickets lifecycle HTTP behaviour", () => {
 		await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "" });
 		await postUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "" });
 		await postUpdate(w.url, w.pilot1a, t.id, { state: "blocked", text: "waiting" });
-		const preAssign = await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), {
-			terminal_key: "term1b",
-			seen_holder: `${w.t1}/f1@term1`,
-		});
+		const preAssign = await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), { terminal_key: "term2", seen_holder: `${w.t1}/f1@term1` });
 		expect(preAssign.status).toBe(200);
-		expect(preAssign.body).toMatchObject({ recorded: true, ticket: { assigned_to: "term1b" } });
+		expect(preAssign.body).toMatchObject({ recorded: true, ticket: { assigned_to: "term2" } });
 
 		const done = await postUpdate(w.url, w.pilot1a, t.id, { state: "done", text: "resolved" });
 		expect(done.status).toBe(201);

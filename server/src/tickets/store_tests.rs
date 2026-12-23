@@ -45,20 +45,7 @@ impl TestDb {
             .with_conn(|conn| {
                 conn.execute_batch("PRAGMA synchronous = OFF;")
                     .map_err(internal)?;
-                for (id, place) in [("t1", PLACE_A), ("t2", PLACE_B)] {
-                    conn.execute(
-                        "INSERT INTO towers (id, place_key, folder, label, created_at)
-                         VALUES (?1, ?2, ?2, '', 1000)",
-                        params![id, place],
-                    )
-                    .map_err(internal)?;
-                    conn.execute(
-                        "INSERT INTO tower_state (tower_id, ended_at) VALUES (?1, NULL)",
-                        params![id],
-                    )
-                    .map_err(internal)?;
-                }
-                Ok(())
+                crate::tickets::actors::seed_test_world(conn, PLACE_A, PLACE_B)
             })
             .expect("seed test towers");
         let (events_tx, _) = broadcast::channel(64);
@@ -125,17 +112,20 @@ fn human_caller() -> CallerScope {
     CallerScope {
         role: TokenRole::Human,
         actor: "human".into(),
+        agent_id: None,
+        flight_id: None,
         tower_id: None,
         place_key: None,
-        flight_key: None,
         terminal_key: None,
     }
 }
 
 fn controller_caller(tower: &str, terminal: &str) -> CallerScope {
+    let idx = if tower == "t1" { 1 } else { 2 };
     CallerScope {
         role: TokenRole::Controller,
         actor: format!("controller:{tower}"),
+        agent_id: Some(airport_protocol::AgentId::new(format!("ag_c{idx:015x}"))),
         tower_id: Some(tower.into()),
         terminal_key: Some(terminal.into()),
         ..human_caller()
@@ -143,12 +133,19 @@ fn controller_caller(tower: &str, terminal: &str) -> CallerScope {
 }
 
 fn pilot_caller(tower: &str, place: &str, flight: &str, terminal: &str) -> CallerScope {
+    let idx = match (tower, flight) {
+        ("t1", "f1") => 1,
+        ("t1", "f2") => 2,
+        ("t2", "f1") => 3,
+        _ => 4,
+    };
     CallerScope {
         role: TokenRole::Pilot,
         actor: format!("{tower}/{flight}@{terminal}"),
+        agent_id: Some(airport_protocol::AgentId::new(format!("ag_p{idx:015x}"))),
+        flight_id: Some(airport_protocol::FlightId::new(format!("fl_{idx:016x}"))),
         tower_id: Some(tower.into()),
         place_key: Some(place.into()),
-        flight_key: Some(format!("{tower}\0{flight}")),
         terminal_key: Some(terminal.into()),
     }
 }
@@ -208,7 +205,7 @@ fn db_snapshot(store: &Store) -> DbSnapshot {
         ),
         (
             "ticket_withdrawals",
-            "SELECT * FROM ticket_withdrawals ORDER BY ticket_id, terminal_key",
+            "SELECT * FROM ticket_withdrawals ORDER BY ticket_id, flight_id",
         ),
         ("events", "SELECT * FROM events ORDER BY id"),
     ];

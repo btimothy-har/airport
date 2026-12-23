@@ -29,8 +29,18 @@ pub fn open_ticket_actors_with_prefix(
     store.with_conn(|conn| {
         let mut stmt = conn
             .prepare(
-                "SELECT id, state, holder FROM tickets
-                 WHERE state IN ('new', 'ready', 'claimed', 'blocked', 'done')",
+                "SELECT t.id, t.state,
+                        CASE t.holder_kind
+                            WHEN 'human' THEN 'human'
+                            WHEN 'controller' THEN 'controller:' || ha.tower_id
+                            WHEN 'flight' THEN hf.tower_id || '/' || hf.callsign || '@' || COALESCE(hast.terminal, '')
+                            ELSE NULL
+                        END
+                 FROM tickets t
+                 LEFT JOIN agents ha ON ha.id = t.holding_agent_id
+                 LEFT JOIN agent_state hast ON hast.agent_id = ha.id
+                 LEFT JOIN flights hf ON hf.id = t.holding_flight_id
+                 WHERE t.state IN ('new', 'ready', 'claimed', 'blocked', 'done')",
             )
             .map_err(internal)?;
         let rows: Vec<(i64, String, Option<String>)> = stmt

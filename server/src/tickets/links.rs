@@ -14,8 +14,6 @@ CREATE TABLE IF NOT EXISTS ticket_links (
 );
 CREATE INDEX IF NOT EXISTS idx_ticket_links_ticket ON ticket_links (ticket_id, kind, id);";
 
-pub(crate) const TICKET_SELECT: &str = "t.id, t.place_key, t.place_label, t.title, t.body, t.state, t.rank, t.filed_by, t.holder, t.holder_flight, t.assigned_to, t.claimed_at, (SELECT l.value FROM ticket_links l WHERE l.ticket_id = t.id AND l.kind = 'branch' ORDER BY l.id DESC LIMIT 1), (SELECT l.value FROM ticket_links l WHERE l.ticket_id = t.id AND l.kind = 'pull' ORDER BY l.id DESC LIMIT 1), t.closed_as, t.parent, t.created_at, t.updated_at";
-
 pub fn link_kind_to_str(k: TicketLinkKind) -> &'static str {
     match k {
         TicketLinkKind::Branch => "branch",

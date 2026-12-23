@@ -45,6 +45,34 @@ export async function mkTower(url: string, tok: string, placeKeyOrSlug = "/work/
 	return r.body.id;
 }
 
+export async function mkFlight(
+	url: string,
+	tok: string,
+	towerId: string,
+	callsign: string,
+	terminal: string,
+	repoKey = "/work/repo-t1",
+): Promise<{ id: string; callsign: string }> {
+	const r = await api<{ id: string; callsign: string }>(
+		url,
+		`/api/v1/towers/${towerId}/flights/${callsign}`,
+		"PUT",
+		bearer(tok),
+		{
+			callsign,
+			title: callsign,
+			charter: "work",
+			repo: { key: repoKey, label: "Repo", main: repoKey, folder: null },
+			effort: "med",
+			terminal,
+			launched: Date.now(),
+			copy: { path: "/tmp/wt", branch: "wt/a", base: "main" },
+		},
+	);
+	expect(r.status).toBe(200);
+	return r.body;
+}
+
 export async function mkTicket(url: string, tok: string, overrides: Record<string, unknown> = {}): Promise<Ticket> {
 	const r = await api<Ticket>(url, "/api/v1/tickets", "POST", bearer(tok), {
 		place_key: "/work/repo-t1",
@@ -124,6 +152,8 @@ export function createTicketHarness(prefix: string) {
 			tower_id: t1,
 			terminal_key: "ctrl1",
 		});
+		await mkFlight(s.url, ctrl1, t1, "f1", "term1", "/work/repo-t1");
+		await mkFlight(s.url, ctrl1, t1, "f2", "term2", "/work/repo-t1");
 		const pilot1a = await mintToken(s.url, s.humanToken, {
 			role: "pilot",
 			tower_id: t1,
@@ -147,6 +177,7 @@ export function createTicketHarness(prefix: string) {
 			tower_id: t2,
 			terminal_key: "ctrl2",
 		});
+		await mkFlight(s.url, ctrl2, t2, "f9", "term9", "/work/repo-t2");
 		const pilot2 = await mintToken(s.url, s.humanToken, {
 			role: "pilot",
 			tower_id: t2,

@@ -233,9 +233,11 @@ pub(crate) fn open_assigned_tickets(
     store.with_conn(|conn| {
         let mut stmt = conn
             .prepare(
-                "SELECT id FROM tickets
-                 WHERE assigned_to = ?1 AND place_key = ?2 AND holder IS NULL AND state != 'closed'
-                 ORDER BY id ASC",
+                "SELECT t.id FROM tickets t
+                 JOIN agents a ON a.flight_id = t.assigned_flight_id AND a.kind = 'pilot'
+                 JOIN agent_state ast ON ast.agent_id = a.id
+                 WHERE ast.terminal = ?1 AND t.place_key = ?2 AND t.holder_kind IS NULL AND t.state != 'closed'
+                 ORDER BY t.id ASC",
             )
             .map_err(internal)?;
         stmt.query_map(params![terminal, place_key], |r| r.get(0))

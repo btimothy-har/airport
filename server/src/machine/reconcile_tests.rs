@@ -83,12 +83,22 @@ fn reg(deps: &ReconcileDeps, key: &str, terminal: &str, run_id: &str) {
 }
 
 fn seed_ticket(deps: &ReconcileDeps, holder: &str, assigned_to: Option<&str>) -> i64 {
+    let (tower_id, rest) = holder.split_once('/').unwrap();
+    let (callsign, term) = rest.split_once('@').unwrap();
     deps.store
         .with_conn(|c| {
+            let (hfid, haid) = ensure_test_flight(c, tower_id, callsign, term);
+            let afid = assigned_to.map(|at| {
+                if at == term {
+                    hfid.clone()
+                } else {
+                    ensure_test_flight(c, tower_id, &format!("asg-{at}"), at).0
+                }
+            });
             c.execute(
-                "INSERT INTO tickets (place_key, place_label, title, body, state, holder, assigned_to, filed_by, created_at, updated_at)
-                 VALUES ('/tmp/p1', 'p1', 't', 'b', 'claimed', ?1, ?2, 'human', 1000, 1000)",
-                params![holder, assigned_to],
+                "INSERT INTO tickets (place_key, place_label, title, body, state, holder_kind, holding_flight_id, holding_agent_id, assigned_flight_id, filed_by, created_at, updated_at)
+                 VALUES ('/tmp/p1', 'p1', 't', 'b', 'claimed', 'flight', ?1, ?2, ?3, 'human', 1000, 1000)",
+                params![hfid, haid, afid],
             )
             .map_err(internal)?;
             Ok(c.last_insert_rowid())
@@ -100,7 +110,20 @@ fn ticket_state(deps: &ReconcileDeps, id: i64) -> (String, Option<String>, Optio
     deps.store
         .with_conn(|c| {
             c.query_row(
-                "SELECT state, holder, assigned_to FROM tickets WHERE id = ?1",
+                "SELECT t.state,
+                        CASE t.holder_kind
+                            WHEN 'flight' THEN hf.tower_id || '/' || hf.callsign || '@' || COALESCE(hast.terminal, '')
+                            ELSE NULL
+                        END,
+                        aast.terminal
+                 FROM tickets t
+                 LEFT JOIN agents ha ON ha.id = t.holding_agent_id
+                 LEFT JOIN agent_state hast ON hast.agent_id = ha.id
+                 LEFT JOIN flights hf ON hf.id = t.holding_flight_id
+                 LEFT JOIN flights af ON af.id = t.assigned_flight_id
+                 LEFT JOIN agents aa ON aa.flight_id = af.id AND aa.kind = 'pilot'
+                 LEFT JOIN agent_state aast ON aast.agent_id = aa.id
+                 WHERE t.id = ?1",
                 params![id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
