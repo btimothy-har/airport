@@ -10,6 +10,8 @@ type FlightRecord = components["schemas"]["FlightRecord"];
 type AgentRecord = components["schemas"]["AgentRecord"];
 type AgentListResponse = components["schemas"]["AgentListResponse"];
 type UpsertFlightRequest = components["schemas"]["UpsertFlightRequest"];
+type ControllerState = components["schemas"]["ControllerState"];
+type ControllerInboxResponse = components["schemas"]["ControllerInboxResponse"];
 
 const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../../target/debug/airport-server");
 const AGENT_ID_RE = /^ag_[0-9a-f]{16}$/;
@@ -179,5 +181,54 @@ describe("agents identity, uniqueness, and nullable terminal", () => {
 			body: JSON.stringify({ kind: "checker", flight_id: "fl_0000000000000000" }),
 		});
 		expect(missingFl.status).toBe(404);
+	});
+
+	test("updating a flight terminal clears its controller condition acks", async () => {
+		const { url, token } = await startServer();
+		const tower = (await (
+			await fetch(`${url}/api/v1/towers`, {
+				method: "POST",
+				headers: { ...bearer(token), "content-type": "application/json" },
+				body: JSON.stringify({ place_key: "/repo/ag-ack" }),
+			})
+		).json()) as Tower;
+
+		const createRes = await fetch(`${url}/api/v1/towers/${tower.id}/flights/owl-10?expected_terminal=none`, {
+			method: "PUT",
+			headers: { ...bearer(token), "content-type": "application/json" },
+			body: JSON.stringify(sampleUpsert("owl-10", "term-10")),
+		});
+		expect(createRes.status).toBe(200);
+
+		const ackRes = await fetch(`${url}/api/v1/towers/${tower.id}/inbox/read`, {
+			method: "POST",
+			headers: { ...bearer(token), "content-type": "application/json" },
+			body: JSON.stringify({
+				conditions: [{ flight_terminal: "owl-10@term-10", condition: "unregistered" }],
+			}),
+		});
+		expect(ackRes.status).toBe(200);
+
+		const ctrlBefore = (await (
+			await fetch(`${url}/api/v1/towers/${tower.id}/controller`, { headers: bearer(token) })
+		).json()) as ControllerState;
+		expect(ctrlBefore.conditions.map(c => `${c.flight_terminal}:${c.condition}`)).toEqual(["owl-10@term-10:unregistered"]);
+
+		const moveRes = await fetch(`${url}/api/v1/towers/${tower.id}/flights/owl-10`, {
+			method: "PUT",
+			headers: { ...bearer(token), "content-type": "application/json" },
+			body: JSON.stringify(sampleUpsert("owl-10", "term-11")),
+		});
+		expect(moveRes.status).toBe(200);
+
+		const ctrlAfter = (await (
+			await fetch(`${url}/api/v1/towers/${tower.id}/controller`, { headers: bearer(token) })
+		).json()) as ControllerState;
+		expect(ctrlAfter.conditions).toHaveLength(0);
+
+		const inboxAfter = (await (
+			await fetch(`${url}/api/v1/towers/${tower.id}/inbox`, { headers: bearer(token) })
+		).json()) as ControllerInboxResponse;
+		expect(inboxAfter.conditions).toContainEqual({ flight_terminal: "owl-10@term-11", condition: "unregistered" });
 	});
 });

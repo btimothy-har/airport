@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS checkpoints (
     tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE RESTRICT,
     seq INTEGER NOT NULL,
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE RESTRICT,
+    omp_session_id TEXT,
     at INTEGER NOT NULL,
     compaction_entry_id TEXT NOT NULL,
     first_kept_entry_id TEXT,
@@ -37,7 +38,7 @@ CREATE INDEX IF NOT EXISTS idx_checkpoints_session ON checkpoints (session_id, a
 
 const SELECT_COLS: &str = "
     c.tower_id, c.seq, c.session_id, a.id, a.kind, f.callsign, s.terminal,
-    c.at, s.omp_session_id, c.compaction_entry_id, c.first_kept_entry_id,
+    c.at, c.omp_session_id, c.compaction_entry_id, c.first_kept_entry_id,
     c.reason, c.tokens_before, c.tokens_after, c.short_summary, c.summary, c.summary_truncated
 ";
 
@@ -59,6 +60,7 @@ pub enum CheckpointCaller<'a> {
 pub struct ValidatedCreateRequest {
     pub session_id: Option<SessionId>,
     pub session_key: Option<String>,
+    pub omp_session_id: Option<String>,
     pub compaction_entry_id: String,
     pub first_kept_entry_id: Option<String>,
     pub reason: CompactionReason,
@@ -149,7 +151,7 @@ pub fn validate_create_request(
         }
         _ => {}
     }
-    let _omp_session_id = validate_optional_id(
+    let omp_session_id = validate_optional_id(
         "omp_session_id",
         req.omp_session_id.as_deref(),
         MAX_ID_CHARS,
@@ -192,6 +194,7 @@ pub fn validate_create_request(
     Ok(ValidatedCreateRequest {
         session_id,
         session_key,
+        omp_session_id,
         compaction_entry_id,
         first_kept_entry_id,
         reason: req.reason,
@@ -314,7 +317,7 @@ fn row_to_summary(r: &rusqlite::Row<'_>) -> rusqlite::Result<CompactionCheckpoin
 }
 
 fn is_controller_session_key(tower_id: &str, sk: &str) -> bool {
-    sk == format!("controller:{tower_id}") || sk == format!("{tower_id}/controller")
+    sk == format!("controller:{tower_id}")
 }
 
 fn parse_pilot_session_key<'a>(tower_id: &str, sk: &'a str) -> Option<(&'a str, &'a str)> {
@@ -336,7 +339,7 @@ fn pilot_agent_id_by_callsign(
          FROM agents a
          JOIN flights f ON f.id = a.flight_id
          JOIN flight_state fs ON fs.flight_id = f.id
-         WHERE a.tower_id = ?1 AND a.kind = 'pilot' AND (f.callsign = ?2 OR f.id = ?2)
+         WHERE a.tower_id = ?1 AND a.kind = 'pilot' AND f.callsign = ?2
          ORDER BY (fs.status = 'open') DESC, f.created_at DESC, a.created_at DESC
          LIMIT 1",
         params![tower_id, callsign],
@@ -389,14 +392,14 @@ fn resolve_session_for_agent(
          JOIN agents a ON a.id = s.agent_id
          LEFT JOIN flights f ON f.id = a.flight_id
          WHERE s.agent_id = ?1 AND a.tower_id = ?2
-         ORDER BY s.started_at DESC, s.id DESC
+         ORDER BY s.started_at DESC, s.rowid DESC
          LIMIT 1",
         params![agent_id.as_str(), tower_id],
         row_to_resolved_session,
     )
     .optional()
     .map_err(internal)?
-    .ok_or_else(|| StoreError::Conflict("agent has no session for checkpoint".into()))
+    .ok_or_else(|| StoreError::NotFound("agent has no session for checkpoint".into()))
 }
 
 fn resolve_checkpoint_session(
@@ -443,7 +446,7 @@ fn resolve_checkpoint_session(
             })?;
             return resolve_session_for_agent(tx, tower_id, &agent_id);
         }
-        if let Some((callsign, _terminal)) = parse_pilot_session_key(tower_id, sk) {
+        if let Some((callsign, key_terminal)) = parse_pilot_session_key(tower_id, sk) {
             match caller {
                 CheckpointCaller::Controller => {
                     return Err(StoreError::Forbidden(
@@ -462,7 +465,13 @@ fn resolve_checkpoint_session(
                 pilot_agent_id_by_callsign(tx, tower_id, callsign)?.ok_or_else(|| {
                     StoreError::NotFound(format!("session '{sk}' not found for tower '{tower_id}'"))
                 })?;
-            return resolve_session_for_agent(tx, tower_id, &agent_id);
+            let resolved = resolve_session_for_agent(tx, tower_id, &agent_id)?;
+            if resolved.terminal.as_deref() != Some(key_terminal) {
+                return Err(StoreError::NotFound(format!(
+                    "session '{sk}' not found for tower '{tower_id}'"
+                )));
+            }
+            return Ok(resolved);
         }
         return match caller {
             CheckpointCaller::Controller => Err(StoreError::Forbidden(
@@ -517,16 +526,19 @@ pub fn create_checkpoint(
             )
             .map_err(internal)?;
 
+        let omp_session_id = req.omp_session_id.or(resolved.omp_session_id);
+
         tx.execute(
             "INSERT INTO checkpoints (
-                tower_id, seq, session_id, at,
+                tower_id, seq, session_id, omp_session_id, at,
                 compaction_entry_id, first_kept_entry_id, reason,
                 tokens_before, tokens_after, short_summary, summary, summary_truncated
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 tower_id,
                 seq,
                 resolved.session_id.as_str(),
+                omp_session_id.as_deref(),
                 at,
                 req.compaction_entry_id,
                 req.first_kept_entry_id,
@@ -556,7 +568,7 @@ pub fn create_checkpoint(
             at,
             session_key,
             flight_id: resolved.flight_callsign,
-            omp_session_id: resolved.omp_session_id,
+            omp_session_id,
             compaction_entry_id: req.compaction_entry_id,
             first_kept_entry_id: req.first_kept_entry_id,
             reason: req.reason,

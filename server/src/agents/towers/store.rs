@@ -160,21 +160,14 @@ pub fn create_tower(
         .map_err(internal)?;
     let reports_enabled = req.reports_enabled.unwrap_or(false);
     let at = now_ms();
-    let (ctrl_term, ctrl_tab, ctrl_since) = match &req.controller {
+    let (ctrl_term, ctrl_tab, ctrl_since, ctrl_launched) = match &req.controller {
         Some(ctrl) => (
             Some(ctrl.terminal.clone()),
             Some(ctrl.tab.clone()),
-            ctrl.launched.max(ctrl.since),
+            ctrl.since,
+            Some(ctrl.launched),
         ),
-        None => (
-            Some(
-                req.controller_terminal_key
-                    .clone()
-                    .unwrap_or_else(|| format!("controller:{id}")),
-            ),
-            None,
-            at,
-        ),
+        None => (req.controller_terminal_key.clone(), None, at, None),
     };
     let cfg = store.cfg();
     let select_sql = format!("{TOWER_SELECT} WHERE t.id = ?1");
@@ -221,13 +214,20 @@ pub fn create_tower(
             }
             return Err(internal(err));
         }
-        ensure_controller_agent_tx(
+        let ctrl_agent_id = ensure_controller_agent_tx(
             &tx,
             &id,
             ctrl_term.as_deref(),
             ctrl_tab.as_deref(),
             ctrl_since,
         )?;
+        if let Some(launched) = ctrl_launched {
+            tx.execute(
+                "UPDATE agent_state SET launched = ?2 WHERE agent_id = ?1",
+                params![ctrl_agent_id.as_str(), launched],
+            )
+            .map_err(internal)?;
+        }
         let tower = tx
             .query_row(&select_sql, params![&id], row_to_tower)
             .map_err(internal)?;
@@ -345,13 +345,18 @@ pub fn update_tower(
         )
         .map_err(|err| workspace_conflict(&err, next_workspace).unwrap_or_else(|| internal(err)))?;
         if let Some(ctrl) = &req.controller {
-            ensure_controller_agent_tx(
+            let ctrl_agent_id = ensure_controller_agent_tx(
                 &tx,
                 tower_id,
                 Some(&ctrl.terminal),
                 Some(&ctrl.tab),
-                ctrl.launched.max(ctrl.since),
+                ctrl.since,
             )?;
+            tx.execute(
+                "UPDATE agent_state SET launched = ?2 WHERE agent_id = ?1",
+                params![ctrl_agent_id.as_str(), ctrl.launched],
+            )
+            .map_err(internal)?;
         }
         let updated = tx
             .query_row(&select_sql, params![tower_id], row_to_tower)
@@ -774,7 +779,7 @@ pub(crate) fn read_tower_status_conn(
                  FROM sessions s
                  WHERE s.agent_id = ?1
                    AND (s.ended_at IS NULL OR s.terminal = ?2)
-                 ORDER BY (s.ended_at IS NULL) DESC, s.started_at DESC, s.id DESC
+                 ORDER BY (s.ended_at IS NULL) DESC, s.started_at DESC, s.rowid DESC
                  LIMIT 1",
                 params![fr.pilot_agent_id.as_str(), fr.terminal.as_str()],
                 |r| {
@@ -1045,7 +1050,7 @@ pub fn get_scrub_context(
                 "SELECT s.worktree FROM sessions s
                  JOIN agents a ON a.id = s.agent_id
                  WHERE a.tower_id = ?1 AND s.worktree IS NOT NULL
-                 ORDER BY s.started_at DESC, s.id DESC",
+                 ORDER BY s.started_at DESC, s.rowid DESC",
             )
             .map_err(internal)?;
         let mut rows = stmt.query(params![tower_id]).map_err(internal)?;

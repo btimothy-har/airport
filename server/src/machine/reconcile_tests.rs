@@ -408,7 +408,7 @@ fn reconcile_snapshot_keeps_labelled_controller_and_ends_foreign_or_unlabelled_c
         ])));
     reconcile_snapshot(&deps).unwrap();
     assert_eq!(
-        list_sessions(&deps.store, "t1", Some("t1/controller")).unwrap()[0].presence,
+        list_sessions(&deps.store, "t1", Some("controller:t1")).unwrap()[0].presence,
         SessionPresence::Live
     );
     // Foreign controller labels end controller:t1 across snapshot.
@@ -419,7 +419,7 @@ fn reconcile_snapshot_keeps_labelled_controller_and_ends_foreign_or_unlabelled_c
         ])));
     reconcile_snapshot(&deps).unwrap();
     assert_eq!(
-        list_sessions(&deps.store, "t1", Some("t1/controller")).unwrap()[0].presence,
+        list_sessions(&deps.store, "t1", Some("controller:t1")).unwrap()[0].presence,
         SessionPresence::Ended
     );
     // Unlabelled terminal also ends controller:t1 across snapshot.
@@ -428,7 +428,7 @@ fn reconcile_snapshot_keeps_labelled_controller_and_ends_foreign_or_unlabelled_c
         .apply_for_test(snap_with(std::collections::BTreeMap::new()));
     reconcile_snapshot(&deps).unwrap();
     assert_eq!(
-        list_sessions(&deps.store, "t1", Some("t1/controller")).unwrap()[0].presence,
+        list_sessions(&deps.store, "t1", Some("controller:t1")).unwrap()[0].presence,
         SessionPresence::Ended
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -508,5 +508,69 @@ fn reconcile_snapshot_spares_newer_sessions_spans_towers_and_continues_past_faul
     assert_eq!(ticket_state(&deps, tid_a).0, "claimed");
     assert_eq!(ticket_state(&deps, tid_b).0, "ready");
     assert_eq!(ticket_state(&deps, tid_new).0, "claimed");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn reconcile_ignores_checker_sessions_with_terminal() {
+    let (dir, deps, _rx) = setup();
+    ensure_pilot(&deps.store, "t1", "f1", "p1");
+    let flight_id: String = deps
+        .store
+        .with_conn(|c| {
+            c.query_row(
+                "SELECT id FROM flights WHERE tower_id = 't1' AND callsign = 'f1'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(internal)
+        })
+        .unwrap();
+    let chk_id = "ag_00000000000000e1";
+    deps.store
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO agents (id, tower_id, flight_id, kind, created_at)
+                 VALUES (?1, 't1', ?2, 'checker', 1000)",
+                params![chk_id, flight_id],
+            )
+            .map_err(internal)?;
+            c.execute(
+                "INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab)
+                 VALUES (?1, 0, 1000, NULL, 'chk-term', NULL)",
+                params![chk_id],
+            )
+            .map_err(internal)?;
+            Ok(())
+        })
+        .unwrap();
+    register_session(
+        &deps.store,
+        &deps.events_tx,
+        "t1",
+        RegisterSessionRequest {
+            agent_id: Some(AgentId::new(chk_id)),
+            key: None,
+            terminal: Some("chk-term".into()),
+            worktree: None,
+            omp_session_id: None,
+            transcript_path: None,
+            run_id: Some("rchk".into()),
+        },
+    )
+    .unwrap();
+
+    deps.feed
+        .apply_for_test(snap("chk-term", TerminalState::Finished));
+    reconcile_snapshot(&deps).unwrap();
+    reconcile_terminal_ended(&deps, "chk-term").unwrap();
+
+    let rows = list_sessions(&deps.store, "t1", None).unwrap();
+    let chk = rows
+        .iter()
+        .find(|r| r.agent_id.as_str() == chk_id)
+        .expect("checker session present");
+    assert_eq!(chk.presence, SessionPresence::Live);
+    assert!(chk.ended_at.is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }

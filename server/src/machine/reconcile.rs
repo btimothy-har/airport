@@ -104,7 +104,7 @@ fn reconcile_matching(
                      FROM sessions s
                      JOIN agents a ON a.id = s.agent_id
                      LEFT JOIN flights f ON f.id = a.flight_id
-                     WHERE a.tower_id = ?1 AND s.ended_at IS NULL AND s.terminal IS NOT NULL
+                     WHERE a.tower_id = ?1 AND a.kind != 'checker' AND s.ended_at IS NULL AND s.terminal IS NOT NULL
                      ORDER BY s.started_at ASC, s.id ASC",
                 )
                 .map_err(internal)?;

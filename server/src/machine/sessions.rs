@@ -1,6 +1,6 @@
 //! Read-only listing of earlier sessions of a tower's folder (`GET /api/v1/machine/towers/{tower_id}/sessions`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use airport_machine::flight_state::{flight_of_session, flight_session_key, tower_session_prefix};
@@ -146,6 +146,7 @@ fn build_sessions(
                     shown_space.to_string(),
                     None,
                     Some(file),
+                    0_i64,
                 ));
             }
         }
@@ -154,7 +155,7 @@ fn build_sessions(
                 continue;
             }
             let name = flight_of_session(&row.key).to_string();
-            let stored = flights.iter().find(|f| f.callsign.as_str() == name);
+            let stored = flights.iter().find(|f| f.pilot_agent_id == row.agent_id);
             let current = stored
                 .filter(|f| flight_session_key(&listed.id, &f.callsign, &f.terminal) == row.key);
             let kind = match (stored, current) {
@@ -187,14 +188,49 @@ fn build_sessions(
                 shown_space.to_string(),
                 Some(row.key),
                 file,
+                row.started_at,
             ));
         }
     }
 
-    entries.sort_by_key(|(e, _, _, _)| std::cmp::Reverse(e.started_at));
+    let kind_rank = |k: MachineSessionKind| match k {
+        MachineSessionKind::Listed => 0_u8,
+        MachineSessionKind::Earlier => 1,
+        MachineSessionKind::Closed => 2,
+        MachineSessionKind::Controller => 3,
+    };
+    entries.sort_by_key(|(e, _, _, _, run_started_at)| {
+        (
+            std::cmp::Reverse(e.started_at),
+            kind_rank(e.kind),
+            std::cmp::Reverse(*run_started_at),
+        )
+    });
+    let mut seen_omp: HashSet<String> = HashSet::new();
+    let mut seen_file: HashSet<String> = HashSet::new();
+    entries.retain(|(e, _, _, _, _)| {
+        let dup_omp = e
+            .omp_session_id
+            .as_deref()
+            .is_some_and(|id| seen_omp.contains(id));
+        let dup_file = e
+            .session_file
+            .as_deref()
+            .is_some_and(|p| seen_file.contains(p));
+        if dup_omp || dup_file {
+            return false;
+        }
+        if let Some(id) = &e.omp_session_id {
+            seen_omp.insert(id.clone());
+        }
+        if let Some(p) = &e.session_file {
+            seen_file.insert(p.clone());
+        }
+        true
+    });
     let any = !entries.is_empty();
     if let Some(f) = flight {
-        entries.retain(|(e, _, _, _)| {
+        entries.retain(|(e, _, _, _, _)| {
             if f == "controller" {
                 e.kind == MachineSessionKind::Controller
             } else {
@@ -222,7 +258,7 @@ fn build_sessions(
         prompt_line(tower_label(&tower))
     )];
     let mut sessions = Vec::with_capacity(entries.len());
-    for (mut entry, workspace, key, path) in entries {
+    for (mut entry, workspace, key, path, _) in entries {
         if matches!(
             entry.kind,
             MachineSessionKind::Closed | MachineSessionKind::Earlier

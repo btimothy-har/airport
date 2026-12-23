@@ -2,12 +2,13 @@ use crate::agents::sessions::contract::{
     AgentId, RegisterSessionRequest, SessionViewListResponse, UpdateSessionRequest,
 };
 use crate::agents::sessions::log_store;
-use crate::agents::{pilot_session_key_matches, require_pilot_session, require_tower_access};
+use crate::agents::{pilot_session_key_matches, require_tower_access};
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
 use crate::identifiers::is_session_id_shape;
 use crate::machine::reconcile::{ReconcileDeps, reconcile_terminal_ended};
 use crate::routes::{AppState, map_err};
+use crate::store::Store;
 use axum::{
     Json, Router,
     extract::{Path, Query, State, rejection::JsonRejection},
@@ -73,7 +74,7 @@ pub async fn register_session(
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
-    if let Err(resp) = check_pilot_register_auth(&auth, &tower_id, &req) {
+    if let Err(resp) = check_pilot_register_auth(&state.store, &auth, &tower_id, &req) {
         return resp;
     }
     match log_store::register_session(&state.store, &state.events_tx, &tower_id, req) {
@@ -143,7 +144,7 @@ pub async fn update_session(
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
-    if let Err(resp) = check_pilot_update_auth(&auth, &tower_id, &session_key, &req) {
+    if let Err(resp) = check_pilot_update_auth(&state.store, &auth, &tower_id, &session_key, &req) {
         return resp;
     }
     match log_store::update_session(&state.store, &tower_id, &session_key, req) {
@@ -152,16 +153,14 @@ pub async fn update_session(
     }
 }
 
-fn check_pilot_register_auth(
-    auth: &AuthUser,
+fn resolve_pilot_caller<'a>(
+    store: &Store,
+    auth: &'a AuthUser,
     tower_id: &str,
-    req: &RegisterSessionRequest,
-) -> Result<(), Response> {
+    req_terminal: Option<&str>,
+) -> Result<Option<(log_store::CallerPilot, &'a str)>, Response> {
     if auth.identity.role != TokenRole::Pilot {
-        return Ok(());
-    }
-    if let (Some(key), Some(term)) = (req.key.as_deref(), req.terminal.as_deref()) {
-        return require_pilot_session(auth, tower_id, key, term);
+        return Ok(None);
     }
     let Some(own_term) = auth.identity.terminal_key.as_deref() else {
         return Err(api_error(
@@ -179,55 +178,74 @@ fn check_pilot_register_auth(
             "pilots can only update their own terminal session",
         ));
     }
-    if let Some(key) = req.key.as_deref()
-        && !pilot_session_key_matches(tower_id, auth.identity.flight_id.as_deref(), own_term, key)
+    match log_store::resolve_caller_open_pilot(store, tower_id, own_flight) {
+        Ok(Some(caller)) => Ok(Some((caller, own_term))),
+        Ok(None) => Err(api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "pilots can only update their own open flight session",
+        )),
+        Err(e) => Err(map_err(e)),
+    }
+}
+
+fn check_pilot_register_auth(
+    store: &Store,
+    auth: &AuthUser,
+    tower_id: &str,
+    req: &RegisterSessionRequest,
+) -> Result<(), Response> {
+    let Some((caller, own_term)) =
+        resolve_pilot_caller(store, auth, tower_id, req.terminal.as_deref())?
+    else {
+        return Ok(());
+    };
+    if let Some(aid) = req.agent_id.as_ref()
+        && aid != &caller.agent_id
     {
         return Err(api_error(
             StatusCode::FORBIDDEN,
             "forbidden",
-            "pilots can only update their own session key",
+            "pilots can only update their own agent session",
         ));
+    }
+    if let Some(key) = req.key.as_deref() {
+        if !pilot_session_key_matches(tower_id, Some(&caller.callsign), own_term, key) {
+            return Err(api_error(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "pilots can only update their own session key",
+            ));
+        }
+        match log_store::resolve_session_target_agent_id(store, tower_id, key) {
+            Ok(Some(aid)) if aid == caller.agent_id => {}
+            Ok(_) => {
+                return Err(api_error(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "pilots can only update their own agent session",
+                ));
+            }
+            Err(e) => return Err(map_err(e)),
+        }
     }
     Ok(())
 }
 
 fn check_pilot_update_auth(
+    store: &Store,
     auth: &AuthUser,
     tower_id: &str,
     session_ref: &str,
     req: &UpdateSessionRequest,
 ) -> Result<(), Response> {
-    if auth.identity.role != TokenRole::Pilot {
+    let Some((caller, own_term)) =
+        resolve_pilot_caller(store, auth, tower_id, req.terminal.as_deref())?
+    else {
         return Ok(());
-    }
-    if !is_session_id_shape(session_ref)
-        && let Some(term) = req.terminal.as_deref()
-    {
-        return require_pilot_session(auth, tower_id, session_ref, term);
-    }
-    let Some(own_term) = auth.identity.terminal_key.as_deref() else {
-        return Err(api_error(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "pilot token missing terminal_key",
-        ));
     };
-    if let Some(term) = req.terminal.as_deref()
-        && term != own_term
-    {
-        return Err(api_error(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "pilots can only update their own terminal session",
-        ));
-    }
     if !is_session_id_shape(session_ref)
-        && !pilot_session_key_matches(
-            tower_id,
-            auth.identity.flight_id.as_deref(),
-            own_term,
-            session_ref,
-        )
+        && !pilot_session_key_matches(tower_id, Some(&caller.callsign), own_term, session_ref)
     {
         return Err(api_error(
             StatusCode::FORBIDDEN,
@@ -235,5 +253,13 @@ fn check_pilot_update_auth(
             "pilots can only update their own session key",
         ));
     }
-    Ok(())
+    match log_store::resolve_session_target_agent_id(store, tower_id, session_ref) {
+        Ok(Some(aid)) if aid == caller.agent_id => Ok(()),
+        Ok(_) => Err(api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "pilots can only update their own agent session",
+        )),
+        Err(e) => Err(map_err(e)),
+    }
 }

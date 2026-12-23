@@ -107,6 +107,158 @@ fn validate_non_empty(label: &str, val: Option<&str>) -> Result<(), StoreError> 
     Ok(())
 }
 
+fn parse_pilot_key<'a>(tower_id: &str, key: &'a str) -> Option<(&'a str, &'a str)> {
+    let rest = key.strip_prefix(tower_id)?.strip_prefix('/')?;
+    let (callsign, term) = rest.split_once('@')?;
+    (!callsign.is_empty() && !callsign.contains('/')).then_some((callsign, term))
+}
+
+fn format_conflict_holder(
+    caller_tower_id: &str,
+    holder_tower_id: &str,
+    holder_kind: AgentKind,
+    holder_callsign: Option<&str>,
+    holder_agent_id: &AgentId,
+    holder_terminal: Option<&str>,
+) -> String {
+    if let Some(cs) = holder_callsign {
+        format!("flight {cs}")
+    } else if holder_tower_id == caller_tower_id {
+        project_session_key(
+            holder_tower_id,
+            holder_kind,
+            None,
+            holder_agent_id,
+            holder_terminal,
+        )
+    } else {
+        "another live session".to_string()
+    }
+}
+
+fn check_session_conflicts(
+    tx: &Transaction<'_>,
+    caller_tower_id: &str,
+    self_agent_id: &AgentId,
+    worktree: Option<&str>,
+    omp_session_id: Option<&str>,
+) -> Result<(), StoreError> {
+    const HOLDER_SELECT: &str = "
+        SELECT a.tower_id, a.kind, f.callsign, s.agent_id, s.terminal
+        FROM sessions s
+        JOIN agents a ON a.id = s.agent_id
+        LEFT JOIN flights f ON f.id = a.flight_id
+        WHERE s.ended_at IS NULL AND s.agent_id != ?1";
+
+    let parse_holder = |r: &rusqlite::Row<'_>| -> rusqlite::Result<String> {
+        let holder_tower: String = r.get(0)?;
+        let kind_s: String = r.get(1)?;
+        let kind = AgentKind::parse(&kind_s).ok_or_else(|| {
+            rusqlite::Error::InvalidColumnType(1, "kind".into(), rusqlite::types::Type::Text)
+        })?;
+        let callsign: Option<String> = r.get(2)?;
+        let agent_id = AgentId::new(r.get::<_, String>(3)?);
+        let terminal: Option<String> = r.get(4)?;
+        Ok(format_conflict_holder(
+            caller_tower_id,
+            &holder_tower,
+            kind,
+            callsign.as_deref(),
+            &agent_id,
+            terminal.as_deref(),
+        ))
+    };
+
+    if let Some(wt) = worktree.filter(|s| !s.trim().is_empty()) {
+        let holder: Option<String> = tx
+            .query_row(
+                &format!("{HOLDER_SELECT} AND s.worktree = ?2 LIMIT 1"),
+                params![self_agent_id.as_str(), wt],
+                parse_holder,
+            )
+            .optional()
+            .map_err(internal)?;
+        if let Some(holder) = holder {
+            return Err(StoreError::Conflict(format!(
+                "working copy already held by {holder}"
+            )));
+        }
+    }
+
+    if let Some(omp) = omp_session_id.filter(|s| !s.trim().is_empty()) {
+        let holder: Option<String> = tx
+            .query_row(
+                &format!("{HOLDER_SELECT} AND s.omp_session_id = ?2 LIMIT 1"),
+                params![self_agent_id.as_str(), omp],
+                parse_holder,
+            )
+            .optional()
+            .map_err(internal)?;
+        if let Some(holder) = holder {
+            return Err(StoreError::Conflict(format!(
+                "omp_session_id is already registered to {holder}"
+            )));
+        }
+    }
+
+    Ok(())
+}
+
+pub(crate) struct CallerPilot {
+    pub(crate) agent_id: AgentId,
+    pub(crate) callsign: String,
+}
+
+pub(crate) fn resolve_caller_open_pilot(
+    store: &Store,
+    tower_id: &str,
+    flight_ref: &str,
+) -> Result<Option<CallerPilot>, StoreError> {
+    store.with_conn(|conn| {
+        let sql = if crate::identifiers::is_flight_id_shape(flight_ref) {
+            "SELECT a.id, f.callsign FROM agents a
+             JOIN flights f ON f.id = a.flight_id
+             JOIN flight_state fs ON fs.flight_id = f.id
+             WHERE a.tower_id = ?1 AND a.kind = 'pilot' AND f.id = ?2 AND fs.status = 'open'"
+        } else {
+            "SELECT a.id, f.callsign FROM agents a
+             JOIN flights f ON f.id = a.flight_id
+             JOIN flight_state fs ON fs.flight_id = f.id
+             WHERE a.tower_id = ?1 AND a.kind = 'pilot' AND f.callsign = ?2 AND fs.status = 'open'"
+        };
+        conn.query_row(sql, params![tower_id, flight_ref], |r| {
+            Ok(CallerPilot {
+                agent_id: AgentId::new(r.get::<_, String>(0)?),
+                callsign: r.get(1)?,
+            })
+        })
+        .optional()
+        .map_err(internal)
+    })
+}
+
+pub(crate) fn resolve_session_target_agent_id(
+    store: &Store,
+    tower_id: &str,
+    session_ref: &str,
+) -> Result<Option<AgentId>, StoreError> {
+    store.with_conn(|conn| {
+        if is_session_id_shape(session_ref) {
+            conn.query_row(
+                "SELECT s.agent_id FROM sessions s
+                 JOIN agents a ON a.id = s.agent_id
+                 WHERE s.id = ?1 AND a.tower_id = ?2",
+                params![session_ref, tower_id],
+                |r| Ok(AgentId::new(r.get::<_, String>(0)?)),
+            )
+            .optional()
+            .map_err(internal)
+        } else {
+            Ok(resolve_agent_by_key_conn(conn, tower_id, session_ref)?.map(|a| a.id))
+        }
+    })
+}
+
 fn resolve_agent_by_id_conn(
     conn: &Connection,
     tower_id: &str,
@@ -147,7 +299,7 @@ pub(crate) fn resolve_agent_by_key_conn(
     tower_id: &str,
     key: &str,
 ) -> Result<Option<ResolvedAgent>, StoreError> {
-    if key == format!("{tower_id}/controller") || key == format!("controller:{tower_id}") {
+    if key == format!("controller:{tower_id}") {
         let id: Option<String> = conn
             .query_row(
                 "SELECT id FROM agents WHERE tower_id = ?1 AND kind = 'controller'",
@@ -181,10 +333,7 @@ pub(crate) fn resolve_agent_by_key_conn(
             flight_status,
         }));
     }
-    if let Some(rest) = key.strip_prefix(&format!("{tower_id}/"))
-        && let Some((callsign, _term)) = rest.split_once('@')
-        && !callsign.is_empty()
-    {
+    if let Some((callsign, _term)) = parse_pilot_key(tower_id, key) {
         let row: Option<(String, String, String)> = conn
             .query_row(
                 "SELECT a.id, f.id, fs.status FROM flights f
@@ -223,7 +372,7 @@ pub fn list_sessions(
                  WHERE a.tower_id = ?1
                    AND (?2 IS NULL OR s.agent_id = ?2)
                    AND (?3 = 1 OR s.ended_at IS NULL)
-                 ORDER BY s.started_at ASC, s.id ASC"
+                 ORDER BY s.started_at ASC, s.rowid ASC"
             ))
             .map_err(internal)?;
         let mut rows = stmt
@@ -262,6 +411,22 @@ pub fn register_session(
     validate_non_empty("omp_session_id", req.omp_session_id.as_deref())?;
     validate_non_empty("transcript_path", req.transcript_path.as_deref())?;
     let req_run_id = validate_run_id(req.run_id)?;
+    let effective_terminal = if let Some(key) = req.key.as_deref()
+        && let Some((_callsign, key_term)) = parse_pilot_key(tower_id, key)
+    {
+        match req.terminal.as_deref() {
+            Some(t) if t != key_term => {
+                return Err(StoreError::BadRequest(format!(
+                    "terminal '{t}' does not match session key terminal '{key_term}'"
+                )));
+            }
+            Some(_) => req.terminal,
+            None if !key_term.trim().is_empty() => Some(key_term.to_string()),
+            None => None,
+        }
+    } else {
+        req.terminal
+    };
     let cfg = store.cfg();
     let now = now_ms();
 
@@ -269,18 +434,28 @@ pub fn register_session(
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(internal)?;
         require_active_tower(&tx, tower_id)?;
 
-        let agent = if let Some(aid) = &req.agent_id {
-            resolve_agent_by_id_conn(&tx, tower_id, aid)?
-        } else {
-            let key = req.key.as_deref().unwrap_or("");
-            resolve_agent_by_key_conn(&tx, tower_id, key)?.ok_or_else(|| {
+        let agent = match (&req.agent_id, req.key.as_deref()) {
+            (Some(aid), Some(key)) => {
+                let by_id = resolve_agent_by_id_conn(&tx, tower_id, aid)?;
+                let by_key = resolve_agent_by_key_conn(&tx, tower_id, key)?;
+                match by_key {
+                    Some(k) if k.id == by_id.id => by_id,
+                    _ => {
+                        return Err(StoreError::BadRequest(format!(
+                            "agent_id '{aid}' does not match session key '{key}'"
+                        )));
+                    }
+                }
+            }
+            (Some(aid), None) => resolve_agent_by_id_conn(&tx, tower_id, aid)?,
+            (None, Some(key)) => resolve_agent_by_key_conn(&tx, tower_id, key)?.ok_or_else(|| {
                 StoreError::NotFound(format!("agent for session key '{key}' not found in tower '{tower_id}'"))
-            })?
+            })?,
+            (None, None) => unreachable!("checked above"),
         };
         if agent.flight_status.as_deref() == Some("closed") {
             return Err(StoreError::Conflict("target flight is closed".into()));
         }
-
         // Transition 1: ended run_id reuse -> 409 Conflict.
         if let Some(r) = &req_run_id {
             let ended: bool = tx
@@ -296,6 +471,13 @@ pub fn register_session(
                 return Err(StoreError::Conflict("session run has ended".into()));
             }
         }
+        check_session_conflicts(
+            &tx,
+            tower_id,
+            &agent.id,
+            req.worktree.as_deref(),
+            req.omp_session_id.as_deref(),
+        )?;
 
         let live: Option<(SessionId, String)> = tx
             .query_row(
@@ -315,16 +497,9 @@ pub fn register_session(
                     "UPDATE sessions SET terminal = COALESCE(?2, terminal), worktree = COALESCE(?3, worktree),
                      omp_session_id = COALESCE(?4, omp_session_id), transcript_path = COALESCE(?5, transcript_path)
                      WHERE id = ?1",
-                    params![live_id.as_str(), req.terminal, req.worktree, req.omp_session_id, req.transcript_path],
+                    params![live_id.as_str(), effective_terminal, req.worktree, req.omp_session_id, req.transcript_path],
                 )
                 .map_err(map_session_write_err)?;
-                if req.terminal.is_some() {
-                    tx.execute(
-                        "UPDATE agent_state SET terminal = COALESCE(?2, terminal) WHERE agent_id = ?1",
-                        params![agent.id.as_str(), req.terminal],
-                    )
-                    .map_err(internal)?;
-                }
                 (load_session_view_conn(&tx, &live_id)?, None, None)
             }
             // Transition 3 & 4: replace live session (if any) and insert a fresh session row.
@@ -344,12 +519,12 @@ pub fn register_session(
                 tx.execute(
                     "INSERT INTO sessions (id, agent_id, run_id, terminal, worktree, omp_session_id, transcript_path, started_at, ended_at, ended_reason)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, NULL)",
-                    params![new_id.as_str(), agent.id.as_str(), new_run, req.terminal, req.worktree, req.omp_session_id, req.transcript_path, now],
+                    params![new_id.as_str(), agent.id.as_str(), new_run, effective_terminal, req.worktree, req.omp_session_id, req.transcript_path, now],
                 )
                 .map_err(map_session_write_err)?;
                 tx.execute(
-                    "UPDATE agent_state SET present = 1, since = ?2, current_session_id = ?3, terminal = COALESCE(?4, terminal) WHERE agent_id = ?1",
-                    params![agent.id.as_str(), now, new_id.as_str(), req.terminal],
+                    "UPDATE agent_state SET present = 1, current_session_id = ?2 WHERE agent_id = ?1",
+                    params![agent.id.as_str(), new_id.as_str()],
                 )
                 .map_err(internal)?;
                 if agent.kind == AgentKind::Pilot
@@ -430,17 +605,34 @@ pub fn update_session(
             }
         };
 
+        check_session_conflicts(
+            &tx,
+            tower_id,
+            &agent_id,
+            req.worktree.as_deref(),
+            req.omp_session_id.as_deref(),
+        )?;
+        if let Some(req_term) = req.terminal.as_deref() {
+            let current_term: Option<String> = tx
+                .query_row(
+                    "SELECT terminal FROM sessions WHERE id = ?1",
+                    params![session_id.as_str()],
+                    |r| r.get(0),
+                )
+                .map_err(internal)?;
+            if current_term.as_deref() != Some(req_term) {
+                return Err(StoreError::NotFound(format!(
+                    "session '{session_ref}' terminal mismatch"
+                )));
+            }
+        }
         tx.execute(
-            "UPDATE sessions SET terminal = COALESCE(?2, terminal), worktree = COALESCE(?3, worktree),
-             omp_session_id = COALESCE(?4, omp_session_id), transcript_path = COALESCE(?5, transcript_path)
+            "UPDATE sessions SET worktree = COALESCE(?2, worktree),
+             omp_session_id = COALESCE(?3, omp_session_id), transcript_path = COALESCE(?4, transcript_path)
              WHERE id = ?1",
-            params![session_id.as_str(), req.terminal, req.worktree, req.omp_session_id, req.transcript_path],
+            params![session_id.as_str(), req.worktree, req.omp_session_id, req.transcript_path],
         )
         .map_err(map_session_write_err)?;
-        if let Some(term) = &req.terminal {
-            tx.execute("UPDATE agent_state SET terminal = ?2 WHERE agent_id = ?1", params![agent_id.as_str(), term])
-                .map_err(internal)?;
-        }
         let updated = load_session_view_conn(&tx, &session_id)?;
         tx.commit().map_err(internal)?;
         Ok(updated)

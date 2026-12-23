@@ -27,7 +27,7 @@ pub(crate) fn project_session_key(
     terminal: Option<&str>,
 ) -> String {
     match kind {
-        AgentKind::Controller => format!("{tower_id}/controller"),
+        AgentKind::Controller => format!("controller:{tower_id}"),
         AgentKind::Pilot => format!(
             "{tower_id}/{}@{}",
             callsign.unwrap_or(""),

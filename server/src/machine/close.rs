@@ -105,7 +105,10 @@ pub async fn close_flight(
             rows.iter()
                 .find(|r| r.key == key)
                 .and_then(|r| r.omp_session_id.clone())
-                .or_else(|| rows.into_iter().find_map(|r| r.omp_session_id))
+                .or_else(|| {
+                    own.into_iter()
+                        .find_map(|r| r.omp_session_id.filter(|s| !s.is_empty()))
+                })
         });
 
     let settled = match close_store::settle_and_delete_flight(

@@ -110,7 +110,7 @@ describe("checkpoints linked to sessions(id)", () => {
 			summary: "Compacted summary",
 		};
 
-		// Pilot with no session row returns 409 Conflict.
+		// Pilot with no session row returns 404 Not Found.
 		expect(
 			(
 				await fetch(`${url}/api/v1/towers/${tower.id}/checkpoints`, {
@@ -119,20 +119,27 @@ describe("checkpoints linked to sessions(id)", () => {
 					body: JSON.stringify(baseCp),
 				})
 			).status,
-		).toBe(409);
+		).toBe(404);
 
-		// Human with neither session_id nor session_key returns 400 Bad Request; unknown field returns 400.
-		for (const body of [baseCp, { ...baseCp, extra_field: 1 }]) {
-			expect(
-				(
-					await fetch(`${url}/api/v1/towers/${tower.id}/checkpoints`, {
-						method: "POST",
-						headers: { ...bearer(token), "content-type": "application/json" },
-						body: JSON.stringify(body),
-					})
-				).status,
-			).toBe(400);
-		}
+		// Human POST /checkpoints returns 403 Forbidden; unknown field as pilot returns 400 Bad Request.
+		expect(
+			(
+				await fetch(`${url}/api/v1/towers/${tower.id}/checkpoints`, {
+					method: "POST",
+					headers: { ...bearer(token), "content-type": "application/json" },
+					body: JSON.stringify(baseCp),
+				})
+			).status,
+		).toBe(403);
+		expect(
+			(
+				await fetch(`${url}/api/v1/towers/${tower.id}/checkpoints`, {
+					method: "POST",
+					headers: { ...bearer(pilotSecret), "content-type": "application/json" },
+					body: JSON.stringify({ ...baseCp, extra_field: 1 }),
+				})
+			).status,
+		).toBe(400);
 
 		// Register session s1 with omp_session_id "omp-9", record checkpoint linked to s1.
 		const s1 = (await (
@@ -146,7 +153,7 @@ describe("checkpoints linked to sessions(id)", () => {
 		const cp1Res = await fetch(`${url}/api/v1/towers/${tower.id}/checkpoints`, {
 			method: "POST",
 			headers: { ...bearer(pilotSecret), "content-type": "application/json" },
-			body: JSON.stringify({ ...baseCp, session_id: s1.id }),
+			body: JSON.stringify({ ...baseCp, session_id: s1.id, omp_session_id: "omp-9" }),
 		});
 		expect(cp1Res.status).toBe(201);
 		const cp1 = (await cp1Res.json()) as CompactionCheckpoint;
@@ -154,12 +161,39 @@ describe("checkpoints linked to sessions(id)", () => {
 		expect(cp1.agent_id).toBe(fl.pilot_agent_id);
 		expect(cp1.omp_session_id).toBe("omp-9");
 
-		// Replace s1 with s2; checkpoint remains queryable by session_id=s1.id and explicit session_id=s1.id still works.
+		// Update live session s1 to omp-10, then record checkpoint 2 without omp_session_id:
+		// checkpoint 1 must preserve omp-9 while checkpoint 2 picks up omp-10.
+		const patchRes = await fetch(`${url}/api/v1/towers/${tower.id}/sessions/${s1.id}`, {
+			method: "PATCH",
+			headers: { ...bearer(token), "content-type": "application/json" },
+			body: JSON.stringify({ omp_session_id: "omp-10" }),
+		});
+		expect(patchRes.status).toBe(200);
+
+		const cp2Res = await fetch(`${url}/api/v1/towers/${tower.id}/checkpoints`, {
+			method: "POST",
+			headers: { ...bearer(pilotSecret), "content-type": "application/json" },
+			body: JSON.stringify({ ...baseCp, compaction_entry_id: "cmp-2", session_id: s1.id }),
+		});
+		expect(cp2Res.status).toBe(201);
+		const cp2 = (await cp2Res.json()) as CompactionCheckpoint;
+		expect(cp2.omp_session_id).toBe("omp-10");
+
+		const fetchedCp1 = (await (
+			await fetch(`${url}/api/v1/towers/${tower.id}/checkpoints/${cp1.seq}`, { headers: bearer(token) })
+		).json()) as CompactionCheckpoint;
+		expect(fetchedCp1.omp_session_id).toBe("omp-9");
+		const fetchedCp2 = (await (
+			await fetch(`${url}/api/v1/towers/${tower.id}/checkpoints/${cp2.seq}`, { headers: bearer(token) })
+		).json()) as CompactionCheckpoint;
+		expect(fetchedCp2.omp_session_id).toBe("omp-10");
+
+		// Replace s1 with s2; checkpoints remain queryable by session_id=s1.id with preserved omp_session_ids.
 		const s2 = (await (
 			await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, {
 				method: "POST",
 				headers: { ...bearer(token), "content-type": "application/json" },
-				body: JSON.stringify({ agent_id: fl.pilot_agent_id, terminal: "t3", run_id: "r2", omp_session_id: "omp-10" }),
+				body: JSON.stringify({ agent_id: fl.pilot_agent_id, terminal: "t3", run_id: "r2", omp_session_id: "omp-11" }),
 			})
 		).json()) as SessionView;
 		expect(s2.id).not.toBe(s1.id);
@@ -167,14 +201,15 @@ describe("checkpoints linked to sessions(id)", () => {
 		const listS1 = (await (
 			await fetch(`${url}/api/v1/towers/${tower.id}/checkpoints?session_id=${s1.id}`, { headers: bearer(token) })
 		).json()) as CompactionCheckpointListResponse;
-		expect(listS1.checkpoints).toHaveLength(1);
+		expect(listS1.checkpoints).toHaveLength(2);
+		expect(listS1.checkpoints.map(c => c.omp_session_id)).toEqual(["omp-9", "omp-10"]);
 		expect(listS1.checkpoints[0]!.session_id).toBe(s1.id);
 		expect(listS1.checkpoints[0]!.agent_id).toBe(fl.pilot_agent_id);
 
 		const cpEnded = await fetch(`${url}/api/v1/towers/${tower.id}/checkpoints`, {
 			method: "POST",
 			headers: { ...bearer(pilotSecret), "content-type": "application/json" },
-			body: JSON.stringify({ ...baseCp, compaction_entry_id: "cmp-2", session_id: s1.id }),
+			body: JSON.stringify({ ...baseCp, compaction_entry_id: "cmp-3", session_id: s1.id }),
 		});
 		expect(cpEnded.status).toBe(201);
 	});
