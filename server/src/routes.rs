@@ -516,22 +516,22 @@ async fn stream_events(
                 tower_id.as_deref(),
                 scope.as_ref(),
             )
+        };
+        if let Some(reason) = plan.resync {
+            if !send_or_shutdown(
+                &tx,
+                &mut shutdown_rx,
+                &mut close_rx,
+                sse_frame(&resync_event(reason, plan.latest_id)),
+            )
             .await
             {
                 return;
             }
         } else {
             for ev in plan.rows {
-                if matches_event_for_caller(
-                    &store,
-                    &ev,
-                    &identity,
-                    caller_agent_id.as_ref(),
-                    own_place.as_deref(),
-                    tower_id.as_deref(),
-                    scope.as_ref(),
-                ) && !send_or_shutdown(&tx, &mut shutdown_rx, &mut close_rx, sse_frame(&ev))
-                    .await
+                if matches(&ev)
+                    && !send_or_shutdown(&tx, &mut shutdown_rx, &mut close_rx, sse_frame(&ev)).await
                 {
                     return;
                 }

@@ -80,7 +80,6 @@ pub struct NewMessage<'a> {
     pub at: i64,
 }
 
-
 pub(crate) fn insert_message_tx(
     tx: &Transaction<'_>,
     cfg: StoreConfig,

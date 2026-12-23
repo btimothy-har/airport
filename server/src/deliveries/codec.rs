@@ -98,7 +98,12 @@ pub(super) fn project_sender(sender_kind: DeliverySenderKind, callsign: Option<S
     use crate::agents::identities::store::project_agent_sender;
     use airport_protocol::AgentKind;
     match sender_kind {
-        DeliverySenderKind::Controller => "controller".to_string(),
+        DeliverySenderKind::Controller => {
+            project_agent_sender(AgentKind::Controller, None).unwrap()
+        }
+        DeliverySenderKind::Pilot => {
+            project_agent_sender(AgentKind::Pilot, callsign).unwrap_or_default()
+        }
         DeliverySenderKind::Program => "airport".to_string(),
         DeliverySenderKind::Human => "human".to_string(),
     }

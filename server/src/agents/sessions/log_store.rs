@@ -367,15 +367,11 @@ pub fn register_session(
         tx.commit().map_err(internal)?;
         Ok((view, replaced_run, evs))
     })?;
-
-    let started_run = event.is_some();
-    if let Some(ev) = event {
+    let started = !events.is_empty();
+    for ev in events {
         let _ = events_tx.send(ev);
     }
-    for ev in reset_events {
-        let _ = events_tx.send(ev);
-    }
-    Ok((view, replaced_run, started_run))
+    Ok((view, replaced_run, started))
 }
 
 pub fn update_session(
