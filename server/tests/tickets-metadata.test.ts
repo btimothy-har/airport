@@ -86,8 +86,10 @@ async function api<T>(url: string, p: string, method = "GET", headers: Record<st
 
 async function mintToken(url: string, adminTok: string, body: Record<string, unknown>): Promise<string> {
 	const { terminal_key, ...reqBody } = body;
-	if (reqBody.role === "pilot" && typeof reqBody.tower_id === "string" && typeof reqBody.flight_id === "string") {
-		reqBody.flight_id = await setFlightTerminal(url, adminTok, reqBody.tower_id, reqBody.flight_id, typeof terminal_key === "string" ? terminal_key : "p1");
+	if (reqBody.role === "pilot" && typeof reqBody.tower_id === "string" && typeof reqBody.flight_id === "string" && !reqBody.flight_id.startsWith("fl_")) {
+		const list = await api<{ flights: Array<{ id: string; callsign: string; status: string }> }>(url, `/api/v1/towers/${reqBody.tower_id}/flights`, "GET", bearer(adminTok));
+		const existing = list.status === 200 ? list.body.flights.find(f => f.callsign === reqBody.flight_id && f.status === "open") : undefined;
+		reqBody.flight_id = existing ? existing.id : await setFlightTerminal(url, adminTok, reqBody.tower_id, reqBody.flight_id, typeof terminal_key === "string" ? terminal_key : "p1");
 	}
 	const r = await api<MintResp>(url, "/api/v1/tokens", "POST", bearer(adminTok), reqBody);
 	expect(r.status).toBe(201);
@@ -177,17 +179,19 @@ async function setupWorld() {
 	const t1 = await mkTower(s.url, s.humanToken, "/work/repo-t1");
 	const t2 = await mkTower(s.url, s.humanToken, "/work/repo-t2");
 	const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t1, terminal_key: "ctrl1" });
-	const pilot1a2 = await mintToken(s.url, s.humanToken, {
-		role: "pilot",
-		tower_id: t1,
-		flight_id: "f1",
-		terminal_key: "term1b",
-	});
+	const f1 = await mkFlight(s.url, ctrl1, t1, "f1", "term1", "/work/repo-t1");
+	const f2 = await mkFlight(s.url, ctrl1, t1, "f2", "term2", "/work/repo-t1");
 	const pilot1a = await mintToken(s.url, s.humanToken, {
 		role: "pilot",
 		tower_id: t1,
 		flight_id: "f1",
 		terminal_key: "term1",
+	});
+	const pilot1a2 = await mintToken(s.url, s.humanToken, {
+		role: "pilot",
+		tower_id: t1,
+		flight_id: "f1",
+		terminal_key: "term1b",
 	});
 	const pilot1b = await mintToken(s.url, s.humanToken, {
 		role: "pilot",
@@ -447,7 +451,6 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			expect((await postUpdate(w.url, w.pilot1a2, t1.id, { state: "claimed", text: "sibling" })).status).toBe(403);
 
 			// Re-assign unblocks term1
-			await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1");
 			const a2 = await api<AssignTicketResponse>(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), {
 				terminal_key: "term1",
 			});

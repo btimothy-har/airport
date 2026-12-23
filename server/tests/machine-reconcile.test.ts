@@ -145,7 +145,7 @@ describe("Herdr feed automatic reconciliation", () => {
 			putFlight(srv.url, tok, t1, "f1", "p1"),
 			putFlight(srv.url, tok, t1, "f2", "p2"),
 			putFlight(srv.url, tok, t1, "f3", "p3"),
-			putFlight(srv.url, tok, t1, "fo", "p1"),
+			putFlight(srv.url, tok, t1, "fo", "p_orphan"),
 		]);
 		const mint = (f: string) =>
 			mintTokenFile(srv, { role: "pilot", tower_id: t1, flight_id: f }).then(r => r.token);

@@ -175,10 +175,8 @@ async function setupPlacesWorld() {
 	const t2 = await mkTower(s.url, s.humanToken, "/work/place-other");
 	const t3 = await mkTower(s.url, s.humanToken, "/work/place-third");
 	const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t1, terminal_key: "ctrl1" });
-	await mkFlight(s.url, ctrl1, t1, "f1", "term1", "/work/place-main");
 	const pilot1 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term1" });
 	const ctrl2 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t2, terminal_key: "ctrl2" });
-	await mkFlight(s.url, ctrl2, t2, "f2", "term2", "/work/place-other");
 	const pilot2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t2, flight_id: "f2", terminal_key: "term2" });
 	const ctrl3 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t3, terminal_key: "ctrl3" });
 	return { ...s, t1, t2, t3, ctrl1, pilot1, ctrl2, pilot2, ctrl3 };
@@ -524,7 +522,6 @@ describe("single-place towers, cross-place controller access, and between-tower 
 
 		const t2 = await mkTower(s.url, s.humanToken, "/work/shared");
 		const ctrl2 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t2, terminal_key: "ctrl2" });
-		await mkFlight(s.url, ctrl2, t2, "f2", "term2", "/work/shared");
 		const pilot2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t2, flight_id: "f2", terminal_key: "term2" });
 		const listed = await api<TicketListResponse>(s.url, "/api/v1/tickets", "GET", bearer(ctrl2));
 		expect(listed.status).toBe(200);
@@ -541,7 +538,6 @@ describe("single-place towers, cross-place controller access, and between-tower 
 		const tNested = await mkTower(s.url, s.humanToken, "/work/mono/packages/app");
 		const ctrlParent = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: tParent, terminal_key: "ctrl-p" });
 		const ctrlNested = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: tNested, terminal_key: "ctrl-n" });
-		await mkFlight(s.url, ctrlNested, tNested, "f1", "term-n", "/work/mono/packages/app");
 		const pilotNested = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: tNested, flight_id: "f1", terminal_key: "term-n" });
 		const parentTicket = await mkTicket(s.url, ctrlParent, { place_key: "/work/mono", title: "Parent work" });
 		expect((await api(s.url, `/api/v1/tickets/${parentTicket.id}/updates`, "POST", bearer(ctrlParent), { state: "ready", text: "go" })).status).toBe(201);

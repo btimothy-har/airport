@@ -108,8 +108,8 @@ async function setupWorld() {
 	const t1 = await mkTower(s.url, s.humanToken, "/work/repo-t1");
 	const t2 = await mkTower(s.url, s.humanToken, "/work/repo-t2");
 	const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t1, terminal_key: "ctrl1" });
-	const pilot1a2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term1b" });
 	const pilot1a = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term1" });
+	const pilot1a2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term1b" });
 	const pilot1b = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f2", terminal_key: "term2" });
 	const ctrl2 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t2, terminal_key: "ctrl2" });
 	await mkFlight(s.url, ctrl2, t2, "f9", "term9", "/work/repo-t2");

@@ -25,17 +25,6 @@ describe("tickets client", () => {
 		const ctrlTok = await mintTokenFile(srv, { role: "controller", tower_id: t1.id, flight_id: null });
 		const pilotTok = await mintTokenFile(srv, { role: "pilot", tower_id: t1.id, flight_id: flight.id });
 		const ctrl = createClient({ baseUrl: srv.url, tokenFile: ctrlTok.tokenFile });
-		await ctrl.agents.upsertFlight(t1.id, "f1", {
-			callsign: "f1",
-			title: "f1",
-			charter: "work",
-			repo: { key: "/work/repo-a", label: "Repo A", main: "/work/repo-a", folder: null },
-			effort: "med",
-			terminal: "p1",
-			launched: 1000,
-			copy: { path: "/tmp/wt", branch: "wt/a", base: "main" },
-		});
-		const pilotTok = await mintTokenFile(srv, { role: "pilot", tower_id: t1.id, flight_id: "f1", terminal_key: "p1" });
 		const pilot = createClient({ baseUrl: srv.url, tokenFile: pilotTok.tokenFile });
 
 		const parent = await ctrl.tickets.create({

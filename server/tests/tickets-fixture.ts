@@ -51,8 +51,10 @@ export async function setFlightTerminal(
 
 export async function mintToken(url: string, adminTok: string, body: Record<string, unknown>): Promise<string> {
 	const { terminal_key, ...reqBody } = body;
-	if (reqBody.role === "pilot" && typeof reqBody.tower_id === "string" && typeof reqBody.flight_id === "string") {
-		reqBody.flight_id = await setFlightTerminal(url, adminTok, reqBody.tower_id, reqBody.flight_id, typeof terminal_key === "string" ? terminal_key : "p1");
+	if (reqBody.role === "pilot" && typeof reqBody.tower_id === "string" && typeof reqBody.flight_id === "string" && !reqBody.flight_id.startsWith("fl_")) {
+		const list = await api<{ flights: Array<{ id: string; callsign: string; status: string }> }>(url, `/api/v1/towers/${reqBody.tower_id}/flights`, "GET", bearer(adminTok));
+		const existing = list.status === 200 ? list.body.flights.find(f => f.callsign === reqBody.flight_id && f.status === "open") : undefined;
+		reqBody.flight_id = existing ? existing.id : await setFlightTerminal(url, adminTok, reqBody.tower_id, reqBody.flight_id, typeof terminal_key === "string" ? terminal_key : "p1");
 	}
 	const r = await api<MintResp>(url, "/api/v1/tokens", "POST", bearer(adminTok), reqBody);
 	expect(r.status).toBe(201);
@@ -176,17 +178,17 @@ export function createTicketHarness(prefix: string) {
 			tower_id: t1,
 			terminal_key: "ctrl1",
 		});
-		const pilot1a2 = await mintToken(s.url, s.humanToken, {
-			role: "pilot",
-			tower_id: t1,
-			flight_id: "f1",
-			terminal_key: "term1b",
-		});
 		const pilot1a = await mintToken(s.url, s.humanToken, {
 			role: "pilot",
 			tower_id: t1,
 			flight_id: "f1",
 			terminal_key: "term1",
+		});
+		const pilot1a2 = await mintToken(s.url, s.humanToken, {
+			role: "pilot",
+			tower_id: t1,
+			flight_id: "f1",
+			terminal_key: "term1b",
 		});
 		const pilot1b = await mintToken(s.url, s.humanToken, {
 			role: "pilot",
