@@ -3,10 +3,10 @@ use crate::run::CommandRunner;
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write};
-use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
 
 pub const CHECKER_DIR_NAME: &str = ".airport-check";
 pub const CHECKER_EXCLUDE_LINE: &str = "/.airport-check/";
@@ -64,15 +64,27 @@ fn check_dir_exists(check_dir: &Path) -> Result<bool, CopyError> {
     }
 }
 
-fn direct_child_checkout(worktree: &Path, checkout: &Path) -> Result<(PathBuf, String), CopyError> {
-    let check_root = real(worktree).join(CHECKER_DIR_NAME);
-    if let Ok(meta) = fs::symlink_metadata(&check_root)
-        && meta.file_type().is_symlink()
-    {
-        return Err(CopyError::new(format!(
-            "checker directory is a symlink: {}",
-            check_root.display()
-        )));
+struct PackInput(PathBuf);
+
+impl PackInput {
+    fn new(objects: &str) -> Result<Self, CopyError> {
+        let mut random = [0u8; 16];
+        getrandom::getrandom(&mut random)
+            .map_err(|e| CopyError::new(format!("create pack input: {e}")))?;
+        let id = u128::from_ne_bytes(random);
+        let path = std::env::temp_dir().join(format!("airport-pack-{id:032x}"));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options
+            .open(&path)
+            .map_err(|e| io_err("create", &path, &e))?;
+        let input = Self(path);
+        let result = file.write_all(objects.as_bytes());
+        drop(file);
+        result.map_err(|e| io_err("write", &input.0, &e))?;
+        Ok(input)
     }
 }
 
@@ -88,12 +100,14 @@ fn remove_tree_writable(root: &Path) -> Result<(), CopyError> {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(io_err("inspect", root, &e)),
     };
-    let check_root = real(worktree).join(CHECKER_DIR_NAME);
-    for entry in entries {
-        let entry = entry.map_err(|e| io_err("iterate worktrees admin dir", &worktrees_dir, &e))?;
-        let admin_dir = entry.path();
-        let Ok(raw) = fs::read_to_string(admin_dir.join("gitdir")) else {
-            continue;
+    #[cfg(unix)]
+    {
+        let writable = if meta.is_dir() {
+            0o700
+        } else if meta.is_file() {
+            0o200
+        } else {
+            0
         };
         let mode = meta.permissions().mode();
         if mode & writable != writable {
@@ -200,42 +214,63 @@ pub fn create_nested_checkout(
         Err(e) => return Err(io_err("inspect", &checkout, &e)),
     }
 
-    let checkout_s = checkout.to_string_lossy().into_owned();
-    let added = git_safe(
-        runner,
-        worktree,
-        &[
-            "worktree",
-            "add",
-            "--detach",
-            "--no-checkout",
-            &checkout_s,
-            "HEAD",
-        ],
-        Some(TREE_TIMEOUT),
-    );
-    if added.code != 0 {
-        let _ = remove_nested_checkout(worktree, &checkout, runner);
-        return Err(CopyError::new(format!(
-            "git worktree add failed: {}",
-            first_line(&added.stderr)
-        )));
-    }
+    let pilot_git = |action: &str, args: &[&str]| git_safe(runner, action, worktree, args, None);
+    let head = pilot_git("rev-parse HEAD", &["rev-parse", "--verify", "HEAD"])?;
+    let head_oid = head.trim();
+    mkdir_0700(&check_dir).map_err(|e| io_err("create", &check_dir, &e))?;
+    let setup = (|| {
+        pilot_git(
+            "clone",
+            &[
+                "clone",
+                "-q",
+                "--shared",
+                "--no-checkout",
+                &worktree.to_string_lossy(),
+                &checkout.to_string_lossy(),
+            ],
+        )?;
+        let checker_git =
+            |action: &str, args: &[&str]| git_safe(runner, action, &checkout, args, None);
+        checker_git(
+            "detach HEAD",
+            &["update-ref", "--no-deref", "HEAD", head_oid],
+        )?;
 
-    let populated = git_safe(
-        runner,
-        &checkout,
-        &[
-            "-c",
-            "core.splitIndex=false",
+        // Objects in the snapshot but not HEAD can be pruned from the shared store.
+        let objects = pilot_git(
+            "rev-list snapshot objects",
+            &["rev-list", "--objects", tree_oid, &format!("^{head_oid}")],
+        )?;
+        if !objects.is_empty() {
+            let input = PackInput::new(&objects)?;
+            let pack_prefix = checkout.join(".git/objects/pack/pack");
+            git_safe(
+                runner,
+                "pack-objects",
+                worktree,
+                &["pack-objects", "-q", &pack_prefix.to_string_lossy()],
+                Some(&input.0),
+            )?;
+        }
+        checker_git(
+            "pin snapshot",
+            &["update-ref", "refs/airport/snapshot", tree_oid],
+        )?;
+        checker_git(
             "read-tree",
-            "-u",
-            "--reset",
-            tree_oid,
-        ],
-        Some(TREE_TIMEOUT),
-    );
-    if populated.code != 0 {
+            &[
+                "-c",
+                "core.splitIndex=false",
+                "read-tree",
+                "-u",
+                "--reset",
+                tree_oid,
+            ],
+        )
+        .map(|_| ())
+    })();
+    if let Err(e) = setup {
         let _ = remove_nested_checkout(worktree, &checkout, runner);
         return Err(e);
     }
@@ -280,20 +315,20 @@ pub fn cleanup_nested_checkouts(
     _runner: &dyn CommandRunner,
 ) -> Result<(), CopyError> {
     let check_dir = worktree.join(CHECKER_DIR_NAME);
-    match fs::symlink_metadata(&check_dir) {
-        Ok(meta) if !meta.is_dir() => {
-            return Err(CopyError::new(format!(
-                "{} exists and is not a directory",
-                check_dir.display()
-            )));
-        }
-        Ok(_) => {
-            let entries = fs::read_dir(&check_dir).map_err(|e| io_err("read", &check_dir, &e))?;
-            for entry in entries {
-                let entry = entry.map_err(|e| io_err("iterate", &check_dir, &e))?;
-                let fname = entry.file_name();
-                let name_str = fname.to_string_lossy();
-                if keep_names.contains(name_str.as_ref()) {
+    if !check_dir_exists(&check_dir)? {
+        return Ok(());
+    }
+
+    let entries = fs::read_dir(&check_dir).map_err(|e| io_err("read", &check_dir, &e))?;
+    let mut errors = Vec::new();
+    for entry in entries {
+        let result = match entry {
+            Ok(entry) => {
+                if entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| keep_names.contains(name))
+                {
                     continue;
                 }
                 remove_tree_writable(&entry.path())

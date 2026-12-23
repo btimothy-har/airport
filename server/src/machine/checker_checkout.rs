@@ -242,6 +242,9 @@ mod tests {
     async fn start_check_uses_explicit_check_id_for_folder_handle_and_label() {
         use crate::machine::checker::{CheckRequest, start_check};
         use crate::machine::test_support::{spawn_herdr, wire_terminal};
+        use airport_machine::host::{ProcessEnv, env_of, user_shell};
+        use serde_json::json;
+        use std::collections::BTreeMap;
 
         let dir = unique_temp_dir("checker-explicit-id");
         let wt = dir.join("wt");

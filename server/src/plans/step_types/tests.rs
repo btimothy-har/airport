@@ -128,7 +128,12 @@ fn checked_step_types_table_enforces_start_prompt_first_look_and_later_look_ruli
             "{id}: missing later-look ruling"
         );
         for (look, above) in [(1, above1), (2, above2)] {
-            for obsolete in ["mktemp -d", "git clone", "scratch copy"] {
+            for obsolete in [
+                "mktemp -d",
+                "git clone",
+                "scratch copy",
+                "git state shared with the pilot's repository",
+            ] {
                 assert!(
                     !above.contains(obsolete),
                     "{id}#{look}: still contains {obsolete:?}"

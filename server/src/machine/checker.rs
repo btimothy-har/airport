@@ -485,9 +485,6 @@ pub async fn collect_check(
 }
 
 #[cfg(test)]
-#[path = "checker_tests.rs"]
-mod tests;
-#[cfg(test)]
 #[path = "checker_collect_tests.rs"]
 mod collect_tests;
 #[cfg(test)]
@@ -496,3 +493,6 @@ mod live_tests;
 #[cfg(test)]
 #[path = "checker_path_tests.rs"]
 mod path_tests;
+#[cfg(test)]
+#[path = "checker_tests.rs"]
+mod tests;
