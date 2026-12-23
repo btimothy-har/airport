@@ -428,6 +428,22 @@ impl PlanCheckCoordinator {
 
         let h_term = handle.terminal.clone();
         let h_file = handle.result_file.to_string_lossy().into_owned();
+        let checker_agent_id = get_plan(&self.store, plan.id).ok().flatten().and_then(|r| {
+            let tid = r.owner.tower_id?;
+            let fid = r.owner.flight_id?;
+            crate::agents::identities::store::create_agent(
+                &self.store,
+                &tid,
+                airport_protocol::CreateAgentRequest {
+                    kind: airport_protocol::AgentKind::Checker,
+                    flight_id: Some(fid),
+                    terminal: Some(h_term.clone()),
+                    tab: None,
+                },
+            )
+            .ok()
+            .map(|a| a.id)
+        });
         let _ = update_flight_plan(
             &self.store,
             &self.events_tx,
@@ -441,6 +457,7 @@ impl PlanCheckCoordinator {
                         &key.step_id,
                         h_term.clone(),
                         h_file.clone(),
+                        checker_agent_id.clone(),
                     )?),
                     (),
                 ))

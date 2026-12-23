@@ -106,7 +106,7 @@ pub(crate) fn settle_and_delete_flight(
 
         let mut ended_plan = None;
         if let Some((plan_id, event)) =
-            end_plan_of_closed_flight_tx(&tx, cfg, tower_id, callsign.as_str(), now)?
+            end_plan_of_closed_flight_tx(&tx, cfg, tower_id, flight_id, now)?
         {
             ended_plan = Some(plan_id);
             events.push(event);

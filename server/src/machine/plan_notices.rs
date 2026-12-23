@@ -98,15 +98,20 @@ pub fn post_size_notice(
     owner: &PlanOwner,
     notice: &SizeNotice,
 ) {
-    let (Some(tower_id), Some(flight_id)) = (owner.tower_id.as_deref(), owner.flight_id.as_deref())
-    else {
+    let (Some(tower_id), Some(flight_label)) = (
+        owner.tower_id.as_deref(),
+        owner
+            .callsign
+            .as_deref()
+            .or_else(|| owner.flight_id.as_ref().map(|f| f.as_str())),
+    ) else {
         return;
     };
     let Ok(Some(ctrl_agent)) = store.with_conn(|conn| controller_agent_id_conn(conn, tower_id))
     else {
         return;
     };
-    let text = format!("Flight {flight_id}: {}", format_size_notice(notice));
+    let text = format!("Flight {flight_label}: {}", format_size_notice(notice));
     let _ = insert_message(
         store,
         events_tx,
@@ -217,8 +222,8 @@ mod tests {
             .unwrap();
         let owner = PlanOwner {
             tower_id: Some(tower.id.clone()),
-            flight_id: Some("bird-1".into()),
-            terminal_key: Some("t1".into()),
+            flight_id: Some(airport_protocol::FlightId::new("fl_0000000000000001")),
+            callsign: Some("bird-1".into()),
         };
         let notice = SizeNotice {
             step_id: "build".into(),

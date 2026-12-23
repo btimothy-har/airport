@@ -1863,6 +1863,7 @@ export interface components {
         PlanState: "active" | "held" | "complete" | "ended";
         PlanStep: {
             check_state?: null | components["schemas"]["PlanStepCheckState"];
+            checker_agent_id?: null | components["schemas"]["AgentId"];
             criteria: components["schemas"]["PlanText"][];
             dropped?: string | null;
             /** Format: int64 */

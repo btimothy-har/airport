@@ -111,8 +111,8 @@ async fn recover_disk_result_applies_valid_report_and_enqueues_plan_check_withou
 
     let owner = PlanOwner {
         tower_id: Some(tower.id.clone()),
-        flight_id: Some("bird-1".into()),
-        terminal_key: Some("term-1".into()),
+        flight_id: Some(flight.id.clone()),
+        callsign: Some("bird-1".into()),
     };
     let req = CreateFlightPlanRequest {
         flight_id: "bird-1".into(),
@@ -206,10 +206,26 @@ async fn stale_try_one_report_is_rejected_once_try_two_is_active() {
             &events_tx,
         )
         .unwrap();
+    store
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, created_at)
+                 VALUES ('fl_00000000000000b1', ?1, 'bird-1', 'T', 'C', '{}', 1)",
+                rusqlite::params![&tower.id],
+            )
+            .map_err(crate::store::internal)?;
+            c.execute(
+                "INSERT INTO flight_state (flight_id, launched, copy_json, status) VALUES ('fl_00000000000000b1', 1, '{}', 'open')",
+                [],
+            )
+            .map_err(crate::store::internal)?;
+            Ok(())
+        })
+        .unwrap();
     let owner = PlanOwner {
         tower_id: Some(tower.id),
-        flight_id: Some("bird-1".into()),
-        terminal_key: Some("term-1".into()),
+        flight_id: Some(airport_protocol::FlightId::new("fl_00000000000000b1")),
+        callsign: Some("bird-1".into()),
     };
     let created = create_flight_plan(
         &store,

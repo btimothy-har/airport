@@ -174,7 +174,8 @@ fn design_first_look_estimates_are_kept_when_design_passes_on_later_look() {
 fn a_recorded_terminal_leaves_the_time_the_check_began() {
     let plan = start_check(&single_build_plan(None), "build", 120);
 
-    let plan = record_check_started(&plan, "build", "t1".into(), "/tmp/res.json".into()).unwrap();
+    let plan =
+        record_check_started(&plan, "build", "t1".into(), "/tmp/res.json".into(), None).unwrap();
 
     assert_eq!(plan.steps[0].check_state.as_ref().unwrap().started_at, 120);
 }
@@ -183,7 +184,8 @@ fn a_recorded_terminal_leaves_the_time_the_check_began() {
 fn mixed_check_failure_retries_once_then_holds_with_truthful_text() {
     let plan = start_check(&single_build_plan(None), "build", 120);
     let plan = record_check_tree(&plan, "build", "p1".into(), "tree-abc".into()).unwrap();
-    let plan = record_check_started(&plan, "build", "t1".into(), "/tmp/res.json".into()).unwrap();
+    let plan =
+        record_check_started(&plan, "build", "t1".into(), "/tmp/res.json".into(), None).unwrap();
     assert_eq!(
         plan.steps[0].check_state.as_ref().unwrap().tree.as_deref(),
         Some("tree-abc")

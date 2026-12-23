@@ -491,12 +491,11 @@ pub(crate) fn evaluate_flight_conditions(
              JOIN agent_state past ON past.agent_id = pa.id
              LEFT JOIN plans fp
                ON fp.id = (
-                   SELECT fp2.id FROM plans fp2
-                   WHERE fp2.state = 'held'
-                     AND fp2.tower_id = f.tower_id
-                     AND fp2.flight_id = f.callsign
-                   ORDER BY fp2.id DESC LIMIT 1
-               )
+                  SELECT fp2.id FROM plans fp2
+                  WHERE fp2.state = 'held'
+                    AND fp2.flight_id = f.id
+                  ORDER BY fp2.id DESC LIMIT 1
+              )
              WHERE f.tower_id = ?1
              ORDER BY f.callsign ASC, past.terminal ASC",
         )
@@ -751,12 +750,11 @@ pub(crate) fn read_tower_status_conn(
                                AND s.state NOT IN ('completed', 'dropped')
                              ORDER BY s.position ASC
                              LIMIT 1)
-                     FROM plans p
-                     WHERE p.tower_id = ?1
-                       AND p.flight_id = ?2
-                     ORDER BY p.state IN ('active', 'held') DESC, p.id DESC
-                     LIMIT 1",
-                    params![tower_id, fr.callsign.as_str()],
+                    FROM plans p
+                    WHERE p.flight_id = ?1
+                    ORDER BY p.state IN ('active', 'held') DESC, p.id DESC
+                    LIMIT 1",
+                    params![fr.id.as_str()],
                     |r| {
                         Ok((
                             r.get::<_, i64>(0)?,

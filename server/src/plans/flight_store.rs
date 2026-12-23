@@ -20,14 +20,23 @@ pub fn create_flight_plan(
 ) -> Result<Plan, StoreError> {
     let at = now_ms();
     let mut plan = new_flight_plan(req, at)?;
-    let flight_id = plan
+    let req_flight = plan
         .flight_id
         .clone()
         .ok_or_else(|| StoreError::BadRequest("flight_id must be non-empty".into()))?;
-    if require_pilot_flight && owner.flight_id.as_deref() != Some(flight_id.as_str()) {
+    if require_pilot_flight
+        && owner.flight_id.as_ref().map(|f| f.as_str()) != Some(req_flight.as_str())
+        && owner.callsign.as_deref() != Some(req_flight.as_str())
+    {
         return Err(StoreError::Forbidden(
             "pilots can only file a plan for their own flight".into(),
         ));
+    }
+    let owner_flight_id = owner.flight_id.clone().ok_or_else(|| {
+        StoreError::BadRequest("flight_id is required to file a flight plan".into())
+    })?;
+    if let Some(cs) = owner.callsign.clone() {
+        plan.flight_id = Some(cs);
     }
     let tower_id = owner.tower_id.clone();
     let cfg = store.cfg();
@@ -39,16 +48,17 @@ pub fn create_flight_plan(
 
         let existing: Option<(i64, PlanOwner)> = tx
             .query_row(
-                "SELECT id, tower_id, flight_id, terminal_key FROM plans
-                 WHERE tower_id IS ?1 AND flight_id = ?2 AND state IN ('active', 'held')",
-                params![&tower_id, &flight_id],
+                "SELECT p.id, f.tower_id, p.flight_id, f.callsign
+                 FROM plans p JOIN flights f ON f.id = p.flight_id
+                 WHERE p.flight_id = ?1 AND p.state IN ('active', 'held')",
+                params![owner_flight_id.as_str()],
                 |r| {
                     Ok((
                         r.get(0)?,
                         PlanOwner {
-                            tower_id: r.get(1)?,
-                            flight_id: r.get(2)?,
-                            terminal_key: r.get(3)?,
+                            tower_id: Some(r.get(1)?),
+                            flight_id: Some(airport_protocol::FlightId::new(r.get::<_, String>(2)?)),
+                            callsign: Some(r.get(3)?),
                         },
                     ))
                 },
@@ -84,23 +94,44 @@ pub fn create_flight_plan(
 pub fn get_plan_by_flight(
     store: &Store,
     tower_id: Option<&str>,
-    flight_id: &str,
+    flight_ref: &str,
 ) -> Result<Option<PlanRecord>, StoreError> {
     store.with_conn(|conn| {
-        let plan_id: Option<i64> = if let Some(tid) = tower_id {
+        let plan_id: Option<i64> = if crate::identifiers::is_flight_id_shape(flight_ref) {
+            if let Some(tid) = tower_id {
+                conn.query_row(
+                    "SELECT p.id FROM plans p JOIN flights f ON f.id = p.flight_id
+                     WHERE f.tower_id = ?1 AND p.flight_id = ?2
+                     ORDER BY p.state IN ('active', 'held') DESC, p.id DESC LIMIT 1",
+                    params![tid, flight_ref],
+                    |r| r.get(0),
+                )
+            } else {
+                conn.query_row(
+                    "SELECT id FROM plans WHERE flight_id = ?1
+                     ORDER BY state IN ('active', 'held') DESC, id DESC LIMIT 1",
+                    params![flight_ref],
+                    |r| r.get(0),
+                )
+            }
+        } else if let Some(tid) = tower_id {
             conn.query_row(
-                "SELECT id FROM plans
-                 WHERE tower_id = ?1 AND flight_id = ?2
-                 ORDER BY state IN ('active', 'held') DESC, id DESC LIMIT 1",
-                params![tid, flight_id],
+                "SELECT p.id FROM plans p
+                 JOIN flights f ON f.id = p.flight_id
+                 JOIN flight_state fs ON fs.flight_id = f.id
+                 WHERE f.tower_id = ?1 AND f.callsign = ?2
+                 ORDER BY (fs.status = 'open') DESC, p.state IN ('active', 'held') DESC, p.id DESC LIMIT 1",
+                params![tid, flight_ref],
                 |r| r.get(0),
             )
         } else {
             conn.query_row(
-                "SELECT id FROM plans
-                 WHERE flight_id = ?1
-                 ORDER BY state IN ('active', 'held') DESC, id DESC LIMIT 1",
-                params![flight_id],
+                "SELECT p.id FROM plans p
+                 JOIN flights f ON f.id = p.flight_id
+                 JOIN flight_state fs ON fs.flight_id = f.id
+                 WHERE f.callsign = ?1
+                 ORDER BY (fs.status = 'open') DESC, p.state IN ('active', 'held') DESC, p.id DESC LIMIT 1",
+                params![flight_ref],
                 |r| r.get(0),
             )
         }
@@ -157,23 +188,20 @@ pub fn update_flight_plan_with_delivery<R>(
         };
         authorize(&record.owner)?;
         let (maybe_next, extra, pending_deliv) = mutate(&record.plan, at)?;
-        let open_flight: Option<(String, String)> = match (
-            record.owner.tower_id.as_deref(),
-            record.owner.flight_id.as_deref(),
-        ) {
-            (Some(tid), Some(fid)) => tx
+        let open_flight: Option<(String, String)> = match record.owner.flight_id.as_ref() {
+            Some(fid) => tx
                 .query_row(
                     "SELECT f.id, pa.id
                      FROM flights f
                      JOIN flight_state fs ON fs.flight_id = f.id
                      JOIN agents pa ON pa.flight_id = f.id AND pa.kind = 'pilot'
-                     WHERE f.tower_id = ?1 AND f.callsign = ?2 AND fs.status = 'open'",
-                    params![tid, fid],
+                     WHERE f.id = ?1 AND fs.status = 'open'",
+                    params![fid.as_str()],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()
                 .map_err(internal)?,
-            _ => None,
+            None => None,
         };
         let live_pilot_agent_id = open_flight
             .as_ref()

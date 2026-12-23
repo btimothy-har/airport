@@ -73,7 +73,7 @@ pub async fn create_flight_plan(
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
-    let owner = owner_from_identity(&auth.identity);
+    let mut owner = owner_from_identity(&auth.identity);
     let Some(tower_id) = owner.tower_id.as_deref() else {
         return api_error(
             StatusCode::FORBIDDEN,
@@ -87,7 +87,7 @@ pub async fn create_flight_plan(
     };
     let Some(flight) = flights
         .into_iter()
-        .find(|f| f.callsign.as_str() == req.flight_id)
+        .find(|f| f.id.as_str() == req.flight_id || f.callsign.as_str() == req.flight_id)
     else {
         return api_error(
             StatusCode::NOT_FOUND,
@@ -101,6 +101,12 @@ pub async fn create_flight_plan(
             "bad_request",
             "a folder that is not a git repository flies no flight plan",
         );
+    }
+    if owner.flight_id.is_none() {
+        owner.flight_id = Some(flight.id.clone());
+    }
+    if owner.callsign.is_none() {
+        owner.callsign = Some(flight.callsign.as_str().to_string());
     }
     let identity = auth.identity;
     match store_create_flight_plan(

@@ -9222,6 +9222,16 @@
               }
             ]
           },
+          "checker_agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
           "criteria": {
             "type": "array",
             "items": {

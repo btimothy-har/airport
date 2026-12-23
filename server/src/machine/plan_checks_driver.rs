@@ -168,6 +168,25 @@ impl PlanCheckCoordinator {
             let rf = run_dir
                 .join(format!("check-{check_id}"))
                 .join("result.json");
+            let checker_agent_id = rec
+                .owner
+                .tower_id
+                .as_deref()
+                .zip(rec.owner.flight_id.as_ref())
+                .and_then(|(tid, fid)| {
+                    crate::agents::identities::store::create_agent(
+                        &self.store,
+                        tid,
+                        airport_protocol::CreateAgentRequest {
+                            kind: airport_protocol::AgentKind::Checker,
+                            flight_id: Some(fid.clone()),
+                            terminal: Some(term.clone()),
+                            tab: None,
+                        },
+                    )
+                    .ok()
+                    .map(|a| a.id)
+                });
             let _ = update_flight_plan(
                 &self.store,
                 &self.events_tx,
@@ -181,6 +200,7 @@ impl PlanCheckCoordinator {
                             &key.step_id,
                             term.clone(),
                             rf.to_string_lossy().into_owned(),
+                            checker_agent_id.clone(),
                         )?),
                         (),
                     ))

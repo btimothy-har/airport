@@ -104,6 +104,8 @@ pub struct PlanStep {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check_state: Option<PlanStepCheckState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checker_agent_id: Option<crate::AgentId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub patch: Option<PlanStepPatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_tree: Option<String>,

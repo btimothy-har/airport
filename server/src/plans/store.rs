@@ -12,9 +12,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 pub const PLANS_DDL: &str = "
 CREATE TABLE plans (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE RESTRICT,
-    flight_id TEXT NOT NULL,
-    terminal_key TEXT,
+    flight_id TEXT NOT NULL REFERENCES flights(id) ON DELETE RESTRICT,
     state TEXT NOT NULL CHECK (state IN ('active', 'held', 'complete', 'ended')),
     base TEXT NOT NULL,
     objectives_json TEXT NOT NULL,
@@ -29,9 +27,8 @@ CREATE TABLE plans (
     filed_at INTEGER NOT NULL,
     closed_at INTEGER
 );
-CREATE UNIQUE INDEX idx_plans_open_flight ON plans (tower_id, flight_id) WHERE state IN ('active', 'held');
-CREATE INDEX idx_plans_flight ON plans (tower_id, flight_id);
-
+CREATE UNIQUE INDEX idx_plans_open_flight ON plans (flight_id) WHERE state IN ('active', 'held');
+CREATE INDEX idx_plans_flight ON plans (flight_id);
 CREATE TABLE plan_tickets (
     plan_id INTEGER NOT NULL REFERENCES plans(id) ON DELETE RESTRICT,
     ticket_id INTEGER NOT NULL REFERENCES tickets(id),
@@ -56,6 +53,7 @@ CREATE TABLE steps (
     looks INTEGER,
     patch_json TEXT,
     check_state_json TEXT,
+    checker_agent_id TEXT REFERENCES agents(id) ON DELETE RESTRICT,
     started_at INTEGER,
     finished_at INTEGER,
     PRIMARY KEY (plan_id, id)
@@ -110,8 +108,8 @@ CREATE TABLE plan_events (
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanOwner {
     pub tower_id: Option<String>,
-    pub flight_id: Option<String>,
-    pub terminal_key: Option<String>,
+    pub flight_id: Option<airport_protocol::FlightId>,
+    pub callsign: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -156,14 +154,14 @@ pub(crate) fn end_plan_of_closed_flight_tx(
     tx: &Transaction<'_>,
     cfg: StoreConfig,
     tower_id: &str,
-    flight_id: &str,
+    flight_id: &airport_protocol::FlightId,
     at: i64,
 ) -> Result<Option<(i64, ServerEvent)>, StoreError> {
     let Some(plan_id): Option<i64> = tx
         .query_row(
             "SELECT id FROM plans
-             WHERE tower_id = ?1 AND flight_id = ?2 AND state IN ('active', 'held')",
-            params![tower_id, flight_id],
+             WHERE flight_id = ?1 AND state IN ('active', 'held')",
+            params![flight_id.as_str()],
             |r| r.get(0),
         )
         .optional()
@@ -289,16 +287,37 @@ mod tests {
         let home = TempHome::new("corrupt-json");
         let store = home.open_store();
         seed_tower(&store, "t1");
+        store
+            .with_conn(|c| {
+                for (fid, cs) in [
+                    ("fl_00000000000000a1", "f-good"),
+                    ("fl_00000000000000a2", "f-bad"),
+                ] {
+                    c.execute(
+                        "INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, created_at)
+                         VALUES (?1, 't1', ?2, 'T', 'C', '{}', 1)",
+                        params![fid, cs],
+                    )
+                    .map_err(internal)?;
+                    c.execute(
+                        "INSERT INTO flight_state (flight_id, launched, copy_json, status) VALUES (?1, 1, '{}', 'open')",
+                        params![fid],
+                    )
+                    .map_err(internal)?;
+                }
+                Ok(())
+            })
+            .unwrap();
         let (events_tx, _) = broadcast::channel(16);
         let good_owner = PlanOwner {
             tower_id: Some("t1".into()),
-            flight_id: Some("f-good".into()),
-            terminal_key: Some("term-1".into()),
+            flight_id: Some(airport_protocol::FlightId::new("fl_00000000000000a1")),
+            callsign: Some("f-good".into()),
         };
         let bad_owner = PlanOwner {
             tower_id: Some("t1".into()),
-            flight_id: Some("f-bad".into()),
-            terminal_key: Some("term-2".into()),
+            flight_id: Some(airport_protocol::FlightId::new("fl_00000000000000a2")),
+            callsign: Some("f-bad".into()),
         };
 
         let good = create_flight_plan(

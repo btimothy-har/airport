@@ -18,6 +18,7 @@ pub(super) fn sample_step(id: &str, kind: PlanStepKind) -> PlanStep {
         started: Some(100),
         items: Vec::new(),
         check_state: None,
+        checker_agent_id: None,
         patch: None,
         estimate_lines: None,
         size_noticed: false,

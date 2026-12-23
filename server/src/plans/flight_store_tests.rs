@@ -96,14 +96,25 @@ fn flight_keyed_store_enforces_ownership_writes_updates_and_skips_noop_events() 
                 [],
             )
             .map_err(crate::store::internal)?;
+            conn.execute(
+                "INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, created_at)
+                 VALUES ('fl_0000000000000005', 'tw_1', 'bird-5', 'T', 'C', '{}', 1)",
+                [],
+            )
+            .map_err(crate::store::internal)?;
+            conn.execute(
+                "INSERT INTO flight_state (flight_id, launched, copy_json, status) VALUES ('fl_0000000000000005', 1, '{}', 'open')",
+                [],
+            )
+            .map_err(crate::store::internal)?;
             Ok(())
         })
         .unwrap();
 
     let owner = PlanOwner {
         tower_id: Some("tw_1".into()),
-        flight_id: Some("bird-5".into()),
-        terminal_key: Some("t1".into()),
+        flight_id: Some(airport_protocol::FlightId::new("fl_0000000000000005")),
+        callsign: Some("bird-5".into()),
     };
     let req = |fid: &str| CreateFlightPlanRequest {
         flight_id: fid.into(),

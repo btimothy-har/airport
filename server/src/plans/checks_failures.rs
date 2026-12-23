@@ -76,6 +76,7 @@ pub fn apply_check_failure(
         notes.push(note);
         let reason_text = notes.join("; ");
         next.steps[idx].check_state = None;
+        next.steps[idx].checker_agent_id = None;
         next.steps[idx].state = PlanStepState::Held;
         hold_plan(
             &mut next,
@@ -124,9 +125,13 @@ pub fn record_check_started(
     step_id: &str,
     terminal: String,
     result_file: String,
+    checker_agent_id: Option<airport_protocol::AgentId>,
 ) -> Result<Plan, StoreError> {
     let idx = checking_step_index(plan, step_id)?;
     let mut next = plan.clone();
+    if let Some(aid) = checker_agent_id {
+        next.steps[idx].checker_agent_id = Some(aid);
+    }
     let cs = next.steps[idx].check_state.as_mut().expect("checked");
     cs.terminal = Some(terminal);
     cs.result_file = Some(result_file);
@@ -164,6 +169,7 @@ pub fn hold_check_immediately(
     notes.push(failure_note(current_attempt, kind, &detail));
     let reason_text = notes.join("; ");
     next.steps[idx].check_state = None;
+    next.steps[idx].checker_agent_id = None;
     next.steps[idx].state = PlanStepState::Held;
     hold_plan(
         &mut next,

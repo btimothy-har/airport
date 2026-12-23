@@ -14,7 +14,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashMap;
 
 const STEP_SELECT_COLS: &str = "id, kind, state, goal, criteria_json, spec, result, dropped_reason,
-    start_tree, estimate_lines, size_noticed, looks, patch_json, check_state_json, started_at, finished_at";
+    start_tree, estimate_lines, size_noticed, looks, patch_json, check_state_json, checker_agent_id, started_at, finished_at";
 
 fn row_to_step(
     row: &rusqlite::Row<'_>,
@@ -24,6 +24,7 @@ fn row_to_step(
     let criteria_raw: String = row.get(4).map_err(internal)?;
     let patch_raw: Option<String> = row.get(12).map_err(internal)?;
     let cs_raw: Option<String> = row.get(13).map_err(internal)?;
+    let checker_agent_id: Option<String> = row.get(14).map_err(internal)?;
     Ok(PlanStep {
         id: row.get(0).map_err(internal)?,
         kind: parse_step_kind(&row.get::<_, String>(1).map_err(internal)?)?,
@@ -45,8 +46,9 @@ fn row_to_step(
             .as_deref()
             .map(|r| parse_json::<PlanStepCheckState>(r, plan_id, flight_id, "check_state_json"))
             .transpose()?,
-        started: row.get(14).map_err(internal)?,
-        finished: row.get(15).map_err(internal)?,
+        checker_agent_id: checker_agent_id.map(airport_protocol::AgentId::new),
+        started: row.get(15).map_err(internal)?,
+        finished: row.get(16).map_err(internal)?,
         items: Vec::new(),
     })
 }
@@ -130,17 +132,17 @@ pub(super) fn load_plan_conn(
 ) -> Result<Option<PlanRecord>, StoreError> {
     let head = conn
         .query_row(
-            "SELECT id, tower_id, flight_id, terminal_key, state, base, objectives_json, holds,
-                    hold_reason, hold_step_id, hold_text, hold_value_json, hold_since,
-                    ended_by, ended_reason, filed_at, closed_at
-             FROM plans WHERE id = ?1",
+            "SELECT p.id, f.tower_id, p.flight_id, f.callsign, p.state, p.base, p.objectives_json, p.holds,
+                    p.hold_reason, p.hold_step_id, p.hold_text, p.hold_value_json, p.hold_since,
+                    p.ended_by, p.ended_reason, p.filed_at, p.closed_at
+             FROM plans p JOIN flights f ON f.id = p.flight_id WHERE p.id = ?1",
             params![plan_id],
             |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
-                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, String>(3)?,
                     r.get::<_, String>(4)?,
                     r.get::<_, String>(5)?,
                     r.get::<_, String>(6)?,
@@ -163,7 +165,7 @@ pub(super) fn load_plan_conn(
         id,
         tower_id,
         flight_id,
-        terminal_key,
+        callsign,
         state_s,
         base,
         objectives_raw,
@@ -248,12 +250,12 @@ pub(super) fn load_plan_conn(
 
     let owner = PlanOwner {
         tower_id: Some(tower_id),
-        flight_id: Some(flight_id.clone()),
-        terminal_key,
+        flight_id: Some(airport_protocol::FlightId::new(flight_id)),
+        callsign: Some(callsign.clone()),
     };
     let plan = Plan {
         id,
-        flight_id: Some(flight_id),
+        flight_id: Some(callsign),
         state: parse_plan_state(&state_s)?,
         base,
         filed,
@@ -276,25 +278,25 @@ pub(super) fn load_plan_step_conn(
 ) -> Result<Option<(PlanOwner, Option<PlanStep>)>, StoreError> {
     let owner_row = conn
         .query_row(
-            "SELECT tower_id, flight_id, terminal_key FROM plans WHERE id = ?1",
+            "SELECT f.tower_id, p.flight_id, f.callsign FROM plans p JOIN flights f ON f.id = p.flight_id WHERE p.id = ?1",
             params![plan_id],
             |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
-                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, String>(2)?,
                 ))
             },
         )
         .optional()
         .map_err(internal)?;
-    let Some((tower_id, flight_id, terminal_key)) = owner_row else {
+    let Some((tower_id, flight_id, callsign)) = owner_row else {
         return Ok(None);
     };
     let owner = PlanOwner {
         tower_id: Some(tower_id),
-        flight_id: Some(flight_id.clone()),
-        terminal_key,
+        flight_id: Some(airport_protocol::FlightId::new(flight_id.clone())),
+        callsign: Some(callsign),
     };
     let mut stmt = conn
         .prepare(&format!(

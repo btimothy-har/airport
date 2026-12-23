@@ -118,6 +118,7 @@ fn planned_flight_step(step: NewFlightPlanStep) -> PlanStep {
         finished: None,
         items: Vec::new(),
         check_state: None,
+        checker_agent_id: None,
         patch: None,
         estimate_lines: step.estimate_lines,
         size_noticed: false,
@@ -183,6 +184,7 @@ pub(crate) fn complete_step(
     plan.steps[idx].state = PlanStepState::Completed;
     plan.steps[idx].finished = Some(at);
     plan.steps[idx].check_state = None;
+    plan.steps[idx].checker_agent_id = None;
     push_log(plan, at, by, what, Some(step_id), text);
     complete_plan_if_done(plan, by, at);
 }

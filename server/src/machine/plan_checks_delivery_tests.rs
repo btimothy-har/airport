@@ -120,8 +120,8 @@ impl Checking {
             },
             PlanOwner {
                 tower_id: Some(tower.id),
-                flight_id: Some("bird-1".into()),
-                terminal_key: Some("term-1".into()),
+                flight_id: Some(flight.id),
+                callsign: Some("bird-1".into()),
             },
             true,
             |_| true,

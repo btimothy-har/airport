@@ -472,8 +472,7 @@ pub fn delete_flight(
             presence_events.push(insert_presence_event(&tx, cfg, tower_id, row, at)?);
         }
         let revoked_tokens = crate::auth::store::revoke_flight_tokens_tx(&tx, &existing.id, at)?;
-        let ended_plan =
-            end_plan_of_closed_flight_tx(&tx, cfg, tower_id, existing.callsign.as_str(), at)?;
+        let ended_plan = end_plan_of_closed_flight_tx(&tx, cfg, tower_id, &existing.id, at)?;
         tx.execute(
             "UPDATE flight_state SET status = 'closed', closed_at = ?2 WHERE flight_id = ?1",
             params![existing.id.as_str(), at],

@@ -115,7 +115,7 @@ describe("status-format", () => {
 			},
 		);
 
-		const ctrl = formatControllerStatus(status, { version: "0.2.0 (0123456)", plans: new Map([[flightA.callsign, fullPlan]]), now: 10_000 });
+		const ctrl = formatControllerStatus(status, { version: "0.2.0 (0123456)", plans: new Map([[flightA.id, fullPlan]]), now: 10_000 });
 		expect(ctrl).toContain(PLAN_MARK);
 		expect(ctrl).toContain("  repo r, terminal t-a (working), worktree /wt/a b, omp session omp-a\u2039hc>\n");
 		expect(ctrl).toContain('  plan 7 "Ship status" (4) · build open · holds 0');
