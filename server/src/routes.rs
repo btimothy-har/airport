@@ -357,7 +357,7 @@ async fn stream_events(
             }
             None => match (
                 auth.identity.tower_id.as_deref(),
-                auth.identity.flight_id.as_deref(),
+                auth.identity.callsign(),
                 auth.identity.terminal_key.as_deref(),
             ) {
                 (Some(t), Some(f), Some(k)) => Some(format!("{t}/{f}@{k}")),
@@ -448,14 +448,9 @@ async fn stream_events(
         (!set.is_empty()).then_some(set)
     });
     let tower_id = query.tower_id;
-    let caller_agent_id = if auth.identity.role == TokenRole::Pilot {
-        match deliveries::routes::resolve_caller_agent_id(&state.store, &auth) {
-            Ok(a) => a,
-            Err(resp) => return resp,
-        }
-    } else {
-        None
-    };
+    let caller_agent_id = (auth.identity.role == TokenRole::Pilot)
+        .then(|| auth.identity.agent_id.clone())
+        .flatten();
     let identity = auth.identity;
     let own_place = if identity.role == TokenRole::Controller {
         identity.tower_id.as_deref().and_then(|tid| {

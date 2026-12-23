@@ -47,7 +47,7 @@ async function setupTower() {
 	expect(agents.status).toBe(200);
 	const ctrlAgentId = agents.body.agents[0]!.id;
 	expect(ctrlAgentId).toMatch(AGENT_ID_RE);
-	const ctrlToken = (await mintTokenFile(srv, { role: "controller", tower_id: towerId, terminal_key: `controller:${towerId}` })).token;
+	const ctrlToken = (await mintTokenFile(srv, { role: "controller", tower_id: towerId })).token;
 
 	const putFlight = async (callsign: string, terminal: string): Promise<FlightRecord> => {
 		const res = await api<FlightRecord>(srv, ctrlToken, "PUT", `/api/v1/towers/${towerId}/flights/${callsign}`, {
@@ -88,7 +88,7 @@ describe("deliveries and messages bound to agent IDs", () => {
 		const { srv, towerId, ctrlAgentId, putFlight, postDirect } = await setupTower();
 		const flight = await putFlight("owl-1", "t1");
 		const pilotToken = (
-			await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: "owl-1", terminal_key: "t1" })
+			await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: flight.id })
 		).token;
 
 		const posted = await postDirect(flight.pilot_agent_id, "start when ready");
@@ -129,7 +129,7 @@ describe("deliveries and messages bound to agent IDs", () => {
 		const { srv, towerId, ctrlToken, putFlight, postDirect } = await setupTower();
 		const oldFlight = await putFlight("owl-1", "t1");
 		const oldToken = (
-			await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: "owl-1", terminal_key: "t1" })
+			await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: oldFlight.id })
 		).token;
 
 		expect((await api(srv, ctrlToken, "DELETE", `/api/v1/towers/${towerId}/flights/${oldFlight.id}`)).status).toBe(204);
@@ -138,7 +138,7 @@ describe("deliveries and messages bound to agent IDs", () => {
 		expect(newFlight.id).not.toBe(oldFlight.id);
 		expect(newFlight.pilot_agent_id).not.toBe(oldFlight.pilot_agent_id);
 		const newToken = (
-			await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: "owl-1", terminal_key: "t2" })
+			await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: newFlight.id })
 		).token;
 
 		const posted = await postDirect(newFlight.pilot_agent_id, "for new owl-1 only");
@@ -156,13 +156,12 @@ describe("deliveries and messages bound to agent IDs", () => {
 
 		expect(
 			(await api(srv, oldToken, "GET", `/api/v1/deliveries?recipient_agent_id=${newFlight.pilot_agent_id}&state=pending`)).status,
-		).toBe(403);
-		expect((await api(srv, oldToken, "GET", `/api/v1/deliveries/${deliveryId}`)).status).toBe(403);
-		expect((await api(srv, oldToken, "POST", `/api/v1/deliveries/${deliveryId}/claim`)).status).toBe(403);
+		).toBe(401);
+		expect((await api(srv, oldToken, "GET", `/api/v1/deliveries/${deliveryId}`)).status).toBe(401);
+		expect((await api(srv, oldToken, "POST", `/api/v1/deliveries/${deliveryId}/claim`)).status).toBe(401);
 		expect(
 			(await api(srv, oldToken, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: "controller", text: "impersonate" })).status,
-		).toBe(403);
-
+		).toBe(401);
 		const newAgentList = await api<DeliveryListResponse>(
 			srv,
 			newToken,
@@ -179,7 +178,7 @@ describe("deliveries and messages bound to agent IDs", () => {
 		const { srv, towerId, ctrlAgentId, ctrlToken, putFlight, postDirect } = await setupTower();
 		const flight = await putFlight("owl-1", "t1");
 		const pilotToken = (
-			await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: "owl-1", terminal_key: "t1" })
+			await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: flight.id })
 		).token;
 
 		const longText = "L".repeat(10_000);
@@ -244,9 +243,8 @@ describe("deliveries and messages bound to agent IDs", () => {
 	test("assigning a ticket to a terminal with a token but no open flight returns 404 without recording or emitting ticket_assigned", async () => {
 		const { home, srv, towerId, ctrlToken, putFlight } = await setupTower();
 		const repo = path.join(home, "repo");
-		await putFlight("owl-1", "t1");
-		const owlTok = (await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: "owl-1", terminal_key: "t1" })).token;
-		await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: "ghost-1", terminal_key: "term-no-flight" });
+		const owl = await putFlight("owl-1", "t1");
+		const owlTok = (await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: owl.id })).token;
 		const created = await api<{ id: number }>(srv, srv.humanToken, "POST", "/api/v1/tickets", {
 			place_key: repo,
 			place_label: "Repo",

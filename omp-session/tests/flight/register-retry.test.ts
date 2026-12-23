@@ -25,7 +25,7 @@ describe("flight registration retry on tick", () => {
 			headers: { authorization: `Bearer ${srv.humanToken}` },
 		});
 		const ctrlAgentId = ((await agentsRes.json()) as { agents: Array<{ id: string }> }).agents[0]!.id;
-		const ctrlTok = await mintTokenFile(srv, { role: "controller", tower_id: flight.space, terminal_key: `controller:${flight.space}` });
+		const ctrlTok = await mintTokenFile(srv, { role: "controller", tower_id: flight.space });
 		const ctrlClient = createClient({ baseUrl: srv.url, tokenFile: ctrlTok.tokenFile });
 
 		const realFetch = globalThis.fetch;

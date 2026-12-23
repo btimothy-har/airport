@@ -8,8 +8,9 @@ use crate::agents::flights::FlightEventData;
 use crate::agents::sessions::store::{end_sessions_for_agents_tx, insert_presence_event};
 use crate::auth::store as auth_store;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
+use crate::events::insert_event_tx;
 use crate::plans::store::end_plan_of_closed_flight_tx;
-use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
+use crate::store::{Store, StoreError, internal, now_ms};
 use crate::tickets::updates::release_tickets_for_holder_tx;
 
 pub(crate) struct CloseSettlement {
@@ -69,8 +70,7 @@ pub(crate) fn settle_and_delete_flight(
             Some(_) => {}
         }
 
-        let revoked_tokens =
-            auth_store::revoke_flight_tokens_tx(&tx, tower_id, callsign.as_str(), now)?;
+        let revoked_tokens = auth_store::revoke_flight_tokens_tx(&tx, flight_id, now)?;
 
         let mut stmt = tx
             .prepare("SELECT id FROM agents WHERE flight_id = ?1")

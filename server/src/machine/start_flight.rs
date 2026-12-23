@@ -322,8 +322,9 @@ pub async fn start_flight(
                     Some(&old_term_rec),
                 ) {
                     Ok(saved) => {
+                        let fid = saved.id.clone();
                         *saved_rec.lock().unwrap_or_else(|e| e.into_inner()) = Some(saved);
-                        Ok(())
+                        Ok(fid)
                     }
                     Err(StoreError::Conflict(msg)) => {
                         conflict_rec.store(true, Ordering::SeqCst);
@@ -389,7 +390,28 @@ pub async fn start_flight(
                         false,
                         FailureResponse::Store(err),
                     ),
-                    StartFailure::Launch(err) => {
+                    StartFailure::Launch(mut err) => {
+                        if !err.still_running
+                            && let Some(updated) = saved_flight
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .take()
+                            && let Err(restore_err) = flights_store::upsert_flight(
+                                &state_owned.store,
+                                &state_owned.events_tx,
+                                &tower.id,
+                                flight.id.as_str(),
+                                flight.to_upsert(),
+                                Some(&updated.terminal),
+                            )
+                        {
+                            err.message.push_str(&format!(
+                                "; flight {} could not be restored to {} ({})",
+                                flight.callsign,
+                                flight.terminal,
+                                store_error_message(&restore_err)
+                            ));
+                        }
                         let resp_kind = if cas_conflict.load(Ordering::SeqCst)
                             || err.kind == LaunchErrorKind::SharedWorktree
                         {

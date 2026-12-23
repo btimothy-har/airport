@@ -122,6 +122,8 @@ async function putFlight(url: string, token: string, towerId: string, callsign: 
 		}),
 	});
 	expect(res.status).toBe(200);
+	const body = (await res.json()) as { id: string };
+	return body.id;
 }
 
 describe("Herdr feed automatic reconciliation", () => {
@@ -139,13 +141,15 @@ describe("Herdr feed automatic reconciliation", () => {
 		expect(t1Res.status).toBe(201);
 		const { id: t1 } = (await t1Res.json()) as { id: string };
 
-		const mint = (f: string, term: string) =>
-			mintTokenFile(srv, { role: "pilot", tower_id: t1, flight_id: f, terminal_key: term }).then(r => r.token);
-		const [pilot1, pilot2, pilot3, pilotOrphan] = await Promise.all([mint("f1", "p1"), mint("f2", "p2"), mint("f3", "p3"), mint("fo", "p1")]);
-
-		await putFlight(srv.url, tok, t1, "f1", "p1");
-		await putFlight(srv.url, tok, t1, "f2", "p2");
-		await putFlight(srv.url, tok, t1, "f3", "p3");
+		const [f1, f2, f3, fo] = await Promise.all([
+			putFlight(srv.url, tok, t1, "f1", "p1"),
+			putFlight(srv.url, tok, t1, "f2", "p2"),
+			putFlight(srv.url, tok, t1, "f3", "p3"),
+			putFlight(srv.url, tok, t1, "fo", "p1"),
+		]);
+		const mint = (f: string) =>
+			mintTokenFile(srv, { role: "pilot", tower_id: t1, flight_id: f }).then(r => r.token);
+		const [pilot1, pilot2, pilot3, pilotOrphan] = await Promise.all([mint(f1), mint(f2), mint(f3), mint(fo)]);
 		await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" });
 		await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f2@p2`, terminal: "p2", run_id: "r2" });
 		await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f3@p3`, terminal: "p3", run_id: "r3" });
@@ -224,13 +228,22 @@ describe("Herdr feed automatic reconciliation", () => {
 		const { id: t1 } = (await (await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1", folder: "/tmp/p1" })).json()) as { id: string };
 		const { id: tOld } = (await (await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p_old", folder: "/tmp/p_old" })).json()) as { id: string };
 
-		const mint = (f: string, term: string) =>
-			mintTokenFile(srv, { role: "pilot", tower_id: t1, flight_id: f, terminal_key: term }).then(r => r.token);
+		const mint = async (f: string, term: string) => {
+			const r = await fetch(`${srv.url}/api/v1/towers/${t1}/flights/${f}`, {
+				method: "PUT",
+				headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
+				body: JSON.stringify({
+					callsign: f, title: f, charter: "c", terminal: term, launched: 1000,
+					repo: { key: "/tmp/p1", label: "p1", main: "/tmp/p1" },
+					copy: { kind: "full", path: `/tmp/wt/${f}`, branch: `wt/${f}`, base: "main" },
+				}),
+			});
+			expect(r.status).toBe(200);
+			const fl = (await r.json()) as { id: string };
+			return (await mintTokenFile(srv, { role: "pilot", tower_id: t1, flight_id: fl.id })).token;
+		};
 		const [p1, p2, p3, po] = await Promise.all([mint("f1", "p1"), mint("f2", "p2"), mint("f3", "p3"), mint("fo", "p_orphan")]);
 
-		await putFlight(srv.url, tok, t1, "f1", "p1");
-		await putFlight(srv.url, tok, t1, "f2", "p2");
-		await putFlight(srv.url, tok, t1, "f3", "p3");
 		await putFlight(srv.url, tok, tOld, "f1", "p_old");
 		await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" });
 		await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f2@p2`, terminal: "p2", run_id: "r2" });
@@ -279,8 +292,8 @@ describe("Herdr feed automatic reconciliation", () => {
 		const srv1 = await startServer(home);
 		const tok = srv1.humanToken;
 		const { id: t1 } = (await (await post(`${srv1.url}/api/v1/towers`, tok, { place_key: "/tmp/p1", folder: "/tmp/p1" })).json()) as { id: string };
-		const pilot1 = (await mintTokenFile(srv1, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "p1" })).token;
-		await putFlight(srv1.url, tok, t1, "f1", "p1");
+		const f1 = await putFlight(srv1.url, tok, t1, "f1", "p1");
+		const pilot1 = (await mintTokenFile(srv1, { role: "pilot", tower_id: t1, flight_id: f1 })).token;
 		await post(`${srv1.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" });
 		const tk1 = await holdTicket(srv1.url, tok, pilot1, "/tmp/p1", "claimed");
 		await srv1.stop();
@@ -304,11 +317,21 @@ describe("Herdr feed automatic reconciliation", () => {
 		const t1Res = await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1", folder: "/tmp/p1" });
 		expect(t1Res.status).toBe(201);
 		const t1 = ((await t1Res.json()) as { id: string }).id;
-		const pilotFin = (await mintTokenFile(srv, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "p_fin" })).token;
+		const putFinRes = await fetch(`${srv.url}/api/v1/towers/${t1}/flights/f1`, {
+			method: "PUT",
+			headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
+			body: JSON.stringify({
+				callsign: "f1", title: "f1", charter: "c", terminal: "p_fin", launched: 1000,
+				repo: { key: "/tmp/p1", label: "p1", main: "/tmp/p1" },
+				copy: { kind: "full", path: "/tmp/wt/f1", branch: "wt/f1", base: "main" },
+			}),
+		});
+		expect(putFinRes.status).toBe(200);
+		const finFl = (await putFinRes.json()) as { id: string };
+		const pilotFin = (await mintTokenFile(srv, { role: "pilot", tower_id: t1, flight_id: finFl.id })).token;
 		const tk = await holdTicket(srv.url, tok, pilotFin, "/tmp/p1", "claimed");
 
 		// Registering a session whose terminal Herdr already reports finished settles immediately and releases its ticket.
-		await putFlight(srv.url, tok, t1, "f1", "p_fin");
 		await putFlight(srv.url, tok, t1, "f2", "p_absent");
 		await putFlight(srv.url, tok, t1, "f3", "p_live");
 		const regFin = await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f1@p_fin`, terminal: "p_fin", run_id: "r1" });

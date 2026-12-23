@@ -1152,7 +1152,9 @@ export interface components {
             ticket: components["schemas"]["Ticket"];
         };
         AuthIdentity: {
-            flight_id?: string | null;
+            agent_id?: null | components["schemas"]["AgentId"];
+            flight_callsign?: null | components["schemas"]["Callsign"];
+            flight_id?: null | components["schemas"]["FlightId"];
             role: components["schemas"]["TokenRole"];
             terminal_key?: string | null;
             tower_id?: string | null;
@@ -1627,12 +1629,13 @@ export interface components {
         /** @enum {string} */
         MessageSenderKind: "controller" | "pilot" | "program";
         MintTokenRequest: {
-            flight_id?: string | null;
+            agent_id?: null | components["schemas"]["AgentId"];
+            flight_id?: null | components["schemas"]["FlightId"];
             role: components["schemas"]["TokenRole"];
-            terminal_key?: string | null;
             tower_id?: string | null;
         };
         MintTokenResponse: {
+            agent_id?: null | components["schemas"]["AgentId"];
             role: components["schemas"]["TokenRole"];
             terminal_key?: string | null;
             token_file: string;
@@ -2025,9 +2028,13 @@ export interface components {
         /** @enum {string} */
         SessionPresence: "live" | "ended";
         SessionPresenceEventData: {
+            agent_id: components["schemas"]["AgentId"];
+            callsign?: null | components["schemas"]["Callsign"];
             ended_reason?: null | components["schemas"]["SessionEndedReason"];
+            flight_id?: null | components["schemas"]["FlightId"];
             presence: components["schemas"]["SessionPresence"];
             run_id: string;
+            session_id: components["schemas"]["SessionId"];
             session_key: string;
             terminal: string;
             tower_id: string;
@@ -2221,9 +2228,11 @@ export interface components {
             tokens: components["schemas"]["TokenRecord"][];
         };
         TokenRecord: {
+            agent_id?: null | components["schemas"]["AgentId"];
             /** Format: int64 */
             created_at: number;
-            flight_id?: string | null;
+            flight_callsign?: null | components["schemas"]["Callsign"];
+            flight_id?: null | components["schemas"]["FlightId"];
             role: components["schemas"]["TokenRole"];
             terminal_key?: string | null;
             token_id: string;

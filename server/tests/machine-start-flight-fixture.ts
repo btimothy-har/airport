@@ -49,21 +49,21 @@ export async function startStandIn(home: string, initialTerms: StandInTerminal[]
 				reply({ address, state: "live", labels: req.params?.labels ?? {}, argv: req.params?.argv ?? [], cwd: req.params?.cwd ?? "/w" });
 			});
 		} else if (req.method === "terminal.wait") {
-			if (opts.failWaitExit && term === opts.failWaitExit.terminal) {
-				reply({
-					terminal: term,
-					ended: true,
-					reason: "exit",
-					exit_code: opts.failWaitExit.exitCode,
-					signal: null,
-					status: null,
-					turn: 0,
-				});
-			} else {
-				Promise.resolve(opts.onWait?.(term ?? "")).then(() => {
+			Promise.resolve(term ? opts.onWait?.(term) : undefined).then(() => {
+				if (opts.failWaitExit && term === opts.failWaitExit.terminal) {
+					reply({
+						terminal: term,
+						ended: true,
+						reason: "exit",
+						exit_code: opts.failWaitExit.exitCode,
+						signal: null,
+						status: null,
+						turn: 0,
+					});
+				} else {
 					reply({ terminal: term, ended: false, reason: "timeout", exit_code: null, signal: null, status: null, turn: 0 });
-				});
-			}
+				}
+			});
 		} else if (req.method === "terminal.read") {
 			reply({ text: opts.failWaitExit?.tail ?? "boot error\n", complete: true, how: "history", why: null });
 		} else if (req.method === "terminal.rm") {
@@ -135,6 +135,7 @@ export async function putFlight(
 		}),
 	});
 	expect(res.status).toBe(200);
+	return (await readJson<{ id: string }>(res)).id;
 }
 
 export const isolatedEnv = (home: string, extra: Record<string, string> = {}) => {
@@ -142,6 +143,9 @@ export const isolatedEnv = (home: string, extra: Record<string, string> = {}) =>
 	const tplDir = path.join(installDir, "prompts", "templates");
 	fs.mkdirSync(tplDir, { recursive: true });
 	fs.writeFileSync(path.join(tplDir, "FLIGHT_TEMPLATE.md"), "# Role\nFlight {{flight}} of {{tower}}\n");
+	const checkerDir = path.join(installDir, "omp-session", "checker");
+	fs.mkdirSync(checkerDir, { recursive: true });
+	fs.copyFileSync(path.resolve(import.meta.dir, "..", "..", "omp-session", "checker", "checker.yml"), path.join(checkerDir, "checker.yml"));
 	return {
 		AIRPORT_HOME: path.join(home, "airport"),
 		AIRPORT_INSTALL_DIR: installDir,

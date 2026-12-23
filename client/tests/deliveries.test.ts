@@ -23,8 +23,8 @@ async function setupAgents(srv: RunningServer) {
 	const { agents } = (await res.json()) as { agents: Array<{ id: string }> };
 	const controllerAgentId = agents[0]!.id;
 	const pilotAgentId = flight.pilot_agent_id;
-	const ctrl = await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null, terminal_key: `controller:${tower.id}` });
-	const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "f1", terminal_key: "p1" });
+	const ctrl = await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null });
+	const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: flight.id });
 	return {
 		towerId: tower.id,
 		controllerAgentId,
@@ -33,7 +33,6 @@ async function setupAgents(srv: RunningServer) {
 		pilotClient: createClient({ baseUrl: srv.url, tokenFile: pilot.tokenFile }),
 	};
 }
-
 describe("deliveries client", () => {
 	test("create, list, get, claim, ack, and withdraw work end to end against the real server", async () => {
 		const home = mkHome();

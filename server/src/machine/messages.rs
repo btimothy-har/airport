@@ -65,7 +65,7 @@ pub async fn send_message(
     };
     let from_flight = auth.identity.role == TokenRole::Pilot;
     let (sender_agent_id, text) = if from_flight {
-        let sender = auth.identity.flight_id.as_deref().unwrap_or("");
+        let sender = auth.identity.callsign().unwrap_or("");
         let own_flight = flights.iter().find(|f| f.callsign.as_str() == sender);
         if sender == CONTROLLER_SENDER || own_flight.is_none() {
             let msg = if sender == CONTROLLER_SENDER {
@@ -76,12 +76,7 @@ pub async fn send_message(
             return api_error(StatusCode::FORBIDDEN, "forbidden", msg);
         }
         let own = own_flight.expect("checked above");
-        let caller_agent =
-            match crate::deliveries::routes::resolve_caller_agent_id(&state.store, &auth) {
-                Ok(a) => a,
-                Err(resp) => return resp,
-            };
-        if caller_agent.as_ref() != Some(&own.pilot_agent_id) {
+        if auth.identity.agent_id.as_ref() != Some(&own.pilot_agent_id) {
             return api_error(
                 StatusCode::FORBIDDEN,
                 "forbidden",

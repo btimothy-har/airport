@@ -94,7 +94,7 @@ describe("controller inbox message_cursor, scrubbing, and schema", () => {
 	});
 
 	test("inbox messages expose sender_agent_id, recipient_agent_id, and projected sender via HTTP", async () => {
-		const { srv, towerId, ctrlAgentId, ctrl, pilotA, mint, putFlight } = await setupMessageTower();
+		const { srv, towerId, ctrlAgentId, ctrl, pilotA, putFlight } = await setupMessageTower();
 		const owl = await putFlight("owl-1", "t1");
 
 		expect((await api(srv, pilotA, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: "controller", text: "status" })).status).toBe(200);
@@ -107,8 +107,5 @@ describe("controller inbox message_cursor, scrubbing, and schema", () => {
 		expect(msg.sender).toBe("owl-1");
 		expect(msg.recipient_agent_id).toBe(ctrlAgentId);
 		expect("recipient" in msg).toBe(false);
-
-		const unknownPilot = await mint("pilot", towerId, "ghost-9", "t7");
-		expect((await api(srv, unknownPilot, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: "controller", text: "nope" })).status).toBe(403);
 	});
 });

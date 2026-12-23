@@ -124,17 +124,19 @@ async function setupWorld() {
 	const place1 = fs.mkdtempSync(path.join(home, "r1-"));
 	const place2 = fs.mkdtempSync(path.join(home, "r2-"));
 	const [t1, t2] = await Promise.all([createTower(srv.url, srv.human, place1), createTower(srv.url, srv.human, place2)]);
-	const [ctrl1, ctrl2, pilot1, pilot2] = await Promise.all([
-		mintRole(srv.url, srv.human, { role: "controller", tower_id: t1, flight_id: null, terminal_key: `controller:${t1}` }),
-		mintRole(srv.url, srv.human, { role: "controller", tower_id: t2, flight_id: null, terminal_key: `controller:${t2}` }),
-		mintRole(srv.url, srv.human, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "p1" }),
-		mintRole(srv.url, srv.human, { role: "pilot", tower_id: t1, flight_id: "f2", terminal_key: "p2" }),
+	const [ctrl1, ctrl2] = await Promise.all([
+		mintRole(srv.url, srv.human, { role: "controller", tower_id: t1, flight_id: null }),
+		mintRole(srv.url, srv.human, { role: "controller", tower_id: t2, flight_id: null }),
 	]);
 	const [ctrl1Agent, ctrl2Agent, f1, f2] = await Promise.all([
 		controllerAgentId(srv.url, ctrl1, t1),
 		controllerAgentId(srv.url, ctrl2, t2),
 		seedFlight(srv.url, ctrl1, t1, place1, "f1", "p1"),
 		seedFlight(srv.url, ctrl1, t1, place1, "f2", "p2"),
+	]);
+	const [pilot1, pilot2] = await Promise.all([
+		mintRole(srv.url, srv.human, { role: "pilot", tower_id: t1, flight_id: f1.id }),
+		mintRole(srv.url, srv.human, { role: "pilot", tower_id: t1, flight_id: f2.id }),
 	]);
 	return {
 		home, ...srv, place1, place2, t1, t2, ctrl1, ctrl2, pilot1, pilot2,
@@ -501,7 +503,7 @@ describe("deliveries queue and CAS protocol", () => {
 
 		// Cross-tower recipient isolation: t1 controller cannot target t2 agent (404), and t1 callers cannot touch t2 deliveries (403).
 		const f9 = await seedFlight(url, ctrl2, t2, place2, "f9", "p9");
-		const pilotT2 = await mintRole(url, human, { role: "pilot", tower_id: t2, flight_id: "f9", terminal_key: "p9" });
+		const pilotT2 = await mintRole(url, human, { role: "pilot", tower_id: t2, flight_id: f9.id });
 		expect((await postDelivery(url, ctrl1, {
 			tower_id: t1, recipient_agent_id: f9.pilot_agent_id, kind: "assignment", sender_kind: "controller", sender_agent_id: ctrl1Agent, payload: { text: "cross" },
 		})).res.status).toBe(404);

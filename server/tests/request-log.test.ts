@@ -86,10 +86,25 @@ function readLogLines(home: string): string[] {
 		.filter((line) => line.length > 0);
 }
 async function mintToken(url: string, auth: Record<string, string>, payload: Record<string, unknown>): Promise<string> {
+	const reqPayload = { ...payload };
+	if (reqPayload.role === "pilot" && typeof reqPayload.tower_id === "string" && typeof reqPayload.flight_id === "string") {
+		const fl = await fetch(`${url}/api/v1/towers/${reqPayload.tower_id}/flights/${reqPayload.flight_id}`, {
+			method: "PUT",
+			headers: { ...auth, "content-type": "application/json" },
+			body: JSON.stringify({
+				callsign: reqPayload.flight_id, title: reqPayload.flight_id, charter: "c", terminal: `flight:${reqPayload.flight_id}`, launched: 1000,
+				repo: { key: "/work/repo", label: "repo", main: "/work/repo" },
+				copy: { kind: "full", path: `/tmp/wt/${reqPayload.flight_id}`, branch: `wt/${reqPayload.flight_id}`, base: "main" },
+			}),
+		});
+		expect(fl.status).toBe(200);
+		const flBody = (await fl.json()) as { id: string };
+		reqPayload.flight_id = flBody.id;
+	}
 	const res = await fetch(`${url}/api/v1/tokens`, {
 		method: "POST",
 		headers: { ...auth, "content-type": "application/json" },
-		body: JSON.stringify(payload),
+		body: JSON.stringify(reqPayload),
 	});
 	expect(res.status).toBe(201);
 	const body = (await res.json()) as { token_file: string };
@@ -145,12 +160,11 @@ describe("airport-server request log", () => {
 		expect(towerRes.status).toBe(201);
 		const { id: towerId } = (await towerRes.json()) as { id: string };
 
-		const ctrlTok = await mintToken(url, auth, { role: "controller", tower_id: towerId, terminal_key: `controller:${towerId}` });
+		const ctrlTok = await mintToken(url, auth, { role: "controller", tower_id: towerId });
 		const pilotTok = await mintToken(url, auth, {
 			role: "pilot",
 			tower_id: towerId,
 			flight_id: "avocet-24",
-			terminal_key: "flight:avocet-24",
 		});
 
 		const ctrlRes = await fetch(`${url}/api/v1/tickets`, {
@@ -191,7 +205,6 @@ describe("airport-server request log", () => {
 			role: "pilot",
 			tower_id: towerId,
 			flight_id: "avocet-24",
-			terminal_key: "flight:avocet-24",
 		});
 
 		const forbiddenRes = await fetch(`${url}/api/v1/tokens`, {

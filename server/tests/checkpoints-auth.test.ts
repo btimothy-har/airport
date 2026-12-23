@@ -132,7 +132,6 @@ describe("compaction checkpoints auth and scoping", () => {
 			role: "controller",
 			tower_id: tw1,
 			flight_id: null,
-			terminal_key: `controller:${tw1}`,
 		});
 
 		const humanBadJson = await fetch(`${srv.url}/api/v1/towers/${tw1}/checkpoints`, {
@@ -174,7 +173,6 @@ describe("compaction checkpoints auth and scoping", () => {
 			role: "controller",
 			tower_id: tw2,
 			flight_id: null,
-			terminal_key: ctrl2Terminal,
 		});
 		await registerSession(srv, tw2, ctrl2.token, ctrl2Key, ctrl2Terminal);
 		const kestrel = await mintPilot(srv, tw1, "kestrel-1", "t1");

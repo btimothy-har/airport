@@ -63,7 +63,7 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 			workspace_id: "sp_attached",
 		});
 		const otherTower = await client.agents.createTower({ place_key: repoB, folder: repoB, label: "repo-b" });
-		await client.agents.upsertFlight(newTower.id, "f1", makeFlight("f1", "Active task", "t2", repoA));
+		const f1 = await client.agents.upsertFlight(newTower.id, "f1", makeFlight("f1", "Active task", "t2", repoA));
 		await client.agents.registerSession(newTower.id, { key: `${newTower.id}/f1@t1`, terminal: "t1", run_id: "r1", omp_session_id: "omp-earlier" });
 		await client.agents.registerSession(newTower.id, { key: `${newTower.id}/f1@t2`, terminal: "t2", run_id: "r2", omp_session_id: "omp-listed", worktree: `${repoA}-wt-f1` });
 		await client.agents.upsertFlight(otherTower.id, "fx", makeFlight("fx", "Other", "tx", repoB));
@@ -74,7 +74,7 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 		const tListed = writeTranscript(path.join(ompDir, "sessions", "p"), "2026-12-21T11-00-00-000Z_omp-listed.jsonl", JSON.stringify({ type: "title", title: "Ignored" }));
 		const tCtrl = writeTranscript(path.join(airportHome, "spaces", newTower.id, "sessions"), "2026-12-21T10-00-00-000Z_ctrl1.jsonl", JSON.stringify({ type: "session" }));
 
-		const pilotF1 = await mintTokenFile(srv, { role: "pilot", tower_id: newTower.id, flight_id: "f1", terminal_key: "t2" });
+		const pilotF1 = await mintTokenFile(srv, { role: "pilot", tower_id: newTower.id, flight_id: f1.id });
 		const pilotClient = createClient({ baseUrl: srv.url, tokenFile: pilotF1.tokenFile });
 		const tkClaimed = await client.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Claimed", body: "b" });
 		await client.tickets.postUpdate(tkClaimed.id, { state: "ready", text: "ready" });
@@ -85,7 +85,7 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 		await pilotClient.tickets.postUpdate(tkBlocked.id, { state: "blocked", text: "waiting" });
 
 		// A controller PATCHing its mutable folder to another tower's path cannot read that tower's sessions.
-		const ownCtrl = await mintTokenFile(srv, { role: "controller", tower_id: newTower.id, flight_id: null, terminal_key: `controller:${newTower.id}` });
+		const ownCtrl = await mintTokenFile(srv, { role: "controller", tower_id: newTower.id, flight_id: null });
 		const ctrlClient = createClient({ baseUrl: srv.url, tokenFile: ownCtrl.tokenFile });
 		await ctrlClient.agents.updateTower(newTower.id, { space_folder: repoB });
 
@@ -144,9 +144,11 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 		}
 		expect((await fetch(`${srv.url}/api/v1/machine/towers/tw_missing/sessions`, { headers: { authorization: `Bearer ${srv.humanToken}` } })).status).toBe(404);
 
-		const ownCtrl = (await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null, terminal_key: `controller:${tower.id}` })).token;
-		const otherCtrl = (await mintTokenFile(srv, { role: "controller", tower_id: "tw_other", flight_id: null, terminal_key: "controller:tw_other" })).token;
-		const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "f1", terminal_key: "t1" })).token;
+		const otherTower = await client.agents.createTower({ place_key: `${repo}-other`, folder: `${repo}-other`, label: "other" });
+		const f1 = await client.agents.upsertFlight(tower.id, "f1", makeFlight("f1", "Task", "t1", repo));
+		const ownCtrl = (await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null })).token;
+		const otherCtrl = (await mintTokenFile(srv, { role: "controller", tower_id: otherTower.id, flight_id: null })).token;
+		const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: f1.id })).token;
 		for (const [label, token, status] of [
 			["unauth", undefined, 401],
 			["human", srv.humanToken, 200],

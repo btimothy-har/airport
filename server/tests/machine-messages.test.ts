@@ -39,7 +39,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/messages", () => {
 		]);
 		const owl = await putFlight("owl-1", "t1");
 		const wren = await putFlight("wren-2", "t2");
-		await putFlight("lark-3", "t3");
+		const larkId = (await putFlight("lark-3", "t3")).id;
 
 		const padded = `  ${"x".repeat(2005)}  `;
 		const p1 = ackNext(srv, pilotA, owl.pilot_agent_id, "idle_started");
@@ -67,7 +67,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/messages", () => {
 		expect(r3.body.message).toBe("flight wren-2's session could not take the message: not delivered; send it to the controller instead");
 
 		// Ended flight refusal leaves claimed tickets untouched (reconciliation owns release)
-		const pilotC = await mint("pilot", towerId, "lark-3", "t3");
+		const pilotC = await mint("pilot", towerId, larkId, "t3");
 		const tk = await api<{ id: number }>(srv, srv.humanToken, "POST", "/api/v1/tickets", {
 			place_key: place,
 			place_label: "Repo",
@@ -85,23 +85,23 @@ describe("POST /api/v1/machine/towers/{tower_id}/messages", () => {
 	});
 
 	test("authorization and validation refusals table", async () => {
-		const { srv, towerId, ctrl, pilotA, mint, putFlight } = await setupMessageTower();
+		const { srv, towerId, place, ctrl, pilotA, mint, putFlight } = await setupMessageTower();
 		await putFlight("owl-1", "t1");
-		const [otherCtrl, otherPilot, flightless, unknownPilot, ctrlFlightPilot] = await Promise.all([
-			mint("controller", "tw_2", null, "controller:tw_2"),
-			mint("pilot", "tw_2", "owl-1", "t9"),
-			mint("pilot", towerId, null, "t8"),
-			mint("pilot", towerId, "ghost-9", "t7"),
-			mint("pilot", towerId, "controller", "t6"),
-		]);
+		const tw2Res = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: `${place}-other`, folder: `${place}-other` });
+		expect(tw2Res.status).toBe(201);
+		const tw2 = tw2Res.body.id;
+		const otherCtrl = await mint("controller", tw2, null);
+		const otherOwl = await api<{ id: string }>(srv, otherCtrl, "PUT", `/api/v1/towers/${tw2}/flights/owl-1`, {
+			callsign: "owl-1", title: "owl-1", charter: "work", repo: { key: place, label: "repo", main: place, folder: null },
+			effort: "med", terminal: "t9", launched: Date.now(), copy: { kind: "full", path: `${place}-other/wt-owl-1`, branch: "wt/owl-1", base: "origin/main" },
+		});
+		expect(otherOwl.status).toBe(200);
+		const otherPilot = await mint("pilot", tw2, otherOwl.body.id);
 		const cases: Array<[string, string | null, Record<string, unknown>, number, string]> = [
 			["unauth", null, { to: "owl-1", text: "hi" }, 401, "authentication required"],
 			["human refused", srv.humanToken, { to: "owl-1", text: "hi" }, 403, "a tower session token is required to send messages"],
 			["other controller", otherCtrl, { to: "owl-1", text: "hi" }, 403, "tower"],
 			["other tower pilot", otherPilot, { to: "owl-1", text: "hi" }, 403, "tower"],
-			["flightless pilot", flightless, { to: "owl-1", text: "hi" }, 403, "pilot token missing flight_id"],
-			["unknown pilot sender", unknownPilot, { to: "owl-1", text: "hi" }, 403, "send needs pilot token to name a flight of this tower"],
-			["controller-named pilot", ctrlFlightPilot, { to: "owl-1", text: "hi" }, 403, "a flight cannot send as the controller"],
 			["pilot empty text", pilotA, { to: "wren-2", text: "" }, 400, "send needs flight, text"],
 			["pilot self-send", pilotA, { to: "owl-1", text: "hi" }, 400, "a flight does not send to itself"],
 			["pilot blank", pilotA, { to: "controller", text: "   " }, 400, "not all blank"],

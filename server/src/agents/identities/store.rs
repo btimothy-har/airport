@@ -309,47 +309,6 @@ pub(crate) fn agent_by_flight_conn(
     .map_err(internal)
 }
 
-/// Looks up the `AgentId` associated with a token ID (`None` for human tokens or missing tokens).
-pub(crate) fn agent_by_token_id_conn(
-    conn: &rusqlite::Connection,
-    token_id: &str,
-) -> Result<Option<AgentId>, StoreError> {
-    let tok: Option<(String, Option<String>, Option<String>)> = conn
-        .query_row(
-            "SELECT role, tower_id, flight_id FROM tokens WHERE token_id = ?1",
-            params![token_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()
-        .map_err(internal)?;
-    let Some((role, tower_id, flight_callsign)) = tok else {
-        return Ok(None);
-    };
-    let Some(tid) = tower_id else {
-        return Ok(None);
-    };
-    match role.as_str() {
-        "controller" => controller_agent_id_conn(conn, &tid),
-        "pilot" => {
-            let Some(cs) = flight_callsign else {
-                return Ok(None);
-            };
-            conn.query_row(
-                "SELECT a.id
-                 FROM agents a
-                 JOIN flights f ON f.id = a.flight_id
-                 JOIN flight_state fs ON fs.flight_id = f.id
-                 WHERE a.tower_id = ?1 AND a.kind = 'pilot' AND f.callsign = ?2 AND fs.status = 'open'",
-                params![tid, cs],
-                |r| Ok(AgentId::new(r.get::<_, String>(0)?)),
-            )
-            .optional()
-            .map_err(internal)
-        }
-        _ => Ok(None),
-    }
-}
-
 /// Loads an agent's kind and (for pilots) flight callsign, verifying it belongs to `tower_id`.
 pub(crate) fn load_agent_in_tower_conn(
     conn: &rusqlite::Connection,

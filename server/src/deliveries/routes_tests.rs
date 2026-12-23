@@ -41,7 +41,7 @@ async fn post_ack_hook_fires_once_on_delivered_modes_and_not_on_failed_or_409() 
             role: TokenRole::Controller,
             tower_id: Some(tower.id.clone()),
             flight_id: None,
-            terminal_key: Some("controller:t1".into()),
+            agent_id: None,
         },
     )
     .unwrap();
@@ -80,8 +80,10 @@ async fn post_ack_hook_fires_once_on_delivered_modes_and_not_on_failed_or_409() 
         token_id: minted.token_id,
         identity: AuthIdentity {
             role: TokenRole::Controller,
+            agent_id: Some(ctrl_agent.clone()),
             tower_id: Some(tower.id.clone()),
             flight_id: None,
+            flight_callsign: None,
             terminal_key: Some("controller:t1".into()),
         },
     };

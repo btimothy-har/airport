@@ -55,8 +55,8 @@ describe("flight terminal label ownership guard", () => {
 			await setSnapshot(standIn.standIn, [
 				{ address: "t1", state: "live", labels: makeLabels(tw1), status: { app: "omp", state: "idle" } },
 			]);
-			await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
-			const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "hawk-1", terminal_key: "t1" })).token;
+			const hawkId = await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
+			const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: hawkId })).token;
 			await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/hawk-1@t1`, terminal: "t1", run_id: "r1", worktree: wt });
 			const tk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "held", body: "b" }));
 			await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, human, { state: "ready", text: "go" });
@@ -100,8 +100,8 @@ describe("flight terminal label ownership guard", () => {
 			await setSnapshot(standIn.standIn, [
 				{ address: "t1", state: "live", labels: makeLabels(tw1), status: { app: "omp", state: "idle" } },
 			]);
-			await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
-			const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "hawk-1", terminal_key: "t1" })).token;
+			const hawkId = await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
+			const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: hawkId })).token;
 			await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/hawk-1@t1`, terminal: "t1", run_id: "r1", worktree: wt });
 			const tk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "held", body: "b" }));
 			await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, human, { state: "ready", text: "go" });
@@ -151,7 +151,7 @@ describe("flight terminal label ownership guard", () => {
 				{ address: "t1", state: "live", labels: { "herdr.tab": "tab1", ...makeLabels(tw1) }, status: { app: "omp", state: "idle" } },
 			]);
 			await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
-			const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null, terminal_key: `controller:${tw1}` })).token;
+			const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null })).token;
 			const tk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "w", body: "b" }));
 			await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, human, { state: "ready", text: "go" });
 

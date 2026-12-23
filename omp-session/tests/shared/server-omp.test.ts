@@ -115,7 +115,7 @@ function isolatedOmpEnv(root: string, roleTag: string, providerUrl: string): Rec
 }
 
 /** Starts a fresh Rust server with one git-repo tower, one flight, and minted controller + pilot tokens. */
-async function startWorld(opts: { withFlight?: boolean } = {}): Promise<TestWorld> {
+async function startWorld(): Promise<TestWorld> {
 	const dir = scratch();
 	const repo = path.join(dir, "repo");
 	const worktree = path.join(dir, "wt-a");
@@ -146,21 +146,18 @@ async function startWorld(opts: { withFlight?: boolean } = {}): Promise<TestWorl
 	if (!ctrlAgentsRes.ok) throw new Error(`list controller agent failed: ${ctrlAgentsRes.status}`);
 	const { agents: ctrlAgents } = (await ctrlAgentsRes.json()) as { agents: Array<{ id: string }> };
 	const controllerAgentId = ctrlAgents[0]!.id;
-	let pilotAgentId: string | undefined;
-	if (opts.withFlight ?? true) {
-		const flight = await human.agents.upsertFlight(towerId, FLIGHT_ID, {
-			callsign: FLIGHT_ID,
-			title: "Test flight",
-			charter: "Live omp test",
-			repo: { key: placeKey, label: TOWER_LABEL, main: repo },
-			terminal: TERMINAL,
-			launched: Date.now(),
-			copy: { path: worktree, branch: "wt/a", base: "main" },
-		});
-		pilotAgentId = flight.pilot_agent_id;
-	}
-	const controllerMint = await mintTokenFile(server, { role: "controller", tower_id: towerId, terminal_key: `controller:${towerId}` });
-	const pilotMint = await mintTokenFile(server, { role: "pilot", tower_id: towerId, flight_id: FLIGHT_ID, terminal_key: TERMINAL });
+	const flight = await human.agents.upsertFlight(towerId, FLIGHT_ID, {
+		callsign: FLIGHT_ID,
+		title: "Test flight",
+		charter: "Live omp test",
+		repo: { key: placeKey, label: TOWER_LABEL, main: repo },
+		terminal: TERMINAL,
+		launched: Date.now(),
+		copy: { path: worktree, branch: "wt/a", base: "main" },
+	});
+	const pilotAgentId = flight.pilot_agent_id;
+	const controllerMint = await mintTokenFile(server, { role: "controller", tower_id: towerId });
+	const pilotMint = await mintTokenFile(server, { role: "pilot", tower_id: towerId, flight_id: flight.id });
 	const controller = createClient({ baseUrl: readUrlFile(server.urlFile), tokenFile: controllerMint.tokenFile });
 	const pilot = createClient({ baseUrl: readUrlFile(server.urlFile), tokenFile: pilotMint.tokenFile });
 
@@ -331,7 +328,7 @@ describe("a real omp against the real Rust server", () => {
 	}, 120_000);
 
 	test("the controller's SSE stream receives pushed unread counts from the server and flight updates shows them and moves the cursors", async () => {
-		const world = await startWorld({ withFlight: false });
+		const world = await startWorld();
 		const provider = standInProvider([
 			{ tool: "flight", input: { op: "updates" } },
 			"text",

@@ -1,7 +1,8 @@
 use crate::agents::towers::store::require_tower;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
+use crate::events::insert_event_tx;
 use crate::messages::contract::{DirectMessage, MessageEventData, MessageSenderKind};
-use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, internal, now_ms};
+use crate::store::{Store, StoreConfig, StoreError, internal, now_ms};
 use crate::text::{MAX_TEXT, scrub_output};
 use airport_protocol::{AgentId, AgentKind};
 use rusqlite::{Connection, Transaction, params};

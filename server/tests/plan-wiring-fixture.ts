@@ -71,7 +71,7 @@ export async function startCheckerHerdr(
 	opts: HerdrHarnessOpts = {},
 ) {
 	let seq = 0;
-	const runs: Array<{ address: string; resultFile: string; tools: string; labels: Record<string, string>; cwd: string }> = [];
+	const runs: Array<{ address: string; resultFile: string; tools: string; config: string; labels: Record<string, string>; cwd: string }> = [];
 	const terms = new Map<string, StandInTerminal>();
 	const killed: string[] = [];
 	const removed: string[] = [];
@@ -91,6 +91,7 @@ export async function startCheckerHerdr(
 			const argv = Array.isArray(req.params?.argv) ? (req.params.argv as string[]) : [];
 			const resultFile = argv[6] ?? "";
 			const tools = argv[8] ?? "";
+			const config = argv[10] ?? "";
 			const labels = (req.params?.labels ?? {}) as Record<string, string>;
 			const address = `chk${++seq}`;
 			const cwd = typeof req.params?.cwd === "string" ? req.params.cwd : wt;
@@ -100,7 +101,7 @@ export async function startCheckerHerdr(
 			standIn.sendStarted(address, null, null, labels);
 			reply(term);
 			if (labels["airport.role"] !== "checker") return;
-			const runIndex = runs.push({ address, resultFile, tools, labels, cwd });
+			const runIndex = runs.push({ address, resultFile, tools, config, labels, cwd });
 			const finish = (exitCode: number) => {
 				const cur = terms.get(address);
 				if (cur) {
@@ -172,10 +173,8 @@ export async function setupFlight(
 		folder: repo,
 		controller_terminal_key: "controller:tw",
 	})).body;
-	const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null, terminal_key: "controller:tw" })).token;
-	const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "owl-1", terminal_key: "t1" })).token;
-
-	const flightRes = await api<{ pilot_agent_id: string }>(srv, ctrl, "PUT", `/api/v1/towers/${tower.id}/flights/owl-1`, {
+	const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null })).token;
+	const putFl = await api<{ id: string; pilot_agent_id: string }>(srv, ctrl, "PUT", `/api/v1/towers/${tower.id}/flights/owl-1`, {
 		callsign: "owl-1",
 		title: "owl-1",
 		charter: "work",
@@ -185,10 +184,11 @@ export async function setupFlight(
 		launched: Date.now(),
 		copy: { kind: "full", path: wt, branch: "wt/owl-1", base: "main" },
 	});
-	expect(flightRes.status).toBe(200);
-	const pilotAgentId = flightRes.body.pilot_agent_id;
+	expect(putFl.status).toBe(200);
+	const pilotAgentId = putFl.body.pilot_agent_id;
 	const ctrlAgents = (await api<{ agents: Array<{ id: string }> }>(srv, ctrl, "GET", `/api/v1/towers/${tower.id}/agents?kind=controller`)).body.agents;
 	const ctrlAgentId = ctrlAgents[0]!.id;
+	const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: putFl.body.id })).token;
 	expect((await api(srv, pilot, "POST", `/api/v1/towers/${tower.id}/sessions`, {
 		key: `${tower.id}/owl-1@t1`,
 		terminal: "t1",
@@ -196,7 +196,7 @@ export async function setupFlight(
 		omp_session_id: "omp-owl-1",
 	})).status).toBe(201);
 
-	return { home, repo, wt, herdr, env, srv, towerId: tower.id, ctrl, pilot, pilotAgentId, ctrlAgentId };
+	return { home, repo, wt, herdr, env, srv, towerId: tower.id, flightId: putFl.body.id, ctrl, pilot, pilotAgentId, ctrlAgentId };
 }
 
 export async function waitPendingDelivery(srv: RunningServer, token: string, recipientAgentId: string, kind?: string) {

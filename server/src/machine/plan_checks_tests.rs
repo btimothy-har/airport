@@ -369,9 +369,9 @@ async fn external_post_deliveries_refuses_plan_check_for_all_roles() {
         &state.store,
         MintTokenRequest {
             role: TokenRole::Controller,
+            agent_id: None,
             tower_id: Some(tower.id.clone()),
             flight_id: None,
-            terminal_key: Some("controller:tw".into()),
         },
     )
     .unwrap();
@@ -379,13 +379,42 @@ async fn external_post_deliveries_refuses_plan_check_for_all_roles() {
         .unwrap()
         .trim()
         .to_string();
+    let seeded = flights_store::upsert_flight(
+        &state.store,
+        &state.events_tx,
+        &tower.id,
+        "bird-1",
+        UpsertFlightRequest {
+            callsign: Callsign::new("bird-1"),
+            title: "Check bird".into(),
+            charter: "Work".into(),
+            effort: None,
+            terminal: "term-1".into(),
+            launched: 1000,
+            repo: PlaceRef {
+                key: "/repo".into(),
+                label: "repo".into(),
+                main: "/repo".into(),
+                folder: None,
+            },
+            copy: WorkingCopyRecord {
+                kind: WorkingCopyKind::Full,
+                path: "/repo".into(),
+                branch: "wt/bird-1".into(),
+                base: "main".into(),
+                subfolder: None,
+            },
+        },
+        None,
+    )
+    .unwrap();
     let pilot_resp = auth_store::mint_token(
         &state.store,
         MintTokenRequest {
             role: TokenRole::Pilot,
+            agent_id: None,
             tower_id: Some(tower.id.clone()),
-            flight_id: Some("bird-1".into()),
-            terminal_key: Some("term-1".into()),
+            flight_id: Some(seeded.id),
         },
     )
     .unwrap();
@@ -401,35 +430,7 @@ async fn external_post_deliveries_refuses_plan_check_for_all_roles() {
         })
         .unwrap()
         .unwrap();
-    let pilot_flight = flights_store::upsert_flight(
-        &state.store,
-        &state.events_tx,
-        &tower.id,
-        "bird-1",
-        UpsertFlightRequest {
-            callsign: Callsign::new("bird-1"),
-            title: "Test".into(),
-            charter: "Test".into(),
-            repo: PlaceRef {
-                key: home.to_string_lossy().into_owned(),
-                label: "wt".into(),
-                main: home.to_string_lossy().into_owned(),
-                folder: None,
-            },
-            effort: Some(FlightEffort::Med),
-            terminal: "term-1".into(),
-            launched: now_ms(),
-            copy: WorkingCopyRecord {
-                kind: WorkingCopyKind::Full,
-                path: home.to_string_lossy().into_owned(),
-                branch: "feat/test".into(),
-                base: "main".into(),
-                subfolder: None,
-            },
-        },
-        None,
-    )
-    .unwrap();
+    let pilot_agent_id = seeded.pilot_agent_id;
     let app = build_router(state);
     for (role, token, sender_kind, sender_agent_id) in [
         ("human", human_token, "human", None),
@@ -439,16 +440,11 @@ async fn external_post_deliveries_refuses_plan_check_for_all_roles() {
             "controller",
             Some(ctrl_agent.as_str()),
         ),
-        (
-            "pilot",
-            pilot_token,
-            "pilot",
-            Some(pilot_flight.pilot_agent_id.as_str()),
-        ),
+        ("pilot", pilot_token, "pilot", Some(pilot_agent_id.as_str())),
     ] {
         let mut body = json!({
             "tower_id": tower.id,
-            "recipient_agent_id": pilot_flight.pilot_agent_id.as_str(),
+            "recipient_agent_id": pilot_agent_id.as_str(),
             "kind": "plan_check",
             "sender_kind": sender_kind,
             "payload": {"step_id": "build"}

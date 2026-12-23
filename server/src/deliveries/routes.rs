@@ -1,4 +1,3 @@
-use crate::agents::identities::store::agent_by_token_id_conn;
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::{ServerEvent, ServerEventData, api_error};
 use crate::deliveries::contract::{
@@ -7,7 +6,7 @@ use crate::deliveries::contract::{
 };
 use crate::deliveries::store::{self, DeliveryRow};
 use crate::routes::AppState;
-use crate::store::{Store, StoreError, internal, now_ms};
+use crate::store::{Store, StoreError, now_ms};
 use airport_protocol::AgentId;
 use axum::{
     Json,
@@ -18,7 +17,6 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use std::sync::Arc;
 use std::time::Duration;
@@ -51,43 +49,6 @@ fn fetch_or_404(store: &Store, id: i64) -> Result<DeliveryRow, Response> {
     store::fetch_delivery(store, id)
         .map_err(map_store_err)?
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "not_found", "delivery not found"))
-}
-
-pub(crate) fn resolve_caller_agent_id(
-    store: &Store,
-    auth: &AuthUser,
-) -> Result<Option<AgentId>, Response> {
-    if auth.identity.role == TokenRole::Human {
-        return Ok(None);
-    }
-    store
-        .with_conn(|conn| {
-            let Some(agent_id) = agent_by_token_id_conn(conn, &auth.token_id)? else {
-                return Ok(None);
-            };
-            // Transitional guard until tokens carry agent_id directly: ensure a closed flight's
-            // old pilot token (carrying its old terminal_key) cannot impersonate a new open flight
-            // that reused the same callsign on a different terminal.
-            if auth.identity.role == TokenRole::Pilot
-                && let Some(tk) = auth.identity.terminal_key.as_deref()
-            {
-                let live_term: Option<Option<String>> = conn
-                    .query_row(
-                        "SELECT terminal FROM agent_state WHERE agent_id = ?1",
-                        rusqlite::params![agent_id.as_str()],
-                        |r| r.get(0),
-                    )
-                    .optional()
-                    .map_err(internal)?;
-                if let Some(Some(cur)) = live_term
-                    && cur != tk
-                {
-                    return Ok(None);
-                }
-            }
-            Ok(Some(agent_id))
-        })
-        .map_err(map_store_err)
 }
 
 pub async fn create_delivery_op(
@@ -240,10 +201,7 @@ pub async fn create_delivery(
     if tower_trim.is_empty() || req.recipient_agent_id.as_str().trim().is_empty() {
         return bad_request("tower_id and recipient_agent_id must be non-empty");
     }
-    let caller_agent = match resolve_caller_agent_id(&state.store, &auth) {
-        Ok(a) => a,
-        Err(resp) => return resp,
-    };
+    let caller_agent = auth.identity.agent_id.as_ref();
     let allowed = match auth.identity.role {
         TokenRole::Human => {
             req.kind == DeliveryKind::WorkspaceSendNow
@@ -257,14 +215,14 @@ pub async fn create_delivery(
             ) && auth.identity.tower_id.as_deref() == Some(tower_trim)
                 && req.sender_kind == DeliverySenderKind::Controller
                 && caller_agent.is_some()
-                && req.sender_agent_id.as_ref() == caller_agent.as_ref()
+                && req.sender_agent_id.as_ref() == caller_agent
         }
         TokenRole::Pilot => {
             req.kind == DeliveryKind::Direct
                 && auth.identity.tower_id.as_deref() == Some(tower_trim)
                 && req.sender_kind == DeliverySenderKind::Pilot
                 && caller_agent.is_some()
-                && req.sender_agent_id.as_ref() == caller_agent.as_ref()
+                && req.sender_agent_id.as_ref() == caller_agent
         }
     };
     if !allowed {
@@ -305,14 +263,10 @@ pub async fn list_deliveries(
         return bad_request("recipient_agent_id must be non-empty");
     }
     let recipient_agent_id = AgentId::new(trimmed);
-    if auth.identity.role == TokenRole::Pilot {
-        let caller_agent = match resolve_caller_agent_id(&state.store, &auth) {
-            Ok(a) => a,
-            Err(resp) => return resp,
-        };
-        if caller_agent.as_ref() != Some(&recipient_agent_id) {
-            return forbidden("pilots may list only their own recipient_agent_id");
-        }
+    if auth.identity.role == TokenRole::Pilot
+        && auth.identity.agent_id.as_ref() != Some(&recipient_agent_id)
+    {
+        return forbidden("pilots may list only their own recipient_agent_id");
     }
     let tower_filter = match auth.identity.role {
         TokenRole::Controller | TokenRole::Pilot => auth.identity.tower_id.as_deref(),
@@ -341,12 +295,8 @@ pub async fn get_delivery(
             auth.identity.tower_id.as_deref() == Some(row.delivery.tower_id.as_str())
         }
         TokenRole::Pilot => {
-            let caller_agent = match resolve_caller_agent_id(&state.store, &auth) {
-                Ok(a) => a,
-                Err(resp) => return resp,
-            };
             auth.identity.tower_id.as_deref() == Some(row.delivery.tower_id.as_str())
-                && caller_agent.as_ref() == Some(&row.delivery.recipient_agent_id)
+                && auth.identity.agent_id.as_ref() == Some(&row.delivery.recipient_agent_id)
         }
     };
     if !allowed {
@@ -364,13 +314,9 @@ pub async fn claim_delivery(
         Ok(r) => r,
         Err(resp) => return resp,
     };
-    let caller_agent = match resolve_caller_agent_id(&state.store, &auth) {
-        Ok(a) => a,
-        Err(resp) => return resp,
-    };
     if auth.identity.role == TokenRole::Human
         || auth.identity.tower_id.as_deref() != Some(row.delivery.tower_id.as_str())
-        || caller_agent.as_ref() != Some(&row.delivery.recipient_agent_id)
+        || auth.identity.agent_id.as_ref() != Some(&row.delivery.recipient_agent_id)
     {
         return forbidden("only the target agent may claim this delivery");
     }
@@ -395,13 +341,9 @@ pub async fn ack_delivery(
         Ok(r) => r,
         Err(resp) => return resp,
     };
-    let caller_agent = match resolve_caller_agent_id(&state.store, &auth) {
-        Ok(a) => a,
-        Err(resp) => return resp,
-    };
     if auth.identity.role == TokenRole::Human
         || auth.identity.tower_id.as_deref() != Some(row.delivery.tower_id.as_str())
-        || caller_agent.as_ref() != Some(&row.delivery.recipient_agent_id)
+        || auth.identity.agent_id.as_ref() != Some(&row.delivery.recipient_agent_id)
     {
         return forbidden("only the target agent may ack this delivery");
     }
@@ -433,11 +375,8 @@ pub async fn withdraw_delivery(
             auth.identity.tower_id.as_deref() == Some(row.delivery.tower_id.as_str())
         }
         TokenRole::Pilot => {
-            let caller_agent = match resolve_caller_agent_id(&state.store, &auth) {
-                Ok(a) => a,
-                Err(resp) => return resp,
-            };
-            caller_agent.is_some() && row.delivery.sender_agent_id.as_ref() == caller_agent.as_ref()
+            auth.identity.agent_id.is_some()
+                && row.delivery.sender_agent_id.as_ref() == auth.identity.agent_id.as_ref()
         }
     };
     if !allowed {

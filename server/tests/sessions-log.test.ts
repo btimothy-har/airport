@@ -163,7 +163,7 @@ describe("append-only sessions log, omp uniqueness, and condition ack resets", (
 		expect((await fetch(`${url}/api/v1/towers/${tower.id}/sessions/${s2f2.id}`, { method: "PATCH", headers: jh, body: JSON.stringify({ omp_session_id: "omp-1" }) })).status).toBe(409);
 
 		// Put falcon-11 into a real `held` condition, ack it, then same-run re-register (run_id: "r1") keeps the ack (B5).
-		const f1TokFile = ((await (await fetch(`${url}/api/v1/tokens`, { method: "POST", headers: jh, body: JSON.stringify({ role: "pilot", tower_id: tower.id, flight_id: "falcon-11", terminal_key: "t1" }) })).json()) as { token_file: string }).token_file;
+		const f1TokFile = ((await (await fetch(`${url}/api/v1/tokens`, { method: "POST", headers: jh, body: JSON.stringify({ role: "pilot", tower_id: tower.id, flight_id: f1.id }) })).json()) as { token_file: string }).token_file;
 		const f1Jh = { ...bearer(fs.readFileSync(f1TokFile, "utf8").trim()), "content-type": "application/json" };
 		const planRes = await fetch(`${url}/api/v1/plans/flight`, { method: "POST", headers: f1Jh, body: JSON.stringify({ flight_id: "falcon-11", base: "main", objectives: ["o"], tickets: [], steps: [{ id: "r", kind: "research", goal: "g", criteria: ["ok"] }, { id: "b", kind: "build", goal: "g", criteria: ["ok"] }] }) });
 		expect(planRes.status).toBe(201);
@@ -277,7 +277,7 @@ describe("append-only sessions log, omp uniqueness, and condition ack resets", (
 		expect((await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, { method: "POST", headers: jsonHdrs(token), body: JSON.stringify({ key: `${tower.id}/falcon-11@t1`, terminal: "t2" }) })).status).toBe(400);
 
 		// Point #1: pilot A gets 403 on POST with pilot B's agent_id and 403 on PATCH with controller's SessionId.
-		const minted = (await (await fetch(`${url}/api/v1/tokens`, { method: "POST", headers: jsonHdrs(token), body: JSON.stringify({ role: "pilot", tower_id: tower.id, flight_id: "falcon-11", terminal_key: "t1" }) })).json()) as { token_file: string };
+		const minted = (await (await fetch(`${url}/api/v1/tokens`, { method: "POST", headers: jsonHdrs(token), body: JSON.stringify({ role: "pilot", tower_id: tower.id, flight_id: f1.id }) })).json()) as { token_file: string };
 		const pilotATok = fs.readFileSync(minted.token_file, "utf8").trim();
 		expect((await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, { method: "POST", headers: jsonHdrs(pilotATok), body: JSON.stringify({ agent_id: f2.pilot_agent_id, terminal: "t1" }) })).status).toBe(403);
 		expect((await fetch(`${url}/api/v1/towers/${tower.id}/sessions/${ctrlSess.id}`, { method: "PATCH", headers: jsonHdrs(pilotATok), body: JSON.stringify({ worktree: "/wt/hijack" }) })).status).toBe(403);

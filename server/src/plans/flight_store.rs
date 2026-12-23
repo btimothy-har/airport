@@ -1,12 +1,13 @@
 //! Flight-keyed plan persistence helpers backed by the normalized plan tables.
 
 use crate::contract::{EventType, ServerEvent, ServerEventData};
+use crate::events::insert_event_tx;
 use crate::plans::contract::{CreateFlightPlanRequest, Plan, PlanState};
 use crate::plans::rules::new_flight_plan;
 use crate::plans::store::{
     PlanOwner, PlanRecord, insert_plan_tx, load_plan_conn, plan_event_data, save_plan_tx,
 };
-use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
+use crate::store::{Store, StoreError, internal, now_ms};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use tokio::sync::broadcast;
 pub fn create_flight_plan(

@@ -3,7 +3,8 @@
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::deliveries::codec::kind_to_str;
 use crate::deliveries::contract::{DeliveryCreatedData, DeliveryKind};
-use crate::store::{StoreConfig, StoreError, insert_event_tx, internal};
+use crate::events::insert_event_tx;
+use crate::store::{StoreConfig, StoreError, internal};
 use airport_protocol::AgentId;
 use rusqlite::{Transaction, params};
 

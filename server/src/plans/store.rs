@@ -1,11 +1,12 @@
 use crate::contract::{EventType, ServerEvent, ServerEventData};
+use crate::events::insert_event_tx;
 use crate::plans::contract::{Plan, PlanActor, PlanEventData, PlanState, PlanStep};
 pub use crate::plans::flight_store::{create_flight_plan, get_plan_by_flight, update_flight_plan};
 pub(super) use crate::plans::persistence::{
     insert_plan_tx, load_plan_conn, load_plan_step_conn, save_plan_tx,
 };
 use crate::plans::rules::{PlanChange, apply_act};
-use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, internal};
+use crate::store::{Store, StoreConfig, StoreError, internal};
 use rusqlite::{OptionalExtension, Transaction, params};
 
 pub const PLANS_DDL: &str = "

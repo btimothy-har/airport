@@ -38,7 +38,7 @@ describeCli("airport tower end CLI specs", target => {
 		expect(blocked.stderr).toContain(`tower '${created.id}' still has 1 flight(s)`);
 
 		await admin.agents.deleteFlight(created.id, "owl-10");
-		const tok = await admin.http.mintToken({ role: "controller", tower_id: created.id, terminal_key: `controller:${created.id}` });
+		const tok = await admin.http.mintToken({ role: "controller", tower_id: created.id });
 		const ctrl = createClient({ baseUrl: f.server!.url, tokenFile: tok.token_file });
 		const ticket = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Held ticket", body: "Work" });
 		await admin.tickets.postUpdate(ticket.id, { state: "ready", text: "" });

@@ -768,7 +768,6 @@ describe("airport HTTP server", () => {
 				role: "controller",
 				tower_id: t1,
 				flight_id: null,
-				terminal_key: `controller:${t1}`,
 			}),
 		});
 		expect(mintRes.status).toBe(201);

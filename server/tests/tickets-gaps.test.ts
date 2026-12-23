@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { components } from "../../client/schema.d.ts";
-import { api, bearer, mintToken, mkTicket, postUpdate } from "./tickets-fixture.ts";
+import { api, bearer, mintToken, mkTicket, postUpdate, setFlightTerminal } from "./tickets-fixture.ts";
 import { testServerEnv } from "../../testing/server.ts";
 
 type AssignResp = components["schemas"]["AssignTicketResponse"];
@@ -123,8 +123,8 @@ async function setupWorld() {
 	const t1 = await mkTower(s.url, s.humanToken, "/work/repo-t1");
 	const t2 = await mkTower(s.url, s.humanToken, "/work/repo-t2");
 	const ctrl1 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t1, terminal_key: "ctrl1" });
-	const pilot1a = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term1" });
 	const pilot1a2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term1b" });
+	const pilot1a = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term1" });
 	const pilot1b = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f2", terminal_key: "term2" });
 	const ctrl2 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t2, terminal_key: "ctrl2" });
 	const pilot2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t2, flight_id: "f9", terminal_key: "term9" });
@@ -476,19 +476,19 @@ describe("releasing, claiming, and closing", () => {
 		const { url, humanToken } = await startAt();
 		const t1 = await mkTower(url, humanToken, "/work/repo-t1");
 		const ids = [];
-		for (const [tower_id, place_key, flight_id] of [
+		for (const [tower_id, place_key, terminal_key] of [
 			[t1, "/work/repo-t1", "fix_build"],
 			[t1, "/work/repo-t1", "fixXbuild"],
 			[t1, "/work/repo-t1", "FIX_BUILD"],
 		]) {
-			const pilot = await mintToken(url, humanToken, { role: "pilot", tower_id, flight_id, terminal_key: "p" });
+			const pilot = await mintToken(url, humanToken, { role: "pilot", tower_id, flight_id: "f1", terminal_key });
 			const t = await mkTicket(url, humanToken, { place_key, place_label: place_key });
 			await mustUpdate(url, humanToken, t.id, { state: "ready", text: "r" });
 			const claim = await mustUpdate(url, pilot, t.id, { state: "claimed", text: "c" });
-			expect(claim.ticket.holder).toBe(`${tower_id}/${flight_id}@p`);
+			expect(claim.ticket.holder).toBe(`${tower_id}/f1@${terminal_key}`);
 			ids.push(t.id);
 		}
-		const exact = await releaseAll(url, humanToken, { holder: `${t1}/fix_build@p`, reason: "finished" });
+		const exact = await releaseAll(url, humanToken, { holder: `${t1}/f1@fix_build`, reason: "finished" });
 		expect(exact.status).toBe(200);
 		expect(exact.body.tickets.map(t => t.id)).toEqual(ids.slice(0, 1));
 		const wildcard = await releaseAll(url, humanToken, { holder: `${t1}/%`, reason: "no such holder" });
@@ -504,6 +504,7 @@ describe("releasing, claiming, and closing", () => {
 		const assigned = await assignTicket(w.url, w.ctrl1, t.id, { terminal_key: "term2", seen_holder: `${w.t1}/f1@term1` });
 		expect(assigned.body.ticket.assigned_to).toBe("term2");
 
+		await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1b");
 		const rel = await mustUpdate(w.url, w.pilot1a2, t.id, { state: "ready", text: "released from sibling terminal" });
 		expect(rel.ticket).toMatchObject({ state: "ready", holder: null, assigned_to: null });
 	});
@@ -818,20 +819,6 @@ describe("controller news, state, and session rows", () => {
 		const t3 = await mkTicket(w.url, w.pilot1a, { title: "U3" });
 		const u2 = (await getTicket(w.url, w.ctrl1, t2.id)).body.updates[0]!.id;
 
-		expect(
-			(
-				await api(w.url, `/api/v1/towers/${w.t1}/flights/f1`, "PUT", bearer(w.ctrl1), {
-					callsign: "f1",
-					title: "f1",
-					charter: "work",
-					repo: { key: "/work/repo-t1", label: "Repo T1", main: "/work/repo-t1", folder: null },
-					effort: "med",
-					terminal: "term1",
-					launched: Date.now(),
-					copy: { kind: "full", path: "/work/wt/f1", branch: "wt/f1", base: "origin/main" },
-				})
-			).status,
-		).toBe(200);
 		for (const text of ["p1", "p2", "p3"]) {
 			expect(
 				(await api(w.url, `/api/v1/machine/towers/${w.t1}/messages`, "POST", bearer(w.pilot1a), { to: "controller", text })).status,
@@ -878,8 +865,8 @@ describe("controller news, state, and session rows", () => {
 
 	test("condition marks isolate across towers and survive a server restart", async () => {
 		const w = await setupWorld();
-		const f1T1 = await putFlight(w.url, w.humanToken, w.t1, "f1", "term1");
-		const f2T1 = await putFlight(w.url, w.humanToken, w.t1, "f2", "term2");
+		const f1T1 = await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term1");
+		const f2T1 = await setFlightTerminal(w.url, w.humanToken, w.t1, "f2", "term2");
 		const f1T2 = await putFlight(w.url, w.humanToken, w.t2, "f1", "term1");
 		const db = new Database(path.join(w.home, "airport.db"));
 		try {
@@ -933,7 +920,6 @@ describe("controller news, state, and session rows", () => {
 
 	test("re-registering a session ends the prior session id and worktree-only PATCH preserves omp_session_id", async () => {
 		const w = await setupWorld();
-		await putFlight(w.url, w.humanToken, w.t1, "f1", "term1");
 		const first = await regSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@term1`, "term1");
 		expect(first.status).toBe(201);
 		expect((await patchSession(w.url, w.ctrl1, w.t1, first.body.id, { omp_session_id: "omp-1" })).status).toBe(200);
@@ -942,6 +928,7 @@ describe("controller news, state, and session rows", () => {
 		expect(wtOnly.status).toBe(200);
 		expect(wtOnly.body).toMatchObject({ key: `${w.t1}/f1@term1`, terminal: "term1", worktree: "/work/wt-1", omp_session_id: "omp-1" });
 
+		await setFlightTerminal(w.url, w.humanToken, w.t1, "f1", "term2");
 		const second = await regSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@term2`, "term2", "run-2");
 		expect(second.status).toBe(201);
 		expect((await patchSession(w.url, w.ctrl1, w.t1, first.body.id, { worktree: "/work/wt-old" })).status).toBe(409);
@@ -952,7 +939,6 @@ describe("controller news, state, and session rows", () => {
 
 	test("session PATCH ignores missing key, case mismatches, and wildcards, list isolates by prefix and tower, and DELETE sessions is 405", async () => {
 		const w = await setupWorld();
-		await putFlight(w.url, w.humanToken, w.t1, "f1", "term1");
 		await putFlight(w.url, w.humanToken, w.t1, "fix-build", "term1");
 		await putFlight(w.url, w.humanToken, w.t1, "fixxbuild", "term2");
 		await putFlight(w.url, w.humanToken, w.t2, "fix-build", "term9");

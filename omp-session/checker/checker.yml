@@ -1,0 +1,31 @@
+# Read by each screenless flight-plan checker's omp through --config, which wins over the user's config.yml.
+# Enables the tools a checker is given (`read` has no enabled toggle) and confines the session using the same
+# pattern as omp-session/reporter/reporter.yml so personal advisor, memory, autolearn, goal, Auto-QA and
+# startup plan mode never leak into a check. "off" is quoted: bare, YAML reads it as false.
+bash:
+  # Checkers run tests and git inspection commands via bash.
+  enabled: true
+grep:
+  # Checkers search the disposable checkout via grep.
+  enabled: true
+glob:
+  # Checkers locate files in the disposable checkout via glob.
+  enabled: true
+plan:
+  # A screenless checker must never enter omp's built-in plan mode.
+  defaultOnStartup: false
+advisor:
+  # No passive advisor reviews or injects notes into a checker run.
+  enabled: false
+memory:
+  # No memory backend reads user memories into or retains from a checker run.
+  backend: "off"
+autolearn:
+  # No autolearn nudges on checker stop.
+  enabled: false
+goal:
+  # `--tools` does not hold back `goal` while `goal.enabled` is true.
+  enabled: false
+dev:
+  # `--tools` does not hold back `report_issue` while `dev.autoqa` is true (checker shell also unsets PI_AUTO_QA).
+  autoqa: false

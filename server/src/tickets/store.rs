@@ -1,6 +1,7 @@
 use crate::auth::{AuthIdentity, TokenRole};
 use crate::contract::{EventType, ServerEvent, ServerEventData};
-use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
+use crate::events::insert_event_tx;
+use crate::store::{Store, StoreError, internal, now_ms};
 use crate::tickets::contract::{
     CloseReason, CreateTicketRequest, LabelColour, LabelName, ListedTicket, Ticket,
     TicketCreatedEventData, TicketLabel, TicketPlace, TicketRef, TicketState, TicketUnderCount,
@@ -201,10 +202,9 @@ pub fn resolve_caller(store: &Store, id: &AuthIdentity) -> Result<CallerScope, S
             let (actor, flight_key, place_key) = match id.role {
                 TokenRole::Controller => (format!("controller:{tid}"), None, None),
                 TokenRole::Pilot => {
-                    let fid = id.flight_id.as_deref().unwrap_or("");
+                    let fid = id.callsign().unwrap_or("");
                     let fk = id
-                        .flight_id
-                        .as_deref()
+                        .callsign()
                         .filter(|f| !f.is_empty())
                         .map(|f| format!("{tid}\0{f}"));
                     (format!("{tid}/{fid}@{tk}"), fk, Some(tower_place))
