@@ -82,7 +82,7 @@ describeCli("airport install", target => {
 		}
 	});
 
-	test("installs from a checkout with --server, reinstalls idempotently keeping server mode, and reports replace and state-folder change", async () => {
+	test("installs from a checkout with --server and reinstalls idempotently keeping server mode", async () => {
 		const f = await createCliFixture({ server: true });
 		const t = checkoutTarget(target);
 		const sb = makeSandbox();
@@ -135,25 +135,29 @@ describeCli("airport install", target => {
 		} finally {
 			fs.renameSync(savedBin, cliBin);
 		}
+	});
 
-		// Reinstall with --server and a new AIRPORT_HOME reports both replace and state-folder change.
-		const newState = path.join(sb.root, "state-2");
-		const third = await f.run(t, ["install", sb.herdrHome, "--server", sb.fakeServer], {
-			env: sb.env({ AIRPORT_HOME: newState, AIRPORT_SERVER_HOME: srvHome }),
+	test("reinstall with --server reports replaced server binary, state-folder change, and server-address change", async () => {
+		const f = await createCliFixture({ server: true });
+		const t = checkoutTarget(target);
+		const sb = makeSandbox();
+		const srvHome = path.dirname(f.server!.urlFile);
+		const laidServer = path.join(sb.herdrHome, "airport", "bin", "airport-server");
+		const first = await f.run(t, ["install", sb.herdrHome, "--server", sb.fakeServer], {
+			env: sb.env({ AIRPORT_SERVER_HOME: srvHome }),
 		});
-		expect([third.code, third.stderr]).toEqual([0, ""]);
-		expect(third.stdout).toContain(`State folder changed: was ${sb.state}, now ${newState}: running sessions stay in the old folder; install again with AIRPORT_HOME=${sb.state} to keep it.`);
-		const tokenFile = path.join(srvHome, "human-token");
-		expect(third.stdout).toContain(`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${srvHome} AIRPORT_ADMIN_TOKEN_FILE=${tokenFile} ${laidServer} serve\`).`);
+		expect([first.code, first.stderr]).toEqual([0, ""]);
 
-		// Changing AIRPORT_SERVER_HOME on a --server reinstall prints the server-address-changed advice.
+		const newState = path.join(sb.root, "state-2");
 		const srvHome2 = path.join(sb.root, "srv-home-2");
-		const fourth = await f.run(t, ["install", sb.herdrHome, "--server", sb.fakeServer], {
+		const reinstall = await f.run(t, ["install", sb.herdrHome, "--server", sb.fakeServer], {
 			env: sb.env({ AIRPORT_HOME: newState, AIRPORT_SERVER_HOME: srvHome2 }),
 		});
-		expect([fourth.code, fourth.stderr]).toEqual([0, ""]);
-		expect(fourth.stdout).toContain(`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${srvHome2} AIRPORT_ADMIN_TOKEN_FILE=${tokenFile} ${laidServer} serve\`).`);
-		expect(fourth.stdout).toContain("Server address changed: running sessions keep the old server connection until restarted — end and start each session afresh before using it again (end each controller's omp so the airport starts it again; end each flight's omp and ask its tower's controller to start the flight again with `flight start`).");
+		expect([reinstall.code, reinstall.stderr]).toEqual([0, ""]);
+		expect(reinstall.stdout).toContain(`State folder changed: was ${sb.state}, now ${newState}: running sessions stay in the old folder; install again with AIRPORT_HOME=${sb.state} to keep it.`);
+		const tokenFile = path.join(srvHome, "human-token");
+		expect(reinstall.stdout).toContain(`Replaced bin/airport-server: a running server keeps the old build until restarted (run \`airport server-agent on\` on macOS, or stop and start \`AIRPORT_SERVER_HOME=${srvHome2} AIRPORT_ADMIN_TOKEN_FILE=${tokenFile} ${laidServer} serve\`).`);
+		expect(reinstall.stdout).toContain("Server address changed: running sessions keep the old server connection until restarted — end and start each session afresh before using it again (end each controller's omp so the airport starts it again; end each flight's omp and ask its tower's controller to start the flight again with `flight start`).");
 	});
 
 	test("refuses first install without --server without writing", async () => {
