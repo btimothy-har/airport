@@ -233,6 +233,7 @@ mod tests {
     use crate::plans::PlanState;
     use crate::tickets::TicketState;
     use crate::workspace::{WorkspaceAsk, WorkspaceAuthor, WorkspaceMessage};
+    use airport_protocol::{Callsign, FlightId};
 
     #[test]
     fn every_server_event_variant_round_trips_losslessly() {
@@ -358,7 +359,8 @@ mod tests {
                 EventType::FlightUpdated,
                 ServerEventData::FlightUpdated(FlightEventData {
                     tower_id: "t1".into(),
-                    flight_id: "falcon-1".into(),
+                    flight_id: FlightId::new("fl_0000000000000001"),
+                    callsign: Callsign::new("hawk-1"),
                     removed: false,
                 }),
             ),

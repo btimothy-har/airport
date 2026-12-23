@@ -68,7 +68,6 @@ describe("agents client", () => {
 	test("flight records can be put, listed, guarded with expectedTerminal, and deleted", async () => {
 		const { agents, towerId } = await agentsAtTower();
 		const base = {
-			id: "f1",
 			callsign: "f1",
 			title: "Test flight",
 			charter: "Build client",
@@ -178,7 +177,6 @@ describe("agents client", () => {
 		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
 		const t1 = (await admin.agents.createTower({ place_key: "/tmp/t1", folder: "/tmp/t1" })).id;
 		await admin.agents.upsertFlight(t1, "a", {
-			id: "a",
 			callsign: "a",
 			title: "Parser",
 			charter: "work",

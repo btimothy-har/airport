@@ -93,7 +93,6 @@ async function putFlight(srv: RunningServer, towerId: string, repo: string, id: 
 		method: "PUT",
 		headers: hdrs(srv.humanToken),
 		body: JSON.stringify({
-			id,
 			callsign: id,
 			title: id,
 			charter: "work",

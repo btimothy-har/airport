@@ -85,7 +85,7 @@ async function setupWorld() {
 			method: "PUT",
 			headers: { ...bearer(tok), "content-type": "application/json" },
 			body: JSON.stringify({
-				id, callsign: id, title: id, charter: "work",
+				callsign: id, title: id, charter: "work",
 				repo: { key: "/repo/one", label: "repo", main: "/repo/one", folder: null },
 				effort: "med", terminal, launched: Date.now(),
 				copy: { kind: "full", path: wt, branch: `wt/${id}`, base: "main" },

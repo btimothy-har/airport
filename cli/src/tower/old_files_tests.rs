@@ -4,8 +4,8 @@ use crate::test_support::FakeHttp;
 use airport_machine::controller::{CONTROLLER_TEMPLATE, SpacePaths};
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_protocol::{
-    ControllerRecord, FlightRecord, FlightStatus, PlaceRef, Tower, WorkingCopyKind,
-    WorkingCopyRecord,
+    Callsign, ControllerRecord, FlightId, FlightRecord, FlightStatus, PlaceRef, Tower,
+    WorkingCopyKind, WorkingCopyRecord,
 };
 use std::fs;
 use std::sync::Mutex;
@@ -82,9 +82,9 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
             launched: 1_000,
         }),
     };
-    let mk_fl = |id: &str, term: &str| FlightRecord {
-        id: id.into(),
-        callsign: id.into(),
+    let mk_fl = |id: &str, callsign: &str, term: &str| FlightRecord {
+        id: FlightId::new(id),
+        callsign: Callsign::new(callsign),
         status: FlightStatus::Open,
         closed_at: None,
         title: "T".into(),
@@ -119,15 +119,15 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
     .unwrap();
     let flights1 = serde_json::to_string(&serde_json::json!({
         "flights": [
-            mk_fl("f1", "t-f1"),
-            mk_fl("f2", "t-shell"),
-            mk_fl("f3", "t-exited"),
-            mk_fl("f4", "t-bad"),
-            mk_fl("f5", "t-numlbl"),
-            mk_fl("f6", "t-wrong-tower"),
-            mk_fl("f7", "t-wrong-role"),
-            mk_fl("f8", "t-wrong-flight"),
-            mk_fl("f9", "t-legacy")
+            mk_fl("fl_0000000000000001", "f1", "t-f1"),
+            mk_fl("fl_0000000000000002", "f2", "t-shell"),
+            mk_fl("fl_0000000000000003", "f3", "t-exited"),
+            mk_fl("fl_0000000000000004", "f4", "t-bad"),
+            mk_fl("fl_0000000000000005", "f5", "t-numlbl"),
+            mk_fl("fl_0000000000000006", "f6", "t-wrong-tower"),
+            mk_fl("fl_0000000000000007", "f7", "t-wrong-role"),
+            mk_fl("fl_0000000000000008", "f8", "t-wrong-flight"),
+            mk_fl("fl_0000000000000009", "f9", "t-legacy")
         ]
     }))
     .unwrap();

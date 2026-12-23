@@ -143,7 +143,6 @@ async function putFlight(baseUrl: string, token: string, towerId: string, id: st
 			await req(`${baseUrl}/api/v1/towers/${towerId}/flights/${id}`, token, {
 				method: "PUT",
 				body: JSON.stringify({
-					id,
 					callsign: id,
 					title: `flight ${id}`,
 					charter: "c",

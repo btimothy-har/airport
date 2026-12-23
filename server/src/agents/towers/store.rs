@@ -8,11 +8,11 @@ use crate::agents::towers::contract::{
     TowerStatusPlanSummary, TowerStatusQueue, TowerStatusResponse, TowerStatusTicketRef,
     UpdateControllerStateRequest, UpdateTowerRequest,
 };
-use crate::contract::ServerEvent;
+use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::message_board::store::unread_pilot_posts;
 use crate::store::{
-    Store, StoreError, TOWER_SELECT, internal, now_ms, row_to_tower, validate_workspace_id,
-    workspace_conflict,
+    Store, StoreError, TOWER_SELECT, insert_event_tx, internal, now_ms, row_to_tower,
+    validate_workspace_id, workspace_conflict,
 };
 use crate::tickets::news::{controller_news, newest_update_id, open_ticket_titles};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -255,6 +255,143 @@ fn read_controller_state(
     })
 }
 
+pub fn create_tower(
+    store: &Store,
+    req: crate::agents::towers::CreateTowerRequest,
+    events_tx: &broadcast::Sender<ServerEvent>,
+) -> Result<Tower, StoreError> {
+    let id = crate::store::mint_tower_id()?;
+    let place_key = crate::identifiers::validate_place_key("place_key", &req.place_key)
+        .map_err(StoreError::BadRequest)?;
+    let folder = match req.folder {
+        Some(raw) => {
+            let t = raw.trim().to_string();
+            if t.is_empty() {
+                return Err(StoreError::BadRequest("folder must be non-empty".into()));
+            }
+            t
+        }
+        None => place_key.clone(),
+    };
+    let label = match req.label {
+        Some(raw) => {
+            let t = raw.trim().to_string();
+            if t.is_empty() {
+                return Err(StoreError::BadRequest("label must be non-empty".into()));
+            }
+            t
+        }
+        None => std::path::Path::new(&place_key)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("/")
+            .to_string(),
+    };
+    let controller_terminal_key = req
+        .controller_terminal_key
+        .or_else(|| Some(format!("controller:{id}")));
+    let workspace_id = req
+        .workspace_id
+        .as_deref()
+        .map(validate_workspace_id)
+        .transpose()?;
+    let repo_json = req
+        .repo
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(internal)?;
+    let controller_json = req
+        .controller
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(internal)?;
+    let reports_enabled = req.reports_enabled.unwrap_or(false);
+    let at = now_ms();
+    let cfg = store.cfg();
+    let tower = Tower {
+        id,
+        place_key,
+        folder,
+        label,
+        created_at: at,
+        ended_at: None,
+        workspace_id: workspace_id.map(str::to_owned),
+        space_folder: req.space_folder,
+        repo: req.repo,
+        reports_enabled,
+        controller_terminal_key,
+        controller: req.controller,
+    };
+    store.with_conn(|conn| {
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(internal)?;
+        let active_exists: bool = tx
+            .query_row(
+                "SELECT EXISTS(
+                     SELECT 1 FROM towers t
+                     JOIN tower_state ts ON ts.tower_id = t.id
+                     WHERE t.place_key = ?1 AND ts.ended_at IS NULL
+                 )",
+                params![tower.place_key],
+                |r| r.get(0),
+            )
+            .map_err(internal)?;
+        if active_exists {
+            return Err(StoreError::Conflict(format!(
+                "an active tower already exists for place '{}'",
+                tower.place_key
+            )));
+        }
+        let newest = crate::tickets::news::newest_update_id(&tx)?;
+        tx.execute(
+            "INSERT INTO towers (id, place_key, folder, label, created_log_cursor, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                tower.id,
+                tower.place_key,
+                tower.folder,
+                tower.label,
+                newest,
+                tower.created_at,
+            ],
+        )
+        .map_err(internal)?;
+        if let Err(err) = tx.execute(
+            "INSERT INTO tower_state (tower_id, workspace_id, space_folder, repo_json, reports_enabled, controller_terminal_key, controller_json, ended_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL)",
+            params![
+                tower.id,
+                tower.workspace_id,
+                tower.space_folder,
+                repo_json,
+                i64::from(tower.reports_enabled),
+                tower.controller_terminal_key,
+                controller_json,
+            ],
+        ) {
+            if let Some(conflict) = workspace_conflict(&err, tower.workspace_id.as_deref()) {
+                return Err(conflict);
+            }
+            return Err(internal(err));
+        }
+        let event = insert_event_tx(
+            &tx,
+            cfg,
+            EventType::TowerCreated,
+            Some(tower.id.clone()),
+            at,
+            ServerEventData::TowerCreated(tower.clone()),
+        )?;
+        tx.commit().map_err(internal)?;
+        let _ = events_tx.send(event);
+        Ok(tower)
+    })
+}
+
 pub fn update_tower(
     store: &Store,
     tower_id: &str,
@@ -326,6 +463,13 @@ pub fn update_tower(
             )));
         }
 
+        if let Some(next) = &req.repo
+            && next.main != existing.folder
+        {
+            return Err(StoreError::BadRequest(
+                "tower repo.main must match tower folder".into(),
+            ));
+        }
         if let (Some(prev), Some(next)) = (&existing.repo, &req.repo)
             && prev.key != next.key
         {
@@ -883,7 +1027,7 @@ pub(crate) fn read_tower_status_conn(
                 let (act, act_at) = if parsed_presence == Some(SessionPresence::Ended) {
                     (None, None)
                 } else {
-                    herdr.flight_terminal_activity(tower_id, fr.callsign.as_str(), &fr.terminal)
+                    herdr.flight_terminal_activity(tower_id, &fr.callsign, &fr.terminal)
                 };
                 (
                     Some(s.run_id),
@@ -897,8 +1041,7 @@ pub(crate) fn read_tower_status_conn(
             }
             None => (None, None, None, None, None, None, None),
         };
-        let can_see_plan = pilot_flight_id
-            .is_none_or(|pfid| pfid == fr.id.as_str() || pfid == fr.callsign.as_str());
+        let can_see_plan = pilot_flight_id.is_none_or(|pfid| pfid == fr.callsign.as_str());
         let plan = if can_see_plan {
             let row = conn
                 .query_row(
@@ -963,7 +1106,6 @@ pub(crate) fn read_tower_status_conn(
                 && row.assigned_to.as_deref().is_some_and(|a| {
                     a == fr.terminal.as_str()
                         || a == fr.callsign.as_str()
-                        || a == fr.id.as_str()
                         || a == sk.as_str()
                 })
             {

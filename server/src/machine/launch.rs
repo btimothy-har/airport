@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use airport_machine::flight_state::{flight_session_key, is_main};
+use airport_machine::flight_state::flight_session_key;
 use airport_machine::host::{ProcessEnv, user_shell};
 use airport_machine::launch::{
     LAUNCH_TURN_WAIT_MS, LaunchRestart, ServerUrlArg, flight_shell_argv, flight_shell_line,
@@ -12,7 +12,7 @@ use airport_machine::launch::{
 };
 use airport_machine::text::prompt_line;
 use airport_machine::{HerdrClient, HerdrError, RunTerminal, WaitReason};
-use airport_protocol::{FlightRecord, Tower};
+use airport_protocol::Tower;
 use rusqlite::TransactionBehavior;
 
 use crate::agents::sessions::store::list_sessions as list_session_rows;
@@ -132,12 +132,12 @@ pub async fn launch_flight<F>(
     state: &AppState,
     client: &HerdrClient,
     tower: &Tower,
-    flight: &FlightRecord,
+    flight: &airport_protocol::UpsertFlightRequest,
     spec: LaunchSpec<'_>,
     record: F,
 ) -> Result<String, LaunchError>
 where
-    F: FnOnce(&FlightRecord) -> Result<(), String> + Send + 'static,
+    F: FnOnce(&airport_protocol::UpsertFlightRequest) -> Result<(), String> + Send + 'static,
 {
     let run_id = new_run_id().map_err(LaunchError::internal)?;
 
@@ -271,7 +271,7 @@ where
                     .find(|r| r.key == session)
                     .and_then(|r| r.worktree)
                     .filter(|w| !w.is_empty())
-                    && !is_main(&flight_owned, Path::new(&wt))
+                    && !airport_machine::flight_state::is_main_for_repo(&flight_owned.repo, Path::new(&wt))
                 {
                     let live = read_live_terminals(&state_owned).map_err(|_| {
                         (
@@ -282,7 +282,8 @@ where
                     let others = others_in_worktree(
                         &state_owned,
                         &tower_owned,
-                        &flight_owned,
+                        &flight_owned.callsign,
+                        &flight_owned.repo,
                         Path::new(&wt),
                         &live,
                         reveal_other_towers,

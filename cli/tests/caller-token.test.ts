@@ -77,7 +77,7 @@ describeCli("caller-token selection", target => {
 		const owlTerm = f.world.shell(f.repo);
 		f.world.setState(owlTerm, "finished", "idle");
 		await admin.agents.upsertFlight(towerId, "owl-1", {
-			id: "owl-1", callsign: "owl-1", title: "Existing flight", charter: "Work",
+			callsign: "owl-1", title: "Existing flight", charter: "Work",
 			repo: { key: f.placeKey, label: "alpha", main: f.repo }, terminal: owlTerm, launched: 1000,
 			copy: { kind: "full", path: f.repo, branch: "wt/owl-1", base: "refs/heads/main" },
 		});

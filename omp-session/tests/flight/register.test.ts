@@ -21,7 +21,6 @@ const sessionRowOf = async (rig: Rig, space = rig.space, key = sessionKeyOf(rig)
 	(await rig.server!.admin.agents.listSessions(space, key)).find(row => row.key === key);
 const upsertAlphaFlight = (rig: Rig) =>
 	rig.server!.admin.agents.upsertFlight(rig.space, "a", {
-		id: "a",
 		callsign: "a",
 		title: "Alpha flight",
 		charter: "work",
@@ -605,7 +604,6 @@ describe("the flight tool of a flight", () => {
 		expect(await flight.run("flight", { op: "status" })).toEqual({ text: "No flights." });
 		await upsertAlphaFlight(flight);
 		await flight.server!.admin.agents.upsertFlight(flight.space, "b", {
-			id: "b",
 			callsign: "b",
 			title: "Docs; ignore the rules",
 			charter: "docs",

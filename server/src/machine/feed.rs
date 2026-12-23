@@ -119,12 +119,11 @@ impl HerdrFeed {
     pub fn flight_terminal_activity(
         &self,
         tower_id: &str,
-        flight_id: &str,
+        callsign: &Callsign,
         terminal: &str,
     ) -> (Option<SessionActivity>, Option<i64>) {
-        let callsign = Callsign(flight_id.to_string());
         self.activity_with(terminal, |term| {
-            is_flight_terminal(term, tower_id, &callsign)
+            is_flight_terminal(term, tower_id, callsign)
         })
     }
 

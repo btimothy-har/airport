@@ -249,7 +249,6 @@ describe("flight", () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const admin = controller.server!.admin;
 		await admin.agents.upsertFlight(controller.space, "a", {
-			id: "a",
 			callsign: "a",
 			title: "Parser",
 			charter: "Ship parser",
@@ -302,7 +301,7 @@ describe("flight", () => {
 						controller_presence: "live",
 						flights: [
 							{
-								id: "a",
+								id: "fl_0000000000000001",
 								callsign: "a",
 								title: "Parser",
 								terminal: "t7",

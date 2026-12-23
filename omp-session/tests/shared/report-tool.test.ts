@@ -193,7 +193,6 @@ describe("report", () => {
 			db.close();
 		}
 		const mkFlight = (id: string, title: string, repo: typeof ledger, terminal: string) => ({
-			id,
 			callsign: id,
 			title,
 			charter: "c",

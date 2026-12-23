@@ -139,7 +139,6 @@ describe("ticket: reading", () => {
 	test("a holder that is a listed flight of the tower shows as its callsign and title, its own claim still marked (you); any other holder shows whole", async () => {
 		const flight = await boot(SERVER_FLIGHT_ENV);
 		const mkFlight = (id: string, terminal: string, title: string) => ({
-			id,
 			callsign: id,
 			title,
 			charter: "c",

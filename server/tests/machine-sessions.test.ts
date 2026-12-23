@@ -8,7 +8,6 @@ afterEach(cleanupTestServers);
 
 function makeFlight(id: string, title: string, terminal: string, repo: string) {
 	return {
-		id,
 		callsign: id,
 		title,
 		charter: "scope",

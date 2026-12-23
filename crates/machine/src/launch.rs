@@ -1,7 +1,7 @@
 //! Flight naming, title normalization, role template and charter rendering helpers, and the in-memory launch turn.
 
 use crate::text::{escape_braces, is_js_ws};
-use airport_protocol::{Callsign, FlightEffort, FlightRecord, Tower};
+use airport_protocol::{Callsign, FlightEffort, Tower, UpsertFlightRequest};
 use std::collections::HashSet;
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -78,7 +78,7 @@ pub fn normalize_title(raw: &str) -> String {
 }
 
 /// Fills `{{flight}}`, `{{tower}}`, and `{{where}}` in one pass, pulling apart `{{`, `{%`, `{#`.
-pub fn flight_role(template: &str, flight: &FlightRecord, tower_label: &str) -> String {
+pub fn flight_role(template: &str, flight: &UpsertFlightRequest, tower_label: &str) -> String {
     let where_text = format!("in the {} repository", flight.repo.label);
     let (mut out, mut rest) = (String::with_capacity(template.len()), template);
     while let Some(start) = rest.find("{{") {
@@ -104,7 +104,7 @@ pub fn flight_role(template: &str, flight: &FlightRecord, tower_label: &str) -> 
     out
 }
 
-fn flight_charter(flight: &FlightRecord, restart: Option<&LaunchRestart>) -> String {
+fn flight_charter(flight: &UpsertFlightRequest, restart: Option<&LaunchRestart>) -> String {
     let prefix = match restart {
         Some(LaunchRestart::Continued) => format!("{REPO_RESTART}\n\n"),
         Some(LaunchRestart::Remade { was }) => format!(
@@ -325,7 +325,7 @@ impl<'a> ServerUrlArg<'a> {
 }
 
 pub fn flight_shell_line(
-    flight: &FlightRecord,
+    flight: &UpsertFlightRequest,
     restart: Option<&LaunchRestart>,
     run_id: &str,
     url: ServerUrlArg<'_>,
@@ -357,7 +357,7 @@ pub fn flight_shell_argv(
     home: &Path,
     install: &Path,
     tower: &Tower,
-    flight: &FlightRecord,
+    flight: &UpsertFlightRequest,
     tower_label: &str,
     role_path: &Path,
     restart: Option<&LaunchRestart>,
@@ -370,7 +370,7 @@ pub fn flight_shell_argv(
         line.to_string(),
         "flight".to_string(),
         flight_charter(flight, restart),
-        flight.callsign.0.clone(),
+        flight.callsign.as_str().to_string(),
         ps(install.join("omp-session/flight/flight.yml")),
         ps(home.to_path_buf()),
         tower.id.clone(),
@@ -435,12 +435,9 @@ mod tests {
 
     #[test]
     fn formats_role_escaping_and_restart_charters() {
-        use airport_protocol::{FlightStatus, PlaceRef, WorkingCopyKind, WorkingCopyRecord};
-        let flight = FlightRecord {
-            id: "owl-1".into(),
-            callsign: "owl-1".into(),
-            status: FlightStatus::Open,
-            closed_at: None,
+        use airport_protocol::{PlaceRef, WorkingCopyKind, WorkingCopyRecord};
+        let flight = UpsertFlightRequest {
+            callsign: Callsign::new("owl-1"),
             title: "Task".into(),
             charter: "Ship it".into(),
             repo: PlaceRef {

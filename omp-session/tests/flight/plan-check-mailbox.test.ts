@@ -119,7 +119,6 @@ async function openBuild() {
 	const pilot = createClient({ baseUrl: running.url, tokenFile: rig.server!.tokenFile });
 
 	await ctrl.agents.upsertFlight(towerId, "a", {
-		id: "a",
 		callsign: "a",
 		title: "a",
 		charter: "work",

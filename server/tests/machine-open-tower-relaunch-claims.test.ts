@@ -145,7 +145,7 @@ describe("POST /api/v1/machine/towers/open — relaunch errors/claims, argv/env,
 		// Without server.url file in home2, argv uses AIRPORT_SERVER_URL= instead of AIRPORT_SERVER_URL_FILE=.
 		expect(homePayload.argv.some(a => a.startsWith("AIRPORT_SERVER_URL="))).toBe(true);
 
-		// Row j: reattach refills missing folder and repo on the stored tower record.
+		// Row j: reattach keeps folder and repo fixed as created (no repo re-resolution on reopen).
 		const repoRefill = initGitRepo(path.join(realHome, "repo-refill"));
 		const refillTower = await readJson<{ id: string }>(
 			await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: repoRefill, folder: repoRefill }),
@@ -157,8 +157,7 @@ describe("POST /api/v1/machine/towers/open — relaunch errors/claims, argv/env,
 			await fetch(`${srv.url}/api/v1/towers/${refillTower.id}`, { headers: auth }),
 		);
 		expect(refilled.folder).toBe(repoRefill);
-		expect(refilled.repo?.main).toBe(repoRefill);
-		expect(refilled.repo?.key).toBe(path.join(repoRefill, ".git"));
+		expect(refilled.repo).toBeNull();
 		const repoFg = initGitRepo(path.join(realHome, "repo-fg"));
 		const repoCwd = initGitRepo(path.join(realHome, "repo-cwd"));
 		const repoSpace1 = initGitRepo(path.join(realHome, "repo-space-1"));

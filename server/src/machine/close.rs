@@ -90,8 +90,8 @@ pub async fn close_flight(
                 StatusCode::BAD_GATEWAY,
                 "herdr_error",
                 format!(
-                    "flight {flight_id}: terminal {} could not be ended ({err}): end it, then close again",
-                    flight.terminal
+                    "flight {}: terminal {} could not be ended ({err}): end it, then close again",
+                    flight.callsign, flight.terminal
                 ),
             );
         }
@@ -150,7 +150,8 @@ pub async fn close_flight(
     let others = match others_in_worktree(
         &state,
         &tower,
-        &flight,
+        &flight.callsign,
+        &flight.repo,
         Path::new(&flight.copy.path),
         &live,
         auth.identity.role == TokenRole::Human,
@@ -229,7 +230,7 @@ pub async fn close_flight(
         Err(err) => return map_err(err),
     };
 
-    let mut lines = vec![format!("closed {flight_id}")];
+    let mut lines = vec![format!("closed {}", flight.callsign)];
     if !released_tickets.is_empty() {
         let ids = released_tickets
             .iter()

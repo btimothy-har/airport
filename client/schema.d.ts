@@ -1483,7 +1483,8 @@ export interface components {
         /** @enum {string} */
         FlightEffort: "lo" | "med" | "hi";
         FlightEventData: {
-            flight_id: string;
+            callsign: components["schemas"]["Callsign"];
+            flight_id: components["schemas"]["FlightId"];
             removed: boolean;
             tower_id: string;
         };
@@ -2374,6 +2375,17 @@ export interface components {
             /** Format: int64 */
             archive_through?: number | null;
             labels?: string[] | null;
+        };
+        UpsertFlightRequest: {
+            callsign: components["schemas"]["Callsign"];
+            charter: string;
+            copy: components["schemas"]["WorkingCopyRecord"];
+            effort?: null | components["schemas"]["FlightEffort"];
+            /** Format: int64 */
+            launched: number;
+            repo: components["schemas"]["PlaceRef"];
+            terminal: string;
+            title: string;
         };
         /** @enum {string} */
         WaitOutcome: "idle_started" | "queued_aside" | "unconfirmed" | "withdrawn" | "failed";
@@ -5556,7 +5568,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["FlightRecord"];
+                "application/json": components["schemas"]["UpsertFlightRequest"];
             };
         };
         responses: {

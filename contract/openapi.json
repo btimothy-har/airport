@@ -4272,7 +4272,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/FlightRecord"
+                "$ref": "#/components/schemas/UpsertFlightRequest"
               }
             }
           },
@@ -7495,11 +7495,15 @@
         "required": [
           "tower_id",
           "flight_id",
+          "callsign",
           "removed"
         ],
         "properties": {
+          "callsign": {
+            "$ref": "#/components/schemas/Callsign"
+          },
           "flight_id": {
-            "type": "string"
+            "$ref": "#/components/schemas/FlightId"
           },
           "removed": {
             "type": "boolean"
@@ -11365,7 +11369,8 @@
               "null"
             ]
           }
-        }
+        },
+        "additionalProperties": false
       },
       "UpdateWorkspaceChannelRequest": {
         "type": "object",
@@ -11393,6 +11398,53 @@
             }
           }
         }
+      },
+      "UpsertFlightRequest": {
+        "type": "object",
+        "required": [
+          "callsign",
+          "title",
+          "charter",
+          "repo",
+          "terminal",
+          "launched",
+          "copy"
+        ],
+        "properties": {
+          "callsign": {
+            "$ref": "#/components/schemas/Callsign"
+          },
+          "charter": {
+            "type": "string"
+          },
+          "copy": {
+            "$ref": "#/components/schemas/WorkingCopyRecord"
+          },
+          "effort": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightEffort"
+              }
+            ]
+          },
+          "launched": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "repo": {
+            "$ref": "#/components/schemas/PlaceRef"
+          },
+          "terminal": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "WaitOutcome": {
         "type": "string",

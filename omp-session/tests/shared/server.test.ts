@@ -63,7 +63,6 @@ describe("omp-session against the server", () => {
 		expect(fs.existsSync(path.join(controller.home, "spaces", controller.space, "store.json"))).toBe(false);
 
 		await controller.server!.admin.agents.upsertFlight(controller.space, "a", {
-			id: "a",
 			callsign: "a",
 			title: "Build seam",
 			charter: "Add SessionStore",
@@ -124,7 +123,6 @@ describe("omp-session against the server", () => {
 	test("flight report scrubs blocked ticket titles of its own place even when another flight works in another repo", async () => {
 		const flight = await boot(SERVER_FLIGHT_ENV, { server: { reportsEnabled: true } });
 		await flight.server!.admin.agents.upsertFlight(flight.space, "b", {
-			id: "b",
 			callsign: "b",
 			title: "Other repo flight",
 			charter: "Work elsewhere",
@@ -448,7 +446,6 @@ describe("omp-session against the server", () => {
 	test("controller ticket operations work end to end against the server: file, ready ordering, under, after, label merge, colour, note, and close with optional text", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
 		await controller.server!.admin.agents.upsertFlight(controller.space, "b", {
-			id: "b",
 			callsign: "b",
 			title: "Second place flight",
 			charter: "Work in bravo",
@@ -1109,7 +1106,6 @@ describe("omp-session against the server", () => {
 	test("machine sendMessage reaches the real server for pilot-to-controller messages and surfaces machine refusals", async () => {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
 		await controller.server!.admin.agents.upsertFlight(controller.space, "a", {
-			id: "a",
 			callsign: "a",
 			title: "Build seam",
 			charter: "Add machine client",
@@ -1164,7 +1160,6 @@ describe("omp-session against the server", () => {
 			const wtPath = path.join(home, "wt-a");
 			fs.mkdirSync(wtPath, { recursive: true });
 			await admin.agents.upsertFlight(towerId, "a", {
-				id: "a",
 				callsign: "a",
 				title: "Park and close",
 				charter: "Test park and close",
@@ -1174,7 +1169,6 @@ describe("omp-session against the server", () => {
 				copy: { path: wtPath, branch: "wt/a", base: "main" },
 			});
 			await admin.agents.upsertFlight(towerId, "b", {
-				id: "b",
 				callsign: "b",
 				title: "No tab",
 				charter: "Refuse park",

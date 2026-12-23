@@ -8,7 +8,7 @@ use airport_machine::host::{atomic_symlink, write_file_0600};
 use airport_machine::launch::{
     FLIGHT_TEMPLATE, flight_role, flight_role_path, flight_token_id_path, flight_token_path,
 };
-use airport_protocol::{Callsign, FlightRecord, MintTokenRequest, TokenRole};
+use airport_protocol::{Callsign, MintTokenRequest, TokenRole};
 
 use crate::auth::AuthIdentity;
 use crate::auth::routes::revoke_and_close;
@@ -31,7 +31,7 @@ pub fn write_flight_role(
     install_dir: &Path,
     airport_home: &Path,
     space: &str,
-    flight: &FlightRecord,
+    flight: &airport_protocol::UpsertFlightRequest,
     tower_label: &str,
 ) -> Result<PathBuf, String> {
     let tpl_path = install_dir.join(FLIGHT_TEMPLATE);
@@ -136,17 +136,14 @@ mod tests {
     use super::*;
     use crate::store::{StoreConfig, internal};
     use airport_protocol::{
-        FlightEffort, FlightId, FlightStatus, PlaceRef, WorkingCopyKind, WorkingCopyRecord,
+        FlightEffort, PlaceRef, UpsertFlightRequest, WorkingCopyKind, WorkingCopyRecord,
     };
     use std::os::unix::fs::PermissionsExt;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    fn sample_flight() -> FlightRecord {
-        FlightRecord {
-            id: FlightId("falcon-10".into()),
-            callsign: Callsign("falcon-10".into()),
-            status: FlightStatus::Open,
-            closed_at: None,
+    fn sample_flight() -> UpsertFlightRequest {
+        UpsertFlightRequest {
+            callsign: Callsign::new("falcon-10"),
             title: "Build launch".into(),
             charter: "Ship it".into(),
             effort: Some(FlightEffort::Lo),
@@ -190,7 +187,7 @@ mod tests {
         let path = write_flight_role(&install, &ap_home, "tw_1", &flight, "repo-a").unwrap();
         assert_eq!(
             path,
-            flight_role_path(&ap_home, "tw_1", &Callsign("falcon-10".into()))
+            flight_role_path(&ap_home, "tw_1", &Callsign::new("falcon-10"))
         );
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
@@ -226,7 +223,7 @@ mod tests {
             })
             .unwrap();
         let connections = ConnectionRegistry::new();
-        let cs = Callsign("falcon-10".into());
+        let cs = Callsign::new("falcon-10");
         mint_flight_token(&store, &connections, &ap_home, "tw_1", &cs, "t_new").unwrap();
         let id_file = flight_token_id_path(&ap_home, "tw_1", &cs);
         let link = flight_token_path(&ap_home, "tw_1", &cs);

@@ -140,7 +140,6 @@ async function startWorld(opts: { withFlight?: boolean } = {}): Promise<TestWorl
 	});
 	if (opts.withFlight ?? true) {
 		await human.agents.upsertFlight(towerId, FLIGHT_ID, {
-			id: FLIGHT_ID,
 			callsign: FLIGHT_ID,
 			title: "Test flight",
 			charter: "Live omp test",

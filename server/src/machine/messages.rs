@@ -128,7 +128,7 @@ pub async fn send_message(
         Json(SendMessageResponse {
             delivery_id: Some(deliv.delivery.id),
             outcome: deliv.outcome,
-            text: format!("sent to {}", req.to),
+            text: format!("sent to {}", flight.callsign),
         }),
     )
         .into_response()

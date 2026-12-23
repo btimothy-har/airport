@@ -46,10 +46,10 @@ pub async fn park_flight(
         Err(resp) => return resp,
     };
     let Some(term) = flight_terminal(&live, &tower.id, &flight.callsign, &flight.terminal) else {
-        return conflict(format!("flight {flight_id}'s session has ended"));
+        return conflict(format!("flight {}'s session has ended", flight.callsign));
     };
     if term.state != TerminalState::Live {
-        return conflict(format!("flight {flight_id}'s session has ended"));
+        return conflict(format!("flight {}'s session has ended", flight.callsign));
     }
     if term.labels.get("herdr.tab").is_none_or(String::is_empty) {
         return conflict(format!("{} is in no tab: nothing to park", flight.terminal));

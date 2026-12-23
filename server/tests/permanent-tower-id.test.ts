@@ -245,7 +245,7 @@ test("ending a tower enforces auth and flights, cleans state atomically, is idem
 	expect((await patch(t1, { controller: { terminal: "p1", tab: "tab1", since: 1, launched: 1 } })).status).toBe(200);
 	expect((await request(`/towers/${t1}/sessions`, "POST", { key: `controller:${t1}`, terminal: "p1" }, ctrl.token)).status).toBe(201);
 	const flightBody = {
-		id: "owl-10", callsign: "owl-10", title: "Live", charter: "Work", terminal: "p2", launched: 1,
+		callsign: "owl-10", title: "Live", charter: "Work", terminal: "p2", launched: 1,
 		repo: { key: "/work/repo", label: "repo", main: "/work/repo" },
 		copy: { path: "/tmp/wt", branch: "wt/owl-10", base: "main" },
 	};

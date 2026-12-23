@@ -268,7 +268,7 @@ impl PlanCheckCoordinator {
         let flights = flights_store::list_flights(&self.store, tower_id)?;
         let flight = flights
             .into_iter()
-            .find(|f| f.id.as_str() == flight_id || f.callsign.as_str() == flight_id)
+            .find(|f| f.callsign.as_str() == flight_id)
             .ok_or_else(|| {
                 StoreError::NotFound(format!("flight {flight_id} not found in tower {tower_id}"))
             })?;

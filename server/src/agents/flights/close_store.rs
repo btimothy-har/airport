@@ -141,7 +141,8 @@ pub(crate) fn settle_and_delete_flight(
             now,
             ServerEventData::FlightUpdated(FlightEventData {
                 tower_id: tower_id.to_string(),
-                flight_id: flight_id.0.clone(),
+                flight_id: flight_id.clone(),
+                callsign: callsign.clone(),
                 removed: true,
             }),
         )?);
@@ -167,13 +168,12 @@ pub(crate) struct RestartSettlement {
 pub(crate) fn settle_session_for_restart(
     store: &Store,
     tower_id: &str,
-    flight_id: &str,
+    callsign: &Callsign,
     old_terminal: &str,
 ) -> Result<RestartSettlement, StoreError> {
     let cfg = store.cfg();
     let now = now_ms();
-    let callsign = Callsign::from(flight_id);
-    let own_key = flight_session_key(tower_id, &callsign, old_terminal);
+    let own_key = flight_session_key(tower_id, callsign, old_terminal);
     store.with_conn(|conn| {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)

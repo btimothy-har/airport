@@ -39,10 +39,10 @@ fn term(
     }
 }
 
-fn flight(id: &str, terminal: &str, launched: i64) -> FlightRecord {
+fn flight(flight_id: &str, id: &str, terminal: &str, launched: i64) -> FlightRecord {
     FlightRecord {
-        id: FlightId(id.into()),
-        callsign: Callsign(id.into()),
+        id: FlightId::new(flight_id),
+        callsign: Callsign::new(id),
         status: FlightStatus::Open,
         closed_at: None,
         title: id.into(),
@@ -98,11 +98,11 @@ async fn err_msg(resp: Response) -> String {
 async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
     let now = 1_000_000;
     let flights = vec![
-        flight("owl-1", "t1", now),
-        flight("wren-2", "t2", now),
-        flight("lark-3", "t3", now - 200_000),
-        flight("hawk-4", "t4", now - 50_000),
-        flight("finch-5", "t-foreign-owner", now),
+        flight("fl_0000000000000001", "owl-1", "t1", now),
+        flight("fl_0000000000000002", "wren-2", "t2", now),
+        flight("fl_0000000000000003", "lark-3", "t3", now - 200_000),
+        flight("fl_0000000000000004", "hawk-4", "t4", now - 50_000),
+        flight("fl_0000000000000005", "finch-5", "t-foreign-owner", now),
     ];
     let owl = &flights[0];
     let live: HashMap<String, Terminal> = [

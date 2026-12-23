@@ -244,7 +244,7 @@ fn apply_fresh_schema(conn: &mut Connection) -> Result<(), String> {
     Ok(())
 }
 
-fn mint_tower_id() -> Result<String, StoreError> {
+pub(crate) fn mint_tower_id() -> Result<String, StoreError> {
     use std::fmt::Write as _;
 
     let mut bytes = [0u8; 8];
@@ -396,138 +396,7 @@ impl Store {
         req: CreateTowerRequest,
         events_tx: &broadcast::Sender<ServerEvent>,
     ) -> Result<Tower, StoreError> {
-        let id = mint_tower_id()?;
-        let place_key = crate::identifiers::validate_place_key("place_key", &req.place_key)
-            .map_err(StoreError::BadRequest)?;
-        let folder = match req.folder {
-            Some(raw) => {
-                let t = raw.trim().to_string();
-                if t.is_empty() {
-                    return Err(StoreError::BadRequest("folder must be non-empty".into()));
-                }
-                t
-            }
-            None => place_key.clone(),
-        };
-        let label = match req.label {
-            Some(raw) => {
-                let t = raw.trim().to_string();
-                if t.is_empty() {
-                    return Err(StoreError::BadRequest("label must be non-empty".into()));
-                }
-                t
-            }
-            None => Path::new(&place_key)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .filter(|s| !s.is_empty())
-                .unwrap_or("/")
-                .to_string(),
-        };
-        let controller_terminal_key = req
-            .controller_terminal_key
-            .or_else(|| Some(format!("controller:{id}")));
-        let workspace_id = req
-            .workspace_id
-            .as_deref()
-            .map(validate_workspace_id)
-            .transpose()?;
-        let repo_json = req
-            .repo
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()
-            .map_err(internal)?;
-        let controller_json = req
-            .controller
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()
-            .map_err(internal)?;
-        let reports_enabled = req.reports_enabled.unwrap_or(false);
-        let at = now_ms();
-        let tower = Tower {
-            id,
-            place_key,
-            folder,
-            label,
-            created_at: at,
-            ended_at: None,
-            workspace_id: workspace_id.map(str::to_owned),
-            space_folder: req.space_folder,
-            repo: req.repo,
-            reports_enabled,
-            controller_terminal_key,
-            controller: req.controller,
-        };
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|e| StoreError::Internal(e.to_string()))?;
-        let tx = conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(internal)?;
-        let active_exists: bool = tx
-            .query_row(
-                "SELECT EXISTS(
-                     SELECT 1 FROM towers t
-                     JOIN tower_state ts ON ts.tower_id = t.id
-                     WHERE t.place_key = ?1 AND ts.ended_at IS NULL
-                 )",
-                params![tower.place_key],
-                |r| r.get(0),
-            )
-            .map_err(internal)?;
-        if active_exists {
-            return Err(StoreError::Conflict(format!(
-                "an active tower already exists for place '{}'",
-                tower.place_key
-            )));
-        }
-        let newest = crate::tickets::news::newest_update_id(&tx)?;
-        tx.execute(
-            "INSERT INTO towers (id, place_key, folder, label, created_log_cursor, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                tower.id,
-                tower.place_key,
-                tower.folder,
-                tower.label,
-                newest,
-                tower.created_at,
-            ],
-        )
-        .map_err(internal)?;
-        if let Err(err) = tx.execute(
-            "INSERT INTO tower_state (tower_id, workspace_id, space_folder, repo_json, reports_enabled, controller_terminal_key, controller_json, ended_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL)",
-            params![
-                tower.id,
-                tower.workspace_id,
-                tower.space_folder,
-                repo_json,
-                i64::from(tower.reports_enabled),
-                tower.controller_terminal_key,
-                controller_json,
-            ],
-        ) {
-            if let Some(conflict) = workspace_conflict(&err, tower.workspace_id.as_deref()) {
-                return Err(conflict);
-            }
-            return Err(internal(err));
-        }
-        let event = insert_event_tx(
-            &tx,
-            self.cfg,
-            EventType::TowerCreated,
-            Some(tower.id.clone()),
-            at,
-            ServerEventData::TowerCreated(tower.clone()),
-        )?;
-        tx.commit().map_err(internal)?;
-        // Broadcast while still holding the SQLite lock so subscribers see commit id order.
-        let _ = events_tx.send(event);
-        Ok(tower)
+        crate::agents::towers::store::create_tower(self, req, events_tx)
     }
 
     pub fn append_event(

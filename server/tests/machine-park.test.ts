@@ -88,7 +88,6 @@ async function setupTower(srv: RunningServer, flights: Array<[string, string]>):
 			method: "PUT",
 			headers: { authorization: `Bearer ${srv.humanToken}`, "content-type": "application/json" },
 			body: JSON.stringify({
-				id,
 				callsign: id,
 				title: id,
 				charter: "work",

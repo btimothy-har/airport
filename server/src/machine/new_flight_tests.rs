@@ -140,7 +140,7 @@ async fn done_ticket_with_later_controller_note_still_reserves_finishing_flight_
         h.state.clone(),
         "tw_1".into(),
         NewFlightRequest {
-            id: Some("heron-13".into()),
+            id: Some(airport_protocol::Callsign::new("heron-13")),
             title: "Reuse".into(),
             charter: "Go".into(),
             repo: None,

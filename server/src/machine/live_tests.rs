@@ -51,10 +51,10 @@ fn term(
     }
 }
 
-fn flight(id: &str, terminal: &str, main: &Path, launched: i64) -> FlightRecord {
+fn flight(flight_id: &str, id: &str, terminal: &str, main: &Path, launched: i64) -> FlightRecord {
     FlightRecord {
-        id: FlightId(id.into()),
-        callsign: Callsign(id.into()),
+        id: FlightId::new(flight_id),
+        callsign: Callsign::new(id),
         status: FlightStatus::Open,
         closed_at: None,
         title: id.into(),
@@ -113,10 +113,10 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         .unwrap();
     let now = now_ms();
     let flights = vec![
-        flight("owl-1", "t1", &repo, now),
-        flight("wren-2", "t2", &repo, now),
-        flight("lark-3", "t3", &repo, now - 200_000),
-        flight("hawk-4", "t4", &repo, now),
+        flight("fl_0000000000000001", "owl-1", "t1", &repo, now),
+        flight("fl_0000000000000002", "wren-2", "t2", &repo, now),
+        flight("fl_0000000000000003", "lark-3", "t3", &repo, now - 200_000),
+        flight("fl_0000000000000004", "hawk-4", "t4", &repo, now),
     ];
 
     // Disconnected Herdr -> 503 herdr_unavailable
@@ -278,10 +278,11 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         others_in_worktree(
             &state,
             &tower,
-            &flights[0],
+            &flights[0].callsign,
+            &flights[0].repo,
             &shared_wt,
             &read_live_terminals(&state).unwrap(),
-            true
+            true,
         )
         .unwrap()
         .iter()

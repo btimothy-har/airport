@@ -115,8 +115,8 @@ pub async fn start_flight(
             .is_some_and(|w| !w.is_empty() && is_main(&flight, Path::new(w)));
     if sess_state == SessionState::Starting || (sess_state == SessionState::Live && !unplaced) {
         return conflict(format!(
-            "flight {flight_id} is already running as {}",
-            flight.terminal
+            "flight {} is already running as {}",
+            flight.callsign, flight.terminal
         ));
     }
 
@@ -132,7 +132,8 @@ pub async fn start_flight(
             };
         if !others.is_empty() {
             return conflict(format!(
-                "flight {flight_id}: its worktree {} is the worktree of {}: bring it to the user",
+                "flight {}: its worktree {} is the worktree of {}: bring it to the user",
+                flight.callsign,
                 wt.display(),
                 others.join(", ")
             ));
@@ -159,7 +160,7 @@ pub async fn start_flight(
                 Err(err) => return map_err(err),
             };
             let repo_for_make = copy_repo.clone();
-            let id_for_make = flight_id.clone();
+            let id_for_make = flight.callsign.as_str().to_string();
             let place_key_for_make = tower.place_key.clone();
             let made = tokio::task::spawn_blocking(move || {
                 let env = ProcessEnv;
@@ -219,14 +220,14 @@ pub async fn start_flight(
                 && listed.state == TerminalState::Live
             {
                 return Err(StartFailure::Herdr(format!(
-                    "flight {flight_id}: terminal {} could not be ended ({err}): end it, then start again",
-                    flight.terminal
+                    "flight {}: terminal {} could not be ended ({err}): end it, then start again",
+                    flight.callsign, flight.terminal
                 )));
             }
             let settled = close_store::settle_session_for_restart(
                 &state_owned.store,
                 &tower.id,
-                flight.callsign.as_str(),
+                &flight.callsign,
                 &flight.terminal,
             )
             .map_err(StartFailure::Store)?;
@@ -269,7 +270,7 @@ pub async fn start_flight(
                     was: flight.copy.path.clone(),
                 }
             };
-            let mut next_flight = flight.clone();
+            let mut next_flight = flight.to_upsert();
             if let Some(c) = &made_copy {
                 next_flight.copy = WorkingCopyRecord::from(c);
             }
@@ -292,7 +293,8 @@ pub async fn start_flight(
             let store_rec = state_owned.store.clone();
             let events_rec = state_owned.events_tx.clone();
             let tower_rec = tower.id.clone();
-            let id_rec = flight_id.clone();
+            let id_rec = flight.id.clone();
+            let cs_rec = flight.callsign.clone();
             let old_term_rec = flight.terminal.clone();
             let conflict_rec = Arc::clone(&cas_conflict);
             let record_err_rec = Arc::clone(&record_store_err);
@@ -308,7 +310,7 @@ pub async fn start_flight(
                     &store_rec,
                     &events_rec,
                     &tower_rec,
-                    &id_rec,
+                    id_rec.as_str(),
                     next.clone(),
                     Some(&old_term_rec),
                 ) {
@@ -319,7 +321,7 @@ pub async fn start_flight(
                     Err(StoreError::Conflict(msg)) => {
                         conflict_rec.store(true, Ordering::SeqCst);
                         if msg.contains("is on terminal") {
-                            Err(format!("flight {id_rec} was started by another command"))
+                            Err(format!("flight {cs_rec} was started by another command"))
                         } else {
                             Err(msg)
                         }
@@ -344,7 +346,8 @@ pub async fn start_flight(
                     .map(|p| p.display().to_string())
                     .unwrap_or_default();
                 let mut lines = vec![format!(
-                    "started {flight_id} again as {address} in {wt_display}"
+                    "started {} again as {address} in {wt_display}",
+                    flight.callsign
                 )];
                 if let Some(c) = &made_copy {
                     lines.push(format!(

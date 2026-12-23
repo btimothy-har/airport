@@ -264,7 +264,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 
 		// Seed a retained closed flight heron-13 AND an open ticket held by it (E19).
 		const oldHeron = await human.agents.upsertFlight(tower.id, "heron-13", {
-			id: "heron-13",
 			callsign: "heron-13",
 			title: "Prior heron",
 			charter: "Prior work",
@@ -322,7 +321,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		// E19: pilot of jay-19 reports ticket done, jay-19 is closed; recreate returns 409 while ticket is done,
 		// then closing the ticket allows recreate with 201 and a new fl_ id while the prior closed row stays retained.
 		const oldJay = await human.agents.upsertFlight(tower.id, "jay-19", {
-			id: "jay-19",
 			callsign: "jay-19",
 			title: "Prior jay",
 			charter: "Prior work",
@@ -372,7 +370,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 				method: "PUT",
 				headers: { authorization: `Bearer ${srv.humanToken}`, "content-type": "application/json" },
 				body: JSON.stringify({
-					id: "race-1", callsign: "race-1", title: "Other", charter: "Other",
+					callsign: "race-1", title: "Other", charter: "Other",
 					repo: { key: repoA, label: "repo-a", main: repoA },
 					terminal: "t_other", launched: 1000,
 					copy: { kind: "full", path: repoA, branch: "b", base: "main" },

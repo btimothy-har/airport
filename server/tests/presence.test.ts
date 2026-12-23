@@ -306,7 +306,6 @@ describe("server session presence", () => {
 			method: "PUT",
 			headers: jsonBearer(ctrl.raw),
 			body: JSON.stringify({
-				id: "falcon-10",
 				callsign: "falcon-10",
 				title: "Presence views",
 				charter: "Test views",

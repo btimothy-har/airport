@@ -63,11 +63,11 @@ pub fn sessions_on_old_files<T: Transport + Clone, C: Clock + Clone>(
                 && let Some(labels) = info.get("labels")
                 && labels["airport.tower"].as_str() == Some(tower.id.as_str())
                 && labels["airport.role"].as_str() == Some("flight")
-                && labels["airport.flight"].as_str() == Some(flight.id.as_str())
+                && labels["airport.flight"].as_str() == Some(flight.callsign.as_str())
             {
                 named.push(format!(
                     "{label}'s flight {} (terminal {})",
-                    flight.id, flight.terminal
+                    flight.callsign, flight.terminal
                 ));
             }
         }

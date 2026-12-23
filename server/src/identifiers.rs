@@ -91,7 +91,7 @@ pub fn mint_flight_id() -> Result<airport_protocol::FlightId, crate::store::Stor
     let mut bytes = [0u8; 8];
     getrandom::getrandom(&mut bytes)
         .map_err(|e| crate::store::StoreError::Internal(format!("random flight id: {e}")))?;
-    Ok(airport_protocol::FlightId(format!(
+    Ok(airport_protocol::FlightId::new(format!(
         "fl_{:016x}",
         u64::from_be_bytes(bytes)
     )))

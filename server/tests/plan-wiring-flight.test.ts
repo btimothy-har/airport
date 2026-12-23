@@ -65,7 +65,7 @@ describe("a flight plan when its flight is closed or started again", () => {
 		expect(fs.readdirSync(checksDir)).toEqual([]);
 
 		expect((await api(ctx.srv, ctx.ctrl, "PUT", `/api/v1/towers/${ctx.towerId}/flights/owl-1`, {
-			id: "owl-1", callsign: "owl-1", title: "owl-1", charter: "work",
+			callsign: "owl-1", title: "owl-1", charter: "work",
 			repo: { key: ctx.repo, label: "repo", main: ctx.repo, folder: null },
 			effort: "med", terminal: "t2", launched: Date.now(),
 			copy: { kind: "full", path: ctx.wt, branch: "wt/owl-1", base: "main" },

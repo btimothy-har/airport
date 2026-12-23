@@ -1,5 +1,5 @@
 use crate::agents::flights::contract::{
-    FlightEffort, FlightEventData, FlightRecord, PlaceRef, WorkingCopyRecord,
+    FlightEffort, FlightEventData, FlightRecord, PlaceRef, UpsertFlightRequest, WorkingCopyRecord,
 };
 use crate::agents::towers::store::{require_active_tower, require_tower};
 use crate::contract::{EventType, ServerEvent, ServerEventData};
@@ -83,8 +83,8 @@ fn row_to_flight(r: &rusqlite::Row<'_>) -> rusqlite::Result<FlightRecord> {
         rusqlite::Error::FromSqlConversionFailure(10, rusqlite::types::Type::Text, Box::new(e))
     })?;
     Ok(FlightRecord {
-        id: FlightId(r.get(0)?),
-        callsign: Callsign(r.get(1)?),
+        id: FlightId::new(r.get::<_, String>(0)?),
+        callsign: Callsign::new(r.get::<_, String>(1)?),
         status,
         closed_at: r.get(3)?,
         title: r.get(4)?,
@@ -199,7 +199,7 @@ pub fn upsert_flight(
     events_tx: &broadcast::Sender<ServerEvent>,
     tower_id: &str,
     flight_id: &str,
-    req: FlightRecord,
+    req: UpsertFlightRequest,
     expected_terminal: Option<&str>,
 ) -> Result<FlightRecord, StoreError> {
     validate_tower_identifier("tower id", tower_id).map_err(StoreError::BadRequest)?;
@@ -308,6 +308,17 @@ pub fn upsert_flight(
             _ => {}
         }
         let saved = if let Some(cur) = existing {
+            if cur.callsign != req.callsign
+                || cur.title != req.title
+                || cur.charter != req.charter
+                || cur.repo != req.repo
+                || cur.effort != req.effort
+            {
+                return Err(StoreError::Conflict(format!(
+                    "flight '{}' identity fields (callsign, title, charter, repo, effort) are immutable",
+                    cur.id
+                )));
+            }
             tx.execute(
                 "UPDATE flight_state
                  SET copy_json = ?2, terminal = ?3, launched = ?4
@@ -330,7 +341,7 @@ pub fn upsert_flight(
             }
         } else {
             let minted_id = crate::identifiers::mint_flight_id()?;
-            let callsign = Callsign(flight_id.to_string());
+            let callsign = Callsign::new(flight_id);
             tx.execute(
                 "INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, effort, created_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -374,7 +385,8 @@ pub fn upsert_flight(
             at,
             ServerEventData::FlightUpdated(FlightEventData {
                 tower_id: tower_id.to_string(),
-                flight_id: saved.id.0.clone(),
+                flight_id: saved.id.clone(),
+                callsign: saved.callsign.clone(),
                 removed: false,
             }),
         )?;
@@ -457,7 +469,8 @@ pub fn delete_flight(
             at,
             ServerEventData::FlightUpdated(FlightEventData {
                 tower_id: tower_id.to_string(),
-                flight_id: existing.id.0,
+                flight_id: existing.id,
+                callsign: existing.callsign,
                 removed: true,
             }),
         )?;

@@ -18,7 +18,6 @@ const pilotClient = async (rig: Rig, flightId = "a", terminal = "t7", space = ri
 
 const addFlight = async (rig: Rig, id = "a", title = "Work on auth", terminal = "t7") => {
 	await rig.server!.admin.agents.upsertFlight(rig.space, id, {
-		id,
 		callsign: id,
 		title,
 		charter: "c",

@@ -178,7 +178,6 @@ export async function setupFlight(
 	const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: "owl-1", terminal_key: "t1" })).token;
 
 	expect((await api(srv, ctrl, "PUT", `/api/v1/towers/${tower.id}/flights/owl-1`, {
-		id: "owl-1",
 		callsign: "owl-1",
 		title: "owl-1",
 		charter: "work",

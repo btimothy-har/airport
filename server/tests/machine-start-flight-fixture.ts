@@ -121,7 +121,6 @@ export async function putFlight(
 		method: "PUT",
 		headers: hdrs(srv.humanToken),
 		body: JSON.stringify({
-			id,
 			callsign: id,
 			title: id,
 			charter: "work",

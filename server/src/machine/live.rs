@@ -3,8 +3,8 @@ use crate::contract::api_error;
 use crate::routes::{AppState, map_err};
 use crate::store::now_ms;
 use airport_machine::flight_state::{
-    SessionState, flight_of_session, flight_session_key, flight_session_prefix, is_main,
-    normalize_worktree, session_state_of_parts, tower_session_prefix,
+    SessionState, flight_session_key, flight_session_prefix, is_main, session_state_of_parts,
+    tower_session_prefix,
 };
 use airport_machine::text::prompt_line;
 use airport_machine::{Terminal, TerminalState};
@@ -64,7 +64,7 @@ pub(crate) fn is_session_terminal(term: &Terminal, tower_id: &str, session_key: 
         is_flight_terminal(
             term,
             tower_id,
-            &airport_protocol::Callsign::from(flight_of_session(session_key)),
+            &airport_machine::flight_state::callsign_of_session(session_key),
         )
     }
 }
@@ -160,23 +160,24 @@ pub(crate) fn tower_label(tower: &Tower) -> &str {
 pub(crate) fn others_in_worktree(
     state: &AppState,
     tower: &Tower,
-    flight: &FlightRecord,
+    callsign: &Callsign,
+    repo: &airport_protocol::PlaceRef,
     worktree: &Path,
     live: &HashMap<String, Terminal>,
     reveal_other_towers: bool,
 ) -> Result<Vec<String>, Response> {
     let (own_prefix, own_space) = (
-        flight_session_prefix(&tower.id, &flight.callsign),
+        flight_session_prefix(&tower.id, callsign),
         tower_session_prefix(&tower.id),
     );
-    let target = normalize_worktree(flight, worktree);
+    let target = airport_machine::flight_state::normalize_worktree_for_repo(repo, worktree);
     let mut out = Vec::new();
     for t in &state.store.list_towers(None, None).map_err(map_err)? {
         for row in sessions_store::list_sessions(&state.store, &t.id, None).map_err(map_err)? {
             let Some(wt) = row.worktree.as_deref().filter(|w| !w.is_empty()) else {
                 continue;
             };
-            let who = flight_of_session(&row.key);
+            let who = airport_machine::flight_state::callsign_of_session(&row.key);
             if row.key.starts_with(&own_prefix)
                 || normalize_worktree(flight, Path::new(wt)) != target
                 || !flight_terminal(live, &t.id, &Callsign::from(who), &row.terminal)
@@ -248,7 +249,8 @@ pub(crate) fn live_flight<'a>(
         let others = others_in_worktree(
             state,
             tower,
-            flight,
+            &flight.callsign,
+            &flight.repo,
             Path::new(&wt),
             &live,
             reveal_other_towers,

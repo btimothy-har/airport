@@ -1,4 +1,4 @@
-use crate::agents::flights::contract::{FlightRecord, FlightViewListResponse};
+use crate::agents::flights::contract::{FlightViewListResponse, UpsertFlightRequest};
 use crate::agents::flights::store;
 use crate::agents::require_tower_access;
 use crate::agents::sessions::store as sessions_store;
@@ -56,7 +56,7 @@ pub async fn upsert_flight(
     auth: AuthUser,
     Path((tower_id, flight_id)): Path<(String, String)>,
     ApiQuery(query): ApiQuery<FlightGuardQuery>,
-    payload: Result<Json<FlightRecord>, JsonRejection>,
+    payload: Result<Json<UpsertFlightRequest>, JsonRejection>,
 ) -> Response {
     if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
         return resp;

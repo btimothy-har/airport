@@ -728,7 +728,6 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		//    register flight f3 on term-f3 (other owner -> false), and flight f1 on term-f1-live (same flight -> true).
 		const putFlight = async (flightId: string, terminal: string) => {
 			const r = await api(w.url, `/api/v1/towers/${w.t1}/flights/${flightId}`, "PUT", bearer(w.ctrl1), {
-				id: flightId,
 				callsign: flightId,
 				title: flightId,
 				charter: "work",

@@ -60,23 +60,34 @@ fn worktree_root(dir: &Path) -> PathBuf {
 
 /// The folder used to compare `dir` against `flight`: Git worktree root for Git repository
 /// flights, exact real path for folder places.
-pub fn normalize_worktree(flight: &FlightRecord, dir: &Path) -> PathBuf {
-    if flight.repo.folder == Some(true) {
+pub fn normalize_worktree_for_repo(repo: &airport_protocol::PlaceRef, dir: &Path) -> PathBuf {
+    if repo.folder == Some(true) {
         real(dir)
     } else {
         worktree_root(dir)
     }
 }
 
+pub fn normalize_worktree(flight: &FlightRecord, dir: &Path) -> PathBuf {
+    normalize_worktree_for_repo(&flight.repo, dir)
+}
+
 /// Whether `dir` is inside the flight's main checkout.
+pub fn is_main_for_repo(repo: &airport_protocol::PlaceRef, dir: &Path) -> bool {
+    normalize_worktree_for_repo(repo, dir) == real(Path::new(&repo.main))
+}
+
 pub fn is_main(flight: &FlightRecord, dir: &Path) -> bool {
-    normalize_worktree(flight, dir) == real(Path::new(&flight.repo.main))
+    is_main_for_repo(&flight.repo, dir)
+}
+
+pub fn callsign_of_session(key: &str) -> Callsign {
+    Callsign::new(flight_of_session(key))
 }
 
 pub fn flight_session_key(space: &str, callsign: &Callsign, terminal: &str) -> String {
     [space, "/", callsign.as_str(), "@", terminal].concat()
 }
-
 pub fn flight_session_prefix(space: &str, callsign: &Callsign) -> String {
     [space, "/", callsign.as_str(), "@"].concat()
 }
@@ -211,11 +222,13 @@ mod tests {
 
     #[test]
     fn resolves_worktree_root_and_is_main_for_git_and_folder_flights() {
-        use airport_protocol::{FlightStatus, PlaceRef, WorkingCopyKind, WorkingCopyRecord};
+        use airport_protocol::{
+            Callsign, FlightId, FlightStatus, PlaceRef, WorkingCopyKind, WorkingCopyRecord,
+        };
         use std::fs;
         let sample = |repo: &Path, folder: Option<bool>| FlightRecord {
-            id: "owl-1".into(),
-            callsign: "owl-1".into(),
+            id: FlightId::new("fl_0000000000000001"),
+            callsign: Callsign::new("owl-1"),
             status: FlightStatus::Open,
             closed_at: None,
             title: "Task".into(),

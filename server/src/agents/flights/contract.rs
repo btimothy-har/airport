@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 pub use airport_protocol::{
-    FlightEffort, FlightListResponse, FlightRecord, InboxCondition, PlaceRef, WorkingCopyKind,
-    WorkingCopyRecord,
+    Callsign, FlightEffort, FlightId, FlightListResponse, FlightRecord, InboxCondition, PlaceRef,
+    UpsertFlightRequest, WorkingCopyKind, WorkingCopyRecord,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -38,7 +38,8 @@ pub struct InboxConditionEntry {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct FlightEventData {
     pub tower_id: String,
-    pub flight_id: String,
+    pub flight_id: FlightId,
+    pub callsign: Callsign,
     pub removed: bool,
 }
 

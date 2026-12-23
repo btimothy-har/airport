@@ -96,17 +96,16 @@ async function mintToken(url: string, humanAuth: Record<string, string>, body: R
 	return fs.readFileSync(data.token_file, "utf8").trim();
 }
 
-function sampleFlight(id: string, overrides: Partial<FlightRecord> = {}): FlightRecord {
+function sampleFlight(callsign: string, overrides: Record<string, unknown> = {}) {
 	return {
-		id,
-		callsign: id,
-		title: `Work on ${id}`,
-		charter: `Charter for ${id}`,
+		callsign,
+		title: `Work on ${callsign}`,
+		charter: `Charter for ${callsign}`,
 		repo: { key: "/tmp/repo-a/.git", label: "repo-a", main: "/tmp/repo-a", folder: null },
 		effort: "med",
-		terminal: `term-${id}`,
+		terminal: `term-${callsign}`,
 		launched: 1700000000000,
-		copy: { kind: "full", path: `/tmp/wt/${id}`, branch: `wt/${id}`, base: "refs/remotes/origin/main" },
+		copy: { kind: "full", path: `/tmp/wt/${callsign}`, branch: `wt/${callsign}`, base: "refs/remotes/origin/main" },
 		...overrides,
 	};
 }
@@ -173,7 +172,7 @@ describe("agents flights endpoints", () => {
 			expect(savedLater.callsign).toBe("falcon-10");
 			const evLater = await sse.nextEvent();
 			expect(evLater.event).toBe("flight_updated");
-			expect(evLater.data?.data).toEqual({ tower_id: towerId, flight_id: savedLater.id, removed: false });
+			expect(evLater.data?.data).toEqual({ tower_id: towerId, flight_id: savedLater.id, callsign: "falcon-10", removed: false });
 
 			const putEarlier = await fetch(`${first.url}/api/v1/towers/${towerId}/flights/heron-20`, {
 				method: "PUT",
@@ -185,7 +184,7 @@ describe("agents flights endpoints", () => {
 			expect(savedEarlier.id).toMatch(/^fl_[0-9a-f]{16}$/);
 			expect(savedEarlier.callsign).toBe("heron-20");
 			const evEarlier = await sse.nextEvent();
-			expect(evEarlier.data?.data).toEqual({ tower_id: towerId, flight_id: savedEarlier.id, removed: false });
+			expect(evEarlier.data?.data).toEqual({ tower_id: towerId, flight_id: savedEarlier.id, callsign: "heron-20", removed: false });
 
 			const putTie = await fetch(`${first.url}/api/v1/towers/${towerId}/flights/condor-15`, {
 				method: "PUT",
@@ -196,11 +195,11 @@ describe("agents flights endpoints", () => {
 			savedTie = (await putTie.json()) as FlightRecord;
 			await sse.nextEvent();
 
-			// Update existing flight in place.
+			// Update existing flight in place (mutable field: terminal).
 			const fEarlierUpdated = sampleFlight("heron-20", {
 				launched: 1000,
-				title: "Updated title",
-				effort: null,
+				effort: "lo",
+				terminal: "term-heron-20-updated",
 			});
 			const upd = await fetch(`${first.url}/api/v1/towers/${towerId}/flights/heron-20`, {
 				method: "PUT",
@@ -224,7 +223,7 @@ describe("agents flights endpoints", () => {
 			expect(del.status).toBe(204);
 			const evDel = await sse.nextEvent();
 			expect(evDel.event).toBe("flight_updated");
-			expect(evDel.data?.data).toEqual({ tower_id: towerId, flight_id: savedEarlier.id, removed: true });
+			expect(evDel.data?.data).toEqual({ tower_id: towerId, flight_id: savedEarlier.id, callsign: "heron-20", removed: true });
 
 			const delAgain = await fetch(`${first.url}/api/v1/towers/${towerId}/flights/heron-20`, {
 				method: "DELETE",
@@ -254,11 +253,11 @@ describe("agents flights endpoints", () => {
 			const replayed = [];
 			for (let i = 0; i < 5; i++) replayed.push((await replay.nextEvent()).data?.data);
 			expect(replayed).toEqual([
-				{ tower_id: towerId, flight_id: savedLater.id, removed: false },
-				{ tower_id: towerId, flight_id: savedEarlier.id, removed: false },
-				{ tower_id: towerId, flight_id: savedTie.id, removed: false },
-				{ tower_id: towerId, flight_id: savedEarlier.id, removed: false },
-				{ tower_id: towerId, flight_id: savedEarlier.id, removed: true },
+				{ tower_id: towerId, flight_id: savedLater.id, callsign: "falcon-10", removed: false },
+				{ tower_id: towerId, flight_id: savedEarlier.id, callsign: "heron-20", removed: false },
+				{ tower_id: towerId, flight_id: savedTie.id, callsign: "condor-15", removed: false },
+				{ tower_id: towerId, flight_id: savedEarlier.id, callsign: "heron-20", removed: false },
+				{ tower_id: towerId, flight_id: savedEarlier.id, callsign: "heron-20", removed: true },
 			]);
 		} finally {
 			replay.close();
@@ -270,7 +269,7 @@ describe("agents flights endpoints", () => {
 		const { url, auth } = await startServer(home);
 		const { id: towerId } = await createTower(url, auth);
 
-		const badCases: [string, string, FlightRecord][] = [
+		const badCases: [string, string, Record<string, unknown>][] = [
 			["product word 'tower'", "tower", sampleFlight("tower")],
 			["product word 'flight'", "flight", sampleFlight("flight")],
 			["uppercase letter", "Falcon-10", sampleFlight("Falcon-10")],
@@ -324,9 +323,9 @@ describe("agents flights endpoints", () => {
 		const { url, auth } = await startServer(home);
 		const { id: towerId } = await createTower(url, auth);
 
-		const putFlight = (record: FlightRecord, expected?: string) => {
+		const putFlight = (record: { callsign: string } & Record<string, unknown>, expected?: string) => {
 			const qs = expected !== undefined ? `?expected_terminal=${encodeURIComponent(expected)}` : "";
-			return fetch(`${url}/api/v1/towers/${towerId}/flights/${record.id}${qs}`, {
+			return fetch(`${url}/api/v1/towers/${towerId}/flights/${record.callsign}${qs}`, {
 				method: "PUT",
 				headers: { ...auth, "content-type": "application/json" },
 				body: JSON.stringify(record),
@@ -713,7 +712,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		const home = mkHome();
 		const first = await startServer(home);
 		const { url, auth } = first;
-		const { id: towerId } = await createTower(url, auth);
+		const { id: towerId } = await createTower(url, auth, "/work/repo-t1", "/tmp/repo-main");
 
 		const patch = (body: Record<string, unknown>) =>
 			fetch(`${url}/api/v1/towers/${towerId}`, {
@@ -769,7 +768,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		expect(tower.repo).toEqual(repoRef);
 		// place_key and folder stay immutable from creation.
 		expect(tower.place_key).toBe("/work/repo-t1");
-		expect(tower.folder).toBe("/tmp/t1");
+		expect(tower.folder).toBe("/tmp/repo-main");
 		const flightsAfter = await fetch(`${second.url}/api/v1/towers/${towerId}/flights`, { headers: second.auth });
 		expect(((await flightsAfter.json()) as FlightListResponse).flights.map((f) => f.callsign)).toEqual(["falcon-10"]);
 	});
@@ -956,7 +955,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			body: JSON.stringify({
 				reports_enabled: true,
 				space_folder: "/tmp/space-t1",
-				repo: { key: "/tmp/repo-a/.git", label: "repo-a", main: "/tmp/repo-a", folder: null },
+				repo: { key: "/tmp/repo-a/.git", label: "repo-a", main: "/tmp/folder-t1", folder: null },
 			}),
 		});
 		await fetch(`${url}/api/v1/towers/${towerId}/flights/falcon-10`, {

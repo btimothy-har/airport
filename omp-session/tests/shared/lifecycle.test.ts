@@ -16,7 +16,6 @@ afterAll(closeRigs);
 describe("session names", () => {
 	const marks = (rig: Rig): object[] => rig.session.entries.filter(entry => (entry as { customType?: string }).customType === "airport-name");
 	const flightRecord = (id: string, title = "t") => ({
-		id,
 		callsign: id,
 		title,
 		charter: "c",

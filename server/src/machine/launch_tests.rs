@@ -8,7 +8,7 @@ use airport_machine::launch::{flight_role_path, flight_token_id_path, flight_tok
 use airport_machine::{
     CoreInfo, Snapshot, StatusState, StreamEvent, Terminal, TerminalState, TerminalStatus,
 };
-use airport_protocol::{Callsign, FlightEffort, TokenRole};
+use airport_protocol::{Callsign, FlightEffort, TokenRole, UpsertFlightRequest};
 use serde_json::json;
 use tokio::sync::Notify;
 
@@ -21,10 +21,10 @@ use crate::machine::test_support::{LaunchHarness, spawn_herdr, wire_terminal};
 #[tokio::test]
 async fn happy_path_writes_role_spawns_mints_token_closes_stale_conn_and_records() {
     let h = LaunchHarness::new("happy", true);
-    let flight = h.flight("falcon-10", Some(FlightEffort::Lo));
+    let flight = h.flight("falcon-10", Some(FlightEffort::Lo)).to_upsert();
 
     // Seed a stale token with an active SSE connection so pre-spawn revoke closes it.
-    let cs = Callsign("falcon-10".into());
+    let cs = Callsign::new("falcon-10");
     mint_flight_token(
         &h.state.store,
         &h.state.connections,
@@ -70,7 +70,7 @@ async fn happy_path_writes_role_spawns_mints_token_closes_stale_conn_and_records
 
     let mut spec = h.spec();
     spec.parent = Some("t_ctrl");
-    let recorded: Arc<Mutex<Option<FlightRecord>>> = Arc::new(Mutex::new(None));
+    let recorded: Arc<Mutex<Option<UpsertFlightRequest>>> = Arc::new(Mutex::new(None));
     let recorded_cb = Arc::clone(&recorded);
     let addr = launch_flight(&h.state, &client, &h.tower, &flight, spec, move |next| {
         *recorded_cb.lock().unwrap() = Some(next.clone());
@@ -178,7 +178,7 @@ async fn continued_restart_rejects_sibling_worktree() {
         &h.state.events_tx,
         "tw_1",
         "osprey-2",
-        sib,
+        sib.to_upsert(),
         None,
     )
     .unwrap();
@@ -250,7 +250,7 @@ async fn continued_restart_rejects_sibling_worktree() {
     })
     .await;
 
-    let flight = h.flight("falcon-10", None);
+    let flight = h.flight("falcon-10", None).to_upsert();
     let mut spec = h.spec();
     spec.restart = Some(&LaunchRestart::Continued);
     let err = launch_flight(&h.state, &client, &h.tower, &flight, spec, |_| Ok(()))
@@ -371,8 +371,8 @@ async fn launch_turn_spaces_concurrent_and_failed_launches_across_towers() {
     })
     .await;
 
-    let f1 = h.flight("falcon-10", None);
-    let f2 = h.flight("heron-11", None);
+    let f1 = h.flight("falcon-10", None).to_upsert();
+    let f2 = h.flight("heron-11", None).to_upsert();
     let spec = h.spec();
 
     // Two concurrent launches across two towers hold the turn across terminal.run, wait the gap
@@ -435,7 +435,7 @@ async fn launch_turn_spaces_concurrent_and_failed_launches_across_towers() {
 #[tokio::test]
 async fn dropping_caller_future_mid_run_still_completes_and_records_settle_time() {
     let h = LaunchHarness::with_launch_gap("cancel-safe", true, Duration::from_millis(400));
-    let flight = h.flight("falcon-10", None);
+    let flight = h.flight("falcon-10", None).to_upsert();
     let run_entered = Arc::new(Notify::new());
     let run_entered_cb = Arc::clone(&run_entered);
     let recorded = Arc::new(Notify::new());

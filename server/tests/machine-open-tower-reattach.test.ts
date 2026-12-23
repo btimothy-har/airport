@@ -44,7 +44,6 @@ describe("POST /api/v1/machine/towers/open — refusal, reattach, and choose mod
 			method: "PUT",
 			headers: { ...auth, "content-type": "application/json" },
 			body: JSON.stringify({
-				id: "falcon-1",
 				callsign: "falcon-1",
 				title: "keep me",
 				charter: "work",

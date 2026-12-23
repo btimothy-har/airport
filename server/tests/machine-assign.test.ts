@@ -109,7 +109,7 @@ async function setupTower(herdr?: FakeTerm[]) {
 		fs.mkdirSync(wt, { recursive: true });
 		setLabels?.(terminal, { "airport.tower": towerId, "airport.flight": id });
 		expect((await api(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/${id}`, {
-			id, callsign: id, title: id, charter: "work", repo: { key: place, label: "repo", main: place, folder: null },
+			callsign: id, title: id, charter: "work", repo: { key: place, label: "repo", main: place, folder: null },
 			effort: "med", terminal, launched, copy: { kind: "full", path: wt, branch: `wt/${id}`, base: "origin/main" },
 		})).status).toBe(200);
 		return wt;

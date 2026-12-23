@@ -218,7 +218,6 @@ describe("pushed controller inbox unread count", () => {
 				await req(`${url}/api/v1/towers/${t1}/flights/f1`, humanToken, {
 					method: "PUT",
 					body: JSON.stringify({
-						id: "f1",
 						callsign: "f1",
 						title: MARKER,
 						charter: "c",
@@ -408,7 +407,6 @@ describe("pushed controller inbox unread count", () => {
 		const putF9 = await req(`${second.url}/api/v1/towers/${t1}/flights/f9`, second.humanToken, {
 			method: "PUT",
 			body: JSON.stringify({
-				id: "f9",
 				callsign: "f9",
 				title: "unrelated",
 				charter: "c",

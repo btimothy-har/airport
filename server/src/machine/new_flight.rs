@@ -16,9 +16,7 @@ use airport_machine::flight_state::{
 use airport_machine::host::{ProcessEnv, SystemClock, user_home_from_env, user_shell};
 use airport_machine::launch::{PRODUCT_WORDS, bird_of, normalize_title, pick_callsign};
 use airport_machine::run::SystemRunner;
-use airport_protocol::{
-    Callsign, FlightId, FlightRecord, FlightStatus, NewFlightRequest, NewFlightResponse,
-};
+use airport_protocol::{Callsign, FlightRecord, NewFlightRequest, NewFlightResponse};
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path as AxumPath, State};
@@ -175,7 +173,7 @@ pub async fn handle_new_flight(
                 .map(|f| bird_of(f.callsign.as_str()).to_string())
                 .collect();
             match pick_callsign(&taken, &beside, random_unit()) {
-                Some(picked) => Callsign(picked),
+                Some(picked) => Callsign::new(picked),
                 None => return conflict("every callsign is taken: give the flight a name"),
             }
         }
@@ -284,11 +282,8 @@ pub async fn handle_new_flight(
             return map_err(StoreError::Internal(msg));
         }
 
-        let draft = FlightRecord {
-            id: FlightId(id.0.clone()),
+        let draft = airport_protocol::UpsertFlightRequest {
             callsign: id.clone(),
-            status: FlightStatus::Open,
-            closed_at: None,
             title: title.clone(),
             charter,
             repo,
@@ -386,7 +381,7 @@ pub(super) fn excluded_callsigns(
     let mut taken = reserved.clone();
     for t in &store.list_towers(None, None)? {
         for f in list_flights(store, &t.id)? {
-            taken.insert(f.callsign.0);
+            taken.insert(f.callsign.into_inner());
         }
     }
     Ok(taken)

@@ -134,7 +134,6 @@ async function rig(withChecker = false) {
 	const towerId = (await admin.agents.createTower({ place_key: place.key, folder: repo, label: "alpha" })).id;
 	const session = `${towerId}/a@t1`;
 	await admin.agents.upsertFlight(towerId, "a", {
-		id: "a",
 		callsign: "a",
 		title: "Nightly export",
 		charter: "Build the nightly export.",

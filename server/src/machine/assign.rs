@@ -17,7 +17,7 @@ use airport_machine::flight_state::{
 use airport_machine::text::check_text;
 use airport_machine::{Terminal, TerminalState};
 use airport_protocol::{
-    AssignFlightRequest, AssignFlightResponse, AssignTicketRequest, AssignTicketResponse, Callsign,
+    AssignFlightRequest, AssignFlightResponse, AssignTicketRequest, AssignTicketResponse,
     FlightRecord, Ticket, TicketState,
 };
 use axum::Json;
@@ -228,19 +228,22 @@ pub async fn assign_flight(
             format!("flight {flight_id} is still starting: try again shortly")
         } else {
             format!(
-                "flight {flight_id}'s session did not report in: close the flight and make it again"
+                "flight {}'s session did not report in: close the flight and make it again",
+                flight.callsign
             )
         };
         return conflict(msg);
     };
     let Some(wt) = row.worktree.as_deref().filter(|w| !w.is_empty()) else {
         return conflict(format!(
-            "flight {flight_id} is still starting: try again shortly"
+            "flight {} is still starting: try again shortly",
+            flight.callsign
         ));
     };
     if is_main(flight, FsPath::new(wt)) {
         return conflict(format!(
-            "flight {flight_id} got no worktree: start it again"
+            "flight {} got no worktree: start it again",
+            flight.callsign
         ));
     }
     let view = match tickets_store::get_ticket(&state.store, req.ticket) {

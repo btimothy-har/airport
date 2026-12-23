@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS flight_state (
     launched INTEGER NOT NULL,
     closed_at INTEGER
 );
+CREATE INDEX IF NOT EXISTS idx_flight_state_terminal_status ON flight_state (terminal, status);
 CREATE TABLE IF NOT EXISTS sessions (
     tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE CASCADE,
     key TEXT NOT NULL,

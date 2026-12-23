@@ -5,8 +5,8 @@ use airport_machine::controller::{CONTROLLER_TEMPLATE, SpacePaths};
 
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions, SystemRunner};
 use airport_protocol::{
-    ControllerRecord, FlightRecord, FlightStatus, PlaceRef, Tower, WorkingCopyKind,
-    WorkingCopyRecord,
+    Callsign, ControllerRecord, FlightId, FlightRecord, FlightStatus, PlaceRef, Tower,
+    WorkingCopyKind, WorkingCopyRecord,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -116,9 +116,9 @@ fn sessions_on_old_files_covers_store_order_missing_term_mismatches_role_rewrite
             launched: 1_000,
         }),
     };
-    let mk_fl = |id: &str, term: &str| FlightRecord {
-        id: id.into(),
-        callsign: id.into(),
+    let mk_fl = |id: &str, callsign: &str, term: &str| FlightRecord {
+        id: FlightId::new(id),
+        callsign: Callsign::new(callsign),
         status: FlightStatus::Open,
         closed_at: None,
         title: "T".into(),
@@ -151,10 +151,10 @@ fn sessions_on_old_files_covers_store_order_missing_term_mismatches_role_rewrite
     .to_string();
     let fl_sp1 = serde_json::json!({
         "flights": [
-            mk_fl("f-first", "t-f1"),
-            mk_fl("f-missing", "t-missing"),
-            mk_fl("f-otherlbl", "t-f-other"),
-            mk_fl("f-second", "t-f2")
+            mk_fl("fl_0000000000000001", "f-first", "t-f1"),
+            mk_fl("fl_0000000000000002", "f-missing", "t-missing"),
+            mk_fl("fl_0000000000000003", "f-otherlbl", "t-f-other"),
+            mk_fl("fl_0000000000000004", "f-second", "t-f2")
         ]
     })
     .to_string();

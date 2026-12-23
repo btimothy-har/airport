@@ -1,85 +1,5 @@
+pub use crate::ids::{Callsign, FlightId, FlightStatus};
 use serde::{Deserialize, Serialize};
-use std::fmt;
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct FlightId(pub String);
-
-impl FlightId {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl AsRef<str> for FlightId {
-    fn as_ref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for FlightId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl From<String> for FlightId {
-    fn from(s: String) -> Self {
-        Self(s)
-    }
-}
-
-impl From<&str> for FlightId {
-    fn from(s: &str) -> Self {
-        Self(s.to_owned())
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-pub struct Callsign(pub String);
-
-impl Callsign {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl AsRef<str> for Callsign {
-    fn as_ref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for Callsign {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl From<String> for Callsign {
-    fn from(s: String) -> Self {
-        Self(s)
-    }
-}
-
-impl From<&str> for Callsign {
-    fn from(s: &str) -> Self {
-        Self(s.to_owned())
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum FlightStatus {
-    #[default]
-    Open,
-    Closed,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
@@ -89,7 +9,7 @@ pub enum FlightEffort {
     Hi,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct PlaceRef {
     pub key: String,
@@ -108,7 +28,7 @@ pub enum WorkingCopyKind {
     Partial,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct WorkingCopyRecord {
     #[serde(default)]
@@ -137,6 +57,36 @@ pub struct FlightRecord {
     pub terminal: String,
     pub launched: i64,
     pub copy: WorkingCopyRecord,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct UpsertFlightRequest {
+    pub callsign: Callsign,
+    pub title: String,
+    pub charter: String,
+    pub repo: PlaceRef,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<FlightEffort>,
+    pub terminal: String,
+    pub launched: i64,
+    pub copy: WorkingCopyRecord,
+}
+
+impl FlightRecord {
+    pub fn to_upsert(&self) -> UpsertFlightRequest {
+        UpsertFlightRequest {
+            callsign: self.callsign.clone(),
+            title: self.title.clone(),
+            charter: self.charter.clone(),
+            repo: self.repo.clone(),
+            effort: self.effort,
+            terminal: self.terminal.clone(),
+            launched: self.launched,
+            copy: self.copy.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -262,6 +212,7 @@ pub struct CreateTowerRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct UpdateTowerRequest {
     #[serde(default)]

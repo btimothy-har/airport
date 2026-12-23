@@ -13,6 +13,7 @@ export type WorkingCopyRecord = components["schemas"]["WorkingCopyRecord"];
 export type FlightEffort = components["schemas"]["FlightEffort"];
 export type FlightCondition = components["schemas"]["FlightCondition"];
 export type FlightRecord = components["schemas"]["FlightRecord"];
+export type UpsertFlightRequest = components["schemas"]["UpsertFlightRequest"];
 export type FlightListResponse = components["schemas"]["FlightListResponse"];
 export type ControllerRecord = components["schemas"]["ControllerRecord"];
 export type ControllerState = components["schemas"]["ControllerState"];
@@ -64,7 +65,7 @@ export interface AgentsClient {
 	upsertFlight(
 		towerId: string,
 		flightId: string,
-		record: FlightRecord,
+		record: UpsertFlightRequest,
 		opts?: { expectedTerminal?: string },
 	): Promise<FlightRecord>;
 	deleteFlight(towerId: string, flightId: string, opts?: { expectedTerminal?: string }): Promise<void>;

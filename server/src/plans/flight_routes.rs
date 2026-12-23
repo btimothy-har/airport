@@ -87,7 +87,7 @@ pub async fn create_flight_plan(
     };
     let Some(flight) = flights
         .into_iter()
-        .find(|f| f.id.as_str() == req.flight_id || f.callsign.as_str() == req.flight_id)
+        .find(|f| f.callsign.as_str() == req.flight_id)
     else {
         return api_error(
             StatusCode::NOT_FOUND,

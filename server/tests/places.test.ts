@@ -232,7 +232,6 @@ describe("server place settings", () => {
 		};
 		const put = await api(srv.url, srv.humanToken, "PUT", `/api/v1/towers/${sp1}/flights/heron-10`, {
 			...baseFlight,
-			id: "heron-10",
 			callsign: "heron-10",
 			terminal: "t1",
 			copy: { kind: "partial", path: "/wt/alpha/stamp-1", branch: "wt/stamp-1", base: "refs/remotes/origin/main", subfolder: "areas/team-a" },
@@ -242,7 +241,6 @@ describe("server place settings", () => {
 
 		const badSub = await api(srv.url, srv.humanToken, "PUT", `/api/v1/towers/${sp1}/flights/heron-11`, {
 			...baseFlight,
-			id: "heron-11",
 			callsign: "heron-11",
 			terminal: "t2",
 			copy: { kind: "partial", path: "/wt/alpha/stamp-2", branch: "wt/stamp-2", base: "refs/remotes/origin/main", subfolder: "../escape" },
