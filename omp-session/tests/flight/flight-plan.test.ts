@@ -283,11 +283,13 @@ describe("a flight plan, end to end", () => {
 		await restartServer();
 		const resumed = fly([
 			{ tool: "flightplan", input: { op: "status" } },
-			{ tool: "flightplan", input: { ...end, answers: [{ id: "B1", disposition: "fixed" }] } },
+			{ tool: "flightplan", input: { op: "answer", id: "build", answers: [{ item: "B1", disposition: "fixed", places: ["export.txt:1"] }] } },
+			{ tool: "flightplan", input: end },
 			"text",
 		]);
 		await resumed.land();
-		const [status, refusal] = toolResultsOf(resumed.provider.requests);
+		const [status, answered, refusal] = toolResultsOf(resumed.provider.requests);
+		expect(answered).toEqual({ isError: false, text: "recorded 1 answer(s) on build; 1 open item(s) remaining" });
 		expect(status?.isError).toBe(false);
 		expect(status?.text).toContain(`Flight plan ${checking!.id} (active)`);
 		expect(status!.text).toContain('S1 [suggestion, open] "Extract writer"');
@@ -348,7 +350,8 @@ describe("a flight plan, end to end", () => {
 				setStepStartTree(serverHome, plan!.id, "0000000000000000000000000000000000000000");
 				return { tool: "flightplan", input: end };
 			},
-			{ tool: "flightplan", input: { ...end, answers: [{ id: "S1", disposition: "ignored" }] } },
+			{ tool: "flightplan", input: { op: "answer", id: "build", answers: [{ item: "S1", disposition: "ignored", reason: "not needed here" }] } },
+			{ tool: "flightplan", input: end },
 			"text",
 		]);
 		const finish = await Promise.race([
@@ -363,11 +366,12 @@ describe("a flight plan, end to end", () => {
 		});
 		await flight.land();
 
-		const [, , suggested, completed] = toolResultsOf(flight.provider.requests);
+		const [, , suggested, answered, completed] = toolResultsOf(flight.provider.requests);
+		expect(answered).toEqual({ isError: false, text: "recorded 1 answer(s) on build; all items answered; call flightplan end" });
 		expect(suggested).toEqual({
 			isError: false,
 			text: [
-				"build has open suggestions (no blocking items). Use flightplan item to read an item's evidence. Call flightplan end again with one answer per open suggestion (actioned, ignored, or duplicate).",
+				"build has open suggestions (no blocking items). Use flightplan item to read an item's evidence. Record an answer for each open suggestion with flightplan answer (actioned with places, ignored with reason, or duplicate with duplicate_of), then call flightplan end.",
 				AGENT_TEXT_MARK,
 				"summary:",
 				"| Looks clean with one idea",

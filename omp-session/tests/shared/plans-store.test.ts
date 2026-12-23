@@ -37,6 +37,9 @@ const PLAN = {
 describe("serverPlans flight-keyed store", () => {
 	test("maps flight-keyed plan operations, items, and verbatim scrubbed 400/404/409 refusals", async () => {
 		let endStatus = 200;
+		let answerStatus = 200;
+		let answerBody: unknown = PLAN;
+		let capturedAnswerBody: unknown;
 		let endBody: unknown = {
 			plan: PLAN,
 			outcome: "await_pilot_answers",
@@ -63,6 +66,10 @@ describe("serverPlans flight-keyed store", () => {
 				}
 				if (url.pathname === "/api/v1/plans/9/steps/build/start") {
 					return new Response(JSON.stringify({ plan: PLAN, prompt: "Start build prompt" }), { status: 200, headers: { "content-type": "application/json" } });
+				}
+				if (url.pathname === "/api/v1/plans/9/steps/build/answers") {
+					capturedAnswerBody = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+					return new Response(JSON.stringify(answerBody), { status: answerStatus, headers: { "content-type": "application/json" } });
 				}
 				if (url.pathname === "/api/v1/plans/9/steps/build/end") {
 					return new Response(JSON.stringify(endBody), { status: endStatus, headers: { "content-type": "application/json" } });
@@ -94,6 +101,14 @@ describe("serverPlans flight-keyed store", () => {
 		const started = await plans.planStartStep("sp", "flight-a", "build", "local://s.md");
 		expect("prompt" in started && started.prompt).toBe("Start build prompt");
 
+		const answered = await plans.planAnswerItems("sp", "flight-a", "build", [
+			{ item: "S1", disposition: "actioned", places: ["src/a.ts:10"] },
+		]);
+		expect("plan" in answered && answered.plan.id).toBe(9);
+		expect(capturedAnswerBody).toEqual({
+			answers: [{ item: "S1", disposition: "actioned", places: ["src/a.ts:10"] }],
+		});
+
 		const ended = await plans.planEndStep("sp", "flight-a", "build", "Done.");
 		expect(ended).toMatchObject({
 			outcome: "await_pilot_answers",
@@ -111,6 +126,11 @@ describe("serverPlans flight-keyed store", () => {
 		endStatus = 400;
 		endBody = { error: "invalid", message: "item S1 has no answer\u001b[31m" };
 		expect(await plans.planEndStep("sp", "flight-a", "build", "Done.")).toEqual({ why: "item S1 has no answer\ufffd[31m" });
+		answerStatus = 400;
+		answerBody = { error: "bad_request", message: "item S1 requires places\u001b[31m" };
+		expect(await plans.planAnswerItems("sp", "flight-a", "build", [{ item: "S1", disposition: "actioned" }])).toEqual({
+			why: "item S1 requires places\ufffd[31m",
+		});
 
 		fileStatus = 409;
 		fileBody = { error: "conflict", message: "flight already has an open plan" };

@@ -49,7 +49,7 @@ describe("flightplan tool", () => {
 		};
 		const suggestionsOnly = await w.run({ op: "end", id: "build", result: "Done." });
 		expect(suggestionsOnly.isError).toBe(false);
-		expect(suggestionsOnly.text).toContain("build has open suggestions (no blocking items). Use flightplan item to read an item's evidence. Call flightplan end again with one answer per open suggestion (actioned, ignored, or duplicate).");
+		expect(suggestionsOnly.text).toContain("build has open suggestions (no blocking items). Use flightplan item to read an item's evidence. Record an answer for each open suggestion with flightplan answer (actioned with places, ignored with reason, or duplicate with duplicate_of), then call flightplan end.");
 		expect(suggestionsOnly.text).toContain(AGENT_TEXT_MARK);
 		expect(suggestionsOnly.text).toContain("summary:\n| Looks good with two suggestions.");
 		expect(suggestionsOnly.text).toContain('- S1 "Extract helper"');
@@ -64,6 +64,7 @@ describe("flightplan tool", () => {
 		};
 		const heldForPilot = await w.run({ op: "end", id: "build", result: "Done." });
 		expect(heldForPilot.isError).toBe(false);
+		expect(heldForPilot.text).toContain("build has blocking items to address. Record an answer for each open item with flightplan answer (fixed or actioned with places, declined or ignored with reason, or duplicate with duplicate_of), then call flightplan end.");
 		expect(heldForPilot.text).toContain(AGENT_TEXT_MARK);
 		expect(heldForPilot.text).toContain('- B1 "Null deref on empty input"\n  | src/a.ts:12 throws TypeError');
 		expect(heldForPilot.text).toContain('Suggestions:\n- S1 "Rename var"');
@@ -83,7 +84,6 @@ describe("flightplan tool", () => {
 			op: "end",
 			id: "build",
 			result: "Declined B1",
-			answers: [{ id: "B1", disposition: "declined", reason: "out of scope" }],
 		});
 		expect(heldForController.isError).toBe(false);
 		expect(heldForController.text).toContain("build is held for the controller. Wait for the controller's answer.");
@@ -93,40 +93,74 @@ describe("flightplan tool", () => {
 		expect(heldForController.text).toContain('- B1 "Null deref"\n  | src/a.ts:12');
 	});
 
-	test("end sends by-ID item_answers wire payload including fixed, declined with reason, actioned, ignored, and duplicate with duplicate_of", async () => {
+	test("answer sends wire payload with item, places, reason, and duplicate_of, reports remaining open items, and end sends result only", async () => {
+		const partialPlan = makePlan([
+			makeStep("build", "build", "held", [
+				{ id: "B1", kind: "blocking", title: "Fix deref", evidence: "src/a.ts:10", state: "fixed", history: [] },
+				{ id: "S1", kind: "suggestion", title: "Extract", evidence: "src/a.ts:20", state: "open", history: [] },
+			]),
+		]);
+		const allAnsweredPlan = makePlan([
+			makeStep("build", "build", "held", [
+				{ id: "B1", kind: "blocking", title: "Fix deref", evidence: "src/a.ts:10", state: "fixed", history: [] },
+				{ id: "B2", kind: "blocking", title: "Guard", evidence: "src/a.ts:12", state: "declined", history: [] },
+				{ id: "S1", kind: "suggestion", title: "Extract", evidence: "src/a.ts:20", state: "actioned", history: [] },
+				{ id: "S2", kind: "suggestion", title: "Rename", evidence: "src/a.ts:30", state: "ignored", history: [] },
+				{ id: "S3", kind: "suggestion", title: "Dup", evidence: "src/a.ts:40", state: "duplicate", duplicate_of: "S1", history: [] },
+			]),
+		]);
 		const donePlan = makePlan([makeStep("build", "build", "completed")], { state: "complete" });
-		let capturedBody: Record<string, unknown> | undefined;
+		const answerBodies: Record<string, unknown>[] = [];
+		let endBody: Record<string, unknown> | undefined;
+		let answerCall = 0;
 		const w = setupTool({
-			plan: makePlan([makeStep("build", "build", "held")]),
+			plan: partialPlan,
+			onAnswer: (_stepId, body) => {
+				answerBodies.push(body);
+				answerCall += 1;
+				return json(answerCall === 1 ? partialPlan : allAnsweredPlan);
+			},
 			onEnd: (_stepId, body) => {
-				capturedBody = body;
+				endBody = body;
 				return json({ plan: donePlan, outcome: "completed", blocking: [], suggestions: [] });
 			},
 		});
 
-		const out = await w.run({
-			op: "end",
+		const first = await w.run({
+			op: "answer",
 			id: "build",
-			result: "Addressed all open items.",
+			answers: [{ item: "B1", disposition: "fixed", places: ["src/a.ts:10-12"] }],
+		});
+		expect(first).toEqual({ isError: false, text: "recorded 1 answer(s) on build; 1 open item(s) remaining" });
+
+		const second = await w.run({
+			op: "answer",
+			id: "build",
 			answers: [
-				{ id: "B1", disposition: "fixed" },
-				{ id: "B2", disposition: "declined", reason: "guarded by caller" },
-				{ id: "S1", disposition: "actioned" },
-				{ id: "S2", disposition: "ignored" },
-				{ id: "S3", disposition: "duplicate", duplicate_of: "S1" },
+				{ item: "B2", disposition: "declined", reason: "guarded by caller" },
+				{ item: "S1", disposition: "actioned", places: ["src/a.ts:20"] },
+				{ item: "S2", disposition: "ignored", reason: "clearer as-is" },
+				{ item: "S3", disposition: "duplicate", duplicate_of: "S1" },
 			],
 		});
-		expect(out.isError).toBe(false);
-		expect(capturedBody).toEqual({
-			result: "Addressed all open items.",
-			item_answers: [
-				{ id: "B1", disposition: "fixed" },
-				{ id: "B2", disposition: "declined", reason: "guarded by caller" },
-				{ id: "S1", disposition: "actioned" },
-				{ id: "S2", disposition: "ignored" },
-				{ id: "S3", disposition: "duplicate", duplicate_of: "S1" },
-			],
-		});
+		expect(second).toEqual({ isError: false, text: "recorded 4 answer(s) on build; all items answered; call flightplan end" });
+		expect(answerBodies).toEqual([
+			{
+				answers: [{ item: "B1", disposition: "fixed", places: ["src/a.ts:10-12"] }],
+			},
+			{
+				answers: [
+					{ item: "B2", disposition: "declined", reason: "guarded by caller" },
+					{ item: "S1", disposition: "actioned", places: ["src/a.ts:20"] },
+					{ item: "S2", disposition: "ignored", reason: "clearer as-is" },
+					{ item: "S3", disposition: "duplicate", duplicate_of: "S1" },
+				],
+			},
+		]);
+
+		const ended = await w.run({ op: "end", id: "build", result: "Addressed all open items." });
+		expect(ended.isError).toBe(false);
+		expect(endBody).toEqual({ result: "Addressed all open items." });
 	});
 
 	test("end fails loudly on an unknown server outcome naming it", async () => {
@@ -152,7 +186,7 @@ describe("flightplan tool", () => {
 			plan: makePlan([makeStep("build", "build", "open")]),
 			onEnd: () => json({ error: "invalid", message: "item S1 has no answer" }, 400),
 		});
-		const out = await w.run({ op: "end", id: "build", result: "Done.", answers: [] });
+		const out = await w.run({ op: "end", id: "build", result: "Done." });
 		expect(out).toEqual({ isError: true, text: "item S1 has no answer" });
 	});
 

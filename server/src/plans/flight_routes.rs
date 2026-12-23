@@ -15,8 +15,8 @@ use crate::contract::api_error;
 use crate::machine::plans::answer_flight_plan_hold;
 use crate::plans::checks::{hide_check_paths, record_step_start_tree};
 use crate::plans::contract::{
-    CreateFlightPlanRequest, EndPlanStepRequest, NewFlightPlanStep, Plan, PlanAct, PlanActRequest,
-    PlanActor, PlanState, StartPlanStepRequest, StartPlanStepResponse,
+    AnswerPlanItemsRequest, CreateFlightPlanRequest, EndPlanStepRequest, NewFlightPlanStep, Plan,
+    PlanAct, PlanActRequest, PlanActor, PlanState, StartPlanStepRequest, StartPlanStepResponse,
 };
 use crate::plans::flight_store::{
     create_flight_plan as store_create_flight_plan, get_plan_by_flight as store_get_plan_by_flight,
@@ -24,7 +24,8 @@ use crate::plans::flight_store::{
 };
 use crate::plans::routes::{in_plan_scope, owner_from_identity};
 use crate::plans::rules::{
-    add_flight_step, apply_act, drop_flight_step, move_flight_step, start_flight_step,
+    add_flight_step, answer_flight_items, apply_act, drop_flight_step, move_flight_step,
+    start_flight_step,
 };
 use crate::plans::seams::StepTypeProvider;
 use crate::plans::step_types::BuiltinStepTypes;
@@ -236,6 +237,43 @@ pub async fn start_plan_step(
     (StatusCode::OK, Json(StartPlanStepResponse { plan, prompt })).into_response()
 }
 
+pub async fn answer_plan_items(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path((plan_id, step_id)): Path<(i64, String)>,
+    payload: Result<Json<AnswerPlanItemsRequest>, JsonRejection>,
+) -> Response {
+    if auth.identity.role == TokenRole::Controller {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "controllers cannot answer flight plan items",
+        );
+    }
+    let Json(req) = match payload {
+        Ok(v) => v,
+        Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
+    };
+    let identity = auth.identity;
+    let step_id_tx = step_id.clone();
+    match update_flight_plan(
+        &state.store,
+        &state.events_tx,
+        plan_id,
+        scope_guard(&identity),
+        |plan, at| {
+            if !plan.steps.iter().any(|s| s.id == step_id_tx) {
+                return Err(StoreError::NotFound(format!("step {step_id_tx} not found")));
+            }
+            let next = answer_flight_items(plan, &step_id_tx, req.answers.clone(), at)?;
+            Ok((Some(next), ()))
+        },
+    ) {
+        Ok((plan, ())) => (StatusCode::OK, Json(shown_to(&identity, plan))).into_response(),
+        Err(e) => map_err(e),
+    }
+}
+
 pub async fn end_plan_step(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -256,13 +294,7 @@ pub async fn end_plan_step(
     let identity = auth.identity;
     match state
         .plan_checks
-        .end_step(
-            plan_id,
-            step_id,
-            req.result,
-            req.item_answers,
-            scope_guard(&identity),
-        )
+        .end_step(plan_id, step_id, req.result, scope_guard(&identity))
         .await
     {
         Ok(resp) => (StatusCode::OK, Json(resp)).into_response(),

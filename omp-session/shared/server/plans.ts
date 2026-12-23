@@ -8,7 +8,7 @@ import { fixedServerErrorMessage } from "./index.ts";
 
 type PlansDomain = Pick<
 	SessionStore,
-	"planByFlight" | "planFileFlight" | "planStartStep" | "planEndStep" | "planItem" | "planActFlight"
+	"planByFlight" | "planFileFlight" | "planStartStep" | "planAnswerItems" | "planEndStep" | "planItem" | "planActFlight"
 >;
 function throwPlanError(error: unknown): never {
 	if (error instanceof ClientError) throw new PlanError(fixedServerErrorMessage(error));
@@ -75,7 +75,17 @@ export function serverPlans(client: AirportClient): PlansDomain {
 				return { plan: toPlan(started.plan), prompt: started.prompt };
 			});
 		},
-		planEndStep(_space, flightId, stepId, result, answers, signal) {
+		planAnswerItems(_space, flightId, stepId, answers) {
+			return withFlightPlan(
+				flightId,
+				async plan => {
+					const updated = await client.plans.answerItems(plan.id, stepId, { answers: answers.map(fromItemAnswer) });
+					return { plan: toPlan(updated) };
+				},
+				{ allowNotFound: true },
+			);
+		},
+		planEndStep(_space, flightId, stepId, result, signal) {
 			return withFlightPlan(
 				flightId,
 				async plan => {
@@ -86,10 +96,7 @@ export function serverPlans(client: AirportClient): PlansDomain {
 						const ended = await client.plans.endStep(
 							plan.id,
 							stepId,
-							{
-								result,
-								...(answers !== undefined && answers.length > 0 ? { item_answers: answers.map(fromItemAnswer) } : {}),
-							},
+							{ result },
 							{
 								signal,
 								onDelivery: state => {

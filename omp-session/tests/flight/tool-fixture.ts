@@ -51,6 +51,7 @@ interface StandInHandlers {
 	startPrompt?: string;
 	onFile?: (body: Record<string, unknown>) => Response;
 	onStart?: (stepId: string, body: Record<string, unknown>) => Response;
+	onAnswer?: (stepId: string, body: Record<string, unknown>) => Response;
 	onEnd?: (stepId: string, body: Record<string, unknown>, req: Request) => Response | Promise<Response>;
 	onItem?: (stepId: string, itemId: string) => Response;
 	onAct?: (body: Record<string, unknown>) => Response;
@@ -165,6 +166,12 @@ export function createToolFixture() {
 						steps: currentPlan.steps.map(s => (s.id === stepId ? { ...s, state: "open" } : s)),
 					};
 					return json({ plan: currentPlan, prompt: handlers.startPrompt ?? `Server prompt for ${stepId}.` });
+				}
+				const answerMatch = /^\/api\/v1\/plans\/\d+\/steps\/([^/]+)\/answers$/.exec(url.pathname);
+				if (req.method === "POST" && answerMatch) {
+					const stepId = decodeURIComponent(answerMatch[1]!);
+					if (handlers.onAnswer) return handlers.onAnswer(stepId, body!);
+					return json(currentPlan ?? {}, 200);
 				}
 				const endMatch = /^\/api\/v1\/plans\/\d+\/steps\/([^/]+)\/end$/.exec(url.pathname);
 				if (req.method === "POST" && endMatch) {

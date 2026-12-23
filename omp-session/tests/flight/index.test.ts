@@ -91,6 +91,7 @@ function createSharedPlans(initial?: Plan) {
 			byFlight.set(flightId, next);
 			return { plan: next, prompt: `Instructions for ${stepId}.` };
 		},
+		answer: async () => ({ why: "unused" }),
 		end: async () => ({ why: "unused" }),
 		item: async () => ({ why: "unused" }),
 		act: async () => ({ why: "unused" }),

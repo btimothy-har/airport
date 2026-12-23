@@ -159,6 +159,7 @@ pub fn answer_flight_hold(
                                 at,
                                 by,
                                 event: PlanItemEvent::Accepted,
+                                places: Vec::new(),
                                 text: words_opt.clone(),
                                 look,
                             });
@@ -187,6 +188,7 @@ pub fn answer_flight_hold(
                                 at,
                                 by,
                                 event: PlanItemEvent::Reopened,
+                                places: Vec::new(),
                                 text: words_opt.clone(),
                                 look,
                             });
@@ -229,6 +231,7 @@ pub fn answer_flight_hold(
                                 at,
                                 by,
                                 event: PlanItemEvent::Accepted,
+                                places: Vec::new(),
                                 text: words_opt.clone(),
                                 look,
                             });

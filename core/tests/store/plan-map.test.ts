@@ -38,7 +38,8 @@ function sampleServerPlan(overrides: Partial<ServerPlan> = {}): ServerPlan {
 						state: "declined",
 						duplicate_of: null,
 						history: [
-							{ at: 1_200, by: "checker", event: "raised", look: 1, text: null },
+							{ at: 1_200, by: "checker", event: "raised", look: 1, places: [], text: null },
+							{ at: 1_250, by: "pilot", event: "fixed", look: 1, places: ["src/a.ts:10-20"], text: null },
 							{ at: 1_300, by: "pilot", event: "declined", look: null, text: "intentional" },
 						],
 					},
@@ -100,6 +101,7 @@ describe("core/store/plan-map", () => {
 				state: "declined",
 				history: [
 					{ at: 1_200, by: "checker", event: "raised", look: 1 },
+					{ at: 1_250, by: "pilot", event: "fixed", look: 1, places: ["src/a.ts:10-20"] },
 					{ at: 1_300, by: "pilot", event: "declined", text: "intentional" },
 				],
 			},
@@ -117,13 +119,18 @@ describe("core/store/plan-map", () => {
 	});
 
 	test("fromItemAnswer and toEndStepResult map optional snake_case fields cleanly", () => {
-		expect(fromItemAnswer({ id: "B1", disposition: "declined", reason: "out of scope" })).toEqual({
-			id: "B1",
+		expect(fromItemAnswer({ item: "B1", disposition: "fixed", places: ["src/a.ts:10-20"] })).toEqual({
+			item: "B1",
+			disposition: "fixed",
+			places: ["src/a.ts:10-20"],
+		});
+		expect(fromItemAnswer({ item: "B1", disposition: "declined", reason: "out of scope" })).toEqual({
+			item: "B1",
 			disposition: "declined",
 			reason: "out of scope",
 		});
-		expect(fromItemAnswer({ id: "B2", disposition: "duplicate", duplicateOf: "B1" })).toEqual({
-			id: "B2",
+		expect(fromItemAnswer({ item: "B2", disposition: "duplicate", duplicateOf: "B1" })).toEqual({
+			item: "B2",
 			disposition: "duplicate",
 			duplicate_of: "B1",
 		});

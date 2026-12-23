@@ -32,7 +32,7 @@ describe("what a check is given", () => {
 		fs.writeFileSync(file("image.bin"), Buffer.from([0, 1, 2, 255, 0]));
 		fs.writeFileSync(file("run.sh"), "echo hi  \n", { mode: 0o755 });
 
-		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a", item_answers: [] });
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a" });
 
 		const command = /scratch copy of the pilot's files: `(.+)`/.exec(brief)![1]!;
 		const made = Bun.spawnSync(["sh", "-c", `${command} && cd "$d" && git add -A && git write-tree && rm -rf "$d"`], { cwd: ctx.wt, env });
@@ -51,7 +51,7 @@ describe("what a check is given", () => {
 		});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan)).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
-		const end = api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a", item_answers: [] });
+		const end = api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a" });
 		const planOf = async (token: string) => (await api<Plan>(ctx.srv, token, "GET", "/api/v1/plans/by-flight/owl-1")).body;
 		let shown = await planOf(ctx.ctrl);
 		while (!shown.steps[0]!.check_state?.result_file) {

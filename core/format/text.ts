@@ -313,8 +313,9 @@ export function planShowText(plan: Plan, now: number): string {
 			lines.push(`  - ${scrub(item.id)} (${item.kind}, ${item.state}) ${quoted(item.title)}${dup}`, ...promptLines(item.evidence).map(line => `    ${line}`));
 			for (const entry of item.history) {
 				const look = entry.look !== undefined ? ` (look ${entry.look})` : "";
+				const places = entry.places !== undefined && entry.places.length > 0 ? ` (places: ${entry.places.map(quoted).join(", ")})` : "";
 				const text = entry.text ? `: ${quoted(entry.text)}` : "";
-				lines.push(`    - ${entry.by} ${entry.event}${look}${text}`);
+				lines.push(`    - ${entry.by} ${entry.event}${look}${places}${text}`);
 			}
 		}
 	}

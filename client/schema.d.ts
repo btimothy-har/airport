@@ -468,6 +468,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/plans/{plan_id}/steps/{step_id}/answers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["answer_plan_items"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/plans/{plan_id}/steps/{step_id}/end": {
         parameters: {
             query?: never;
@@ -1069,6 +1085,9 @@ export interface components {
         };
         /** @enum {string} */
         AckMode: "idle_started" | "queued_aside" | "failed";
+        AnswerPlanItemsRequest: {
+            answers: components["schemas"]["PlanItemAnswer"][];
+        };
         AnswerPlanRequest: {
             action: components["schemas"]["PlanAnswerAction"];
             /** Format: int64 */
@@ -1320,7 +1339,6 @@ export interface components {
             state: components["schemas"]["DeliveryState"];
         };
         EndPlanStepRequest: {
-            item_answers?: components["schemas"]["PlanItemAnswer"][];
             result: string;
         };
         EndPlanStepResponse: {
@@ -1730,7 +1748,8 @@ export interface components {
         PlanItemAnswer: {
             disposition: components["schemas"]["PlanItemDisposition"];
             duplicate_of?: string | null;
-            id: string;
+            item: string;
+            places?: string[];
             reason?: string | null;
         };
         /** @enum {string} */
@@ -1744,6 +1763,7 @@ export interface components {
             event: components["schemas"]["PlanItemEvent"];
             /** Format: int64 */
             look?: number | null;
+            places?: string[];
             text?: string | null;
         };
         /** @enum {string} */
@@ -3918,6 +3938,72 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["PlanActRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    answer_plan_items: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: number;
+                step_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnswerPlanItemsRequest"];
             };
         };
         responses: {
