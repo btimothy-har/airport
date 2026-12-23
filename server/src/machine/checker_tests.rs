@@ -508,37 +508,15 @@ async fn start_check_runs_server_resolved_omp_when_absent_from_shell_path_includ
     let dir = unique_temp_dir("checker-omp-path");
     let wt = dir.join("wt");
     let runs = dir.join("runs");
-    let nonexec_bin = dir.join("nonexec");
-    let dir_bin = dir.join("dirbin");
     let omp_dir = dir.join("bin with 'spaces' and $var");
-    let other_bin = dir.join("other");
     let bun_dir = dir.join("bun with 'spaces'");
     fs::create_dir_all(&wt).unwrap();
-    fs::create_dir_all(&nonexec_bin).unwrap();
-    fs::create_dir_all(dir_bin.join("omp")).unwrap();
-    fs::write(nonexec_bin.join("omp"), "#!/bin/sh\nexit 98\n").unwrap();
     write_script(&bun_dir.join("bun"), "#!/bin/sh\nexec /bin/sh \"$@\"\n");
     write_script(
         &omp_dir.join("omp"),
         "#!/usr/bin/env bun\nif [ \"$1\" = config ] && [ \"$2\" = get ] && [ \"$3\" = modelRoles ]; then printf '%s\\n' \"$FAKE_ROLES_JSON\"; exit 0; fi\nprintf '%s\\n' \"$@\"\n",
     );
-    write_script(&other_bin.join("omp"), "#!/bin/sh\nexit 99\n");
-
-    // Express omp_dir as a relative PATH entry to verify relative server PATH resolution too.
-    let cwd = std::env::current_dir().unwrap();
-    let mut rel_omp_dir = PathBuf::new();
-    for _ in 0..cwd.components().count() {
-        rel_omp_dir.push("..");
-    }
-    rel_omp_dir.push(omp_dir.strip_prefix("/").unwrap());
-    let path_var = std::env::join_paths([
-        nonexec_bin.as_path(),
-        dir_bin.as_path(),
-        rel_omp_dir.as_path(),
-        other_bin.as_path(),
-        bun_dir.as_path(),
-    ])
-    .unwrap();
+    let path_var = std::env::join_paths([omp_dir.as_path(), bun_dir.as_path()]).unwrap();
 
     let (client, log) = spawn_herdr(&dir, |method, _| {
         assert_eq!(method, "terminal.run");
@@ -556,8 +534,6 @@ async fn start_check_runs_server_resolved_omp_when_absent_from_shell_path_includ
         .iter()
         .map(|v| v.as_str().unwrap().to_string())
         .collect();
-    assert!(PathBuf::from(&argv[9]).is_absolute(), "{}", argv[9]);
-
     // Execute the exact command Herdr would run, with both omp and bun absent from the shell's PATH.
     let out = Command::new(&argv[0])
         .args(&argv[1..])

@@ -16,6 +16,8 @@ use airport_machine::{HerdrClient, HerdrError, RpcErrorKind, RunTerminal, Termin
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::machine::checker_path::resolve_omp_and_bun;
+
 pub(crate) const CHECKER_ROLE_KEY: &str = "airport.role";
 pub(crate) const CHECKER_ROLE_VAL: &str = "checker";
 pub(crate) const CHECKER_ID_KEY: &str = "airport.check";
@@ -225,38 +227,6 @@ fn validate_request(req: &CheckRequest) -> Result<PathBuf, CheckerError> {
     Ok(worktree)
 }
 
-fn find_in_path(env: &dyn Env, program: &str) -> Result<Option<PathBuf>, CheckerError> {
-    let Some(path_var) = env.get("PATH") else {
-        return Ok(None);
-    };
-    let Some(candidate) = std::env::split_paths(&path_var)
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .map(|dir| dir.join(program))
-        .find(|p| {
-            fs::metadata(p).is_ok_and(|m| {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    m.is_file() && m.permissions().mode() & 0o111 != 0
-                }
-                #[cfg(not(unix))]
-                {
-                    m.is_file()
-                }
-            })
-        })
-    else {
-        return Ok(None);
-    };
-    if candidate.is_absolute() {
-        Ok(Some(candidate))
-    } else {
-        std::env::current_dir()
-            .map(|cwd| Some(cwd.join(candidate)))
-            .map_err(|e| CheckerError::Io(format!("cannot read current directory: {e}")))
-    }
-}
-
 /// Starts a screenless `omp -p --output-schema` check run in a tab-less Herdr terminal (with no
 /// parent when called from outside a Herdr terminal, as `airport-server` is).
 ///
@@ -278,11 +248,9 @@ pub async fn start_check(
             "run_dir must be outside the working copy".into(),
         ));
     }
-    let omp_path = find_in_path(env, "omp")?.ok_or(CheckerError::OmpNotFound)?;
-    // omp installed with bun may start with `#!/usr/bin/env bun`; expose bun's dir if present.
-    let bun_dir = find_in_path(env, "bun")?
-        .and_then(|p| p.parent().map(|d| d.to_string_lossy().into_owned()))
-        .unwrap_or_default();
+    let (omp_path, bun_dir) = resolve_omp_and_bun(env)
+        .map_err(|e| CheckerError::Io(format!("cannot read current directory: {e}")))?
+        .ok_or(CheckerError::OmpNotFound)?;
 
     let check_id = new_run_id().map_err(CheckerError::Io)?;
     let per_run_dir = canon_run_dir.join(format!("check-{check_id}"));
