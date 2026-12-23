@@ -402,20 +402,25 @@ pub fn make_full_copy(
     let ts = stamp_of(ctx.clock.now_system());
     let (folder, branch) = claim_folder(ctx, place, &dir, &dir, &ts, None)?;
     let folder_s = folder.to_string_lossy();
-    let added = git.timed(
-        &[
-            "worktree",
-            "add",
-            "--no-track",
-            "-b",
-            &branch,
-            &folder_s,
-            &base,
-        ],
-        TREE_TIMEOUT,
-    );
+    let added = with_repo_worktree_lock(&place.main, || {
+        let added = git.timed(
+            &[
+                "worktree",
+                "add",
+                "--no-track",
+                "-b",
+                &branch,
+                &folder_s,
+                &base,
+            ],
+            TREE_TIMEOUT,
+        );
+        if added.code != 0 {
+            let _ = git.timed(&["worktree", "remove", "--force", &folder_s], TREE_TIMEOUT);
+        }
+        added
+    });
     if added.code != 0 {
-        let _ = git.timed(&["worktree", "remove", "--force", &folder_s], TREE_TIMEOUT);
         let _ = fs::remove_dir_all(&folder);
         return Err(CopyError::new(format!(
             "git worktree add {} failed: {}",
@@ -462,6 +467,8 @@ mod setup_rollback_tests;
 
 #[cfg(test)]
 mod gap_tests;
+mod worktree_lock;
+use worktree_lock::with_repo_worktree_lock;
 
 pub mod nested;
 pub use nested::{
