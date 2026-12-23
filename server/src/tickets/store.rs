@@ -3,17 +3,17 @@ use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
 use crate::tickets::contract::{
     CloseReason, CreateTicketRequest, LabelColour, LabelName, ListedTicket, Ticket,
-    TicketCreatedEventData, TicketLabel, TicketPlace, TicketRef, TicketState, TicketUnderCount,
-    TicketUpdate, TicketUpdateKind, TicketView, TicketWaitRef,
+    TicketCreatedEventData, TicketLabel, TicketLink, TicketLinkKind, TicketPlace, TicketRef,
+    TicketState, TicketUnderCount, TicketUpdate, TicketUpdateKind, TicketView, TicketWaitRef,
 };
 pub use crate::tickets::metadata::{
     list_labels, record_assignment, rollback_assignment, update_label_colour,
     update_ticket_metadata, withdraw_assignment,
 };
 use crate::tickets::text::{
-    ALL_COLOURS, MAX_BODY_LEN, close_to_str, colour_to_str, kind_to_str, normalize_labels,
-    state_to_str, str_to_close, str_to_colour, str_to_kind, str_to_state, validate_body,
-    validate_non_empty, validate_title,
+    ALL_COLOURS, MAX_BODY_LEN, close_to_str, colour_to_str, kind_to_str, link_kind_to_str,
+    normalize_labels, state_to_str, str_to_close, str_to_colour, str_to_kind, str_to_link_kind,
+    str_to_state, validate_body, validate_non_empty, validate_title,
 };
 pub use crate::tickets::updates::{post_ticket_update, release_all_tickets};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, params};
@@ -34,8 +34,6 @@ CREATE TABLE IF NOT EXISTS tickets (
     holder_flight TEXT,
     assigned_to TEXT,
     claimed_at INTEGER,
-    branch TEXT,
-    pull TEXT,
     closed_as TEXT CHECK (closed_as IN ('merged', 'dropped', 'completed')),
     parent INTEGER REFERENCES tickets(id),
     created_at INTEGER NOT NULL,
@@ -50,20 +48,33 @@ CREATE INDEX IF NOT EXISTS idx_tickets_assigned_to
 CREATE TABLE IF NOT EXISTS ticket_updates (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ticket_id INTEGER NOT NULL REFERENCES tickets(id),
-    state TEXT NOT NULL CHECK (state IN ('new', 'ready', 'claimed', 'blocked', 'done', 'closed')),
+    state TEXT,
     author TEXT NOT NULL,
     text TEXT NOT NULL,
-    branch TEXT,
-    pull TEXT,
     closed_as TEXT CHECK (closed_as IN ('merged', 'dropped', 'completed')),
     at INTEGER NOT NULL,
     kind TEXT NOT NULL DEFAULT 'note'
         CHECK (kind IN (
             'filed', 'note', 'promote', 'rerank', 'claim', 'takeover',
             'block', 'done', 'release', 'release_session_end', 'return', 'close'
-        ))
+        )),
+    CHECK (
+        (kind = 'note' AND state IS NULL)
+        OR (kind != 'note' AND state IN ('new', 'ready', 'claimed', 'blocked', 'done', 'closed'))
+    )
 );
 CREATE INDEX IF NOT EXISTS idx_ticket_updates_ticket ON ticket_updates (ticket_id, id);
+
+CREATE TABLE IF NOT EXISTS ticket_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id INTEGER NOT NULL REFERENCES tickets(id),
+    kind TEXT NOT NULL CHECK (kind IN ('branch', 'pull')),
+    value TEXT NOT NULL CHECK (length(trim(value)) > 0),
+    author TEXT NOT NULL,
+    update_id INTEGER REFERENCES ticket_updates(id),
+    at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ticket_links_ticket ON ticket_links (ticket_id, kind, id);
 
 CREATE TABLE IF NOT EXISTS ticket_waits (
     ticket_id INTEGER NOT NULL REFERENCES tickets(id),
@@ -89,7 +100,7 @@ CREATE TABLE IF NOT EXISTS ticket_withdrawals (
     PRIMARY KEY (ticket_id, terminal_key)
 );";
 
-pub(crate) const TICKET_COLS: &str = "id, place_key, place_label, title, body, state, rank, filed_by, holder, holder_flight, assigned_to, claimed_at, branch, pull, closed_as, parent, created_at, updated_at";
+pub(crate) const TICKET_SELECT: &str = "t.id, t.place_key, t.place_label, t.title, t.body, t.state, t.rank, t.filed_by, t.holder, t.holder_flight, t.assigned_to, t.claimed_at, (SELECT l.value FROM ticket_links l WHERE l.ticket_id = t.id AND l.kind = 'branch' ORDER BY l.id DESC LIMIT 1), (SELECT l.value FROM ticket_links l WHERE l.ticket_id = t.id AND l.kind = 'pull' ORDER BY l.id DESC LIMIT 1), t.closed_as, t.parent, t.created_at, t.updated_at";
 
 #[derive(Debug, Clone)]
 pub(crate) struct StoredTicket {
@@ -290,21 +301,23 @@ pub(crate) fn row_to_stored_ticket(r: &rusqlite::Row<'_>) -> rusqlite::Result<St
 }
 
 pub(super) fn row_to_update(r: &rusqlite::Row<'_>) -> rusqlite::Result<TicketUpdate> {
+    let state = r
+        .get::<_, Option<String>>(2)?
+        .map(|s| str_to_state(&s))
+        .transpose()?;
     let closed_as = r
-        .get::<_, Option<String>>(8)?
+        .get::<_, Option<String>>(6)?
         .map(|s| str_to_close(&s))
         .transpose()?;
     Ok(TicketUpdate {
         id: r.get(0)?,
         ticket_id: r.get(1)?,
-        state: str_to_state(&r.get::<_, String>(2)?)?,
+        state,
         kind: str_to_kind(&r.get::<_, String>(3)?)?,
         author: r.get(4)?,
         text: r.get(5)?,
-        branch: r.get(6)?,
-        pull: r.get(7)?,
         closed_as,
-        at: r.get(9)?,
+        at: r.get(7)?,
     })
 }
 
@@ -313,7 +326,7 @@ pub(crate) fn fetch_stored_ticket(
     id: i64,
 ) -> Result<Option<StoredTicket>, StoreError> {
     conn.query_row(
-        &format!("SELECT {TICKET_COLS} FROM tickets WHERE id = ?1"),
+        &format!("SELECT {TICKET_SELECT} FROM tickets t WHERE t.id = ?1"),
         params![id],
         row_to_stored_ticket,
     )
@@ -426,12 +439,10 @@ pub(crate) fn set_waits_tx(
 
 pub(crate) struct NewUpdate<'a> {
     pub ticket_id: i64,
-    pub state: TicketState,
+    pub state: Option<TicketState>,
     pub kind: TicketUpdateKind,
     pub author: &'a str,
     pub text: &'a str,
-    pub branch: Option<&'a str>,
-    pub pull: Option<&'a str>,
     pub closed_as: Option<CloseReason>,
     pub at: i64,
 }
@@ -441,16 +452,14 @@ pub(crate) fn insert_update_tx(
     u: NewUpdate<'_>,
 ) -> Result<TicketUpdate, StoreError> {
     conn.execute(
-        "INSERT INTO ticket_updates (ticket_id, state, kind, author, text, branch, pull, closed_as, at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO ticket_updates (ticket_id, state, kind, author, text, closed_as, at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             u.ticket_id,
-            state_to_str(u.state),
+            u.state.map(state_to_str),
             kind_to_str(u.kind),
             u.author,
             u.text,
-            u.branch,
-            u.pull,
             u.closed_as.map(close_to_str),
             u.at
         ],
@@ -464,11 +473,65 @@ pub(crate) fn insert_update_tx(
         kind: u.kind,
         author: u.author.to_string(),
         text: u.text.to_string(),
-        branch: u.branch.map(str::to_string),
-        pull: u.pull.map(str::to_string),
         closed_as: u.closed_as,
         at: u.at,
     })
+}
+
+pub(crate) fn insert_link_tx(
+    conn: &Connection,
+    ticket_id: i64,
+    kind: TicketLinkKind,
+    value: &str,
+    author: &str,
+    update_id: Option<i64>,
+    at: i64,
+) -> Result<TicketLink, StoreError> {
+    conn.execute(
+        "INSERT INTO ticket_links (ticket_id, kind, value, author, update_id, at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            ticket_id,
+            link_kind_to_str(kind),
+            value,
+            author,
+            update_id,
+            at
+        ],
+    )
+    .map_err(internal)?;
+    Ok(TicketLink {
+        id: conn.last_insert_rowid(),
+        ticket_id,
+        kind,
+        value: value.to_string(),
+        author: author.to_string(),
+        update_id,
+        at,
+    })
+}
+
+pub(crate) fn links_of(conn: &Connection, ticket_id: i64) -> Result<Vec<TicketLink>, StoreError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, ticket_id, kind, value, author, update_id, at
+             FROM ticket_links WHERE ticket_id = ?1 ORDER BY id ASC",
+        )
+        .map_err(internal)?;
+    stmt.query_map(params![ticket_id], |r| {
+        Ok(TicketLink {
+            id: r.get(0)?,
+            ticket_id: r.get(1)?,
+            kind: str_to_link_kind(&r.get::<_, String>(2)?)?,
+            value: r.get(3)?,
+            author: r.get(4)?,
+            update_id: r.get(5)?,
+            at: r.get(6)?,
+        })
+    })
+    .map_err(internal)?
+    .collect::<Result<Vec<_>, _>>()
+    .map_err(internal)
 }
 
 pub(crate) fn build_ticket_view(
@@ -477,7 +540,7 @@ pub(crate) fn build_ticket_view(
 ) -> Result<TicketView, StoreError> {
     let updates = conn
         .prepare(
-            "SELECT id, ticket_id, state, kind, author, text, branch, pull, closed_as, at
+            "SELECT id, ticket_id, state, kind, author, text, closed_as, at
              FROM ticket_updates WHERE ticket_id = ?1 ORDER BY id ASC",
         )
         .map_err(internal)?
@@ -486,6 +549,7 @@ pub(crate) fn build_ticket_view(
         .collect::<Result<Vec<_>, _>>()
         .map_err(internal)?;
 
+    let links = links_of(conn, ticket.id)?;
     let children = conn
         .prepare("SELECT id, state, title FROM tickets WHERE parent = ?1 ORDER BY id ASC")
         .map_err(internal)?
@@ -545,6 +609,7 @@ pub(crate) fn build_ticket_view(
     Ok(TicketView {
         ticket,
         updates,
+        links,
         children,
         parent_ref,
         waits_for,
@@ -646,12 +711,10 @@ pub fn create_ticket(
             &tx,
             NewUpdate {
                 ticket_id: id,
-                state: TicketState::New,
+                state: Some(TicketState::New),
                 kind: TicketUpdateKind::Filed,
                 author: &caller.actor,
                 text: "filed",
-                branch: None,
-                pull: None,
                 closed_as: None,
                 at: now,
             },
@@ -762,7 +825,7 @@ pub fn list_tickets(
 
         let tickets: Vec<StoredTicket> = conn
             .prepare(&format!(
-                "SELECT {TICKET_COLS} FROM tickets t
+                "SELECT {TICKET_SELECT} FROM tickets t
                  WHERE (?1 = 0 OR t.state <> 'closed')
                    AND (?2 IS NULL OR t.holder = ?2)
                    AND (?3 IS NULL OR t.assigned_to = ?3)
@@ -799,7 +862,7 @@ pub fn list_tickets(
             let tid = stored.ticket.id;
             let latest_update = conn
                 .query_row(
-                    "SELECT id, ticket_id, state, kind, author, text, branch, pull, closed_as, at
+                    "SELECT id, ticket_id, state, kind, author, text, closed_as, at
                      FROM ticket_updates WHERE ticket_id = ?1 ORDER BY id DESC LIMIT 1",
                     params![tid],
                     row_to_update,

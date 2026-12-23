@@ -1,6 +1,6 @@
 use crate::store::StoreError;
 use crate::tickets::contract::{
-    CloseReason, LabelColour, LabelName, TicketState, TicketUpdateKind,
+    CloseReason, LabelColour, LabelName, TicketLinkKind, TicketState, TicketUpdateKind,
 };
 use std::collections::BTreeSet;
 
@@ -29,6 +29,25 @@ pub fn state_to_str(s: TicketState) -> &'static str {
         TicketState::Blocked => "blocked",
         TicketState::Done => "done",
         TicketState::Closed => "closed",
+    }
+}
+
+pub fn link_kind_to_str(k: TicketLinkKind) -> &'static str {
+    match k {
+        TicketLinkKind::Branch => "branch",
+        TicketLinkKind::Pull => "pull",
+    }
+}
+
+pub fn str_to_link_kind(s: &str) -> rusqlite::Result<TicketLinkKind> {
+    match s {
+        "branch" => Ok(TicketLinkKind::Branch),
+        "pull" => Ok(TicketLinkKind::Pull),
+        other => Err(rusqlite::Error::FromSqlConversionFailure(
+            0,
+            rusqlite::types::Type::Text,
+            format!("unknown ticket link kind {other:?}").into(),
+        )),
     }
 }
 

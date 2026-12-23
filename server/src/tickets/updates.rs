@@ -3,12 +3,12 @@ use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, internal, now_ms};
 use crate::tickets::contract::{
     CloseReason, PostTicketUpdateRequest, PostTicketUpdateResponse, ReleaseAllTicketsRequest,
-    Ticket, TicketState, TicketUpdateKind, TicketUpdatedEventData,
+    Ticket, TicketLinkKind, TicketState, TicketUpdateKind, TicketUpdatedEventData,
 };
 use crate::tickets::store::{
-    CallerScope, NewUpdate, StoredTicket, TICKET_COLS, check_place_access, event_tower_for_place,
-    event_tower_or_newest_for_place, holder_belongs_to_other_tower, insert_update_tx,
-    require_ticket, row_to_stored_ticket, row_to_update,
+    CallerScope, NewUpdate, StoredTicket, TICKET_SELECT, check_place_access, event_tower_for_place,
+    event_tower_or_newest_for_place, holder_belongs_to_other_tower, insert_link_tx,
+    insert_update_tx, require_ticket, row_to_stored_ticket, row_to_update,
 };
 use crate::tickets::text::{
     MAX_BODY_LEN, MAX_BRANCH_LEN, MAX_PULL_LEN, close_to_str, state_to_str, validate_body,
@@ -100,7 +100,7 @@ fn plan_transition(
 ) -> Result<TransitionAction, StoreError> {
     let ticket_id = stored.ticket.id;
     let cur = stored.ticket.state;
-    let next = req.state;
+    let next = req.state.unwrap_or(cur);
     if cur == TicketState::Closed {
         return Err(StoreError::Conflict(format!(
             "ticket #{ticket_id} is closed"
@@ -153,7 +153,8 @@ fn plan_transition(
             })
         }
         (TicketState::Claimed, TicketState::Claimed) => {
-            if is_exact_holder
+            if req.state == Some(TicketState::Claimed)
+                && is_exact_holder
                 && req.text.trim().is_empty()
                 && req.branch.is_none()
                 && req.pull.is_none()
@@ -342,12 +343,12 @@ pub fn post_ticket_update(
         MAX_PULL_LEN,
         &format!("the pull request must be one line of at most {MAX_PULL_LEN} characters"),
     )?;
-    if req.state == TicketState::Closed && req.closed_as.is_none() {
+    if req.state == Some(TicketState::Closed) && req.closed_as.is_none() {
         return Err(StoreError::BadRequest(
             "closed_as is required when closing a ticket".into(),
         ));
     }
-    if req.state != TicketState::Closed && req.closed_as.is_some() {
+    if req.state != Some(TicketState::Closed) && req.closed_as.is_some() {
         return Err(StoreError::BadRequest(
             "closed_as is only valid when closing a ticket".into(),
         ));
@@ -356,7 +357,7 @@ pub fn post_ticket_update(
         if r < 1 {
             return Err(StoreError::BadRequest("rank must be >= 1".into()));
         }
-        if req.state != TicketState::Ready {
+        if req.state != Some(TicketState::Ready) {
             return Err(StoreError::BadRequest(
                 "rank is only valid when state is ready".into(),
             ));
@@ -376,7 +377,7 @@ pub fn post_ticket_update(
         if matches!(action, TransitionAction::ClaimNoOp) {
             let update = tx
                 .query_row(
-                    "SELECT id, ticket_id, state, kind, author, text, branch, pull, closed_as, at
+                    "SELECT id, ticket_id, state, kind, author, text, closed_as, at
                      FROM ticket_updates WHERE ticket_id = ?1 ORDER BY id DESC LIMIT 1",
                     params![ticket_id],
                     row_to_update,
@@ -414,14 +415,15 @@ pub fn post_ticket_update(
             TransitionAction::Release { from_done: false } => TicketUpdateKind::Release,
             TransitionAction::Close(_) => TicketUpdateKind::Close,
         };
+        let target_state = req.state.unwrap_or(stored.ticket.state);
         match action {
             TransitionAction::SameState { rerank } => {
                 if rerank {
                     place_in_ready_queue(&tx, ticket_id, &stored.ticket.place_key, req.rank, now)?;
                 }
                 tx.execute(
-                    "UPDATE tickets SET branch = COALESCE(?1, branch), pull = COALESCE(?2, pull), updated_at = ?3 WHERE id = ?4",
-                    params![branch, pull, now, ticket_id],
+                    "UPDATE tickets SET updated_at = ?1 WHERE id = ?2",
+                    params![now, ticket_id],
                 )
                 .map_err(internal)?;
             }
@@ -429,8 +431,8 @@ pub fn post_ticket_update(
             TransitionAction::Promote => {
                 place_in_ready_queue(&tx, ticket_id, &stored.ticket.place_key, req.rank, now)?;
                 tx.execute(
-                    "UPDATE tickets SET branch = COALESCE(?1, branch), pull = COALESCE(?2, pull), updated_at = ?3 WHERE id = ?4",
-                    params![branch, pull, now, ticket_id],
+                    "UPDATE tickets SET updated_at = ?1 WHERE id = ?2",
+                    params![now, ticket_id],
                 )
                 .map_err(internal)?;
             }
@@ -445,14 +447,12 @@ pub fn post_ticket_update(
                 };
                 tx.execute(
                     "UPDATE tickets SET state = 'claimed', holder = ?1, holder_flight = ?2, assigned_to = NULL,
-                            claimed_at = ?3, branch = COALESCE(?4, branch), pull = COALESCE(?5, pull), updated_at = ?6
-                     WHERE id = ?7",
+                            claimed_at = ?3, updated_at = ?4
+                     WHERE id = ?5",
                     params![
                         caller.actor,
                         caller.flight_key,
                         claimed_at,
-                        branch,
-                        pull,
                         now,
                         ticket_id
                     ],
@@ -461,15 +461,12 @@ pub fn post_ticket_update(
             }
             TransitionAction::HolderState => {
                 tx.execute(
-                    "UPDATE tickets SET state = ?1, holder = ?2, holder_flight = ?3,
-                            branch = COALESCE(?4, branch), pull = COALESCE(?5, pull), updated_at = ?6
-                     WHERE id = ?7",
+                    "UPDATE tickets SET state = ?1, holder = ?2, holder_flight = ?3, updated_at = ?4
+                     WHERE id = ?5",
                     params![
-                        state_to_str(req.state),
+                        state_to_str(target_state),
                         caller.actor,
                         caller.flight_key,
-                        branch,
-                        pull,
                         now,
                         ticket_id
                     ],
@@ -479,21 +476,19 @@ pub fn post_ticket_update(
             TransitionAction::Done => {
                 tx.execute(
                     "UPDATE tickets SET state = 'done', holder = NULL, holder_flight = NULL,
-                            assigned_to = NULL, claimed_at = NULL,
-                            branch = COALESCE(?1, branch), pull = COALESCE(?2, pull), updated_at = ?3
-                     WHERE id = ?4",
-                    params![branch, pull, now, ticket_id],
+                            assigned_to = NULL, claimed_at = NULL, updated_at = ?1
+                     WHERE id = ?2",
+                    params![now, ticket_id],
                 )
                 .map_err(internal)?;
             }
             TransitionAction::Release { .. } => {
                 tx.execute(
                     "UPDATE tickets SET state = 'ready', holder = NULL, holder_flight = NULL,
-                            assigned_to = NULL, claimed_at = NULL,
-                            branch = COALESCE(?1, branch), pull = COALESCE(?2, pull), updated_at = ?3,
-                            rank = COALESCE(rank, (SELECT COALESCE(MAX(rank), 0) + 1 FROM tickets WHERE place_key = ?4 AND state = 'ready'))
-                     WHERE id = ?5",
-                    params![branch, pull, now, stored.ticket.place_key, ticket_id],
+                            assigned_to = NULL, claimed_at = NULL, updated_at = ?1,
+                            rank = COALESCE(rank, (SELECT COALESCE(MAX(rank), 0) + 1 FROM tickets WHERE place_key = ?2 AND state = 'ready'))
+                     WHERE id = ?3",
+                    params![now, stored.ticket.place_key, ticket_id],
                 )
                 .map_err(internal)?;
                 if req.rank.is_some() {
@@ -504,28 +499,49 @@ pub fn post_ticket_update(
                 tx.execute(
                     "UPDATE tickets SET state = 'closed', closed_as = ?1,
                             holder = NULL, holder_flight = NULL, assigned_to = NULL, claimed_at = NULL,
-                            branch = COALESCE(?2, branch), pull = COALESCE(?3, pull), updated_at = ?4
-                     WHERE id = ?5",
-                    params![close_to_str(reason), branch, pull, now, ticket_id],
+                            updated_at = ?2
+                     WHERE id = ?3",
+                    params![close_to_str(reason), now, ticket_id],
                 )
                 .map_err(internal)?;
             }
         }
 
+        let update_state = (update_kind != TicketUpdateKind::Note).then_some(target_state);
         let update = insert_update_tx(
             &tx,
             NewUpdate {
                 ticket_id,
-                state: req.state,
+                state: update_state,
                 kind: update_kind,
                 author: &caller.actor,
                 text: &text,
-                branch: branch.as_deref(),
-                pull: pull.as_deref(),
                 closed_as: req.closed_as,
                 at: now,
             },
         )?;
+        if let Some(b) = &branch {
+            insert_link_tx(
+                &tx,
+                ticket_id,
+                TicketLinkKind::Branch,
+                b,
+                &caller.actor,
+                Some(update.id),
+                now,
+            )?;
+        }
+        if let Some(p) = &pull {
+            insert_link_tx(
+                &tx,
+                ticket_id,
+                TicketLinkKind::Pull,
+                p,
+                &caller.actor,
+                Some(update.id),
+                now,
+            )?;
+        }
         let ticket = require_ticket(&tx, ticket_id)?.ticket;
         let ev_tower = event_tower_for_place(&tx, caller, &ticket.place_key)?;
         let event = insert_event_tx(
@@ -611,9 +627,9 @@ pub(crate) fn release_tickets_for_holder_tx(
 ) -> Result<(Vec<Ticket>, Vec<ServerEvent>), StoreError> {
     let held = tx
         .prepare(&format!(
-            "SELECT {TICKET_COLS} FROM tickets
-             WHERE holder = ?1 AND state IN ('claimed', 'blocked')
-             ORDER BY id ASC"
+            "SELECT {TICKET_SELECT} FROM tickets t
+             WHERE t.holder = ?1 AND t.state IN ('claimed', 'blocked')
+             ORDER BY t.id ASC"
         ))
         .map_err(internal)?
         .query_map(params![holder], row_to_stored_ticket)
@@ -639,12 +655,10 @@ pub(crate) fn release_tickets_for_holder_tx(
             tx,
             NewUpdate {
                 ticket_id: tid,
-                state: TicketState::Ready,
+                state: Some(TicketState::Ready),
                 kind: TicketUpdateKind::ReleaseSessionEnd,
                 author,
                 text: reason,
-                branch: stored.ticket.branch.as_deref(),
-                pull: None,
                 closed_as: None,
                 at: now,
             },

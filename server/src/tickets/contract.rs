@@ -1,8 +1,8 @@
 pub use airport_protocol::{
     AssignTicketRequest, AssignTicketResponse, CloseReason, LabelColour, LabelName, ListedTicket,
-    ReleaseAllTicketsRequest, ReleaseAllTicketsResponse, Ticket, TicketLabel, TicketListResponse,
-    TicketPlace, TicketPlaceListResponse, TicketRef, TicketState, TicketUnderCount, TicketUpdate,
-    TicketUpdateKind, TicketView, TicketWaitRef,
+    ReleaseAllTicketsRequest, ReleaseAllTicketsResponse, Ticket, TicketLabel, TicketLink,
+    TicketLinkKind, TicketListResponse, TicketPlace, TicketPlaceListResponse, TicketRef,
+    TicketState, TicketUnderCount, TicketUpdate, TicketUpdateKind, TicketView, TicketWaitRef,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -47,7 +47,8 @@ pub struct CreateTicketRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PostTicketUpdateRequest {
-    pub state: TicketState,
+    #[serde(default)]
+    pub state: Option<TicketState>,
     #[schema(max_length = 8000)]
     pub text: String,
     #[serde(default)]

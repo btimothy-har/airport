@@ -399,6 +399,6 @@ describe("what holds whatever the operation", () => {
 		const views = await Promise.all([1, 2].map(id => controller.server!.admin.tickets.get(id)));
 		const authors = new Set(views.flatMap(v => [v.ticket.filed_by, ...v.updates.map(u => u.author)]));
 		expect(authors).toEqual(new Set([`controller:${controller.space}`]));
-		expect(views.map(v => [v.ticket.holder, v.updates.map(u => u.state)])).toEqual([[null, ["new", "new", "ready"]], [null, ["new", "ready", "closed"]]]);
+		expect(views.map(v => [v.ticket.holder, v.updates.map(u => u.state)])).toEqual([[null, ["new", null, "ready"]], [null, ["new", "ready", "closed"]]]);
 	});
 });

@@ -3,7 +3,7 @@
  */
 import { type TitledFlight, flightOfHolder, labelsText, moreText, waitsForText } from "../../core/format/text.ts";
 import { linesOf, logLine, timeline } from "../../core/store/tickets/entries.ts";
-import { AGENT_TEXT_MARK, type Label, type LabelInUse, type ListedTicket, type LogEntry, type Note, type Ticket, type TicketRef, type WaitRef } from "../../core/store/tickets/types.ts";
+import { AGENT_TEXT_MARK, type Label, type LabelInUse, type ListedTicket, type LogEntry, type Note, type Ticket, type TicketLink, type TicketLinkKind, type TicketRef, type WaitRef } from "../../core/store/tickets/types.ts";
 
 /** How many labels in use the `list` line names. */
 export const LABELS_SHOWN = 20;
@@ -38,8 +38,18 @@ export function listingLines(shown: ListedTicket[], holder: (name: string) => st
 		.flatMap(item => [line(item, ""), ...shown.filter(child => child.parent === item.id).map(child => line(child, "  "))]);
 }
 
+function uniqueLinks(links: readonly TicketLink[], kind: TicketLinkKind): string[] {
+	const seen = new Set<string>();
+	for (const link of links) {
+		if (link.kind !== kind) continue;
+		seen.delete(link.value);
+		seen.add(link.value);
+	}
+	return [...seen];
+}
+
 /** The first line names a holder by its session name, as the program wrote it; a flight's title is agent text, so `holder`'s `<callsign> · <title>` goes in its own line below the marking line, only when it differs. */
-export function ticketText(ticket: Ticket & { notes: Note[]; log: LogEntry[]; children: TicketRef[]; above?: TicketRef; after: WaitRef[]; labels: Label[] }, self: string, holder: (name: string) => string): string {
+export function ticketText(ticket: Ticket & { notes: Note[]; log: LogEntry[]; links: TicketLink[]; children: TicketRef[]; above?: TicketRef; after: WaitRef[]; labels: Label[] }, self: string, holder: (name: string) => string): string {
 	const quoted = (text: string): string[] => linesOf(text).map(line => `| ${line}`);
 	const named = ticket.holder && `${ticket.holder}${ticket.holder === self ? " (you)" : ""}`;
 	const facts = [named && `held by ${named}`, ticket.closedAs && `closed as ${ticket.closedAs}`];
@@ -52,8 +62,8 @@ export function ticketText(ticket: Ticket & { notes: Note[]; log: LogEntry[]; ch
 		...(ticket.above ? [`under #${ticket.above.id}: ${ticket.above.title}`] : []),
 		...(ticket.labels.length > 0 ? [`labels ${ticket.labels.map(label => label.name).join(", ")}`] : []),
 		...(ticket.after.length > 0 ? [`waits for ${ticket.after.map(ref => `#${ref.id} [${ref.closedAs ?? ref.state}]`).join(", ")}`] : []),
-		...(ticket.branch ? [`Branch: ${ticket.branch}`] : []),
-		...(ticket.pull ? [`Pull request: ${ticket.pull}`] : []),
+		...uniqueLinks(ticket.links, "branch").map(branch => `Branch: ${branch}`),
+		...uniqueLinks(ticket.links, "pull").map(pull => `Pull request: ${pull}`),
 		...quoted(ticket.body),
 		...(ticket.children.length > 0 ? ["Under it:", ...ticket.children.map(child => `#${child.id} [${child.state}] ${child.title}`)] : []),
 		// A note's text is quoted below its line; a log entry is one line, and any further line of its text (a reason built from an error) is quoted below it.

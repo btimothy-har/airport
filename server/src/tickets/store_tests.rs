@@ -163,7 +163,7 @@ fn create_req(place: &str, title: &str) -> CreateTicketRequest {
 
 fn update_req(state: TicketState, text: &str) -> PostTicketUpdateRequest {
     PostTicketUpdateRequest {
-        state,
+        state: Some(state),
         text: text.into(),
         rank: None,
         branch: None,
@@ -188,9 +188,10 @@ fn label_names(names: &[&str]) -> Vec<LabelName> {
 type DbSnapshot = Vec<(&'static str, Vec<Vec<Value>>)>;
 
 fn db_snapshot(store: &Store) -> DbSnapshot {
-    const QUERIES: [(&str, &str); 7] = [
+    const QUERIES: [(&str, &str); 8] = [
         ("tickets", "SELECT * FROM tickets ORDER BY id"),
         ("ticket_updates", "SELECT * FROM ticket_updates ORDER BY id"),
+        ("ticket_links", "SELECT * FROM ticket_links ORDER BY id"),
         (
             "ticket_waits",
             "SELECT * FROM ticket_waits ORDER BY ticket_id, waits_for",
@@ -666,6 +667,39 @@ fn check_invariants(
         let view = &views[&item.ticket.id];
         assert_eq!(item.labels, view.labels, "{context}: labels");
         assert_eq!(item.ticket, view.ticket, "{context}: ticket");
+        for u in &view.updates {
+            assert_eq!(
+                u.state.is_none(),
+                u.kind == crate::tickets::TicketUpdateKind::Note,
+                "{context}: update #{} state/kind mismatch on ticket #{}",
+                u.id,
+                view.ticket.id
+            );
+        }
+        let latest_branch = view
+            .links
+            .iter()
+            .rev()
+            .find(|l| l.kind == crate::tickets::TicketLinkKind::Branch)
+            .map(|l| l.value.as_str());
+        let latest_pull = view
+            .links
+            .iter()
+            .rev()
+            .find(|l| l.kind == crate::tickets::TicketLinkKind::Pull)
+            .map(|l| l.value.as_str());
+        assert_eq!(
+            view.ticket.branch.as_deref(),
+            latest_branch,
+            "{context}: projected branch on #{}",
+            view.ticket.id
+        );
+        assert_eq!(
+            view.ticket.pull.as_deref(),
+            latest_pull,
+            "{context}: projected pull on #{}",
+            view.ticket.id
+        );
 
         let t = &view.ticket;
         let held = matches!(t.state, TicketState::Claimed | TicketState::Blocked);
@@ -874,7 +908,18 @@ fn seeded_randomized_ticket_operations_preserve_all_invariants() {
                         3 => {
                             let pref = holder.unwrap_or_else(|| ctrl_for(place));
                             let caller = pick_caller(&mut rng, pref, &all);
-                            let mut req = update_req(view.ticket.state, &format!("note {step}"));
+                            let mut req = if rng.chance(1, 2) {
+                                PostTicketUpdateRequest {
+                                    state: None,
+                                    text: format!("note {step}"),
+                                    rank: None,
+                                    branch: None,
+                                    pull: None,
+                                    closed_as: None,
+                                }
+                            } else {
+                                update_req(view.ticket.state, &format!("note {step}"))
+                            };
                             if rng.chance(1, 3) {
                                 req.branch = Some(format!("b-{step}"));
                             }

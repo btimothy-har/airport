@@ -1856,7 +1856,7 @@ export interface components {
             pull?: string | null;
             /** Format: int64 */
             rank?: number | null;
-            state: components["schemas"]["TicketState"];
+            state?: null | components["schemas"]["TicketState"];
             text: string;
         };
         PostTicketUpdateResponse: {
@@ -2043,6 +2043,21 @@ export interface components {
             colour: components["schemas"]["LabelColour"];
             name: components["schemas"]["LabelName"];
         };
+        TicketLink: {
+            /** Format: int64 */
+            at: number;
+            author: string;
+            /** Format: int64 */
+            id: number;
+            kind: components["schemas"]["TicketLinkKind"];
+            /** Format: int64 */
+            ticket_id: number;
+            /** Format: int64 */
+            update_id?: number | null;
+            value: string;
+        };
+        /** @enum {string} */
+        TicketLinkKind: "branch" | "pull";
         TicketListResponse: {
             tickets: components["schemas"]["ListedTicket"][];
         };
@@ -2086,20 +2101,18 @@ export interface components {
             /** Format: int64 */
             at: number;
             author: string;
-            branch?: string | null;
             closed_as?: null | components["schemas"]["CloseReason"];
             /** Format: int64 */
             id: number;
             kind: components["schemas"]["TicketUpdateKind"];
-            pull?: string | null;
-            state: components["schemas"]["TicketState"];
+            state?: null | components["schemas"]["TicketState"];
             text: string;
             /** Format: int64 */
             ticket_id: number;
         };
         /**
          * @description Explicit lifecycle event kind recorded on each `ticket_updates` row:
-         *     `filed` (initial creation), `note` (same-state text update), `promote` (`new -> ready`),
+         *     `filed` (initial creation), `note` (text note with `state = null`), `promote` (`new -> ready`),
          *     `rerank` (`ready -> ready` with explicit `rank`), `claim` (claiming or unblocking own ticket),
          *     `takeover` (different session claiming a held ticket), `block` (`-> blocked`), `done` (`-> done`),
          *     `release` (holder letting go `-> ready`), `release_session_end` (automatic `release-all` when a session ends),
@@ -2117,6 +2130,7 @@ export interface components {
         TicketView: {
             children: components["schemas"]["TicketRef"][];
             labels: components["schemas"]["TicketLabel"][];
+            links: components["schemas"]["TicketLink"][];
             parent_ref?: null | components["schemas"]["TicketRef"];
             ticket: components["schemas"]["Ticket"];
             updates: components["schemas"]["TicketUpdate"][];

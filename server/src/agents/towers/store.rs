@@ -844,7 +844,7 @@ pub(crate) fn read_tower_status_conn(
         .prepare(
             "SELECT t.id, t.title, t.state, t.holder, t.assigned_to, t.place_key,
                     (SELECT u.author FROM ticket_updates u
-                     WHERE u.ticket_id = t.id AND u.state = 'done'
+                     WHERE u.ticket_id = t.id AND u.kind = 'done'
                      ORDER BY u.id DESC LIMIT 1) AS done_by
              FROM tickets t
              WHERE t.state != 'closed'
