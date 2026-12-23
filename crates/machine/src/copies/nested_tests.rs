@@ -43,6 +43,8 @@ fn reproduces_uncommitted_untracked_binary_non_utf8_and_executable_without_commi
     let co = create_nested_checkout(wt, "check-1", &tree, &SandboxRunner).unwrap();
 
     assert_eq!(co, wt.join(CHECKER_DIR_NAME).join("check-1"));
+    assert_eq!(run_git(&co, &["rev-parse", "HEAD"]), c0);
+    assert_eq!(run_git(&co, &["rev-parse", "--abbrev-ref", "HEAD"]), "HEAD");
     assert_eq!(fs::read_to_string(co.join("a.txt")).unwrap(), "v2\n");
     assert_eq!(fs::read(co.join("latin.txt")).unwrap(), latin);
     assert_eq!(fs::read(co.join("image.bin")).unwrap(), bin);
@@ -141,7 +143,7 @@ fn writes_and_build_output_inside_nested_checkout_leave_pilot_tree_unchanged() {
 }
 
 #[test]
-fn cleanup_removes_stale_checkouts_and_records_keeps_listed_and_sibling_worktree() {
+fn cleanup_removes_stale_clones_and_keeps_listed_names_and_sibling_worktree() {
     let s = Scratch::new("nested-cleanup");
     let wt = &s.main_dir;
     commit_file(wt, "f.txt", "ok\n");
@@ -160,41 +162,25 @@ fn cleanup_removes_stale_checkouts_and_records_keeps_listed_and_sibling_worktree
         ],
     );
 
-    let stale1 = create_nested_checkout(wt, "check-stale1", &tree, &SandboxRunner).unwrap();
+    let wt_list = run_git(wt, &["worktree", "list", "--porcelain"]);
+    let stale = create_nested_checkout(wt, "check-stale", &tree, &SandboxRunner).unwrap();
     let kept = create_nested_checkout(wt, "check-keep", &tree, &SandboxRunner).unwrap();
-    let stale2 = create_nested_checkout(wt, "check-stale2", &tree, &SandboxRunner).unwrap();
-    // Simulate a crash where stale2's directory vanished while its git admin record remained.
-    fs::remove_dir_all(&stale2).unwrap();
-    assert!(!stale2.exists());
+    assert_eq!(run_git(wt, &["worktree", "list", "--porcelain"]), wt_list);
 
     let keep = HashSet::from(["check-keep".to_string()]);
     cleanup_nested_checkouts(wt, &keep, &SandboxRunner).unwrap();
 
-    assert!(!stale1.exists());
+    assert!(!stale.exists());
     assert!(kept.exists());
     assert!(sibling.exists());
 
-    let wt_list = run_git(wt, &["worktree", "list", "--porcelain"]);
-    assert!(
-        !wt_list.contains("check-stale1"),
-        "stale1 still listed: {wt_list}"
-    );
-    assert!(
-        !wt_list.contains("check-stale2"),
-        "stale2 still listed: {wt_list}"
-    );
-    assert!(wt_list.contains("check-keep"), "kept missing: {wt_list}");
-    assert!(
-        wt_list.contains(sibling.to_str().unwrap()),
-        "sibling worktree pruned: {wt_list}"
-    );
+    assert_eq!(run_git(wt, &["worktree", "list", "--porcelain"]), wt_list);
 
     // Clean up everything remaining under .airport-check.
     cleanup_nested_checkouts(wt, &HashSet::new(), &SandboxRunner).unwrap();
     assert!(!wt.join(CHECKER_DIR_NAME).exists());
-    let wt_list_after = run_git(wt, &["worktree", "list", "--porcelain"]);
-    assert!(!wt_list_after.contains(CHECKER_DIR_NAME));
-    assert!(wt_list_after.contains(sibling.to_str().unwrap()));
+    assert_eq!(run_git(wt, &["worktree", "list", "--porcelain"]), wt_list);
+}
 
     // Regular file at .airport-check must return Err(CopyError).
     fs::write(wt.join(CHECKER_DIR_NAME), "not a dir").unwrap();
@@ -227,7 +213,7 @@ fn create_rejects_invalid_names_existing_target_and_invalid_tree_oid() {
         "keep\n"
     );
 
-    // Invalid tree OID must fail and roll back both directory and worktree admin record.
+    // Invalid tree OID must fail and roll back the clone without removing its sibling.
     let bad_tree = "0000000000000000000000000000000000000000";
     assert!(create_nested_checkout(wt, "check-badtree", bad_tree, &SandboxRunner).is_err());
     assert!(!wt.join(CHECKER_DIR_NAME).join("check-badtree").exists());
@@ -258,17 +244,17 @@ fn remove_refuses_paths_outside_checker_dir() {
     );
     assert!(remove_nested_checkout(wt, &wt.join(CHECKER_DIR_NAME), &SandboxRunner).is_err());
 
-    #[cfg(unix)]
-    {
-        fs::create_dir_all(wt.join(CHECKER_DIR_NAME)).unwrap();
-        let link = wt.join(CHECKER_DIR_NAME).join("escape");
-        std::os::unix::fs::symlink(&src, &link).unwrap();
-        assert!(remove_nested_checkout(wt, &link, &SandboxRunner).is_err());
-    }
+    // Reject traversal even when the path would normalize to a direct child.
+    let check_dir = wt.join(CHECKER_DIR_NAME);
+    let co = check_dir.join("checker");
+    fs::create_dir_all(&co).unwrap();
+    assert!(remove_nested_checkout(wt, &co.join("..").join("checker"), &SandboxRunner).is_err());
+    assert!(co.is_dir());
 
     assert!(src.join("keep.rs").exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn repository_hooks_do_not_run_and_fsmonitor_is_disabled() {
     let s = Scratch::new("nested-hooks");
@@ -301,7 +287,7 @@ fn repository_hooks_do_not_run_and_fsmonitor_is_disabled() {
     for args in &calls {
         if args
             .iter()
-            .any(|a| matches!(a.as_str(), "worktree" | "read-tree" | "add" | "write-tree"))
+            .any(|a| matches!(a.as_str(), "clone" | "read-tree" | "add" | "write-tree"))
         {
             assert!(
                 args.windows(2)

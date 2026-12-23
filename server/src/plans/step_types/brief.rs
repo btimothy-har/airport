@@ -232,7 +232,7 @@ The files of this check:
 const PROCEDURE_AND_BOUNDARIES: &str = "\
 Procedure and boundaries:
 - This folder is your own disposable checkout of the pilot's exact files, removed when the check ends: run commands, build, edit, revert fixes, or detach to the base commit here freely.
-- The pilot's working copy is above this folder and is not yours to write: NEVER edit, write, or otherwise change any file in the pilot's working copy, and NEVER modify git state shared with the pilot's repository (branches, tags, remotes, refs, or git config). Any change to the pilot's files discards your result and names the changed files to the pilot.
+- The pilot's working copy is above this folder and is not yours to write: NEVER edit, write, or otherwise change any file in the pilot's working copy. Any change to the pilot's files discards your result and names the changed files to the pilot.
 - Build in your own build folders here: NEVER point a build at the pilot's build output.
 - Run commands with standard input closed (for example `< /dev/null`) so unattended commands never wait for an answer; if a command asks a question or fails for want of input, report it as a failed command rather than answering it.
 - Run every check yourself and read the real exit status. Every claim must trace to a result you observed in this session; never pass on another agent's claim.

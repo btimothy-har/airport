@@ -11,7 +11,6 @@ use tokio::sync::watch;
 
 use airport_machine::herdr::{HerdrError, RpcErrorKind};
 use airport_machine::host::ProcessEnv;
-use airport_machine::launch::new_run_id;
 use airport_machine::patch::base_commit;
 use airport_machine::run::SystemRunner;
 
@@ -20,6 +19,7 @@ use crate::machine::checker::{
     CheckerError,
 };
 use crate::machine::checker_checkout;
+pub(super) use crate::machine::checker_checkout::{entries, find_disk_result};
 use crate::machine::plan_checks::{
     CHECKER_TOOLS, CheckKey, LABEL_PLAN_ATTEMPT, LABEL_PLAN_ID, LABEL_PLAN_LOOK, LABEL_PLAN_STEP,
     PlanCheckCoordinator,
@@ -316,12 +316,11 @@ impl PlanCheckCoordinator {
             (LABEL_PLAN_LOOK.into(), key.look.to_string()),
             (LABEL_PLAN_ATTEMPT.into(), key.attempt.to_string()),
         ]);
-        let mut check_id = new_run_id().map_err(StartError::Failed)?;
-        let checkout_dir = checker_checkout::prepare_checkout(
-            worktree.to_path_buf(),
-            check_id.clone(),
-            tree_oid.clone(),
-            checker_checkout::pending_leftover_names(&self.machine.server_home, plan.id),
+        let (mut check_id, checkout_dir) = checker_checkout::allocate_checkout(
+            &self.machine.server_home,
+            plan.id,
+            worktree,
+            &tree_oid,
         )
         .await
         .map_err(StartError::Failed)?;
@@ -405,23 +404,17 @@ impl PlanCheckCoordinator {
                         if self.herdr.read_table(|t| t.is_connected()) {
                             let since = *connected_since.get_or_insert(now);
                             if now.saturating_sub(since) >= grace_ms {
-                                let _ = fs::remove_dir_all(&per_run_dir);
-                                checker_checkout::remove_checkout(worktree.to_path_buf(), check_id)
-                                    .await;
-                                check_id = new_run_id().map_err(StartError::Failed)?;
-                                let checkout_dir = checker_checkout::prepare_checkout(
-                                    worktree.to_path_buf(),
-                                    check_id.clone(),
-                                    tree_oid.clone(),
-                                    checker_checkout::pending_leftover_names(
-                                        &self.machine.server_home,
-                                        plan.id,
-                                    ),
+                                check_id = checker_checkout::replace_checkout(
+                                    &self.machine.server_home,
+                                    plan.id,
+                                    worktree,
+                                    &tree_oid,
+                                    &per_run_dir,
+                                    check_id,
+                                    &mut req,
                                 )
                                 .await
                                 .map_err(StartError::Failed)?;
-                                req.worktree = checkout_dir;
-                                req.check_id = Some(check_id.clone());
                                 continue 'start;
                             }
                         } else {
@@ -505,25 +498,3 @@ pub(crate) async fn end_if_present(
     }
 }
 
-pub(super) fn entries(dir: &Path) -> Vec<PathBuf> {
-    fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .collect()
-}
-
-pub(super) fn find_disk_result(run_dir: &Path) -> Option<PathBuf> {
-    let entries = fs::read_dir(run_dir).ok()?;
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(name_str) = name.to_str() else {
-            continue;
-        };
-        if name_str.starts_with("check-") && entry.path().is_dir() {
-            return Some(entry.path().join("result.json"));
-        }
-    }
-    None
-}

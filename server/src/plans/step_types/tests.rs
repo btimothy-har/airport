@@ -138,7 +138,6 @@ fn checked_step_types_table_enforces_start_prompt_first_look_and_later_look_ruli
                 "your own disposable checkout of the pilot's exact files, removed when the check ends",
                 "The pilot's working copy is above this folder and is not yours to write",
                 "NEVER edit, write, or otherwise change any file in the pilot's working copy",
-                "NEVER modify git state shared with the pilot's repository (branches, tags, remotes, refs, or git config)",
                 "Any change to the pilot's files discards your result and names the changed files to the pilot",
                 "Build in your own build folders here: NEVER point a build at the pilot's build output",
                 "Run commands with standard input closed (for example `< /dev/null`)",

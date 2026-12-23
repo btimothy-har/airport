@@ -134,7 +134,7 @@ describe("nested checker checkouts", () => {
 			(() => {}) as CheckerAction,
 			"held_for_controller" as const,
 		],
-	])("removes the nested checkout and worktree record after %s", async (_label, timeoutMs, action, expectedOutcome) => {
+	])("removes the nested checkout and leaves no worktree record after %s", async (_label, timeoutMs, action, expectedOutcome) => {
 		const ctx = await setupFlight(action, timeoutMs ? { timeoutMs } : {});
 		const planId = await startBuild(ctx);
 		const ended = await endBuild(ctx, planId);
@@ -145,16 +145,13 @@ describe("nested checker checkouts", () => {
 		expect(hasCheckWorktreeEntry(ctx.wt)).toBe(false);
 	});
 
-	test("clears leftover crash checkouts and stale worktree records before starting the next check without touching unrelated worktrees", async () => {
-		let stale1 = "";
-		let stale2Admin = "";
-		let stale1ExistsDuring = true;
-		let stale2AdminExistsDuring = true;
+	test("clears leftover crash checkouts including read-only files before starting the next check without touching unrelated worktrees", async () => {
+		let stale = "";
+		let staleExistsDuring = true;
 		let worktreesDuring = "";
 
 		const ctx = await setupFlight(({ resultFile, finish }) => {
-			stale1ExistsDuring = fs.existsSync(stale1);
-			stale2AdminExistsDuring = fs.existsSync(stale2Admin);
+			staleExistsDuring = fs.existsSync(stale);
 			worktreesDuring = worktreeList(ctx.wt);
 			fs.writeFileSync(resultFile, JSON.stringify(PASS));
 			finish(0);
@@ -164,32 +161,43 @@ describe("nested checker checkouts", () => {
 		runGit(ctx.repo, "worktree", "add", "-b", "wt/sibling", siblingWt, "main");
 		const siblingReal = fs.realpathSync(siblingWt);
 
-		stale1 = path.join(ctx.wt, ".airport-check", "check-stale1");
-		const stale2 = path.join(ctx.wt, ".airport-check", "check-stale2");
-		fs.mkdirSync(path.dirname(stale1), { recursive: true });
-		runGit(ctx.wt, "worktree", "add", "--detach", stale1, "HEAD");
-		runGit(ctx.wt, "worktree", "add", "--detach", stale2, "HEAD");
-		fs.rmSync(stale2, { recursive: true, force: true });
+		stale = path.join(ctx.wt, ".airport-check", "check-stale1");
+		const roDir = path.join(stale, "locked");
+		const roFile = path.join(roDir, "readonly.txt");
+		const outsideFile = path.join(path.dirname(ctx.wt), "outside-readonly.txt");
+		fs.mkdirSync(path.dirname(stale), { recursive: true });
+		runGit(ctx.wt, "clone", "--shared", "--no-checkout", ctx.wt, stale);
+		runGit(stale, "checkout", "--detach", "HEAD");
+		fs.mkdirSync(roDir, { recursive: true });
+		fs.writeFileSync(roFile, "locked\n");
+		fs.writeFileSync(outsideFile, "keep readonly\n");
+		fs.chmodSync(outsideFile, 0o444);
+		fs.symlinkSync(outsideFile, path.join(stale, "escape"));
+		fs.chmodSync(roFile, 0o444);
+		fs.chmodSync(roDir, 0o555);
 
-		const commonGitDir = runGit(ctx.wt, "rev-parse", "--path-format=absolute", "--git-common-dir");
-		stale2Admin = path.join(commonGitDir, "worktrees", "check-stale2");
-		expect(fs.existsSync(stale1)).toBe(true);
-		expect(fs.existsSync(stale2Admin)).toBe(true);
+		try {
+			expect(fs.existsSync(stale)).toBe(true);
 
-		const planId = await startBuild(ctx);
-		const ended = await endBuild(ctx, planId);
+			const planId = await startBuild(ctx);
+			const ended = await endBuild(ctx, planId);
 
-		expect(ended.status).toBe(200);
-		expect(ended.body.outcome).toBe("completed");
-		expect(stale1ExistsDuring).toBe(false);
-		expect(stale2AdminExistsDuring).toBe(false);
-		expect(worktreesDuring).not.toContain("check-stale1");
-		expect(worktreesDuring).not.toContain("check-stale2");
-		expect(worktreesDuring).toContain(siblingReal);
-		expect(fs.existsSync(siblingWt)).toBe(true);
-		expect(worktreeList(ctx.wt)).toContain(siblingReal);
-		expect(fs.existsSync(path.join(ctx.wt, ".airport-check"))).toBe(false);
-		expect(hasCheckWorktreeEntry(ctx.wt)).toBe(false);
+			expect(ended.status).toBe(200);
+			expect(ended.body.outcome).toBe("completed");
+			expect(staleExistsDuring).toBe(false);
+			expect(worktreesDuring).not.toContain("check-stale1");
+			expect(worktreesDuring).toContain(siblingReal);
+			expect(fs.existsSync(siblingWt)).toBe(true);
+			expect(worktreeList(ctx.wt)).toContain(siblingReal);
+			expect(fs.existsSync(path.join(ctx.wt, ".airport-check"))).toBe(false);
+			expect(hasCheckWorktreeEntry(ctx.wt)).toBe(false);
+			expect(fs.existsSync(outsideFile)).toBe(true);
+			expect(fs.statSync(outsideFile).mode & 0o777).toBe(0o444);
+		} finally {
+			if (fs.existsSync(roDir)) fs.chmodSync(roDir, 0o755);
+			if (fs.existsSync(roFile)) fs.chmodSync(roFile, 0o644);
+			if (fs.existsSync(outsideFile)) fs.chmodSync(outsideFile, 0o644);
+		}
 	});
 
 	test("same-key rerun after settling without Herdr uses a distinct checkout and ending the old checker keeps the new one intact", async () => {
@@ -345,7 +353,7 @@ describe("nested checker checkouts", () => {
 		expect(hasCheckWorktreeEntry(ctx.wt)).toBe(false);
 	});
 
-	test("stopping a plan while a checker is running removes its nested checkout and worktree record", async () => {
+	test("stopping a plan while a checker is running removes its nested checkout", async () => {
 		const ctx = await setupFlight(() => {}, { timeoutMs: 10_000 });
 		const planId = await startBuild(ctx);
 		const waiting = api<ErrBody>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, {
@@ -399,22 +407,114 @@ describe("nested checker checkouts", () => {
 		expect(hasCheckWorktreeEntry(ctx.wt)).toBe(false);
 	});
 
-	test("closing a flight with an orphaned nested checkout removes both the flight worktree and the nested worktree record", async () => {
+	test("closing a flight with an orphaned nested checkout removes the flight worktree cleanly", async () => {
 		const ctx = await setupFlight(() => {});
 		const wtReal = fs.realpathSync(ctx.wt);
 		const orphan = path.join(ctx.wt, ".airport-check", "check-orphan");
+		const roDir = path.join(orphan, "locked");
+		const roFile = path.join(roDir, "readonly.txt");
 		fs.mkdirSync(path.dirname(orphan), { recursive: true });
-		runGit(ctx.wt, "worktree", "add", "--detach", orphan, "HEAD");
+		runGit(ctx.wt, "clone", "--shared", "--no-checkout", ctx.wt, orphan);
+		runGit(orphan, "checkout", "--detach", "HEAD");
+		fs.mkdirSync(roDir, { recursive: true });
+		fs.writeFileSync(roFile, "locked\n");
+		fs.chmodSync(roFile, 0o444);
+		fs.chmodSync(roDir, 0o555);
 
-		expect(worktreeList(ctx.repo)).toContain(wtReal);
-		expect(worktreeList(ctx.repo)).toContain("check-orphan");
+		try {
+			expect(worktreeList(ctx.repo)).toContain(wtReal);
+			expect(worktreeList(ctx.repo)).not.toContain("check-orphan");
 
-		const closed = await api(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/flights/owl-1/close`);
-		expect(closed.status).toBe(200);
+			const closed = await api(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/flights/owl-1/close`);
+			expect(closed.status).toBe(200);
 
-		const list = worktreeList(ctx.repo);
-		expect(list).not.toContain(wtReal);
-		expect(list).not.toContain("check-orphan");
-		expect(fs.existsSync(ctx.wt)).toBe(false);
+			const list = worktreeList(ctx.repo);
+			expect(list).not.toContain(wtReal);
+			expect(list).not.toContain("check-orphan");
+			expect(fs.existsSync(ctx.wt)).toBe(false);
+		} finally {
+			if (fs.existsSync(roDir)) fs.chmodSync(roDir, 0o755);
+			if (fs.existsSync(roFile)) fs.chmodSync(roFile, 0o644);
+		}
+	});
+
+	test("isolates checker branches and stashes from the pilot's repository and creates no worktree record", async () => {
+		let worktreesDuring = "";
+		const ctx = await setupFlight(({ cwd, resultFile, finish }) => {
+			worktreesDuring = worktreeList(ctx.wt);
+			runGit(cwd, "checkout", "-b", "checker-only");
+			fs.writeFileSync(path.join(cwd, "a.txt"), "checker edit\n");
+			runGit(cwd, "stash", "push", "-m", "checker-stash");
+			runGit(cwd, "stash", "pop");
+			fs.writeFileSync(resultFile, JSON.stringify(PASS));
+			finish(0);
+		});
+
+		fs.writeFileSync(path.join(ctx.wt, "a.txt"), "pilot stashed\n");
+		runGit(ctx.wt, "stash", "push", "-m", "pilot-stash");
+		const stashBefore = runGit(ctx.wt, "stash", "list");
+		expect(stashBefore.split("\n").filter(Boolean)).toHaveLength(1);
+
+		const planId = await startBuild(ctx);
+		const ended = await endBuild(ctx, planId);
+
+		expect(ended.status).toBe(200);
+		expect(ended.body.outcome).toBe("completed");
+		expect(runGit(ctx.wt, "stash", "list")).toBe(stashBefore);
+		expect(runGit(ctx.wt, "branch", "--list", "checker-only")).toBe("");
+		expect(worktreesDuring).not.toContain(".airport-check");
+		expect(hasCheckWorktreeEntry(ctx.wt)).toBe(false);
+		expect(fs.existsSync(path.join(ctx.wt, ".airport-check"))).toBe(false);
+	});
+
+	test("non-check step end does not write info/exclude and succeeds when info/exclude is unwritable", async () => {
+		const ctx = await setupFlight(({ resultFile, finish }) => {
+			fs.writeFileSync(resultFile, JSON.stringify(PASS));
+			finish(0);
+		});
+
+		const commonGitDir = runGit(ctx.wt, "rev-parse", "--path-format=absolute", "--git-common-dir");
+		const infoDir = path.join(commonGitDir, "info");
+		const excludeFile = path.join(infoDir, "exclude");
+		const excludeBefore = fs.existsSync(excludeFile) ? fs.readFileSync(excludeFile, "utf8") : "";
+		expect(excludeBefore).not.toContain(".airport-check");
+
+		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
+			flight_id: "owl-1",
+			base: "main",
+			objectives: ["Ship"],
+			tickets: [],
+			steps: [
+				{ id: "research", kind: "research", goal: "Research", criteria: ["ok"] },
+				{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] },
+			],
+		})).body.id;
+
+		if (fs.existsSync(excludeFile)) fs.chmodSync(excludeFile, 0o444);
+		fs.chmodSync(infoDir, 0o555);
+		try {
+			const startedResearch = await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/research/start`, {});
+			expect(startedResearch.status).toBe(200);
+			const endedResearch = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/research/end`, {
+				result: "researched",
+				item_answers: [],
+			});
+			expect(endedResearch.status).toBe(200);
+			expect(endedResearch.body.outcome).toBe("completed");
+			const excludeAfterResearch = fs.existsSync(excludeFile) ? fs.readFileSync(excludeFile, "utf8") : "";
+			expect(excludeAfterResearch).toBe(excludeBefore);
+			expect(ctx.herdr.runs.length).toBe(0);
+
+			const startedBuild = await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
+			expect(startedBuild.status).toBe(200);
+			const endedBuild = await endBuild(ctx, planId);
+			expect(endedBuild.status).toBe(200);
+			expect(endedBuild.body.outcome).toBe("held_for_controller");
+			expect(endedBuild.body.plan.hold?.reason).toBe("checker_failed");
+			expect(ctx.herdr.runs.length).toBe(0);
+		} finally {
+			fs.chmodSync(infoDir, 0o755);
+			if (fs.existsSync(excludeFile)) fs.chmodSync(excludeFile, 0o644);
+		}
 	});
 });
