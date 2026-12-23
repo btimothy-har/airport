@@ -1,0 +1,231 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import type { components } from "../../client/schema.d.ts";
+import { testServerEnv } from "../../testing/server.ts";
+
+type Tower = components["schemas"]["Tower"];
+type FlightRecord = components["schemas"]["FlightRecord"];
+type SessionView = components["schemas"]["SessionView"];
+type SessionViewListResponse = components["schemas"]["SessionViewListResponse"];
+type AgentListResponse = components["schemas"]["AgentListResponse"];
+type ControllerState = components["schemas"]["ControllerState"];
+type UpsertFlightRequest = components["schemas"]["UpsertFlightRequest"];
+
+const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../../target/debug/airport-server");
+const RUN_ID_RE = /^run_[0-9a-f]{16}$/;
+const temps: string[] = [];
+const procs: Bun.Subprocess[] = [];
+
+afterEach(async () => {
+	while (procs.length) {
+		const p = procs.pop()!;
+		try {
+			p.kill("SIGKILL");
+			await p.exited;
+		} catch {
+			// Best-effort cleanup.
+		}
+	}
+	while (temps.length) {
+		fs.rmSync(temps.pop()!, { recursive: true, force: true });
+	}
+});
+
+const bearer = (tok: string) => ({ authorization: `Bearer ${tok}` });
+
+async function startServer() {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), "airport-sess-log-"));
+	temps.push(home);
+	const urlFile = path.join(home, "server.url");
+	const proc = Bun.spawn([BIN, "serve"], { env: testServerEnv(home), stdout: "pipe", stderr: "pipe" });
+	procs.push(proc);
+	const deadline = Date.now() + 10_000;
+	while (Date.now() < deadline) {
+		if (fs.existsSync(urlFile)) {
+			const url = fs.readFileSync(urlFile, "utf8").trim();
+			if (url) {
+				try {
+					if ((await fetch(`${url}/api/v1/health`)).ok) {
+						const token = fs.readFileSync(path.join(home, "human-token"), "utf8").trim();
+						return { url, token };
+					}
+				} catch {
+					// Wait for socket readiness.
+				}
+			}
+		}
+		// Real subprocess startup poll: external binary writes server.url asynchronously.
+		await Bun.sleep(25);
+	}
+	throw new Error("server did not start in time");
+}
+
+function sampleUpsert(callsign: string, terminal: string): UpsertFlightRequest {
+	return {
+		callsign,
+		title: `Work for ${callsign}`,
+		charter: `Charter for ${callsign}`,
+		repo: { key: "/repo/sess", label: "sess", main: "/repo/sess" },
+		effort: "med",
+		terminal,
+		launched: 1000,
+		copy: { kind: "full", path: `/wt/${callsign}`, branch: `wt/${callsign}`, base: "main" },
+	};
+}
+
+describe("append-only sessions log, omp uniqueness, and condition ack resets", () => {
+	test("replaces sessions append-only, preserves same-run re-registers, refuses ended runs and DELETE /sessions, and enforces live omp_session_id uniqueness", async () => {
+		const { url, token } = await startServer();
+		const tower = (await (
+			await fetch(`${url}/api/v1/towers`, {
+				method: "POST",
+				headers: { ...bearer(token), "content-type": "application/json" },
+				body: JSON.stringify({ place_key: "/repo/sess" }),
+			})
+		).json()) as Tower;
+
+		const f1 = (await (
+			await fetch(`${url}/api/v1/towers/${tower.id}/flights/falcon-11?expected_terminal=none`, {
+				method: "PUT",
+				headers: { ...bearer(token), "content-type": "application/json" },
+				body: JSON.stringify(sampleUpsert("falcon-11", "t1")),
+			})
+		).json()) as FlightRecord;
+		const f2 = (await (
+			await fetch(`${url}/api/v1/towers/${tower.id}/flights/heron-22?expected_terminal=none`, {
+				method: "PUT",
+				headers: { ...bearer(token), "content-type": "application/json" },
+				body: JSON.stringify(sampleUpsert("heron-22", "t2")),
+			})
+		).json()) as FlightRecord;
+
+		// Register run r1 with omp_session_id "omp-1".
+		// Acknowledge active "unregistered" condition for both f1 and f2 (launched=1000 is past the 15s grace window);
+		// reject removed "unplaced"/"shared" and unknown fields with 400.
+		for (const badBody of [
+			{ conditions: [{ flight_terminal: "falcon-11@t1", condition: "unplaced" }] },
+			{ conditions: [{ flight_terminal: "falcon-11@t1", condition: "shared" }] },
+			{ unknown_field: true },
+		]) {
+			const res = await fetch(`${url}/api/v1/towers/${tower.id}/inbox/read`, {
+				method: "POST",
+				headers: { ...bearer(token), "content-type": "application/json" },
+				body: JSON.stringify(badBody),
+			});
+			expect(res.status).toBe(400);
+		}
+		const ackRes = await fetch(`${url}/api/v1/towers/${tower.id}/inbox/read`, {
+			method: "POST",
+			headers: { ...bearer(token), "content-type": "application/json" },
+			body: JSON.stringify({
+				conditions: [
+					{ flight_terminal: "falcon-11@t1", condition: "unregistered" },
+					{ flight_terminal: "heron-22@t2", condition: "unregistered" },
+				],
+			}),
+		});
+		expect(ackRes.status).toBe(200);
+		const stateBeforeStart = (await (
+			await fetch(`${url}/api/v1/towers/${tower.id}/controller`, { headers: bearer(token) })
+		).json()) as ControllerState;
+		expect(stateBeforeStart.conditions).toHaveLength(2);
+
+		// Register run r1 with omp_session_id "omp-1": clears f1's ack while preserving f2's ack.
+		const s1Res = await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, {
+			method: "POST",
+			headers: { ...bearer(token), "content-type": "application/json" },
+			body: JSON.stringify({ agent_id: f1.pilot_agent_id, terminal: "t1", run_id: "r1", omp_session_id: "omp-1" }),
+		});
+		expect(s1Res.status).toBe(201);
+		const s1 = (await s1Res.json()) as SessionView;
+		expect(s1.id).toMatch(RUN_ID_RE);
+		expect(s1.agent_id).toBe(f1.pilot_agent_id);
+		expect(s1.ended_at).toBeNull();
+
+		const stateAfterStart = (await (
+			await fetch(`${url}/api/v1/towers/${tower.id}/controller`, { headers: bearer(token) })
+		).json()) as ControllerState;
+		expect(stateAfterStart.conditions.map(c => `${c.flight_terminal}:${c.condition}`)).toEqual(["heron-22@t2:unregistered"]);
+
+		// Another agent cannot claim live omp_session_id "omp-1" (409).
+		const ompConflict = await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, {
+			method: "POST",
+			headers: { ...bearer(token), "content-type": "application/json" },
+			body: JSON.stringify({ agent_id: f2.pilot_agent_id, terminal: "t2", run_id: "r2a", omp_session_id: "omp-1" }),
+		});
+		expect(ompConflict.status).toBe(409);
+
+		// Same-run re-register (run_id: "r1") updates in place and creates no new row.
+		const sameRun = (await (
+			await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, {
+				method: "POST",
+				headers: { ...bearer(token), "content-type": "application/json" },
+				body: JSON.stringify({ agent_id: f1.pilot_agent_id, terminal: "t1", run_id: "r1", worktree: "/wt/falcon-11" }),
+			})
+		).json()) as SessionView;
+		expect(sameRun.id).toBe(s1.id);
+
+		// New run_id "r2" marks s1 ended_reason="replaced" and inserts new run s2.
+		const s2 = (await (
+			await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, {
+				method: "POST",
+				headers: { ...bearer(token), "content-type": "application/json" },
+				body: JSON.stringify({ agent_id: f1.pilot_agent_id, terminal: "t1", run_id: "r2" }),
+			})
+		).json()) as SessionView;
+		expect(s2.id).toMatch(RUN_ID_RE);
+		expect(s2.id).not.toBe(s1.id);
+
+		const history = (await (
+			await fetch(`${url}/api/v1/towers/${tower.id}/sessions?agent_id=${f1.pilot_agent_id}`, { headers: bearer(token) })
+		).json()) as SessionViewListResponse;
+		expect(history.sessions).toHaveLength(2);
+		expect(history.sessions[0]!.id).toBe(s1.id);
+		expect(history.sessions[0]!.ended_reason).toBe("replaced");
+		expect(history.sessions[1]!.id).toBe(s2.id);
+		expect(history.sessions[1]!.ended_at).toBeNull();
+		// Once s1 ended, omp-1 can be reused by f2; re-registering ended r1 or patching s1 returns 409; DELETE /sessions returns 405.
+		expect(
+			(
+				await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, {
+					method: "POST",
+					headers: { ...bearer(token), "content-type": "application/json" },
+					body: JSON.stringify({ agent_id: f2.pilot_agent_id, terminal: "t2", run_id: "r2a", omp_session_id: "omp-1" }),
+				})
+			).status,
+		).toBe(201);
+		expect(
+			(
+				await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, {
+					method: "POST",
+					headers: { ...bearer(token), "content-type": "application/json" },
+					body: JSON.stringify({ agent_id: f1.pilot_agent_id, terminal: "t1", run_id: "r1" }),
+				})
+			).status,
+		).toBe(409);
+		expect(
+			(
+				await fetch(`${url}/api/v1/towers/${tower.id}/sessions/${s1.id}`, {
+					method: "PATCH",
+					headers: { ...bearer(token), "content-type": "application/json" },
+					body: JSON.stringify({ worktree: "/wt/other" }),
+				})
+			).status,
+		).toBe(409);
+		expect((await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, { method: "DELETE", headers: bearer(token) })).status).toBe(405);
+
+		// Closing f1 ends s2 with ended_reason="closed" without deleting it and clears agent present/current_session_id.
+		expect((await fetch(`${url}/api/v1/towers/${tower.id}/flights/${f1.id}`, { method: "DELETE", headers: bearer(token) })).status).toBe(204);
+		const afterClose = (await (
+			await fetch(`${url}/api/v1/towers/${tower.id}/sessions?agent_id=${f1.pilot_agent_id}`, { headers: bearer(token) })
+		).json()) as SessionViewListResponse;
+		expect(afterClose.sessions[1]!.ended_reason).toBe("closed");
+		const agAfterClose = (await (
+			await fetch(`${url}/api/v1/towers/${tower.id}/agents?flight_id=${f1.id}`, { headers: bearer(token) })
+		).json()) as AgentListResponse;
+		expect(agAfterClose.agents[0]!.present).toBe(false);
+		expect(agAfterClose.agents[0]!.current_session_id).toBeNull();
+	});
+});
