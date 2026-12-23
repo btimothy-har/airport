@@ -2,11 +2,12 @@
  * The controller's `flightplan` tool.
  */
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { createClient } from "../../../client/index.ts";
 import { gitSandbox } from "../../../testing/world.ts";
-import { CONTROLLER_ENV, boot, refused, closeRigs } from "../../../testing/extension-rig.ts";
-import { bindTool } from "../flight/tool-fixture.ts";
-
+import { CONTROLLER_ENV, OPAQUE_ZOD, boot, refused, closeRigs } from "../../../testing/extension-rig.ts";
+import { flightplanTool } from "../../flight/tool.ts";
+import { serverPlans } from "../../shared/server/plans.ts";
 gitSandbox();
 afterEach(closeRigs);
 afterAll(closeRigs);
@@ -136,9 +137,26 @@ describe("flightplan: the controller's tool", () => {
 			expect(await controller.run("flightplan", { op: "step", plan: 9, id: "missing" })).toEqual(refused("step missing not found"));
 
 			// Byte-identical parity with the pilot tool at the same timestamp.
-			const pilot = bindTool(createClient({ baseUrl: "http://127.0.0.1:7420", token: "tok", fetch: mockFetch }), "/tmp", "a");
-			expect((await pilot.run({ op: "status" })).text).toBe(ctrlStatus.text);
-			expect((await pilot.run({ op: "step", id: "build" })).text).toBe(ctrlStep.text);
+			const store = serverPlans(createClient({ baseUrl: "http://127.0.0.1:7420", token: "tok", fetch: mockFetch }));
+			let pilotExecute!: (id: string, params: unknown, signal: AbortSignal | undefined, onUpdate: unknown, ctx: ExtensionContext) => Promise<{ content: Array<{ text?: string }> }>;
+			const pi = { zod: OPAQUE_ZOD, registerTool: (def: { execute: typeof pilotExecute }) => { pilotExecute = def.execute; } } as unknown as ExtensionAPI;
+			flightplanTool(pi, {
+				flightId: "a",
+				now: () => Date.now(),
+				send: () => {},
+				plans: () => ({
+					current: fid => store.planByFlight("", fid),
+					file: (fid, input) => store.planFileFlight("", fid, input),
+					start: (fid, stepId, spec) => store.planStartStep("", fid, stepId, spec),
+					answer: (fid, stepId, answers) => store.planAnswerItems("", fid, stepId, answers),
+					end: (fid, stepId, result, signal) => store.planEndStep("", fid, stepId, result, signal),
+					step: (fid, stepId) => store.planStep("", fid, stepId),
+					act: (fid, change, who) => store.planActFlight("", fid, change, who),
+				}),
+			});
+			const pilotCtx = { cwd: "/tmp", agent: { kind: "main" } } as unknown as ExtensionContext;
+			expect((await pilotExecute("t", { op: "status" }, undefined, undefined, pilotCtx)).content[0]?.text).toBe(ctrlStatus.text);
+			expect((await pilotExecute("t", { op: "step", id: "build" }, undefined, undefined, pilotCtx)).content[0]?.text).toBe(ctrlStep.text);
 		} finally {
 			globalThis.fetch = realFetch;
 			Date.now = realNow;

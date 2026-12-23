@@ -43,7 +43,6 @@ export function registerFlightplanTool(s: AirportSession): void {
 			const asked = params as PlanParams;
 			const { op, plan = 0, id = "", hold = 0, words = "" } = asked;
 			try {
-				if (!(op in PLAN_NEEDS)) return reply(`unknown op: ${String(op)}`, true);
 				needs(op, asked, PLAN_NEEDS[op]);
 				if (op === "status") {
 					const found = await store.planById(space, plan);

@@ -95,9 +95,7 @@ export function flightplanTool(pi: ExtensionAPI, deps: ToolDeps): void {
 		execute: async (_toolCallId, rawParams, signal, _onUpdate, ctx) => {
 			if (ctx.agent.kind === "sub") return fail("flightplan ops run in the main session");
 			const params = rawParams as Params;
-			const required = NEEDS[params.op];
-			if (required === undefined) return fail(`unknown op: ${String(params.op)}`);
-			const missing = required.find(field => params[field as keyof Params] === undefined);
+			const missing = NEEDS[params.op].find(field => params[field as keyof Params] === undefined);
 			if (missing !== undefined) return fail(`${params.op} needs ${missing}`);
 
 			try {
