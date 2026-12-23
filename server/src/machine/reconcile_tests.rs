@@ -82,6 +82,61 @@ fn reg(deps: &ReconcileDeps, key: &str, terminal: &str, run_id: &str) {
     register_session(&deps.store, &deps.events_tx, "t1", req).unwrap();
 }
 
+fn ensure_test_flight(
+    c: &rusqlite::Connection,
+    tower_id: &str,
+    callsign: &str,
+    terminal: &str,
+) -> (String, String) {
+    if let Ok(found) = c.query_row(
+        "SELECT f.id, a.id FROM flights f
+         JOIN flight_state fs ON fs.flight_id = f.id AND fs.status = 'open'
+         JOIN agents a ON a.flight_id = f.id AND a.kind = 'pilot'
+         WHERE f.tower_id = ?1 AND f.callsign = ?2",
+        params![tower_id, callsign],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+    ) {
+        let _ = c.execute(
+            "UPDATE agent_state SET terminal = ?1 WHERE agent_id = ?2",
+            params![terminal, found.1],
+        );
+        return found;
+    }
+    let _ = c.execute(
+        "INSERT OR IGNORE INTO towers (id, place_key, folder, label, created_at) VALUES (?1, '/tmp/p1', '/tmp/p1', '', 1000)",
+        params![tower_id],
+    );
+    let _ = c.execute(
+        "INSERT OR IGNORE INTO tower_state (tower_id, ended_at) VALUES (?1, NULL)",
+        params![tower_id],
+    );
+    let fid = format!("fl_{tower_id}_{callsign}_{terminal}");
+    let aid = format!("ag_{tower_id}_{callsign}_{terminal}");
+    c.execute(
+        "INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, effort, created_at)
+         VALUES (?1, ?2, ?3, ?3, 'c', '{\"key\":\"/tmp/p1\",\"label\":\"p1\",\"main\":\"/tmp/p1\"}', 'med', 1000)",
+        params![fid, tower_id, callsign],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO flight_state (flight_id, status, copy_json, launched, closed_at)
+         VALUES (?1, 'open', '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"main\"}', 1000, NULL)",
+        params![fid],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES (?1, ?2, ?3, 'pilot', 1000)",
+        params![aid, tower_id, fid],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO agent_state (agent_id, present, since, terminal) VALUES (?1, 1, 1000, ?2)",
+        params![aid, terminal],
+    )
+    .unwrap();
+    (fid, aid)
+}
+
 fn seed_ticket(deps: &ReconcileDeps, holder: &str, assigned_to: Option<&str>) -> i64 {
     let (tower_id, rest) = holder.split_once('/').unwrap();
     let (callsign, term) = rest.split_once('@').unwrap();

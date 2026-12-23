@@ -212,7 +212,8 @@ pub(crate) async fn assign_ticket_op(
     req: AssignTicketRequest,
     wait: bool,
 ) -> Result<AssignTicketResponse, Response> {
-    let caller = store::resolve_caller(&state.store, &auth.identity).map_err(map_err)?;
+    let caller =
+        store::resolve_caller(&state.store, &auth.token_id, &auth.identity).map_err(map_err)?;
     let rec = store::record_assignment(
         &state.store,
         &state.events_tx,

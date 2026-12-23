@@ -1,6 +1,7 @@
 use crate::auth::TokenRole;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
+use crate::tickets::actors::resolve_open_flight_for_terminal;
 use crate::tickets::contract::{
     AssignTicketRequest, LabelColour, LabelInUse, LabelName, Ticket, TicketAssignedEventData,
     TicketLabel, TicketMetadataUpdateRequest, TicketMetadataUpdatedEventData, TicketState,

@@ -1,6 +1,7 @@
 use crate::auth::TokenRole;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, internal, now_ms};
+use crate::tickets::actors::{TICKET_FROM, TICKET_SELECT, caller_holder_cols, is_same_holder};
 use crate::tickets::contract::{
     CloseReason, PostTicketUpdateRequest, PostTicketUpdateResponse, ReleaseAllTicketsRequest,
     Ticket, TicketLinkKind, TicketState, TicketUpdateKind, TicketUpdatedEventData,
@@ -15,10 +16,15 @@ use crate::tickets::text::{
     MAX_BODY_LEN, MAX_BRANCH_LEN, MAX_PULL_LEN, close_to_str, state_to_str, validate_body,
     validate_non_empty, validate_optional_single_line,
 };
+use airport_protocol::FlightId;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use tokio::sync::broadcast;
 
-fn is_withdrawn(conn: &Connection, ticket_id: i64, terminal_key: &str) -> Result<bool, StoreError> {
+fn is_withdrawn(
+    conn: &Connection,
+    ticket_id: i64,
+    flight_id: &FlightId,
+) -> Result<bool, StoreError> {
     let found: Option<i64> = conn
         .query_row(
             "SELECT 1 FROM ticket_withdrawals WHERE ticket_id = ?1 AND flight_id = ?2",
@@ -143,10 +149,7 @@ fn plan_transition(
             })
         }
         (TicketState::Claimed, TicketState::Claimed) => {
-            if is_exact_holder
-                && req.text.trim().is_empty()
-                && req.branch.is_none()
-                && req.pull.is_none()
+            if is_holder && req.text.trim().is_empty() && req.branch.is_none() && req.pull.is_none()
             {
                 Ok(TransitionAction::ClaimNoOp)
             } else if is_holder || is_admin {
@@ -259,15 +262,10 @@ fn plan_transition(
                 && caller.role == TokenRole::Controller
                 && !is_holder
             {
-                let own_tower_holder = caller.tower_id.as_deref().is_some_and(|tid| {
-                    let prefix = format!("{tid}/");
-                    let ctrl = format!("controller:{tid}");
-                    stored
-                        .ticket
-                        .holder
-                        .as_deref()
-                        .is_some_and(|h| h == ctrl || h.starts_with(&prefix))
-                });
+                let own_tower_holder = caller
+                    .tower_id
+                    .as_deref()
+                    .is_some_and(|tid| stored.holder_tower_id.as_deref() == Some(tid));
                 if !own_tower_holder {
                     return Err(StoreError::Conflict(format!(
                         "ticket #{ticket_id} is held by {holder_desc}"
