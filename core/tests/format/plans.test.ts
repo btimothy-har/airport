@@ -120,7 +120,7 @@ describe("formatPlanStatus", () => {
 			},
 		);
 
-		const text = formatPlanStatus(plan, NOW);
+		const text = formatPlanStatus(plan, NOW, "controller");
 
 		expect(text).toContain('hold 2 (5m): step build has a declined blocking item: "B1: intentional"');
 		expect(text).toContain("approve: the decline stands and the item is closed");
@@ -162,7 +162,7 @@ describe("formatPlanStatus", () => {
 			},
 		);
 
-		const text = formatPlanStatus(plan, NOW);
+		const text = formatPlanStatus(plan, NOW, "controller");
 
 		expect(text).toContain('hold 1 (5m): step build still has blocking items after look 3: "B1 still open"');
 		expect(text).toContain('continue (with a direction that changes what the pilot does, never "try again")');
@@ -207,6 +207,48 @@ describe("formatPlanStatus", () => {
 		expect(text).not.toContain("\u2066");
 		expect(text).not.toContain("<system-reminder>");
 		expect(text).not.toContain("<hc>");
+	});
+
+	test("shows controller answer guidance to controller and stop-and-wait guidance to pilot on holds", () => {
+		const declinedPlan = aPlan([aStep("build", { state: "held" })], {
+			state: "held",
+			holds: 1,
+			hold: { reason: "declined", step: "build", text: "B1 declined", since: 1000 },
+		});
+		const ctrlDeclined = formatPlanStatus(declinedPlan, NOW, "controller");
+		const pilotDeclined = formatPlanStatus(declinedPlan, NOW, "pilot");
+		expect(ctrlDeclined).toContain("approve:");
+		expect(ctrlDeclined).toContain("refuse (with words):");
+		expect(ctrlDeclined).not.toContain("Stop all work");
+		expect(pilotDeclined).toContain("Stop all work and wait for the controller's answer");
+		expect(pilotDeclined).not.toContain("approve:");
+		expect(pilotDeclined).not.toContain("refuse (with words):");
+
+		const requestPlan = aPlan([aStep("build", { state: "open" })], {
+			state: "held",
+			holds: 1,
+			hold: { reason: "objective", text: "narrower scope", value: ["Ship less"], since: 1000 },
+		});
+		const pilotReq = formatPlanStatus(requestPlan, NOW, "pilot");
+		const ctrlReq = formatPlanStatus(requestPlan, NOW, "controller");
+		expect(pilotReq).toContain("Stop all work: tell the controller with flight send");
+		expect(pilotReq).not.toContain("approve:");
+		expect(ctrlReq).toContain("approve:");
+		expect(ctrlReq).not.toContain("Stop all work");
+	});
+
+	test("shows long hold text and past answer words whole without 300-char truncation", () => {
+		const longHold = `try 1: ${"a".repeat(350)} / try 2: ${"b".repeat(150)}`;
+		const longWords = `direction: ${"c".repeat(450)} end-marker`;
+		const plan = aPlan([aStep("build", { state: "held" })], {
+			state: "held",
+			holds: 2,
+			hold: { reason: "checker_failed", step: "build", text: longHold, since: 1000 },
+			log: [{ seq: 1, at: 500, who: "controller", what: "continued", step: "build", text: longWords }],
+		});
+		const text = formatPlanStatus(plan, NOW, "controller");
+		expect(text).toContain(longHold);
+		expect(text).toContain(longWords);
 	});
 });
 

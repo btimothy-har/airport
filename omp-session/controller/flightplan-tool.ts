@@ -47,7 +47,7 @@ export function registerFlightplanTool(s: AirportSession): void {
 				if (op === "status") {
 					const found = await store.planById(space, plan);
 					if (!found) throw new AirportError(`plan ${plan} not found`);
-					return reply(formatPlanStatus(found, Date.now()));
+					return reply(formatPlanStatus(found, Date.now(), "controller"));
 				}
 				if (op === "step") {
 					const found = await store.planStepById(space, plan, id);

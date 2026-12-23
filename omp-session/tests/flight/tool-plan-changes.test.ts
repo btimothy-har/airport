@@ -197,7 +197,8 @@ describe("flightplan tool", () => {
 		const statusOut = await w.run({ op: "status" });
 		expect(statusOut.isError).toBe(false);
 		expect(statusOut.text).toContain('hold 1 (4s): the pilot asked to drop step design: "already covered"');
-		expect(statusOut.text).toContain("approve: applies the request as asked; refuse (with words): leaves the plan as it was.");
+		expect(statusOut.text).toContain("Stop all work: tell the controller with flight send what you ask and why, and wait for its answer; a person at this terminal can lift it with /flightplan resume.");
+		expect(statusOut.text).not.toContain("approve:");
 		expect(statusOut.text).toContain('next: the plan is held: the pilot asked to drop step design: "already covered"; stop all work:');
 	});
 });

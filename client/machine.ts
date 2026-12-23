@@ -4,7 +4,7 @@ import type { components } from "./schema.d.ts";
 
 /** Request timeout (ms) for slow machine actions that create/remove working copies or launch/end terminals. */
 export const MACHINE_LONG_TIMEOUT_MS = 120_000;
-/** Request timeout (ms) for delivery-waiting machine actions (`send`, `assign`, `plan-answer`), well above the 5 s delivery TTL + 5 s grace window. */
+/** Request timeout (ms) for delivery-waiting machine actions (`send`, `assign`, `plans/{plan_id}/answer`), well above the 5 s delivery TTL + 5 s grace window. */
 export const MACHINE_DELIVERY_TIMEOUT_MS = 30_000;
 
 export type OpenTowerRequest = components["schemas"]["OpenTowerRequest"];
