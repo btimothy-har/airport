@@ -68,9 +68,11 @@ describe("launch recording order and failure reporting", () => {
 									body: JSON.stringify({ key: `${towerId}/snipe-4@${addr}`, terminal: addr, run_id: "run_0000000000000099" }),
 								});
 								waitRegStatus = reg.status;
-								const deliv = await fetch(`${serverUrl}/api/v1/deliveries?terminal_key=${encodeURIComponent(addr)}`, {
-									headers: bearer(tok),
-								});
+								const regBody = (await reg.json()) as { agent_id: string };
+								const deliv = await fetch(
+									`${serverUrl}/api/v1/deliveries?recipient_agent_id=${encodeURIComponent(regBody.agent_id)}`,
+									{ headers: bearer(tok) },
+								);
 								waitDeliveriesStatus = deliv.status;
 								result = { terminal: addr, ended: false, reason: "timeout", turn: 1 };
 							} else if (mode === "fail_start") {

@@ -55,10 +55,22 @@ describe("events lifecycle replay parity", () => {
 			};
 			const ctrlAuth = await mint({ role: "controller", tower_id: tower.id });
 			const pilotAuth = await mint({ role: "pilot", tower_id: tower.id, flight_id: flight.id });
+			const ctrlAgentsRes = await fetch(`${first.url}/api/v1/towers/${encodeURIComponent(tower.id)}/agents?kind=controller`, {
+				headers: first.auth,
+			});
+			expect(ctrlAgentsRes.status).toBe(200);
+			const ctrlAgentId = ((await ctrlAgentsRes.json()) as { agents: Array<{ id: string }> }).agents[0]!.id;
 			const delivery = await fetch(`${first.url}/api/v1/deliveries`, {
 				method: "POST",
 				headers: { ...ctrlAuth, "content-type": "application/json" },
-				body: JSON.stringify({ tower_id: tower.id, terminal_key: "t4x1", kind: "direct", sender: "controller", payload: { text: "ping" } }),
+				body: JSON.stringify({
+					tower_id: tower.id,
+					recipient_agent_id: flight.pilot_agent_id,
+					kind: "direct",
+					sender_kind: "controller",
+					sender_agent_id: ctrlAgentId,
+					payload: { text: "ping" },
+				}),
 			});
 			expect(delivery.status).toBe(201);
 			live.push((await liveSse.nextEvent()).data!);
