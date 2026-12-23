@@ -405,13 +405,7 @@ pub fn end_tower(
         tx.execute("UPDATE tower_state SET ended_at = ?2, workspace_id = NULL WHERE tower_id = ?1", params![tower_id, now])
             .map_err(internal)?;
         tx.execute("DELETE FROM folder_claims WHERE tower_id = ?1", params![tower_id]).map_err(internal)?;
-        let revoked_tokens: Vec<(String, Option<String>)> = tx
-            .prepare("UPDATE tokens SET revoked_at = ?2 WHERE tower_id = ?1 AND revoked_at IS NULL RETURNING token_id, token_file")
-            .map_err(internal)?
-            .query_map(params![tower_id, now], |r| Ok((r.get(0)?, r.get(1)?)))
-            .map_err(internal)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(internal)?;
+        let revoked_tokens = crate::auth::store::revoke_tower_tokens_tx(&tx, tower_id, now)?;
         tx.execute(
             "UPDATE sessions
              SET ended_at = ?2, ended_reason = 'tower_ended'

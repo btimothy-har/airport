@@ -1,4 +1,5 @@
 pub mod contract;
+mod resolve;
 pub mod routes;
 pub mod store;
 pub use contract::*;

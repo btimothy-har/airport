@@ -327,11 +327,15 @@ pub enum TokenRole {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
 pub struct MintTokenRequest {
     pub role: TokenRole,
+    #[serde(default)]
+    pub agent_id: Option<AgentId>,
+    #[serde(default)]
     pub tower_id: Option<String>,
+    #[serde(default)]
     pub flight_id: Option<String>,
-    pub terminal_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -340,6 +344,7 @@ pub struct MintTokenResponse {
     pub token_id: String,
     pub token_file: String,
     pub role: TokenRole,
+    pub agent_id: Option<AgentId>,
     pub terminal_key: Option<String>,
 }
 
