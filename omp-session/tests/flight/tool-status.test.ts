@@ -201,7 +201,10 @@ describe("flightplan tool", () => {
 			title: "Extract helper",
 			evidence: "src/x.ts:10-30 duplicates parse",
 			state: "open",
-			history: [{ at: 1000, by: "checker", event: "raised", look: 1 }],
+			history: [
+				{ at: 1000, by: "checker", event: "raised", look: 1 },
+				{ at: 1100, by: "pilot", event: "actioned", look: 1, places: ["src/x.ts:10-30"] },
+			],
 		};
 		const w = setupTool({
 			plan: makePlan([
@@ -218,6 +221,7 @@ describe("flightplan tool", () => {
 		expect(fromCurrent.text).toContain('title: "Extract helper"');
 		expect(fromCurrent.text).toContain("| src/x.ts:10-30 duplicates parse");
 		expect(fromCurrent.text).toContain("- raised by checker (look 1)");
+		expect(fromCurrent.text).toContain('- actioned by pilot (look 1) (places: "src/x.ts:10-30")');
 
 		// Explicit id fetches design's S1.
 		const explicit = await w.run({ op: "item", id: "design", item: "S1" });

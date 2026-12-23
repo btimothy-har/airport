@@ -101,7 +101,7 @@ impl Checking {
             |p, at| {
                 let p = start_flight_step(p, "build", None, at)?.plan;
                 let EndStepDecision::StartCheck { plan: p, .. } =
-                    end_flight_step(&p, "build", "done".into(), vec![], at + 1)?
+                    end_flight_step(&p, "build", "done".into(), at + 1)?
                 else {
                     panic!("expected StartCheck");
                 };

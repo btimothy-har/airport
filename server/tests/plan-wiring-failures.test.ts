@@ -84,7 +84,7 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 			})).body.id;
 			await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
 			const held = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, {
-				result: "try", item_answers: [],
+				result: "try",
 			});
 			expect(held.body.outcome).toBe("held_for_controller");
 			expect(held.body.plan.hold?.reason).toBe("checker_failed");
@@ -118,7 +118,7 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
-		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "t", item_answers: [] });
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "t" });
 
 		staleMarker = path.join(ctx.home, "plan-checks", `p${planId}-build-l1-a1`, "stale.txt");
 		fs.mkdirSync(path.dirname(staleMarker), { recursive: true });
@@ -130,7 +130,7 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 		});
 		await ack;
 
-		const passed = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "retry", item_answers: [] });
+		const passed = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "retry" });
 		expect(passed.body.outcome).toBe("completed");
 		expect(ctx.herdr.runs[2]!.labels["airport.plan_look"]).toBe("1");
 		expect(ctx.herdr.runs[2]!.labels["airport.plan_attempt"]).toBe("1");
@@ -159,7 +159,7 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
-		const done = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "ok", item_answers: [] });
+		const done = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "ok" });
 		expect(done.body.outcome).toBe("completed");
 		expect(ctx.herdr.runs.length).toBe(1);
 		expect(failRuns).toBe(0);
@@ -174,7 +174,7 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
 		const endP = api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, {
-			result: "slow", item_answers: [],
+			result: "slow",
 		}).catch(() => null); // expected disconnect on server stop
 		while (ctx.herdr.runs.length === 0) await Bun.sleep(15); // waiting for live server to start checker
 		await Bun.sleep(50); // allow terminal persistence
@@ -214,7 +214,7 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
-		const done = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "ok", item_answers: [] });
+		const done = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "ok" });
 		expect(done.status).toBe(200);
 		expect(done.body.outcome).toBe("completed");
 		expect(corruptRuns).toBe(0);
@@ -232,7 +232,7 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
-		const held = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "ok", item_answers: [] });
+		const held = await api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "ok" });
 		expect(held.status).toBe(200);
 		expect(held.body.outcome).toBe("held_for_controller");
 		const text = held.body.plan.hold?.text ?? "";
@@ -254,7 +254,7 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
-		const waiting = api<ErrBody>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "ok", item_answers: [] });
+		const waiting = api<ErrBody>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "ok" });
 		while (failRuns === 0) await Bun.sleep(15); // wait until driver enters Herdr retry loop
 		const stopped = await api<Plan>(ctx.srv, ctx.srv.humanToken, "POST", `/api/v1/plans/${planId}/act`, {
 			by: "person", act: { op: "stop", reason: "cancelled while unreachable" },

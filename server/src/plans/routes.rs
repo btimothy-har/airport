@@ -31,6 +31,10 @@ pub fn routes() -> Router<AppState> {
             post(flight_routes::start_plan_step),
         )
         .route(
+            "/api/v1/plans/{plan_id}/steps/{step_id}/answers",
+            post(flight_routes::answer_plan_items),
+        )
+        .route(
             "/api/v1/plans/{plan_id}/steps/{step_id}/end",
             post(flight_routes::end_plan_step),
         )

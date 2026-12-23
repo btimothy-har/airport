@@ -34,7 +34,8 @@ export interface AsyncPlans {
 	current(flightId: string): Promise<Plan | undefined>;
 	file(flightId: string, input: FileInput): Promise<PlanResult>;
 	start(flightId: string, stepId: string, spec?: string): Promise<StartStepResult | { why: string }>;
-	end(flightId: string, stepId: string, result: string, answers?: ItemAnswer[], signal?: AbortSignal): Promise<EndStepResult | { why: string }>;
+	answer(flightId: string, stepId: string, answers: ItemAnswer[]): Promise<PlanResult>;
+	end(flightId: string, stepId: string, result: string, signal?: AbortSignal): Promise<EndStepResult | { why: string }>;
 	item(flightId: string, stepId: string, itemId: string): Promise<{ item: Item } | { why: string }>;
 	act(flightId: string, act: Act, who: Who): Promise<PlanResult>;
 }
@@ -44,7 +45,8 @@ export function sessionPlans(store: SessionStore, space: string): AsyncPlans {
 		current: flightId => store.planByFlight(space, flightId),
 		file: (flightId, input) => store.planFileFlight(space, flightId, input),
 		start: (flightId, stepId, spec) => store.planStartStep(space, flightId, stepId, spec),
-		end: (flightId, stepId, result, answers, signal) => store.planEndStep(space, flightId, stepId, result, answers, signal),
+		answer: (flightId, stepId, answers) => store.planAnswerItems(space, flightId, stepId, answers),
+		end: (flightId, stepId, result, signal) => store.planEndStep(space, flightId, stepId, result, signal),
 		item: (flightId, stepId, itemId) => store.planItem(space, flightId, stepId, itemId),
 		act: (flightId, act, who) => store.planActFlight(space, flightId, act, who),
 	};

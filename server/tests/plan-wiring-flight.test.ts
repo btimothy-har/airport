@@ -48,7 +48,7 @@ describe("a flight plan when its flight is closed or started again", () => {
 		const ctx = await setupFlight(() => {});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan)).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
-		const end = api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a", item_answers: [] });
+		const end = api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a" });
 		while (ctx.herdr.runs.length === 0) await Bun.sleep(15); // polling the live server until its checker runs
 		const checksDir = path.join(ctx.home, "plan-checks");
 		expect(fs.readdirSync(checksDir)).toContain(`p${planId}-a-l1.patch`);
@@ -85,11 +85,12 @@ describe("a flight plan when its flight is closed or started again", () => {
 		});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan)).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
-		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a", item_answers: [] });
+		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a" });
 		if (state === "held") {
-			await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, {
-				result: "a", item_answers: [{ id: "B1", disposition: "declined", reason: "as meant" }],
-			});
+			expect((await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/answers`, {
+				answers: [{ item: "B1", disposition: "declined", reason: "as meant" }],
+			})).status).toBe(200);
+			await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a" });
 		}
 		expect((await api<Plan>(ctx.srv, ctx.pilot, "GET", "/api/v1/plans/by-flight/owl-1")).body.state).toBe(state as Plan["state"]);
 		const checksDir = path.join(ctx.home, "plan-checks");
@@ -114,7 +115,7 @@ describe("a flight plan when its flight is closed or started again", () => {
 		const ctx = await setupFlight(() => {});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan)).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
-		const cut = api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a", item_answers: [] })
+		const cut = api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a" })
 			.catch(() => null); // the wait breaks when the server stops
 		while (ctx.herdr.runs.length === 0) await Bun.sleep(15); // polling the live server until its checker runs
 		await ctx.srv.stop();
@@ -135,7 +136,7 @@ describe("a flight plan when its flight is closed or started again", () => {
 		const ctx = await setupFlight(() => {}, { herdrOpts: { refuseEnd: () => refusing, onRefusedEnd: () => { refusals += 1; } } });
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", onePlan)).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
-		const end = api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a", item_answers: [] })
+		const end = api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a" })
 			.catch(() => null); // the wait may break when the server stops
 		while (ctx.herdr.runs.length === 0) await Bun.sleep(15); // polling the live server until its checker runs
 		const refusedAgain = async () => {
@@ -172,7 +173,7 @@ describe("a flight plan when its flight is closed or started again", () => {
 			fs.writeFileSync(path.join(ctx.wt, "slow.txt"), "x\n");
 		};
 		if (attempt === 1) slowRead();
-		const end = api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a", item_answers: [] });
+		const end = api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a" });
 		while (!fs.existsSync(began)) await Bun.sleep(15);
 		expect((await api(ctx.srv, ctx.srv.humanToken, "POST", `/api/v1/plans/${planId}/act`, { by: "person", act: { op: "stop", reason: "enough" } })).status).toBe(200);
 
@@ -193,7 +194,7 @@ describe("a flight plan when its flight is closed or started again", () => {
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
 		const abort = new AbortController();
 		const abortedEnd = api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, {
-			result: "a", item_answers: [],
+			result: "a",
 		}, abort.signal).catch(() => null); // expected AbortError when the client disconnects mid-check
 		while (ctx.herdr.runs.length === 0) await Bun.sleep(15); // polling the live server until its checker runs
 		abort.abort();

@@ -72,7 +72,7 @@ describe("plans client", () => {
 		await expect(unmatchedRoute.plans.getByFlight("flight-bad-url")).rejects.toMatchObject({ status: 404, code: "http_error" });
 	});
 
-	test("flight-keyed plan routes (createFlight, getByFlight, startStep, endStep, getItem) hit the contract endpoints and map 404 not_found to undefined", async () => {
+	test("flight-keyed plan routes (createFlight, getByFlight, startStep, answerItems, endStep, getItem) hit the contract endpoints and map 404 not_found to undefined", async () => {
 		const seen: { method: string; path: string; body?: unknown }[] = [];
 		const samplePlan = {
 			id: 7,
@@ -118,6 +118,9 @@ describe("plans client", () => {
 				if (url.pathname === "/api/v1/plans/7/steps/build/start") {
 					return new Response(JSON.stringify({ plan: samplePlan, prompt: "Build prompt." }), { status: 200, headers: { "content-type": "application/json" } });
 				}
+				if (url.pathname === "/api/v1/plans/7/steps/build/answers") {
+					return new Response(JSON.stringify(samplePlan), { status: 200, headers: { "content-type": "application/json" } });
+				}
 				if (url.pathname === "/api/v1/plans/7/steps/build/end") {
 					return new Response(
 						JSON.stringify({ plan: samplePlan, outcome: "completed", blocking: [], suggestions: [] }),
@@ -144,6 +147,11 @@ describe("plans client", () => {
 		missingMode = "http_error";
 		await expect(client.plans.getByFlight("missing")).rejects.toMatchObject({ status: 404, code: "http_error" });
 		expect(await client.plans.startStep(7, "build", { spec: "local://s.md" })).toMatchObject({ prompt: "Build prompt." });
+		expect(
+			await client.plans.answerItems(7, "build", {
+				answers: [{ item: "B1", disposition: "fixed", places: ["src/a.ts:10"] }],
+			}),
+		).toMatchObject({ id: 7, flight_id: "flight-a" });
 		expect(await client.plans.endStep(7, "build", { result: "Done." })).toMatchObject({ outcome: "completed" });
 		expect(await client.plans.getItem(7, "build", "S1")).toMatchObject({ id: "S1", evidence: "src/a.ts:10" });
 		expect(seen.map(call => `${call.method} ${call.path}`)).toEqual([
@@ -152,8 +160,12 @@ describe("plans client", () => {
 			"GET /api/v1/plans/by-flight/missing",
 			"GET /api/v1/plans/by-flight/missing",
 			"POST /api/v1/plans/7/steps/build/start",
+			"POST /api/v1/plans/7/steps/build/answers",
 			"POST /api/v1/plans/7/steps/build/end",
 			"GET /api/v1/plans/7/steps/build/items/S1",
 		]);
+		expect(seen.find(call => call.path === "/api/v1/plans/7/steps/build/answers")?.body).toEqual({
+			answers: [{ item: "B1", disposition: "fixed", places: ["src/a.ts:10"] }],
+		});
 	});
 });
