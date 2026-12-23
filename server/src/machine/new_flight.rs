@@ -326,18 +326,11 @@ pub async fn handle_new_flight(
                     } else {
                         Err(msg)
                     }
-                    Err(StoreError::Conflict(msg)) => {
-                        conflict_cb.store(true, Ordering::SeqCst);
-                        if msg.contains("already exists") {
-                            Err(format!("flight {} exists already", next.callsign))
-                        } else {
-                            Err(msg)
-                        }
-                    }
-                    Err(err) => Err(store_err_msg(&err).to_string()),
-                },
-            )
-            .await;
+                }
+                Err(err) => Err(store_err_msg(&err).to_string()),
+            },
+        )
+        .await;
 
         match launch_res {
             Ok(address) => {
