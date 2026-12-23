@@ -2,9 +2,10 @@ use crate::auth::TokenRole;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, internal, now_ms};
 use crate::tickets::actors::{
-    ActorRef, HOLDER_DISPLAY_SQL, TICKET_FROM, TICKET_SELECT, UPDATE_FROM, UPDATE_SELECT,
-    caller_holder_cols, is_same_holder,
+    ActorRef, UPDATE_FROM, UPDATE_SELECT, caller_holder_cols, held_tickets_for_target_tx,
+    is_same_holder, resolve_holder_target_tx,
 };
+pub(crate) use crate::tickets::actors::{ReleaseTarget, release_target_for_agent_tx};
 use crate::tickets::contract::{
     CloseReason, PostTicketUpdateRequest, PostTicketUpdateResponse, ReleaseAllTicketsRequest,
     Ticket, TicketLinkKind, TicketState, TicketUpdateKind, TicketUpdatedEventData,
@@ -13,7 +14,7 @@ use crate::tickets::links::insert_link_tx;
 use crate::tickets::store::{
     CallerScope, NewUpdate, StoredTicket, check_place_access, event_tower_for_place,
     event_tower_or_newest_for_place, holder_belongs_to_other_tower, insert_update_tx,
-    require_ticket, row_to_stored_ticket, row_to_update,
+    require_ticket, row_to_update,
 };
 use crate::tickets::text::{
     MAX_BODY_LEN, MAX_BRANCH_LEN, MAX_PULL_LEN, close_to_str, state_to_str, validate_body,
@@ -562,10 +563,13 @@ pub fn release_all_tickets(
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
         let actor_ref = ActorRef::from_caller(caller);
-        let (released, events) = release_tickets_for_holder_tx(
+        let Some(target) = resolve_holder_target_tx(&tx, &holder)? else {
+            return Ok(Vec::new());
+        };
+        let (released, events) = release_tickets_for_target_tx(
             &tx,
             cfg,
-            &holder,
+            &target,
             &actor_ref,
             &reason,
             caller.tower_id.as_deref(),
@@ -579,36 +583,21 @@ pub fn release_all_tickets(
     })
 }
 
-/// Releases all `claimed` and `blocked` tickets held by exact literal `holder` inside an existing
-/// SQLite transaction, recording a `release_session_end` update and clearing `assigned_to` only
-/// when it matches `holder`'s terminal suffix. `event_tower_id` sets the audience tower on emitted
-/// `TicketUpdated` events (`None` falls back to the newest tower of each ticket's place) and does
-/// not restrict which tickets are released; callers enforce authorization. Returns the updated
-/// tickets and persisted events for broadcast after commit.
-pub(crate) fn release_tickets_for_holder_tx(
+/// Releases all `claimed` and `blocked` tickets held by `target` (flight id, controller agent id,
+/// or human) inside an existing SQLite transaction, recording a `release_session_end` update and
+/// clearing `assigned_flight_id` only when it matches the holding flight.
+pub(crate) fn release_tickets_for_target_tx(
     tx: &Transaction<'_>,
     cfg: StoreConfig,
-    holder: &str,
+    target: &ReleaseTarget,
     author: &ActorRef,
     reason: &str,
     event_tower_id: Option<&str>,
     now: i64,
 ) -> Result<(Vec<Ticket>, Vec<ServerEvent>), StoreError> {
-    let held: Vec<StoredTicket> = tx
-        .prepare(&format!(
-            "SELECT {TICKET_SELECT} {TICKET_FROM}
-             WHERE t.state IN ('claimed', 'blocked')
-               AND {HOLDER_DISPLAY_SQL} = ?1
-             ORDER BY t.id ASC"
-        ))
-        .map_err(internal)?
-        .query_map(params![holder], row_to_stored_ticket)
-        .map_err(internal)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(internal)?;
+    let held = held_tickets_for_target_tx(tx, target)?;
     release_stored_tickets_tx(tx, cfg, held, author, reason, event_tower_id, now)
 }
-
 pub(crate) fn release_stored_tickets_tx(
     tx: &Transaction<'_>,
     cfg: StoreConfig,

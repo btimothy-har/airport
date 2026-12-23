@@ -1,6 +1,5 @@
 //! Atomic SQLite store helpers for closing a flight.
 
-use airport_machine::flight_state::flight_session_key;
 use airport_protocol::{AgentId, Callsign, SessionEndedReason};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -10,7 +9,7 @@ use crate::auth::store as auth_store;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::plans::store::end_plan_of_closed_flight_tx;
 use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
-use crate::tickets::updates::release_tickets_for_holder_tx;
+use crate::tickets::updates::{ReleaseTarget, release_tickets_for_target_tx};
 
 pub(crate) struct CloseSettlement {
     pub released_tickets: Vec<i64>,
@@ -32,7 +31,6 @@ pub(crate) fn settle_and_delete_flight(
 ) -> Result<CloseSettlement, StoreError> {
     let cfg = store.cfg();
     let now = now_ms();
-    let own_key = flight_session_key(tower_id, callsign, expected_terminal);
     store.with_conn(|conn| {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -87,30 +85,23 @@ pub(crate) fn settle_and_delete_flight(
             end_sessions_for_agents_tx(&tx, &agent_ids, SessionEndedReason::Closed, now)?;
         let mut events = Vec::new();
         let mut ended_sessions = Vec::new();
-        let mut holders = vec![own_key.clone()];
         for row in &ended_rows {
             events.push(insert_presence_event(&tx, cfg, tower_id, row, now)?);
             ended_sessions.push((row.key.clone(), row.run_id.clone()));
-            if !holders.contains(&row.key) {
-                holders.push(row.key.clone());
-            }
         }
-        let mut released_tickets = Vec::new();
-        for holder in &holders {
-            let (tickets, ticket_evs) = release_tickets_for_holder_tx(
-                &tx,
-                cfg,
-                holder,
-                &crate::tickets::actors::ActorRef::Program,
-                "the flight was closed",
-                Some(tower_id),
-                now,
-            )?;
-            released_tickets.extend(tickets.into_iter().map(|t| t.id));
-            events.extend(ticket_evs);
-        }
+        let (tickets, ticket_evs) = release_tickets_for_target_tx(
+            &tx,
+            cfg,
+            &ReleaseTarget::Flight(flight_id.clone()),
+            &crate::tickets::actors::ActorRef::Program,
+            "the flight was closed",
+            Some(tower_id),
+            now,
+        )?;
+        let mut released_tickets: Vec<i64> = tickets.into_iter().map(|t| t.id).collect();
         released_tickets.sort_unstable();
         released_tickets.dedup();
+        events.extend(ticket_evs);
 
         let mut ended_plan = None;
         if let Some((plan_id, event)) =
@@ -169,14 +160,13 @@ pub(crate) fn settle_session_for_restart(
 ) -> Result<RestartSettlement, StoreError> {
     let cfg = store.cfg();
     let now = now_ms();
-    let own_key = flight_session_key(tower_id, callsign, old_terminal);
     store.with_conn(|conn| {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
         let mut stmt = tx
             .prepare(
-                "SELECT pa.id
+                "SELECT f.id, pa.id
                  FROM flights f
                  JOIN flight_state fs ON fs.flight_id = f.id AND fs.status = 'open'
                  JOIN agents pa ON pa.flight_id = f.id AND pa.kind = 'pilot'
@@ -184,14 +174,18 @@ pub(crate) fn settle_session_for_restart(
                  WHERE f.tower_id = ?1 AND f.callsign = ?2 AND past.terminal = ?3",
             )
             .map_err(internal)?;
-        let agent_ids: Vec<AgentId> = stmt
+        let pairs: Vec<(airport_protocol::FlightId, AgentId)> = stmt
             .query_map(params![tower_id, callsign.as_str(), old_terminal], |r| {
-                Ok(AgentId::new(r.get::<_, String>(0)?))
+                Ok((
+                    airport_protocol::FlightId::new(r.get::<_, String>(0)?),
+                    AgentId::new(r.get::<_, String>(1)?),
+                ))
             })
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
         drop(stmt);
+        let agent_ids: Vec<AgentId> = pairs.iter().map(|(_, aid)| aid.clone()).collect();
         let ended_rows =
             end_sessions_for_agents_tx(&tx, &agent_ids, SessionEndedReason::ProcessGone, now)?;
 
@@ -201,19 +195,22 @@ pub(crate) fn settle_session_for_restart(
             events.push(insert_presence_event(&tx, cfg, tower_id, row, now)?);
             ended_sessions.push((row.key.clone(), row.run_id.clone()));
         }
-        let (tickets, ticket_evs) = release_tickets_for_holder_tx(
-            &tx,
-            cfg,
-            &own_key,
-            &crate::tickets::actors::ActorRef::Program,
-            "the flight was started again",
-            Some(tower_id),
-            now,
-        )?;
-        let mut released_tickets: Vec<i64> = tickets.into_iter().map(|t| t.id).collect();
+        let mut released_tickets = Vec::new();
+        for (fid, _) in &pairs {
+            let (tickets, ticket_evs) = release_tickets_for_target_tx(
+                &tx,
+                cfg,
+                &ReleaseTarget::Flight(fid.clone()),
+                &crate::tickets::actors::ActorRef::Program,
+                "the flight was started again",
+                Some(tower_id),
+                now,
+            )?;
+            released_tickets.extend(tickets.into_iter().map(|t| t.id));
+            events.extend(ticket_evs);
+        }
         released_tickets.sort_unstable();
         released_tickets.dedup();
-        events.extend(ticket_evs);
 
         tx.commit().map_err(internal)?;
         Ok(RestartSettlement {

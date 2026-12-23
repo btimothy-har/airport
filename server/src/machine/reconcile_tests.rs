@@ -317,14 +317,29 @@ fn settle_and_guard_cases() {
     assert_eq!(ticket_state(&deps, tk_other_tower).0, "claimed");
     assert_eq!(ticket_state(&deps, tk_other_suffix).0, "claimed");
 
+    let fid_of = |tw: &str, cs: &str| {
+        airport_protocol::FlightId::new(
+            deps.store
+                .with_conn(|c| {
+                    c.query_row(
+                        "SELECT id FROM flights WHERE tower_id = ?1 AND callsign = ?2 LIMIT 1",
+                        params![tw, cs],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .map_err(internal)
+                })
+                .unwrap(),
+        )
+    };
     // Orphan holder: cross-tower, disconnected, live holder term, live session term, newer-session skip; then gone settles.
     assert!(
-        release_orphan_holder(&deps, "t1", "t2/f1@p9", None)
+        release_orphan_holder(&deps, "t1", &fid_of("t2", "f1"), "t2/f1@p9", None)
             .unwrap()
             .is_empty()
     );
     reg(&deps, "t1/f2@p2", "p2", "r2");
     let tk_orphan = seed_ticket(&deps, "t1/f2@p2", Some("p2"));
+    let f2_id = fid_of("t1", "f2");
     for (ev, snap_at) in [
         (StreamEvent::Disconnected, None),
         (snap_for("p2", "f2", TerminalState::Live), None),
@@ -332,13 +347,13 @@ fn settle_and_guard_cases() {
     ] {
         deps.feed.apply_for_test(ev);
         assert!(
-            release_orphan_holder(&deps, "t1", "t1/f2@p2", snap_at)
+            release_orphan_holder(&deps, "t1", &f2_id, "t1/f2@p2", snap_at)
                 .unwrap()
                 .is_empty()
         );
     }
     assert_eq!(
-        release_orphan_holder(&deps, "t1", "t1/f2@p2", Some(now_ms() + 60_000)).unwrap(),
+        release_orphan_holder(&deps, "t1", &f2_id, "t1/f2@p2", Some(now_ms() + 60_000)).unwrap(),
         vec![tk_orphan]
     );
 
@@ -347,7 +362,7 @@ fn settle_and_guard_cases() {
     deps.feed
         .apply_for_test(snap_for("p4", "other", TerminalState::Live));
     assert_eq!(
-        release_orphan_holder(&deps, "t1", "t1/f4@p4", None).unwrap(),
+        release_orphan_holder(&deps, "t1", &fid_of("t1", "f4"), "t1/f4@p4", None).unwrap(),
         vec![tk_foreign_orphan]
     );
     reg(&deps, "t1/f5@p5", "p5", "r5");
@@ -355,10 +370,9 @@ fn settle_and_guard_cases() {
     deps.feed
         .apply_for_test(snap_for("p5", "other", TerminalState::Live));
     assert_eq!(
-        release_orphan_holder(&deps, "t1", "t1/f5@p5", None).unwrap(),
+        release_orphan_holder(&deps, "t1", &fid_of("t1", "f5"), "t1/f5@p5", None).unwrap(),
         vec![tk_foreign_active]
     );
-
     // Ended tower refuses any write.
     reg(&deps, "t1/f3@p3", "p3", "r3");
     let tk_ended = seed_ticket(&deps, "t1/f3@p3", Some("p3"));
@@ -377,7 +391,7 @@ fn settle_and_guard_cases() {
             .is_none()
     );
     assert!(
-        release_orphan_holder(&deps, "t1", "t1/f3@p3", None)
+        release_orphan_holder(&deps, "t1", &fid_of("t1", "f3"), "t1/f3@p3", None)
             .unwrap()
             .is_empty()
     );
