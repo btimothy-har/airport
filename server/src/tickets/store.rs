@@ -3,17 +3,18 @@ use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
 use crate::tickets::contract::{
     CloseReason, CreateTicketRequest, LabelColour, LabelName, ListedTicket, Ticket,
-    TicketCreatedEventData, TicketLabel, TicketLink, TicketLinkKind, TicketPlace, TicketRef,
-    TicketState, TicketUnderCount, TicketUpdate, TicketUpdateKind, TicketView, TicketWaitRef,
+    TicketCreatedEventData, TicketLabel, TicketPlace, TicketRef, TicketState, TicketUnderCount,
+    TicketUpdate, TicketUpdateKind, TicketView, TicketWaitRef,
 };
+use crate::tickets::links::{TICKET_SELECT, links_of};
 pub use crate::tickets::metadata::{
     list_labels, record_assignment, rollback_assignment, update_label_colour,
     update_ticket_metadata, withdraw_assignment,
 };
 use crate::tickets::text::{
-    ALL_COLOURS, MAX_BODY_LEN, close_to_str, colour_to_str, kind_to_str, link_kind_to_str,
-    normalize_labels, state_to_str, str_to_close, str_to_colour, str_to_kind, str_to_link_kind,
-    str_to_state, validate_body, validate_non_empty, validate_title,
+    ALL_COLOURS, MAX_BODY_LEN, close_to_str, colour_to_str, kind_to_str, normalize_labels,
+    state_to_str, str_to_close, str_to_colour, str_to_kind, str_to_state, validate_body,
+    validate_non_empty, validate_title,
 };
 pub use crate::tickets::updates::{post_ticket_update, release_all_tickets};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, params};
@@ -65,17 +66,6 @@ CREATE TABLE IF NOT EXISTS ticket_updates (
 );
 CREATE INDEX IF NOT EXISTS idx_ticket_updates_ticket ON ticket_updates (ticket_id, id);
 
-CREATE TABLE IF NOT EXISTS ticket_links (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    ticket_id INTEGER NOT NULL REFERENCES tickets(id),
-    kind TEXT NOT NULL CHECK (kind IN ('branch', 'pull')),
-    value TEXT NOT NULL CHECK (length(trim(value)) > 0),
-    author TEXT NOT NULL,
-    update_id INTEGER REFERENCES ticket_updates(id),
-    at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_ticket_links_ticket ON ticket_links (ticket_id, kind, id);
-
 CREATE TABLE IF NOT EXISTS ticket_waits (
     ticket_id INTEGER NOT NULL REFERENCES tickets(id),
     waits_for INTEGER NOT NULL REFERENCES tickets(id),
@@ -99,8 +89,6 @@ CREATE TABLE IF NOT EXISTS ticket_withdrawals (
     withdrawn_at INTEGER NOT NULL,
     PRIMARY KEY (ticket_id, terminal_key)
 );";
-
-pub(crate) const TICKET_SELECT: &str = "t.id, t.place_key, t.place_label, t.title, t.body, t.state, t.rank, t.filed_by, t.holder, t.holder_flight, t.assigned_to, t.claimed_at, (SELECT l.value FROM ticket_links l WHERE l.ticket_id = t.id AND l.kind = 'branch' ORDER BY l.id DESC LIMIT 1), (SELECT l.value FROM ticket_links l WHERE l.ticket_id = t.id AND l.kind = 'pull' ORDER BY l.id DESC LIMIT 1), t.closed_as, t.parent, t.created_at, t.updated_at";
 
 #[derive(Debug, Clone)]
 pub(crate) struct StoredTicket {
@@ -476,62 +464,6 @@ pub(crate) fn insert_update_tx(
         closed_as: u.closed_as,
         at: u.at,
     })
-}
-
-pub(crate) fn insert_link_tx(
-    conn: &Connection,
-    ticket_id: i64,
-    kind: TicketLinkKind,
-    value: &str,
-    author: &str,
-    update_id: Option<i64>,
-    at: i64,
-) -> Result<TicketLink, StoreError> {
-    conn.execute(
-        "INSERT INTO ticket_links (ticket_id, kind, value, author, update_id, at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![
-            ticket_id,
-            link_kind_to_str(kind),
-            value,
-            author,
-            update_id,
-            at
-        ],
-    )
-    .map_err(internal)?;
-    Ok(TicketLink {
-        id: conn.last_insert_rowid(),
-        ticket_id,
-        kind,
-        value: value.to_string(),
-        author: author.to_string(),
-        update_id,
-        at,
-    })
-}
-
-pub(crate) fn links_of(conn: &Connection, ticket_id: i64) -> Result<Vec<TicketLink>, StoreError> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, ticket_id, kind, value, author, update_id, at
-             FROM ticket_links WHERE ticket_id = ?1 ORDER BY id ASC",
-        )
-        .map_err(internal)?;
-    stmt.query_map(params![ticket_id], |r| {
-        Ok(TicketLink {
-            id: r.get(0)?,
-            ticket_id: r.get(1)?,
-            kind: str_to_link_kind(&r.get::<_, String>(2)?)?,
-            value: r.get(3)?,
-            author: r.get(4)?,
-            update_id: r.get(5)?,
-            at: r.get(6)?,
-        })
-    })
-    .map_err(internal)?
-    .collect::<Result<Vec<_>, _>>()
-    .map_err(internal)
 }
 
 pub(crate) fn build_ticket_view(

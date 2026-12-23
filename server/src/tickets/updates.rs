@@ -5,10 +5,11 @@ use crate::tickets::contract::{
     CloseReason, PostTicketUpdateRequest, PostTicketUpdateResponse, ReleaseAllTicketsRequest,
     Ticket, TicketLinkKind, TicketState, TicketUpdateKind, TicketUpdatedEventData,
 };
+use crate::tickets::links::{TICKET_SELECT, insert_link_tx};
 use crate::tickets::store::{
-    CallerScope, NewUpdate, StoredTicket, TICKET_SELECT, check_place_access, event_tower_for_place,
-    event_tower_or_newest_for_place, holder_belongs_to_other_tower, insert_link_tx,
-    insert_update_tx, require_ticket, row_to_stored_ticket, row_to_update,
+    CallerScope, NewUpdate, StoredTicket, check_place_access, event_tower_for_place,
+    event_tower_or_newest_for_place, holder_belongs_to_other_tower, insert_update_tx,
+    require_ticket, row_to_stored_ticket, row_to_update,
 };
 use crate::tickets::text::{
     MAX_BODY_LEN, MAX_BRANCH_LEN, MAX_PULL_LEN, close_to_str, state_to_str, validate_body,

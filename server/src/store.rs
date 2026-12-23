@@ -57,6 +57,7 @@ const SCHEMA_DDL: &[&str] = &[
     crate::agents::AGENTS_DDL,
     crate::plans::PLANS_DDL,
     crate::tickets::TICKETS_DDL,
+    crate::tickets::TICKET_LINKS_DDL,
     crate::places::PLACES_DDL,
 ];
 

@@ -665,42 +665,7 @@ fn check_invariants(
 
     for item in &listed {
         let view = &views[&item.ticket.id];
-        assert_eq!(item.labels, view.labels, "{context}: labels");
-        assert_eq!(item.ticket, view.ticket, "{context}: ticket");
-        for u in &view.updates {
-            assert_eq!(
-                u.state.is_none(),
-                u.kind == crate::tickets::TicketUpdateKind::Note,
-                "{context}: update #{} state/kind mismatch on ticket #{}",
-                u.id,
-                view.ticket.id
-            );
-        }
-        let latest_branch = view
-            .links
-            .iter()
-            .rev()
-            .find(|l| l.kind == crate::tickets::TicketLinkKind::Branch)
-            .map(|l| l.value.as_str());
-        let latest_pull = view
-            .links
-            .iter()
-            .rev()
-            .find(|l| l.kind == crate::tickets::TicketLinkKind::Pull)
-            .map(|l| l.value.as_str());
-        assert_eq!(
-            view.ticket.branch.as_deref(),
-            latest_branch,
-            "{context}: projected branch on #{}",
-            view.ticket.id
-        );
-        assert_eq!(
-            view.ticket.pull.as_deref(),
-            latest_pull,
-            "{context}: projected pull on #{}",
-            view.ticket.id
-        );
-
+        crate::tickets::links_tests::assert_listed_and_link_invariants(item, view, context);
         let t = &view.ticket;
         let held = matches!(t.state, TicketState::Claimed | TicketState::Blocked);
         assert_eq!(t.holder.is_some(), held, "{context}: holder on #{}", t.id);
