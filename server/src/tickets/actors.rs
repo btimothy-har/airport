@@ -5,7 +5,7 @@ use crate::store::{Store, StoreConfig, StoreError, internal};
 use crate::tickets::contract::{Ticket, TicketState};
 use crate::tickets::store::tower_place;
 use crate::tickets::text::{str_to_close, str_to_state};
-use airport_protocol::{AgentId, FlightId};
+use airport_protocol::{AgentId, Callsign, FlightId};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -327,10 +327,10 @@ pub(crate) fn resolve_open_flight_for_terminal(
     conn: &Connection,
     caller_tower_id: Option<&str>,
     terminal_key: &str,
-) -> Result<FlightId, StoreError> {
-    let found: Option<(String, String)> = conn
+) -> Result<(FlightId, Callsign), StoreError> {
+    let found: Option<(String, String, String)> = conn
         .query_row(
-            "SELECT f.id, f.tower_id
+            "SELECT f.id, f.tower_id, f.callsign
              FROM flights f
              JOIN flight_state fs ON fs.flight_id = f.id AND fs.status = 'open'
              JOIN agents a ON a.flight_id = f.id AND a.kind = 'pilot'
@@ -339,11 +339,11 @@ pub(crate) fn resolve_open_flight_for_terminal(
              ORDER BY CASE WHEN f.tower_id = ?2 THEN 0 ELSE 1 END, f.created_at DESC
              LIMIT 1",
             params![terminal_key, caller_tower_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()
         .map_err(internal)?;
-    let Some((fid, flight_tower)) = found else {
+    let Some((fid, flight_tower, callsign)) = found else {
         return Err(StoreError::NotFound(format!(
             "no open flight for terminal '{terminal_key}'"
         )));
@@ -355,7 +355,20 @@ pub(crate) fn resolve_open_flight_for_terminal(
             "cannot assign a ticket to a terminal outside your tower".into(),
         ));
     }
-    Ok(FlightId::new(fid))
+    Ok((FlightId::new(fid), Callsign::new(callsign)))
+}
+
+pub(crate) fn flight_callsign_conn(
+    conn: &Connection,
+    flight_id: &FlightId,
+) -> Result<Option<Callsign>, StoreError> {
+    conn.query_row(
+        "SELECT callsign FROM flights WHERE id = ?1",
+        params![flight_id.as_str()],
+        |r| Ok(Callsign::new(r.get::<_, String>(0)?)),
+    )
+    .optional()
+    .map_err(internal)
 }
 
 pub(crate) struct TowerStatusTicketRow {

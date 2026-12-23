@@ -245,7 +245,7 @@ pub fn record_assignment(
                 "ticket #{ticket_id} is closed"
             )));
         }
-        let target_flight_id = resolve_open_flight_for_terminal(
+        let (target_flight_id, target_callsign) = resolve_open_flight_for_terminal(
             &tx,
             (caller.role == TokenRole::Controller)
                 .then_some(caller.tower_id.as_deref())
@@ -314,6 +314,8 @@ pub fn record_assignment(
             ServerEventData::TicketAssigned(TicketAssignedEventData {
                 ticket_id,
                 assigned_to: Some(terminal_key.clone()),
+                flight_id: Some(target_flight_id.clone()),
+                callsign: Some(target_callsign),
             }),
         )?;
         tx.commit().map_err(internal)?;
@@ -372,6 +374,10 @@ pub fn rollback_assignment(
                 .map_err(internal)?;
             }
             let ev_tower = event_tower_for_place(&tx, caller, &stored.ticket.place_key)?;
+            let prev_callsign = match &rb.prev_assigned_flight_id {
+                Some(fid) => crate::tickets::actors::flight_callsign_conn(&tx, fid)?,
+                None => None,
+            };
             event = Some(insert_event_tx(
                 &tx,
                 cfg,
@@ -381,6 +387,8 @@ pub fn rollback_assignment(
                 ServerEventData::TicketAssigned(TicketAssignedEventData {
                     ticket_id,
                     assigned_to: rb.prev_assigned_to.clone(),
+                    flight_id: rb.prev_assigned_flight_id.clone(),
+                    callsign: prev_callsign,
                 }),
             )?);
         }
@@ -441,6 +449,8 @@ pub fn withdraw_assignment(
                 ServerEventData::TicketAssigned(TicketAssignedEventData {
                     ticket_id,
                     assigned_to: None,
+                    flight_id: None,
+                    callsign: None,
                 }),
             )?);
         }

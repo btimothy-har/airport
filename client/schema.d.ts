@@ -2096,6 +2096,8 @@ export interface components {
         };
         TicketAssignedEventData: {
             assigned_to?: string | null;
+            callsign?: null | components["schemas"]["Callsign"];
+            flight_id?: null | components["schemas"]["FlightId"];
             /** Format: int64 */
             ticket_id: number;
         };
