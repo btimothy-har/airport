@@ -511,9 +511,17 @@ describe("towers and flights identity split", () => {
 		const f1ClosedAt = closedList.flights.find(f => f.id === f1.id)!.closed_at;
 		expect(typeof f1ClosedAt).toBe("number");
 
+		const ctrlTok = (await (
+			await fetch(`${url}/api/v1/tokens`, {
+				method: "POST",
+				headers: { ...bearer(token), "content-type": "application/json" },
+				body: JSON.stringify({ role: "controller", tower_id: t1.id, terminal_key: "ctrl-a" }),
+			})
+		).json()) as MintTokenResponse;
+		const ctrlSecret = fs.readFileSync(ctrlTok.token_file, "utf8").trim();
 		const msgClosed = await fetch(`${url}/api/v1/machine/towers/${t1.id}/messages`, {
 			method: "POST",
-			headers: { ...bearer(token), "content-type": "application/json" },
+			headers: { ...bearer(ctrlSecret), "content-type": "application/json" },
 			body: JSON.stringify({ to: f1.id, text: "too late" }),
 		});
 		expect(msgClosed.status).toBe(409);
