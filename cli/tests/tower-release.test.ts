@@ -20,7 +20,7 @@ describeCli("airport tower release CLI specs", target => {
 			expect(await f.run(target, badArgs)).toEqual({
 				code: 1,
 				stdout: "",
-				stderr: "tower needs release | end [<folder>]\n",
+				stderr: "tower needs release | end | flights [<folder>]\n",
 			});
 		}
 
