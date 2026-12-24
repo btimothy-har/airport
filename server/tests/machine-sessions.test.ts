@@ -18,14 +18,14 @@ function makeFlight(id: string, title: string, terminal: string, repo: string) {
 	};
 }
 
-async function createFlight(baseUrl: string, token: string, towerId: string, body: Record<string, unknown>): Promise<{ id: string }> {
+async function createFlight(baseUrl: string, token: string, towerId: string, body: Record<string, unknown>): Promise<{ id: string; pilot_agent_id: string }> {
 	const r = await fetch(`${baseUrl}/api/v1/towers/${towerId}/flights`, {
 		method: "POST",
 		headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
 		body: JSON.stringify(body),
 	});
 	expect(r.status).toBe(201);
-	return (await r.json()) as { id: string };
+	return (await r.json()) as { id: string; pilot_agent_id: string };
 }
 
 async function listSessionsHttp(baseUrl: string, token: string, towerId: string, params: Record<string, string | number> = {}) {
@@ -76,7 +76,7 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 
 		const oldTower = await client.agents.createTower({ place_key: repoA, label: "repo-a" });
 		const f0 = await createFlight(srv.url, srv.humanToken, oldTower.id, makeFlight("f0", "Old", "t0", repoA));
-		await client.agents.registerSession(oldTower.id, { key: `${oldTower.id}/f0@t0`, terminal: "t0", omp_session_id: "omp-closed", worktree: `${repoA}-wt-f0` });
+		await client.agents.registerSession(oldTower.id, { agent_id: f0.pilot_agent_id, terminal: "t0", omp_session_id: "omp-closed", worktree: `${repoA}-wt-f0` });
 		await client.agents.deleteFlight(oldTower.id, f0.id);
 		await client.agents.endTower(oldTower.id);
 
@@ -87,10 +87,10 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 		});
 		const otherTower = await client.agents.createTower({ place_key: repoB, label: "repo-b" });
 		const f1 = await createFlight(srv.url, srv.humanToken, newTower.id, makeFlight("f1", "Active task", "t2", repoA));
-		await client.agents.registerSession(newTower.id, { key: `${newTower.id}/f1@t1`, terminal: "t1", run_id: "r1", omp_session_id: "omp-earlier" });
-		await client.agents.registerSession(newTower.id, { key: `${newTower.id}/f1@t2`, terminal: "t2", run_id: "r2", omp_session_id: "omp-listed", worktree: `${repoA}-wt-f1` });
-		await createFlight(srv.url, srv.humanToken, otherTower.id, makeFlight("fx", "Other", "tx", repoB));
-		await client.agents.registerSession(otherTower.id, { key: `${otherTower.id}/fx@tx`, terminal: "tx", omp_session_id: "omp-other" });
+		await client.agents.registerSession(newTower.id, { agent_id: f1.pilot_agent_id, terminal: "t1", run_id: "r1", omp_session_id: "omp-earlier" });
+		await client.agents.registerSession(newTower.id, { agent_id: f1.pilot_agent_id, terminal: "t2", run_id: "r2", omp_session_id: "omp-listed", worktree: `${repoA}-wt-f1` });
+		const fx = await createFlight(srv.url, srv.humanToken, otherTower.id, makeFlight("fx", "Other", "tx", repoB));
+		await client.agents.registerSession(otherTower.id, { agent_id: fx.pilot_agent_id, terminal: "tx", omp_session_id: "omp-other" });
 
 		const tClosed = writeTranscript(path.join(ompDir, "sessions", "p"), "2026-12-21T08-00-00-000Z_omp-closed.jsonl", JSON.stringify({ type: "title", title: "Old\u200Bwork" }));
 		const tEarlier = writeTranscript(path.join(ompDir, "sessions", "p"), "2026-12-21T09-00-00-000Z_omp-earlier.jsonl", JSON.stringify({ type: "title", title: "Earlier work" }));

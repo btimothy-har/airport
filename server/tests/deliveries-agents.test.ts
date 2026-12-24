@@ -97,7 +97,6 @@ describe("deliveries and messages bound to agent IDs", () => {
 		expect(posted.body.delivery.sender).toBe("controller");
 
 		const reg = await api<SessionView>(srv, pilotToken, "POST", `/api/v1/towers/${towerId}/sessions`, {
-			key: `${towerId}/owl-1@t1`,
 			terminal: "t1",
 		});
 		expect(reg.status).toBe(201);

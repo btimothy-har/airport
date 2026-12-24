@@ -111,13 +111,13 @@ async function setupWorld() {
 	const pilot1a = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term1" });
 	const pilot1a2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f1", terminal_key: "term1b" });
 	const pilot1b = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t1, flight_id: "f2", terminal_key: "term2" });
-	const t1Flights = await api<{ flights: Array<{ id: string; callsign: string }> }>(s.url, `/api/v1/towers/${t1}/flights`, "GET", bearer(ctrl1));
-	const f1Id = t1Flights.body.flights.find(f => f.callsign === "f1")!.id;
+	const t1Flights = await api<{ flights: Array<{ id: string; callsign: string; pilot_agent_id: string }> }>(s.url, `/api/v1/towers/${t1}/flights`, "GET", bearer(ctrl1));
+	const f1 = t1Flights.body.flights.find(f => f.callsign === "f1")!;
 	const f2Id = t1Flights.body.flights.find(f => f.callsign === "f2")!.id;
 	const ctrl2 = await mintToken(s.url, s.humanToken, { role: "controller", tower_id: t2, terminal_key: "ctrl2" });
 	const f9 = await mkFlight(s.url, ctrl2, t2, "f9", "term9", "/work/repo-t2");
 	const pilot2 = await mintToken(s.url, s.humanToken, { role: "pilot", tower_id: t2, flight_id: "f9", terminal_key: "term9" });
-	return { ...s, t1, t2, f1Id, f2Id, f9Id: f9.id, ctrl1, pilot1a, pilot1a2, pilot1b, ctrl2, pilot2 };
+	return { ...s, t1, t2, f1Id: f1.id, f1AgentId: f1.pilot_agent_id, f2Id, f9Id: f9.id, ctrl1, pilot1a, pilot1a2, pilot1b, ctrl2, pilot2 };
 }
 
 async function mustUpdate(url: string, tok: string, id: number, body: Record<string, unknown>) {
@@ -144,8 +144,8 @@ const getInbox = (url: string, tok: string, tower: string) =>
 	api<ControllerInbox & ErrBody>(url, `/api/v1/towers/${tower}/inbox`, "GET", bearer(tok));
 const markRead = (url: string, tok: string, body: Record<string, unknown>, tower: string) =>
 	api<ErrBody>(url, `/api/v1/towers/${tower}/inbox/read`, "POST", bearer(tok), body);
-const regSession = (url: string, tok: string, tower: string, key: string, terminal: string, runId?: string) =>
-	api<SessionRecord>(url, `/api/v1/towers/${tower}/sessions`, "POST", bearer(tok), { key, terminal, ...(runId ? { run_id: runId } : {}) });
+const regSession = (url: string, tok: string, tower: string, agentId: string, terminal: string, runId?: string) =>
+	api<SessionRecord>(url, `/api/v1/towers/${tower}/sessions`, "POST", bearer(tok), { agent_id: agentId, terminal, ...(runId ? { run_id: runId } : {}) });
 
 describe("durability and database open", () => {
 	test("live ticket, notes, history, pending inbox updates, non-default watch, and branch recording survive a server restart", async () => {
@@ -917,34 +917,28 @@ describe("controller news, state, and session rows", () => {
 		expect((await getInbox(w.url, w.ctrl1, w.t1)).body.updates).toEqual([]);
 	});
 
-	test("session list isolates by prefix and tower, and DELETE sessions is 405", async () => {
+	test("session list isolates by flight_id, agent_id, and tower, and DELETE sessions is 405", async () => {
 		const w = await setupWorld();
-		await mkFlight(w.url, w.humanToken, w.t1, "fix-build", "term1", "/work/repo");
-		await mkFlight(w.url, w.humanToken, w.t1, "fixxbuild", "term2", "/work/repo");
-		await mkFlight(w.url, w.humanToken, w.t2, "fix-build", "term9", "/work/repo");
-		const list = (tower: string, tok: string, prefix?: string) =>
-			api<SessionList>(
-				w.url,
-				`/api/v1/towers/${tower}/sessions${prefix === undefined ? "" : `?prefix=${encodeURIComponent(prefix)}`}`,
-				"GET",
-				bearer(tok),
-			);
+		const fixBuild = await mkFlight(w.url, w.humanToken, w.t1, "fix-build", "term1", "/work/repo");
+		const fixxBuild = await mkFlight(w.url, w.humanToken, w.t1, "fixxbuild", "term2", "/work/repo");
+		const t2FixBuild = await mkFlight(w.url, w.humanToken, w.t2, "fix-build", "term9", "/work/repo");
+		const list = (tower: string, tok: string, query = "") =>
+			api<SessionList>(w.url, `/api/v1/towers/${tower}/sessions${query}`, "GET", bearer(tok));
 
-		expect((await regSession(w.url, w.ctrl1, w.t1, `${w.t1}/f1@term1`, "term1")).status).toBe(201);
-		expect((await regSession(w.url, w.ctrl1, w.t1, `${w.t1}/fix-build@term1`, "term1")).status).toBe(201);
-		expect((await regSession(w.url, w.ctrl1, w.t1, `${w.t1}/fixxbuild@term2`, "term2")).status).toBe(201);
-		expect((await regSession(w.url, w.ctrl2, w.t2, `${w.t2}/fix-build@term9`, "term9")).status).toBe(201);
+		expect((await regSession(w.url, w.ctrl1, w.t1, w.f1AgentId, "term1")).status).toBe(201);
+		expect((await regSession(w.url, w.ctrl1, w.t1, fixBuild.pilot_agent_id, "term1")).status).toBe(201);
+		expect((await regSession(w.url, w.ctrl1, w.t1, fixxBuild.pilot_agent_id, "term2")).status).toBe(201);
+		expect((await regSession(w.url, w.ctrl2, w.t2, t2FixBuild.pilot_agent_id, "term9")).status).toBe(201);
 
-		expect((await list(w.t1, w.ctrl1, `${w.t1}/f1@term1`)).body.sessions).toMatchObject([
+		expect((await list(w.t1, w.ctrl1, `?flight_id=${w.f1Id}`)).body.sessions).toMatchObject([
 			{ key: `${w.t1}/f1@term1`, terminal: "term1", worktree: null, omp_session_id: null },
 		]);
 
-		expect((await list(w.t1, w.ctrl1, "")).body.sessions).toHaveLength(3);
-		expect((await list(w.t1, w.ctrl1, `${w.t1}/fix-build`)).body.sessions.map(s => s.key)).toEqual([`${w.t1}/fix-build@term1`]);
-		expect((await list(w.t1, w.ctrl1, `${w.t1}/fix_build`)).body.sessions).toEqual([]);
-		expect((await list(w.t1, w.ctrl1, "none/")).body.sessions).toEqual([]);
-		expect((await api<ErrBody>(w.url, `/api/v1/towers/${w.t1}/sessions?prefix=`, "DELETE", bearer(w.ctrl1))).status).toBe(405);
-		expect((await api(w.url, `/api/v1/towers/${w.t1}/sessions?prefix=${encodeURIComponent(`${w.t1}/fix-build`)}`, "DELETE", bearer(w.ctrl1))).status).toBe(405);
+		expect((await list(w.t1, w.ctrl1)).body.sessions).toHaveLength(3);
+		expect((await list(w.t1, w.ctrl1, `?flight_id=${fixBuild.id}`)).body.sessions.map(s => s.key)).toEqual([`${w.t1}/fix-build@term1`]);
+		expect((await list(w.t1, w.ctrl1, `?agent_id=${fixBuild.pilot_agent_id}`)).body.sessions.map(s => s.key)).toEqual([`${w.t1}/fix-build@term1`]);
+		expect((await list(w.t1, w.ctrl1, "?flight_id=fl_0000000000000000")).body.sessions).toEqual([]);
+		expect((await api<ErrBody>(w.url, `/api/v1/towers/${w.t1}/sessions`, "DELETE", bearer(w.ctrl1))).status).toBe(405);
 		expect((await list(w.t2, w.ctrl2)).body.sessions.map(s => s.key)).toEqual([`${w.t2}/fix-build@term9`]);
 	});
 });

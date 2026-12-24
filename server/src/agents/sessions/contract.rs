@@ -34,8 +34,6 @@ pub struct RegisterSessionRequest {
     #[serde(default)]
     pub agent_id: Option<AgentId>,
     #[serde(default)]
-    pub key: Option<String>,
-    #[serde(default)]
     pub terminal: Option<String>,
     #[serde(default)]
     pub run_id: Option<String>,

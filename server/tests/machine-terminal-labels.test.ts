@@ -57,7 +57,7 @@ describe("flight terminal label ownership guard", () => {
 			]);
 			const hawkId = await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
 			const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: hawkId })).token;
-			await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/hawk-1@t1`, terminal: "t1", run_id: "r1", worktree: wt });
+			await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, pilot, { terminal: "t1", run_id: "r1", worktree: wt });
 			const tk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, title: "held", body: "b" }));
 			await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, human, { state: "ready", text: "go" });
 			await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, pilot, { state: "claimed", text: "mine" });
@@ -102,7 +102,7 @@ describe("flight terminal label ownership guard", () => {
 			]);
 			const hawkId = await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
 			const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: hawkId })).token;
-			await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/hawk-1@t1`, terminal: "t1", run_id: "r1", worktree: wt });
+			await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, pilot, { terminal: "t1", run_id: "r1", worktree: wt });
 			const tk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, title: "held", body: "b" }));
 			await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, human, { state: "ready", text: "go" });
 			await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, pilot, { state: "claimed", text: "mine" });

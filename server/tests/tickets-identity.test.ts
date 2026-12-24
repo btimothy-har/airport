@@ -187,7 +187,7 @@ describe("tickets holder, assignee, and withdrawals by flight and agent id", () 
 		expect(
 			(
 				await api(s.url, `/api/v1/towers/${t1}/sessions`, "POST", bearer(ctrl), {
-					key: `${t1}/heron-7@term-h7-old`,
+					agent_id: f1.pilot_agent_id,
 					terminal: "term-h7-old",
 					run_id: "run-old",
 				})
@@ -196,7 +196,7 @@ describe("tickets holder, assignee, and withdrawals by flight and agent id", () 
 		expect(
 			(
 				await api(s.url, `/api/v1/towers/${t1}/sessions`, "POST", bearer(ctrl), {
-					key: `${t1}/heron-7@term-h7`,
+					agent_id: f1.pilot_agent_id,
 					terminal: "term-h7",
 					run_id: "run-cur",
 				})

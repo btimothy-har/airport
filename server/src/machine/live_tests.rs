@@ -116,13 +116,13 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         )
         .unwrap();
     let now = now_ms();
-    let flights = vec![
+    let flights = [
         flight("fl_0000000000000001", "owl-1", "t1", &repo, now),
         flight("fl_0000000000000002", "wren-2", "t2", &repo, now),
         flight("fl_0000000000000003", "lark-3", "t3", &repo, now - 200_000),
         flight("fl_0000000000000004", "hawk-4", "t4", &repo, now),
-    ];
-    for f in &flights {
+    ]
+    .map(|f| {
         crate::agents::flights::upsert::create_flight(
             &state.store,
             &state.events_tx,
@@ -130,8 +130,8 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
             f.to_upsert(),
             Some(f.id.clone()),
         )
-        .unwrap();
-    }
+        .unwrap()
+    });
 
     // Callsign where a FlightId is required -> 400 bad_request
     let (st, code, _) =
@@ -254,8 +254,7 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         &state.events_tx,
         &tower.id,
         RegisterSessionRequest {
-            agent_id: None,
-            key: Some(format!("{}/owl-1@t1", tower.id)),
+            agent_id: Some(flights[0].pilot_agent_id.clone()),
             terminal: Some("t1".into()),
             worktree: Some(shared_wt.to_string_lossy().into()),
             omp_session_id: None,
@@ -269,8 +268,7 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         &state.events_tx,
         &tower.id,
         RegisterSessionRequest {
-            agent_id: None,
-            key: Some(format!("{}/hawk-4@t4", tower.id)),
+            agent_id: Some(flights[3].pilot_agent_id.clone()),
             terminal: Some("t4".into()),
             worktree: Some(shared_sub.to_string_lossy().into()),
             omp_session_id: None,
@@ -318,10 +316,11 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
             &state.events_tx,
         )
         .unwrap();
-    for (fid, cs, term_addr) in [
+    let [stale, crow] = [
         ("fl_0000000000000005", "stale-9", "t4"),
         ("fl_0000000000000006", "crow-5", "t5"),
-    ] {
+    ]
+    .map(|(fid, cs, term_addr)| {
         let f = flight(fid, cs, term_addr, &other_repo, now);
         crate::agents::flights::upsert::create_flight(
             &state.store,
@@ -330,8 +329,8 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
             f.to_upsert(),
             Some(f.id.clone()),
         )
-        .unwrap();
-    }
+        .unwrap()
+    });
     let shared_sub2 = shared_wt.join("sub2");
     let shared_sub3 = shared_wt.join("sub3");
     std::fs::create_dir_all(&shared_sub2).unwrap();
@@ -342,8 +341,7 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         &state.events_tx,
         &other_tower.id,
         RegisterSessionRequest {
-            agent_id: None,
-            key: Some(format!("{}/stale-9@t4", other_tower.id)),
+            agent_id: Some(stale.pilot_agent_id),
             terminal: Some("t4".into()),
             worktree: Some(shared_sub3.to_string_lossy().into()),
             omp_session_id: None,
@@ -403,8 +401,7 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         &state.events_tx,
         &other_tower.id,
         RegisterSessionRequest {
-            agent_id: None,
-            key: Some(format!("{}/crow-5@t5", other_tower.id)),
+            agent_id: Some(crow.pilot_agent_id),
             terminal: Some("t5".into()),
             worktree: Some(shared_sub2.to_string_lossy().into()),
             omp_session_id: None,

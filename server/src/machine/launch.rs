@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use airport_machine::flight_state::flight_session_key;
 use airport_machine::host::{ProcessEnv, user_shell};
 use airport_machine::launch::{
     LAUNCH_TURN_WAIT_MS, LaunchRestart, ServerUrlArg, flight_shell_argv, flight_shell_line,
@@ -15,7 +14,7 @@ use airport_machine::{HerdrClient, HerdrError, RunTerminal, WaitReason};
 use airport_protocol::Tower;
 use rusqlite::TransactionBehavior;
 
-use crate::agents::sessions::store::list_sessions as list_session_rows;
+use crate::agents::sessions::store::list_sessions_for_agent;
 use crate::identifiers::format_flight_label;
 use crate::machine::launch_files::{mint_flight_token, revoke_flight_token, write_flight_role};
 use crate::machine::live::{others_in_worktree, read_live_terminals};
@@ -234,7 +233,6 @@ where
                 .address
         };
 
-        let session = flight_session_key(&tower_owned.id, &flight_owned.callsign, &address);
         let mut exited = false;
         let outcome: Result<(), (LaunchErrorKind, String)> = async {
             let mut next = flight_owned.clone();
@@ -272,16 +270,34 @@ where
                 ));
             }
             if is_continued {
-                let rows = list_session_rows(&state_owned.store, &tower_owned.id, Some(&session))
+                let recorded_flight = crate::agents::flights::store::resolve_flight(
+                    &state_owned.store,
+                    &tower_owned.id,
+                    &recorded_id,
+                )
+                .map_err(|e| {
+                    (
+                        LaunchErrorKind::Internal,
+                        format!("cannot resolve flight: {}", store_err_msg(&e)),
+                    )
+                })?;
+                let rows = match recorded_flight {
+                    Some(f) => list_sessions_for_agent(
+                        &state_owned.store,
+                        &tower_owned.id,
+                        &f.pilot_agent_id,
+                    )
                     .map_err(|e| {
                         (
                             LaunchErrorKind::Internal,
                             format!("cannot list sessions: {}", store_err_msg(&e)),
                         )
-                    })?;
+                    })?,
+                    None => Vec::new(),
+                };
                 if let Some(wt) = rows
                     .into_iter()
-                    .find(|r| r.key == session)
+                    .find(|r| r.terminal.as_deref() == Some(address.as_str()))
                     .and_then(|r| r.worktree)
                     .filter(|w| !w.is_empty())
                     && !airport_machine::flight_state::is_main_for_repo(&flight_owned.repo, Path::new(&wt))

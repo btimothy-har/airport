@@ -105,7 +105,6 @@ describe("session conversation switch and set-once identity fields", () => {
 			method: "POST",
 			headers: jh(pilotTok),
 			body: JSON.stringify({
-				key: `${tower.id}/falcon-11@t1`,
 				terminal: "t1",
 				run_id: "run-proc-1",
 				omp_session_id: "omp-1",
@@ -168,7 +167,6 @@ describe("session conversation switch and set-once identity fields", () => {
 			method: "POST",
 			headers: jh(pilotTok),
 			body: JSON.stringify({
-				key: `${tower.id}/falcon-11@t1`,
 				terminal: "t1",
 				run_id: "run-proc-1",
 				omp_session_id: "omp-2",
@@ -260,7 +258,6 @@ describe("session conversation switch and set-once identity fields", () => {
 			method: "POST",
 			headers: jh(pilotTok),
 			body: JSON.stringify({
-				key: `${tower.id}/falcon-11@t1`,
 				terminal: "t1",
 				run_id: "run-proc-1",
 				omp_session_id: "omp-1",

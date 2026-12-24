@@ -469,6 +469,7 @@ const DEFAULT_COPY: WorkingCopy = { path: "/k/wt", branch: "wt/20260101-000000",
 export const flight = (id: string, overrides: Partial<Flight> = {}): Flight => ({
 	id,
 	flightId: `fl_${Bun.hash.wyhash(id).toString(16).padStart(16, "0")}`,
+	pilotAgentId: `ag_${Bun.hash.wyhash(id).toString(16).padStart(16, "0")}`,
 	title: id,
 	charter: "a charter",
 	repo: { key: "/k/.git", label: "alpha", main: "/k" },

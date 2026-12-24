@@ -252,8 +252,8 @@ describe("the environment", () => {
 		for (const name of ROLE_VARS) process.env[name] = name === "AIRPORT_ROLE" ? "controller" : "changed";
 		await flight.fire("session_start");
 		const sessionName = `${flight.space}/a@t7`;
-		const sessions = await flight.server!.admin.agents.listSessions(flight.space, sessionName);
-		expect(sessions.find(s => s.key === sessionName)).toMatchObject({ key: sessionName, terminal: "t7", worktree: flight.dir, omp_session_id: "omp-1" });
+		const flightId = (await flight.server!.admin.agents.listFlights(flight.space)).find(f => f.callsign === "a")!.id;
+		expect((await flight.server!.admin.agents.listSessions(flight.space, { flight_id: flightId })).at(-1)).toMatchObject({ key: sessionName, terminal: "t7", worktree: flight.dir, omp_session_id: "omp-1" });
 		expect(await flight.run("ticket", { op: "file", title: "t", text: "b" })).toEqual({ text: "filed #1: the controller decides when it is ready" });
 		expect((await flight.server!.admin.tickets.get(1)).ticket).toMatchObject({ place_key: ALPHA.main, place_label: "alpha", filed_by: sessionName });
 		await flight.server!.admin.tickets.postUpdate(1, { state: "ready", text: "" });
