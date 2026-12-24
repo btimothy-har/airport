@@ -53,8 +53,8 @@ describe("Herdr-only status and inbox read behaviour", () => {
 		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: t1 })).token;
 		const flights: Record<string, { id: string; token: string }> = {};
 		for (const [f, term] of [["fw", "pw"], ["fd", "pd"], ["fo", "po"], ["fx", "px"]] as const) {
-			standIn.sendLabels(term, { "airport.tower": t1, "airport.flight": f });
 			flights[f] = await addFlight(srv, t1, f, term);
+			standIn.sendLabels(term, { "airport.tower": t1, "airport.flight": flights[f]!.id });
 		}
 		const pwTok = flights.fw!.token;
 		const pdTok = flights.fd!.token;
