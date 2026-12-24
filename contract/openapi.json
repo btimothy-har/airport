@@ -18,16 +18,6 @@
         "responses": {
           "204": {
             "description": ""
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       }
@@ -50,16 +40,6 @@
             }
           },
           "401": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
             "description": "",
             "content": {
               "application/json": {
@@ -103,16 +83,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DeliveryListResponse"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -164,16 +134,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       }
@@ -207,16 +167,6 @@
             }
           },
           "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
             "description": "",
             "content": {
               "application/json": {
@@ -276,16 +226,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       }
@@ -337,16 +277,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       }
@@ -380,16 +310,6 @@
             }
           },
           "409": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
             "description": "",
             "content": {
               "application/json": {
@@ -554,16 +474,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       }
@@ -626,16 +536,6 @@
             }
           },
           "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
             "description": "",
             "content": {
               "application/json": {
@@ -1482,16 +1382,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       }
@@ -1787,16 +1677,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       }
@@ -1857,16 +1737,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       }
@@ -1910,16 +1780,6 @@
             }
           },
           "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
             "description": "",
             "content": {
               "application/json": {
@@ -2009,16 +1869,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       }
@@ -2070,16 +1920,6 @@
             }
           },
           "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
             "description": "",
             "content": {
               "application/json": {
@@ -2177,16 +2017,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       }
@@ -2276,16 +2106,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       }
@@ -2367,16 +2187,6 @@
             }
           },
           "409": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
             "description": "",
             "content": {
               "application/json": {
@@ -2479,16 +2289,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       },
@@ -2537,16 +2337,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       }
@@ -2579,16 +2369,6 @@
             }
           },
           "400": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
             "description": "",
             "content": {
               "application/json": {
@@ -2647,16 +2427,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       }
@@ -2690,16 +2460,6 @@
             }
           },
           "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
             "description": "",
             "content": {
               "application/json": {
@@ -2797,16 +2557,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       },
@@ -2848,16 +2598,6 @@
             }
           },
           "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
             "description": "",
             "content": {
               "application/json": {
@@ -2929,16 +2669,6 @@
             }
           },
           "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
             "description": "",
             "content": {
               "application/json": {
@@ -3028,16 +2758,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       }
@@ -3060,16 +2780,6 @@
             }
           },
           "403": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
             "description": "",
             "content": {
               "application/json": {
@@ -3116,16 +2826,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       }
@@ -3151,16 +2851,6 @@
             "description": ""
           },
           "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
             "description": "",
             "content": {
               "application/json": {
@@ -3375,16 +3065,6 @@
             }
           },
           "409": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
             "description": "",
             "content": {
               "application/json": {
@@ -3999,16 +3679,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       },
@@ -4059,16 +3729,6 @@
             }
           },
           "403": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
             "description": "",
             "content": {
               "application/json": {
@@ -4175,16 +3835,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       },
@@ -4245,16 +3895,6 @@
             }
           },
           "409": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
             "description": "",
             "content": {
               "application/json": {
@@ -4360,16 +4000,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       },
@@ -4440,16 +4070,6 @@
             }
           },
           "409": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
             "description": "",
             "content": {
               "application/json": {
@@ -4689,16 +4309,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       },
@@ -4759,16 +4369,6 @@
             }
           },
           "409": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
             "description": "",
             "content": {
               "application/json": {
@@ -4866,16 +4466,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       }
@@ -4903,16 +4493,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ScrubContextResponse"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -4970,16 +4550,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       },
@@ -5030,16 +4600,6 @@
             }
           },
           "409": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
             "description": "",
             "content": {
               "application/json": {
@@ -5118,23 +4678,7 @@
             }
           },
           {
-            "name": "show",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/WorkspaceShowFilter"
-            }
-          },
-          {
             "name": "word",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "label",
             "in": "query",
             "required": false,
             "schema": {
@@ -5149,16 +4693,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/WorkspaceChannelListResponse"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -5210,16 +4744,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       }
@@ -5261,162 +4785,6 @@
             }
           },
           "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      },
-      "patch": {
-        "tags": [
-          "paths"
-        ],
-        "operationId": "update_workspace_channel",
-        "parameters": [
-          {
-            "name": "tower_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "channel_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateWorkspaceChannelRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WorkspaceChannelView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/archive": {
-      "post": {
-        "tags": [
-          "paths"
-        ],
-        "operationId": "archive_workspace_channel",
-        "parameters": [
-          {
-            "name": "tower_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "channel_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ArchiveWorkspaceChannelResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
             "description": "",
             "content": {
               "application/json": {
@@ -5494,95 +4862,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/towers/{tower_id}/workspace/messages/{message_id}/move": {
-      "post": {
-        "tags": [
-          "paths"
-        ],
-        "operationId": "move_workspace_message",
-        "parameters": [
-          {
-            "name": "tower_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "message_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MoveWorkspaceMessageRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MoveWorkspaceMessageResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       }
@@ -5626,16 +4905,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       }
@@ -5666,16 +4935,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       }
@@ -5701,16 +4960,6 @@
             "description": ""
           },
           "401": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
             "description": "",
             "content": {
               "application/json": {
@@ -5899,22 +5148,6 @@
           },
           "text": {
             "type": "string"
-          }
-        }
-      },
-      "ArchiveWorkspaceChannelResponse": {
-        "type": "object",
-        "required": [
-          "through",
-          "stays"
-        ],
-        "properties": {
-          "stays": {
-            "type": "boolean"
-          },
-          "through": {
-            "type": "integer",
-            "format": "int64"
           }
         }
       },
@@ -7163,12 +6396,6 @@
           "text"
         ],
         "properties": {
-          "sent_now": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
           "subject": {
             "type": "string"
           },
@@ -7182,7 +6409,8 @@
             ],
             "format": "int64"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "Delivery": {
         "type": "object",
@@ -8285,29 +7513,6 @@
           },
           "token_id": {
             "type": "string"
-          }
-        }
-      },
-      "MoveWorkspaceMessageRequest": {
-        "type": "object",
-        "required": [
-          "subject"
-        ],
-        "properties": {
-          "subject": {
-            "type": "string"
-          }
-        }
-      },
-      "MoveWorkspaceMessageResponse": {
-        "type": "object",
-        "required": [
-          "channel_id"
-        ],
-        "properties": {
-          "channel_id": {
-            "type": "integer",
-            "format": "int64"
           }
         }
       },
@@ -9625,16 +8830,11 @@
           "text"
         ],
         "properties": {
-          "sent_now": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
           "text": {
             "type": "string"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "PutPlaceSettingsRequest": {
         "type": "object",
@@ -11566,33 +10766,6 @@
         },
         "additionalProperties": false
       },
-      "UpdateWorkspaceChannelRequest": {
-        "type": "object",
-        "properties": {
-          "answered": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "archive_through": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
-          },
-          "labels": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "type": "string"
-            }
-          }
-        }
-      },
       "UpsertFlightRequest": {
         "type": "object",
         "required": [
@@ -11713,18 +10886,12 @@
           "id",
           "tower_id",
           "subject",
-          "labels",
           "count",
           "last_message",
-          "waits",
           "unread_for_human",
-          "unread_for_controller",
-          "archived"
+          "unread_for_controller"
         ],
         "properties": {
-          "archived": {
-            "type": "boolean"
-          },
           "count": {
             "type": "integer",
             "format": "int64"
@@ -11732,12 +10899,6 @@
           "id": {
             "type": "integer",
             "format": "int64"
-          },
-          "labels": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
           },
           "last_message": {
             "$ref": "#/components/schemas/WorkspaceLastMessage"
@@ -11762,9 +10923,6 @@
           "unread_for_human": {
             "type": "integer",
             "format": "int64"
-          },
-          "waits": {
-            "type": "boolean"
           }
         }
       },
@@ -11786,36 +10944,17 @@
           "id",
           "tower_id",
           "subject",
-          "labels",
-          "waits",
-          "archived",
-          "messages",
-          "moved"
+          "messages"
         ],
         "properties": {
-          "archived": {
-            "type": "boolean"
-          },
           "id": {
             "type": "integer",
             "format": "int64"
-          },
-          "labels": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
           },
           "messages": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/WorkspaceMessage"
-            }
-          },
-          "moved": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/WorkspaceMovedOut"
             }
           },
           "subject": {
@@ -11830,9 +10969,6 @@
           },
           "tower_id": {
             "type": "string"
-          },
-          "waits": {
-            "type": "boolean"
           }
         }
       },
@@ -11864,7 +11000,6 @@
           "author_kind",
           "text",
           "at",
-          "sent_now",
           "seen"
         ],
         "properties": {
@@ -11883,20 +11018,7 @@
             "type": "integer",
             "format": "int64"
           },
-          "moved_from": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/WorkspaceMovedFrom"
-              }
-            ]
-          },
           "seen": {
-            "type": "boolean"
-          },
-          "sent_now": {
             "type": "boolean"
           },
           "text": {
@@ -11920,71 +11042,12 @@
           }
         }
       },
-      "WorkspaceMovedFrom": {
-        "type": "object",
-        "required": [
-          "channel_id",
-          "subject",
-          "by"
-        ],
-        "properties": {
-          "by": {
-            "$ref": "#/components/schemas/WorkspaceAuthor"
-          },
-          "channel_id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "subject": {
-            "type": "string"
-          }
-        }
-      },
-      "WorkspaceMovedOut": {
-        "type": "object",
-        "required": [
-          "message_id",
-          "to_channel_id",
-          "to_subject",
-          "by",
-          "at"
-        ],
-        "properties": {
-          "at": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "by": {
-            "$ref": "#/components/schemas/WorkspaceAuthor"
-          },
-          "message_id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "to_channel_id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "to_subject": {
-            "type": "string"
-          }
-        }
-      },
-      "WorkspaceShowFilter": {
-        "type": "string",
-        "enum": [
-          "inbox",
-          "archived",
-          "all"
-        ]
-      },
       "WorkspaceUnreadEventData": {
         "type": "object",
         "required": [
           "tower_id",
           "unread_messages",
-          "unread_channels",
-          "waiting_channels"
+          "unread_channels"
         ],
         "properties": {
           "tower_id": {
@@ -11997,10 +11060,6 @@
           "unread_messages": {
             "type": "integer",
             "format": "int64"
-          },
-          "waiting_channels": {
-            "type": "integer",
-            "format": "int64"
           }
         }
       },
@@ -12009,7 +11068,6 @@
         "required": [
           "unread_messages",
           "unread_channels",
-          "waiting_channels",
           "items"
         ],
         "properties": {
@@ -12026,10 +11084,6 @@
           "unread_messages": {
             "type": "integer",
             "format": "int64"
-          },
-          "waiting_channels": {
-            "type": "integer",
-            "format": "int64"
           }
         }
       },
@@ -12038,8 +11092,7 @@
         "required": [
           "id",
           "channel_id",
-          "at",
-          "sent_now"
+          "at"
         ],
         "properties": {
           "at": {
@@ -12053,9 +11106,6 @@
           "id": {
             "type": "integer",
             "format": "int64"
-          },
-          "sent_now": {
-            "type": "boolean"
           }
         }
       },
@@ -12069,23 +11119,6 @@
           "channel_id": {
             "type": "integer",
             "format": "int64"
-          },
-          "delivery_id": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
-          },
-          "delivery_outcome": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/WaitOutcome"
-              }
-            ]
           },
           "message": {
             "$ref": "#/components/schemas/WorkspaceMessage"

@@ -54,9 +54,6 @@ pub(crate) struct SseLogged;
 
 /// Maps a 5xx error message to a safe static category so stored text or file paths never reach the log.
 pub(crate) fn classify_server_error(status: axum::http::StatusCode, msg: &str) -> &'static str {
-    if status == axum::http::StatusCode::NOT_IMPLEMENTED {
-        return "not_implemented";
-    }
     if status == axum::http::StatusCode::SERVICE_UNAVAILABLE {
         return "herdr_unavailable";
     }
@@ -584,7 +581,6 @@ mod tests {
     fn classifies_server_errors_to_safe_categories_without_raw_text() {
         use axum::http::StatusCode as S;
         for (status, msg, want) in [
-            (S::NOT_IMPLEMENTED, "not implemented", "not_implemented"),
             (
                 S::SERVICE_UNAVAILABLE,
                 "cannot reach Herdr core: try again shortly",

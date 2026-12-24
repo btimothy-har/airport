@@ -266,7 +266,7 @@ export function createAgentsClient(http: HttpClient): AgentsClient {
 				throw new AirportError(text || "folder is already claimed", 409, "folder_claimed");
 			}
 			if (!res.ok) {
-				throw await parseErrorResponse(res, "POST", path, AirportError);
+				throw await parseErrorResponse(res, AirportError);
 			}
 			try {
 				return (await res.json()) as FolderClaim;

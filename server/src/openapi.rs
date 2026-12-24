@@ -42,113 +42,104 @@ mod paths {
 
     #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/connections", params(("tower_id" = String, Path)), responses((status = 200, body = ConnectionListResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
     pub async fn list_connections() {}
-    #[utoipa::path(get, path = "/auth", params(("t" = String, Query)), responses((status = 302), (status = 401, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/auth", params(("t" = String, Query)), responses((status = 302), (status = 401, body = ErrorResponse)))]
     pub async fn auth_cookie() {}
 
-    #[utoipa::path(get, path = "/api/v1/auth/me", responses((status = 200, body = AuthIdentity), (status = 401, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/auth/me", responses((status = 200, body = AuthIdentity), (status = 401, body = ErrorResponse)))]
     pub async fn auth_me() {}
 
-    #[utoipa::path(post, path = "/api/v1/auth/logout", responses((status = 204), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/auth/logout", responses((status = 204)))]
     pub async fn auth_logout() {}
 
-    #[utoipa::path(get, path = "/api/v1/tokens", responses((status = 200, body = TokenListResponse), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/tokens", responses((status = 200, body = TokenListResponse), (status = 403, body = ErrorResponse)))]
     pub async fn list_tokens() {}
 
-    #[utoipa::path(post, path = "/api/v1/tokens", request_body = MintTokenRequest, responses((status = 201, body = MintTokenResponse), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/tokens", request_body = MintTokenRequest, responses((status = 201, body = MintTokenResponse), (status = 403, body = ErrorResponse)))]
     pub async fn mint_token() {}
 
-    #[utoipa::path(delete, path = "/api/v1/tokens/{token_id}", params(("token_id" = String, Path)), responses((status = 204), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(delete, path = "/api/v1/tokens/{token_id}", params(("token_id" = String, Path)), responses((status = 204), (status = 404, body = ErrorResponse)))]
     pub async fn revoke_token() {}
 
-    #[utoipa::path(get, path = "/api/v1/deliveries", params(("recipient_agent_id" = AgentId, Query), ("state" = Option<DeliveryState>, Query)), responses((status = 200, body = DeliveryListResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/deliveries", params(("recipient_agent_id" = AgentId, Query), ("state" = Option<DeliveryState>, Query)), responses((status = 200, body = DeliveryListResponse)))]
     pub async fn list_deliveries() {}
 
-    #[utoipa::path(post, path = "/api/v1/deliveries", params(("wait" = Option<bool>, Query)), request_body = CreateDeliveryRequest, responses((status = 201, body = CreateDeliveryResponse), (status = 200, body = CreateDeliveryResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/deliveries", params(("wait" = Option<bool>, Query)), request_body = CreateDeliveryRequest, responses((status = 201, body = CreateDeliveryResponse), (status = 200, body = CreateDeliveryResponse)))]
     pub async fn create_delivery() {}
 
-    #[utoipa::path(get, path = "/api/v1/deliveries/{delivery_id}", params(("delivery_id" = i64, Path)), responses((status = 200, body = Delivery), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/deliveries/{delivery_id}", params(("delivery_id" = i64, Path)), responses((status = 200, body = Delivery), (status = 404, body = ErrorResponse)))]
     pub async fn get_delivery() {}
 
-    #[utoipa::path(post, path = "/api/v1/deliveries/{delivery_id}/claim", params(("delivery_id" = i64, Path)), responses((status = 200, body = Delivery), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/deliveries/{delivery_id}/claim", params(("delivery_id" = i64, Path)), responses((status = 200, body = Delivery), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
     pub async fn claim_delivery() {}
 
-    #[utoipa::path(post, path = "/api/v1/deliveries/{delivery_id}/ack", params(("delivery_id" = i64, Path)), request_body = AckDeliveryRequest, responses((status = 200, body = Delivery), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/deliveries/{delivery_id}/ack", params(("delivery_id" = i64, Path)), request_body = AckDeliveryRequest, responses((status = 200, body = Delivery), (status = 409, body = ErrorResponse)))]
     pub async fn ack_delivery() {}
 
-    #[utoipa::path(post, path = "/api/v1/deliveries/{delivery_id}/withdraw", params(("delivery_id" = i64, Path)), responses((status = 200, body = Delivery), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/deliveries/{delivery_id}/withdraw", params(("delivery_id" = i64, Path)), responses((status = 200, body = Delivery), (status = 409, body = ErrorResponse)))]
     pub async fn withdraw_delivery() {}
 
-    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/workspace/channels", params(("tower_id" = String, Path), ("show" = Option<WorkspaceShowFilter>, Query), ("word" = Option<String>, Query), ("label" = Option<String>, Query)), responses((status = 200, body = WorkspaceChannelListResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/workspace/channels", params(("tower_id" = String, Path), ("word" = Option<String>, Query)), responses((status = 200, body = WorkspaceChannelListResponse)))]
     pub async fn list_workspace_channels() {}
 
-    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/workspace/channels", params(("tower_id" = String, Path)), request_body = CreateWorkspaceChannelRequest, responses((status = 201, body = WriteWorkspaceMessageResponse), (status = 400, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/workspace/channels", params(("tower_id" = String, Path)), request_body = CreateWorkspaceChannelRequest, responses((status = 201, body = WriteWorkspaceMessageResponse), (status = 400, body = ErrorResponse)))]
     pub async fn create_workspace_channel() {}
 
-    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}", params(("tower_id" = String, Path), ("channel_id" = i64, Path)), responses((status = 200, body = WorkspaceChannelView), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}", params(("tower_id" = String, Path), ("channel_id" = i64, Path)), responses((status = 200, body = WorkspaceChannelView), (status = 404, body = ErrorResponse)))]
     pub async fn get_workspace_channel() {}
 
-    #[utoipa::path(patch, path = "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}", params(("tower_id" = String, Path), ("channel_id" = i64, Path)), request_body = UpdateWorkspaceChannelRequest, responses((status = 200, body = WorkspaceChannelView), (status = 400, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn update_workspace_channel() {}
-
-    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/messages", params(("tower_id" = String, Path), ("channel_id" = i64, Path)), request_body = PostWorkspaceMessageRequest, responses((status = 201, body = WriteWorkspaceMessageResponse), (status = 400, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/messages", params(("tower_id" = String, Path), ("channel_id" = i64, Path)), request_body = PostWorkspaceMessageRequest, responses((status = 201, body = WriteWorkspaceMessageResponse), (status = 400, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
     pub async fn post_workspace_message() {}
 
-    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/archive", params(("tower_id" = String, Path), ("channel_id" = i64, Path)), responses((status = 200, body = ArchiveWorkspaceChannelResponse), (status = 400, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn archive_workspace_channel() {}
-
-    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/workspace/messages/{message_id}/move", params(("tower_id" = String, Path), ("message_id" = i64, Path)), request_body = MoveWorkspaceMessageRequest, responses((status = 201, body = MoveWorkspaceMessageResponse), (status = 400, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn move_workspace_message() {}
-
-    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/workspace/seen", params(("tower_id" = String, Path)), request_body = MarkWorkspaceSeenRequest, responses((status = 204), (status = 400, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/workspace/seen", params(("tower_id" = String, Path)), request_body = MarkWorkspaceSeenRequest, responses((status = 204), (status = 400, body = ErrorResponse)))]
     pub async fn mark_workspace_seen() {}
 
-    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/workspace/unread", params(("tower_id" = String, Path)), responses((status = 200, body = WorkspaceUnreadResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/workspace/unread", params(("tower_id" = String, Path)), responses((status = 200, body = WorkspaceUnreadResponse)))]
     pub async fn get_workspace_unread() {}
 
     // --- Tickets & Labels ---
 
-    #[utoipa::path(get, path = "/api/v1/tickets", params(("place" = Option<Vec<String>>, Query), ("tower_id" = Option<String>, Query), ("state" = Option<Vec<TicketState>>, Query), ("open" = Option<bool>, Query), ("holder" = Option<String>, Query), ("assigned_flight_id" = Option<String>, Query), ("label" = Option<String>, Query)), responses((status = 200, body = TicketListResponse), (status = 400, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/tickets", params(("place" = Option<Vec<String>>, Query), ("tower_id" = Option<String>, Query), ("state" = Option<Vec<TicketState>>, Query), ("open" = Option<bool>, Query), ("holder" = Option<String>, Query), ("assigned_flight_id" = Option<String>, Query), ("label" = Option<String>, Query)), responses((status = 200, body = TicketListResponse), (status = 400, body = ErrorResponse)))]
     pub async fn list_tickets() {}
 
-    #[utoipa::path(post, path = "/api/v1/tickets", request_body = CreateTicketRequest, responses((status = 201, body = Ticket), (status = 400, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/tickets", request_body = CreateTicketRequest, responses((status = 201, body = Ticket), (status = 400, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
     pub async fn create_ticket() {}
 
-    #[utoipa::path(post, path = "/api/v1/tickets/release-all", request_body = ReleaseAllTicketsRequest, responses((status = 200, body = ReleaseAllTicketsResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/tickets/release-all", request_body = ReleaseAllTicketsRequest, responses((status = 200, body = ReleaseAllTicketsResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse)))]
     pub async fn release_all_tickets() {}
 
-    #[utoipa::path(get, path = "/api/v1/tickets/places", params(("filed_by" = Option<String>, Query)), responses((status = 200, body = TicketPlaceListResponse), (status = 400, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/tickets/places", params(("filed_by" = Option<String>, Query)), responses((status = 200, body = TicketPlaceListResponse), (status = 400, body = ErrorResponse)))]
     pub async fn list_ticket_places() {}
 
-    #[utoipa::path(get, path = "/api/v1/tickets/{ticket_id}", params(("ticket_id" = i64, Path)), responses((status = 200, body = TicketView), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/tickets/{ticket_id}", params(("ticket_id" = i64, Path)), responses((status = 200, body = TicketView), (status = 404, body = ErrorResponse)))]
     pub async fn get_ticket() {}
 
-    #[utoipa::path(post, path = "/api/v1/tickets/{ticket_id}/updates", params(("ticket_id" = i64, Path)), request_body = PostTicketUpdateRequest, responses((status = 201, body = PostTicketUpdateResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/tickets/{ticket_id}/updates", params(("ticket_id" = i64, Path)), request_body = PostTicketUpdateRequest, responses((status = 201, body = PostTicketUpdateResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
     pub async fn post_ticket_update() {}
 
-    #[utoipa::path(patch, path = "/api/v1/tickets/{ticket_id}/metadata", params(("ticket_id" = i64, Path)), request_body = TicketMetadataUpdateRequest, responses((status = 200, body = TicketView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(patch, path = "/api/v1/tickets/{ticket_id}/metadata", params(("ticket_id" = i64, Path)), request_body = TicketMetadataUpdateRequest, responses((status = 200, body = TicketView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
     pub async fn update_ticket_metadata() {}
 
-    #[utoipa::path(put, path = "/api/v1/tickets/{ticket_id}/assignment", params(("ticket_id" = i64, Path), ("wait" = Option<bool>, Query)), request_body = AssignTicketRequest, responses((status = 200, body = AssignTicketResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(put, path = "/api/v1/tickets/{ticket_id}/assignment", params(("ticket_id" = i64, Path), ("wait" = Option<bool>, Query)), request_body = AssignTicketRequest, responses((status = 200, body = AssignTicketResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
     pub async fn assign_ticket() {}
 
-    #[utoipa::path(delete, path = "/api/v1/tickets/{ticket_id}/assignment", params(("ticket_id" = i64, Path)), responses((status = 200, body = Ticket), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(delete, path = "/api/v1/tickets/{ticket_id}/assignment", params(("ticket_id" = i64, Path)), responses((status = 200, body = Ticket), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
     pub async fn withdraw_ticket_assignment() {}
 
-    #[utoipa::path(get, path = "/api/v1/labels", params(("place" = Option<String>, Query)), responses((status = 200, body = LabelListResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/labels", params(("place" = Option<String>, Query)), responses((status = 200, body = LabelListResponse)))]
     pub async fn list_labels() {}
 
-    #[utoipa::path(patch, path = "/api/v1/labels/{name}", params(("name" = String, Path)), request_body = UpdateLabelColourRequest, responses((status = 200, body = TicketLabel), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(patch, path = "/api/v1/labels/{name}", params(("name" = String, Path)), request_body = UpdateLabelColourRequest, responses((status = 200, body = TicketLabel), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
     pub async fn update_label_colour() {}
 
     // --- Scratchpad (controller only; 403 for pilot/human) ---
 
-    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/scratchpad", params(("tower_id" = String, Path), ("text" = Option<String>, Query, max_length = 200), ("standing_rule" = Option<bool>, Query), ("struck" = Option<bool>, Query), ("all" = Option<bool>, Query), ("limit" = Option<i64>, Query, minimum = 1, maximum = 50), ("ids" = Option<String>, Query, description = "Comma-separated entry IDs (at most 10)")), responses((status = 200, body = ScratchpadListResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/scratchpad", params(("tower_id" = String, Path), ("text" = Option<String>, Query, max_length = 200), ("standing_rule" = Option<bool>, Query), ("struck" = Option<bool>, Query), ("all" = Option<bool>, Query), ("limit" = Option<i64>, Query, minimum = 1, maximum = 50), ("ids" = Option<String>, Query, description = "Comma-separated entry IDs (at most 10)")), responses((status = 200, body = ScratchpadListResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse)))]
     pub async fn list_scratchpad() {}
 
-    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/scratchpad", params(("tower_id" = String, Path)), request_body = CreateScratchpadEntryRequest, responses((status = 201, body = ScratchpadEntry), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/scratchpad", params(("tower_id" = String, Path)), request_body = CreateScratchpadEntryRequest, responses((status = 201, body = ScratchpadEntry), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
     pub async fn create_scratchpad_entry() {}
 
-    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/scratchpad/{entry_id}/strike", params(("tower_id" = String, Path), ("entry_id" = i64, Path)), request_body = StrikeScratchpadEntryRequest, responses((status = 200, body = ScratchpadEntry), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/scratchpad/{entry_id}/strike", params(("tower_id" = String, Path), ("entry_id" = i64, Path)), request_body = StrikeScratchpadEntryRequest, responses((status = 200, body = ScratchpadEntry), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
     pub async fn strike_scratchpad_entry() {}
 
     // --- Compaction Checkpoints ---
@@ -164,35 +155,35 @@ mod paths {
 
     // --- Flights, Sessions, Tower & Controller State ---
 
-    #[utoipa::path(patch, path = "/api/v1/towers/{tower_id}", params(("tower_id" = String, Path)), request_body = UpdateTowerRequest, responses((status = 200, body = TowerView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(patch, path = "/api/v1/towers/{tower_id}", params(("tower_id" = String, Path)), request_body = UpdateTowerRequest, responses((status = 200, body = TowerView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
     pub async fn update_tower() {}
 
     #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/end", params(("tower_id" = String, Path)), responses((status = 200, body = EndTowerResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
     pub async fn end_tower() {}
 
-    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/flights", params(("tower_id" = String, Path), ("include_closed" = Option<bool>, Query)), responses((status = 200, body = FlightViewListResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/flights", params(("tower_id" = String, Path), ("include_closed" = Option<bool>, Query)), responses((status = 200, body = FlightViewListResponse)))]
     pub async fn list_flights() {}
-    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/flights", params(("tower_id" = String, Path)), request_body = UpsertFlightRequest, responses((status = 201, body = FlightView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/flights", params(("tower_id" = String, Path)), request_body = UpsertFlightRequest, responses((status = 201, body = FlightView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
     pub async fn create_flight() {}
 
-    #[utoipa::path(put, path = "/api/v1/towers/{tower_id}/flights/{flight_id}", params(("tower_id" = String, Path), ("flight_id" = String, Path), ("expected_terminal" = Option<String>, Query, description = "Compare-and-swap guard: expected current terminal key")), request_body = UpsertFlightRequest, responses((status = 200, body = FlightView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(put, path = "/api/v1/towers/{tower_id}/flights/{flight_id}", params(("tower_id" = String, Path), ("flight_id" = String, Path), ("expected_terminal" = Option<String>, Query, description = "Compare-and-swap guard: expected current terminal key")), request_body = UpsertFlightRequest, responses((status = 200, body = FlightView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
     pub async fn upsert_flight() {}
-    #[utoipa::path(delete, path = "/api/v1/towers/{tower_id}/flights/{flight_id}", params(("tower_id" = String, Path), ("flight_id" = String, Path), ("expected_terminal" = Option<String>, Query, description = "Compare-and-swap guard: expected current terminal key")), responses((status = 204), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(delete, path = "/api/v1/towers/{tower_id}/flights/{flight_id}", params(("tower_id" = String, Path), ("flight_id" = String, Path), ("expected_terminal" = Option<String>, Query, description = "Compare-and-swap guard: expected current terminal key")), responses((status = 204), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
     pub async fn delete_flight() {}
 
     #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/agents", params(("tower_id" = String, Path), ("kind" = Option<AgentKind>, Query), ("flight_id" = Option<String>, Query)), responses((status = 200, body = AgentListResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
     pub async fn list_agents() {}
     #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/agents", params(("tower_id" = String, Path)), request_body = CreateAgentRequest, responses((status = 201, body = AgentRecord), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
     pub async fn create_agent() {}
-    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/sessions", params(("tower_id" = String, Path), ("agent_id" = Option<String>, Query), ("prefix" = Option<String>, Query), ("include_ended" = Option<bool>, Query)), responses((status = 200, body = SessionViewListResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/sessions", params(("tower_id" = String, Path), ("agent_id" = Option<String>, Query), ("prefix" = Option<String>, Query), ("include_ended" = Option<bool>, Query)), responses((status = 200, body = SessionViewListResponse)))]
     pub async fn list_sessions() {}
-    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/sessions", params(("tower_id" = String, Path)), request_body = RegisterSessionRequest, responses((status = 201, body = SessionView), (status = 400, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/sessions", params(("tower_id" = String, Path)), request_body = RegisterSessionRequest, responses((status = 201, body = SessionView), (status = 400, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
     pub async fn register_session() {}
 
-    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/controller", params(("tower_id" = String, Path)), responses((status = 200, body = ControllerState), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/controller", params(("tower_id" = String, Path)), responses((status = 200, body = ControllerState), (status = 403, body = ErrorResponse)))]
     pub async fn get_controller_state() {}
 
-    #[utoipa::path(patch, path = "/api/v1/towers/{tower_id}/controller", params(("tower_id" = String, Path)), request_body = UpdateControllerStateRequest, responses((status = 200, body = ControllerState), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(patch, path = "/api/v1/towers/{tower_id}/controller", params(("tower_id" = String, Path)), request_body = UpdateControllerStateRequest, responses((status = 200, body = ControllerState), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse)))]
     pub async fn update_controller_state() {}
 
     #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/inbox", params(("tower_id" = String, Path), ("include_status" = Option<bool>, Query)), responses((status = 200, body = ControllerInboxResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
@@ -204,7 +195,7 @@ mod paths {
     #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/status", params(("tower_id" = String, Path)), responses((status = 200, body = TowerStatusResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
     pub async fn get_tower_status() {}
 
-    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/scrub-context", params(("tower_id" = String, Path)), responses((status = 200, body = ScrubContextResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/scrub-context", params(("tower_id" = String, Path)), responses((status = 200, body = ScrubContextResponse)))]
     pub async fn get_scrub_context() {}
 
     #[utoipa::path(get, path = "/api/v1/folder-claims", params(("place_key" = Option<String>, Query)), responses((status = 200, body = FolderClaimListResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse)))]
@@ -218,28 +209,28 @@ mod paths {
 
     // --- Flight Plans ---
 
-    #[utoipa::path(post, path = "/api/v1/plans/{plan_id}/act", params(("plan_id" = i64, Path)), request_body = PlanActRequest, responses((status = 200, body = Plan), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/plans/{plan_id}/act", params(("plan_id" = i64, Path)), request_body = PlanActRequest, responses((status = 200, body = Plan), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
     pub async fn act_on_plan() {}
 
-    #[utoipa::path(post, path = "/api/v1/plans/flight", request_body = CreateFlightPlanRequest, responses((status = 201, body = Plan), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/plans/flight", request_body = CreateFlightPlanRequest, responses((status = 201, body = Plan), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
     pub async fn create_flight_plan() {}
 
-    #[utoipa::path(get, path = "/api/v1/plans/by-flight/{flight_id}", params(("flight_id" = String, Path), ("tower_id" = Option<String>, Query)), responses((status = 200, body = Plan), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/plans/by-flight/{flight_id}", params(("flight_id" = String, Path), ("tower_id" = Option<String>, Query)), responses((status = 200, body = Plan), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
     pub async fn get_plan_by_flight() {}
 
-    #[utoipa::path(get, path = "/api/v1/plans/{plan_id}", params(("plan_id" = i64, Path)), responses((status = 200, body = Plan), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/plans/{plan_id}", params(("plan_id" = i64, Path)), responses((status = 200, body = Plan), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
     pub async fn get_plan_by_id() {}
 
-    #[utoipa::path(get, path = "/api/v1/plans/{plan_id}/steps/{step_id}", params(("plan_id" = i64, Path), ("step_id" = String, Path)), responses((status = 200, body = PlanStep), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/plans/{plan_id}/steps/{step_id}", params(("plan_id" = i64, Path), ("step_id" = String, Path)), responses((status = 200, body = PlanStep), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
     pub async fn get_plan_step() {}
 
-    #[utoipa::path(post, path = "/api/v1/plans/{plan_id}/steps/{step_id}/start", params(("plan_id" = i64, Path), ("step_id" = String, Path)), request_body = StartPlanStepRequest, responses((status = 200, body = StartPlanStepResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/plans/{plan_id}/steps/{step_id}/start", params(("plan_id" = i64, Path), ("step_id" = String, Path)), request_body = StartPlanStepRequest, responses((status = 200, body = StartPlanStepResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
     pub async fn start_plan_step() {}
 
-    #[utoipa::path(post, path = "/api/v1/plans/{plan_id}/steps/{step_id}/answers", params(("plan_id" = i64, Path), ("step_id" = String, Path)), request_body = AnswerPlanItemsRequest, responses((status = 200, body = Plan), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/plans/{plan_id}/steps/{step_id}/answers", params(("plan_id" = i64, Path), ("step_id" = String, Path)), request_body = AnswerPlanItemsRequest, responses((status = 200, body = Plan), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
     pub async fn answer_plan_items() {}
 
-    #[utoipa::path(post, path = "/api/v1/plans/{plan_id}/steps/{step_id}/end", params(("plan_id" = i64, Path), ("step_id" = String, Path)), request_body = EndPlanStepRequest, responses((status = 200, body = EndPlanStepResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/plans/{plan_id}/steps/{step_id}/end", params(("plan_id" = i64, Path), ("step_id" = String, Path)), request_body = EndPlanStepRequest, responses((status = 200, body = EndPlanStepResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
     pub async fn end_plan_step() {}
 
     // --- Place Settings ---
@@ -276,7 +267,7 @@ mod paths {
     #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/park", params(("tower_id" = String, Path), ("flight_id" = String, Path)), responses((status = 200, body = ParkFlightResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 502, body = ErrorResponse), (status = 503, body = ErrorResponse)))]
     pub async fn machine_park_flight() {}
 
-    #[utoipa::path(get, path = "/api/v1/machine/towers/{tower_id}/sessions", params(("tower_id" = String, Path), ("flight_id" = Option<String>, Query), ("limit" = Option<i64>, Query)), responses((status = 200, body = MachineSessionsResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/machine/towers/{tower_id}/sessions", params(("tower_id" = String, Path), ("flight_id" = Option<String>, Query), ("limit" = Option<i64>, Query)), responses((status = 200, body = MachineSessionsResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
     pub async fn machine_list_sessions() {}
 
     #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/messages", params(("tower_id" = String, Path)), request_body = SendMessageRequest, responses((status = 200, body = SendMessageResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 503, body = ErrorResponse)))]
@@ -316,8 +307,7 @@ impl Modify for SecurityAddon {
         paths::revoke_token, paths::list_deliveries, paths::create_delivery, paths::get_delivery,
         paths::claim_delivery, paths::ack_delivery, paths::withdraw_delivery,
         paths::list_workspace_channels, paths::create_workspace_channel, paths::get_workspace_channel,
-        paths::update_workspace_channel, paths::post_workspace_message, paths::archive_workspace_channel,
-        paths::move_workspace_message, paths::mark_workspace_seen, paths::get_workspace_unread,
+        paths::post_workspace_message, paths::mark_workspace_seen, paths::get_workspace_unread,
         paths::list_tickets, paths::create_ticket, paths::release_all_tickets, paths::list_ticket_places,
         paths::get_ticket, paths::post_ticket_update, paths::update_ticket_metadata,
         paths::assign_ticket, paths::withdraw_ticket_assignment, paths::list_labels, paths::update_label_colour,
@@ -348,12 +338,11 @@ impl Modify for SecurityAddon {
         ServerEventData, ServerEvent, TokenRole, AuthIdentity, TokenRecord, TokenListResponse,
         MintTokenRequest, MintTokenResponse, DeliveryKind, DeliverySenderKind, DeliveryState, AckMode, WaitOutcome,
         Delivery, CreateDeliveryRequest, CreateDeliveryResponse, DeliveryListResponse,
-        AckDeliveryRequest, WorkspaceAuthor, WorkspaceShowFilter,
-        WorkspaceMovedFrom, WorkspaceMovedOut, WorkspaceMessage, WorkspaceLastMessage,
+        AckDeliveryRequest, WorkspaceAuthor,
+        WorkspaceMessage, WorkspaceLastMessage,
         WorkspaceChannelSummary, WorkspaceChannelListResponse, WorkspaceChannelView,
         CreateWorkspaceChannelRequest, PostWorkspaceMessageRequest, WriteWorkspaceMessageResponse,
-        UpdateWorkspaceChannelRequest, ArchiveWorkspaceChannelResponse, MoveWorkspaceMessageRequest,
-        MoveWorkspaceMessageResponse, MarkWorkspaceSeenRequest, WorkspaceUnseenItem,
+        MarkWorkspaceSeenRequest, WorkspaceUnseenItem,
         WorkspaceUnreadResponse,
         TicketState, TicketUpdateKind, CloseReason, LabelColour, LabelName, TicketLabel,
         LabelInUse, LabelListResponse, UpdateLabelColourRequest, Ticket, TicketLinkKind,
@@ -407,13 +396,6 @@ pub fn openapi_json() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{
-        body::Body,
-        http::{Method, Request, StatusCode},
-    };
-    use http_body_util::BodyExt;
-    use tower::ServiceExt;
-
     #[test]
     fn checked_in_openapi_matches_generated_and_declares_schemes_and_events() {
         let generated = openapi_json();
@@ -427,227 +409,6 @@ mod tests {
         assert!(schemes.contains_key("bearerAuth"));
         assert!(schemes.contains_key("cookieAuth"));
         assert!(doc["components"]["schemas"]["ServerEvent"].is_object());
-        let op_count: usize = doc["paths"]
-            .as_object()
-            .expect("paths")
-            .values()
-            .map(|item| item.as_object().expect("path item").len())
-            .sum();
-        assert_eq!(op_count, 85);
-    }
-
-    #[tokio::test]
-    async fn every_unimplemented_contract_operation_returns_501_in_build_router() {
-        let doc: serde_json::Value = serde_json::from_str(&openapi_json()).expect("valid json");
-        let home = std::env::temp_dir().join(format!(
-            "airport-openapi-501-{}-{}",
-            std::process::id(),
-            crate::store::now_ms()
-        ));
-        std::fs::create_dir_all(&home).expect("create temp dir");
-        let store = std::sync::Arc::new(
-            crate::store::Store::open_for_test(
-                &home.join("airport.db"),
-                &home,
-                crate::store::StoreConfig::default(),
-            )
-            .expect("open store"),
-        );
-        let (events_tx, _) = tokio::sync::broadcast::channel(16);
-        let (shutdown_tx, _) = tokio::sync::watch::channel(false);
-        let inbox_notifier = std::sync::Arc::new(crate::agents::towers::InboxNotifier::new(
-            std::sync::Arc::clone(&store),
-            events_tx.clone(),
-            crate::agents::towers::store::ClockConfig::default(),
-            crate::machine::HerdrFeed::new(),
-        ));
-        let router = crate::routes::build_router(crate::routes::AppState {
-            store: std::sync::Arc::clone(&store),
-            events_tx: events_tx.clone(),
-            shutdown_tx: shutdown_tx.clone(),
-            on_delivery_acked: None,
-            request_log: crate::log::RequestLog::noop(),
-            in_flight: crate::restart::InFlightTracker::new(),
-            connections: crate::connections::ConnectionRegistry::new(),
-            inbox_notifier,
-            clock: crate::agents::towers::store::ClockConfig::default(),
-            herdr: crate::machine::HerdrFeed::new(),
-            machine: std::sync::Arc::new(crate::machine::MachineRuntime::for_tests()),
-            plan_checks: crate::machine::plan_checks::PlanCheckCoordinator::new(
-                std::sync::Arc::clone(&store),
-                events_tx.clone(),
-                shutdown_tx.clone(),
-                crate::machine::HerdrFeed::new(),
-                std::sync::Arc::new(crate::machine::MachineRuntime::for_tests()),
-            ),
-        });
-        let implemented: &[(&str, &str)] = &[
-            ("get", "/api/v1/health"),
-            ("get", "/api/v1/towers"),
-            ("post", "/api/v1/towers"),
-            ("get", "/api/v1/towers/{tower_id}"),
-            ("get", "/api/v1/towers/{tower_id}/connections"),
-            ("get", "/api/v1/events"),
-            ("get", "/auth"),
-            ("get", "/api/v1/auth/me"),
-            ("post", "/api/v1/auth/logout"),
-            ("get", "/api/v1/tokens"),
-            ("post", "/api/v1/tokens"),
-            ("delete", "/api/v1/tokens/{token_id}"),
-            ("get", "/api/v1/deliveries"),
-            ("post", "/api/v1/deliveries"),
-            ("get", "/api/v1/deliveries/{delivery_id}"),
-            ("post", "/api/v1/deliveries/{delivery_id}/claim"),
-            ("post", "/api/v1/deliveries/{delivery_id}/ack"),
-            ("post", "/api/v1/deliveries/{delivery_id}/withdraw"),
-            ("get", "/api/v1/towers/{tower_id}/workspace/channels"),
-            ("post", "/api/v1/towers/{tower_id}/workspace/channels"),
-            (
-                "get",
-                "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}",
-            ),
-            (
-                "post",
-                "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/messages",
-            ),
-            ("post", "/api/v1/towers/{tower_id}/workspace/seen"),
-            ("get", "/api/v1/towers/{tower_id}/workspace/unread"),
-            ("get", "/api/v1/towers/{tower_id}/scratchpad"),
-            ("post", "/api/v1/towers/{tower_id}/scratchpad"),
-            (
-                "post",
-                "/api/v1/towers/{tower_id}/scratchpad/{entry_id}/strike",
-            ),
-            ("get", "/api/v1/towers/{tower_id}/checkpoints"),
-            ("post", "/api/v1/towers/{tower_id}/checkpoints"),
-            ("get", "/api/v1/towers/{tower_id}/checkpoints/{seq}"),
-            ("get", "/api/v1/towers/{tower_id}/flights"),
-            ("put", "/api/v1/towers/{tower_id}/flights/{flight_id}"),
-            ("delete", "/api/v1/towers/{tower_id}/flights/{flight_id}"),
-            ("get", "/api/v1/towers/{tower_id}/agents"),
-            ("post", "/api/v1/towers/{tower_id}/agents"),
-            ("get", "/api/v1/towers/{tower_id}/sessions"),
-            ("post", "/api/v1/towers/{tower_id}/sessions"),
-            ("patch", "/api/v1/towers/{tower_id}"),
-            ("post", "/api/v1/towers/{tower_id}/end"),
-            ("get", "/api/v1/towers/{tower_id}/controller"),
-            ("patch", "/api/v1/towers/{tower_id}/controller"),
-            ("get", "/api/v1/towers/{tower_id}/scrub-context"),
-            ("get", "/api/v1/folder-claims"),
-            ("post", "/api/v1/towers/{tower_id}/claim"),
-            ("delete", "/api/v1/towers/{tower_id}/claim"),
-            ("post", "/api/v1/plans/{plan_id}/act"),
-            ("post", "/api/v1/plans/flight"),
-            ("get", "/api/v1/plans/by-flight/{flight_id}"),
-            ("get", "/api/v1/plans/{plan_id}"),
-            ("get", "/api/v1/plans/{plan_id}/steps/{step_id}"),
-            ("post", "/api/v1/plans/{plan_id}/steps/{step_id}/start"),
-            ("post", "/api/v1/plans/{plan_id}/steps/{step_id}/answers"),
-            ("post", "/api/v1/plans/{plan_id}/steps/{step_id}/end"),
-            ("get", "/api/v1/tickets"),
-            ("post", "/api/v1/tickets"),
-            ("post", "/api/v1/tickets/release-all"),
-            ("get", "/api/v1/tickets/places"),
-            ("get", "/api/v1/tickets/{ticket_id}"),
-            ("post", "/api/v1/tickets/{ticket_id}/updates"),
-            ("patch", "/api/v1/tickets/{ticket_id}/metadata"),
-            ("put", "/api/v1/tickets/{ticket_id}/assignment"),
-            ("delete", "/api/v1/tickets/{ticket_id}/assignment"),
-            ("get", "/api/v1/labels"),
-            ("patch", "/api/v1/labels/{name}"),
-            ("get", "/api/v1/places"),
-            ("get", "/api/v1/places/resolve"),
-            ("put", "/api/v1/places"),
-            ("patch", "/api/v1/places"),
-            ("delete", "/api/v1/places"),
-            ("get", "/api/v1/towers/{tower_id}/inbox"),
-            ("post", "/api/v1/towers/{tower_id}/inbox/read"),
-            ("get", "/api/v1/towers/{tower_id}/status"),
-            ("post", "/api/v1/machine/towers/{tower_id}/flights"),
-            ("get", "/api/v1/machine/towers/{tower_id}/sessions"),
-            ("post", "/api/v1/machine/towers/{tower_id}/messages"),
-            (
-                "post",
-                "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/assign",
-            ),
-            (
-                "post",
-                "/api/v1/machine/towers/{tower_id}/plans/{plan_id}/answer",
-            ),
-            (
-                "post",
-                "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/park",
-            ),
-            ("post", "/api/v1/machine/towers/open"),
-            (
-                "post",
-                "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/close",
-            ),
-            (
-                "post",
-                "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/start",
-            ),
-            ("post", "/api/v1/towers/{tower_id}/flights"),
-        ];
-        let mut tested = 0;
-        for (template, item) in doc["paths"].as_object().expect("paths") {
-            let concrete = template
-                .replace("{tower_id}", "t1")
-                .replace("{token_id}", "tok1")
-                .replace("{delivery_id}", "1")
-                .replace("{channel_id}", "1")
-                .replace("{message_id}", "1")
-                .replace("{ticket_id}", "1")
-                .replace("{name}", "bug")
-                .replace("{entry_id}", "1")
-                .replace("{flight_id}", "falcon-10")
-                .replace("{plan_id}", "1")
-                .replace("{step_id}", "build")
-                .replace("{item_id}", "B1")
-                .replace("{seq}", "1");
-            for method_name in item.as_object().expect("path item").keys() {
-                if implemented.contains(&(method_name.as_str(), template.as_str())) {
-                    continue;
-                }
-                let method =
-                    Method::from_bytes(method_name.to_uppercase().as_bytes()).expect("method");
-                let human_token = std::fs::read_to_string(home.join("human-token"))
-                    .expect("read human-token")
-                    .trim()
-                    .to_string();
-                let unauth = Request::builder()
-                    .method(method.clone())
-                    .uri(&concrete)
-                    .body(Body::empty())
-                    .unwrap();
-                let unauth_resp = router.clone().oneshot(unauth).await.unwrap();
-                assert_eq!(
-                    unauth_resp.status(),
-                    StatusCode::UNAUTHORIZED,
-                    "unauth {method_name} {concrete}"
-                );
-                let auth_token = &human_token;
-                let req = Request::builder()
-                    .method(method)
-                    .uri(&concrete)
-                    .header("authorization", format!("Bearer {auth_token}"))
-                    .body(Body::empty())
-                    .unwrap();
-                let resp = router.clone().oneshot(req).await.unwrap();
-                assert_eq!(
-                    resp.status(),
-                    StatusCode::NOT_IMPLEMENTED,
-                    "{method_name} {concrete}"
-                );
-                let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-                let err: ErrorResponse = serde_json::from_slice(&bytes).expect("error json");
-                assert_eq!(err.error, "not_implemented");
-                assert_eq!(err.message, "not implemented in this stage");
-                tested += 1;
-            }
-        }
-        assert_eq!(tested, 3);
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
