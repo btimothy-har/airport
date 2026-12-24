@@ -59,10 +59,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_live_omp_id
     ON sessions (omp_session_id) WHERE omp_session_id IS NOT NULL AND ended_at IS NULL;
 CREATE TABLE IF NOT EXISTS agent_state (
     agent_id TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE RESTRICT,
-    present INTEGER NOT NULL DEFAULT 0 CHECK (present IN (0, 1)),
     since INTEGER NOT NULL,
     launched INTEGER,
-    current_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
     terminal TEXT,
     tab TEXT
 );

@@ -270,11 +270,6 @@ pub(crate) fn register_session_at(
                         ],
                     )
                     .map_err(map_session_write_err)?;
-                    tx.execute(
-                        "UPDATE agent_state SET present = 1, current_session_id = ?2 WHERE agent_id = ?1",
-                        params![agent.id.as_str(), new_id.as_str()],
-                    )
-                    .map_err(internal)?;
                     let view = load_session_view_conn(&tx, &new_id)?;
                     let evs = vec![insert_presence_event(&tx, cfg, tower_id, &view, now)?];
                     (view, None, evs)
@@ -332,11 +327,6 @@ pub(crate) fn register_session_at(
                     ],
                 )
                 .map_err(map_session_write_err)?;
-                tx.execute(
-                    "UPDATE agent_state SET present = 1, current_session_id = ?2 WHERE agent_id = ?1",
-                    params![agent.id.as_str(), new_id.as_str()],
-                )
-                .map_err(internal)?;
                 if agent.kind == AgentKind::Pilot
                     && let Some(fid) = agent.flight_id.as_deref()
                 {

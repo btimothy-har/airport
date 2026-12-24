@@ -56,9 +56,12 @@ export async function startHerdrStandIn(
 	let nextTerms = initialTerms, seq = 0, connCount = 0, active: net.Socket | null = null;
 	const sockets: net.Socket[] = [];
 	const wire = (ts: StandInTerminal[]) => ts.map(wireTerminal);
-	const send = (s: net.Socket, obj: unknown) => s.write(`${JSON.stringify(obj)}\n`);
+	const send = (s: net.Socket, obj: unknown) => {
+		if (!s.destroyed && s.writable) s.write(`${JSON.stringify(obj)}\n`);
+	};
 	const server = net.createServer(socket => {
 		sockets.push(socket);
+		socket.on("error", () => { /* ignore EPIPE/ECONNRESET when a test server stops mid-write */ });
 		let buf = "";
 		socket.on("data", chunk => {
 			buf += chunk.toString();

@@ -480,7 +480,7 @@ mod tests {
 
     #[test]
     fn other_schema_versions_are_refused_without_modifying_file() {
-        for other_version in [-1, SCHEMA_VERSION + 1, 29, 99] {
+        for other_version in [-1, SCHEMA_VERSION - 1, SCHEMA_VERSION + 1, 29, 99] {
             let home = temp_dir(&format!("ver-{other_version}"));
             let db_path = home.join("airport.db");
             {

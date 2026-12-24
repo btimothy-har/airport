@@ -80,9 +80,10 @@ fn claimed_tickets_by_flight(
     store.with_conn(|conn| {
         let mut stmt = conn
             .prepare(
-                "SELECT id, holding_flight_id FROM tickets
-                 WHERE state = 'claimed' AND holding_flight_id IS NOT NULL
-                 ORDER BY id ASC",
+                "SELECT t.id, ha.flight_id FROM tickets t
+                 JOIN agents ha ON ha.id = t.holding_agent_id
+                 WHERE t.state = 'claimed' AND ha.flight_id IS NOT NULL
+                 ORDER BY t.id ASC",
             )
             .map_err(internal)?;
         let mut held: HashMap<airport_protocol::FlightId, Vec<i64>> = HashMap::new();
