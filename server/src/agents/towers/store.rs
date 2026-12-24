@@ -529,4 +529,5 @@ pub fn release_folder_claim(
 }
 
 #[cfg(test)]
+#[path = "store_tests.rs"]
 mod store_tests;
