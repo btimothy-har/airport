@@ -88,7 +88,7 @@ export function registerReportTool(s: AirportSession): void {
 			paths: [
 				["<airport>", real(install)],
 				["<state>", real(home)],
-				["<path>", [os.homedir(), os.tmpdir(), cwd, tower?.folder ?? "", ...mains, ...repos.map(repo => repo.main), ...remotePaths].flatMap(dir => (dir ? real(dir) : []))],
+				["<path>", [os.homedir(), os.tmpdir(), cwd, tower?.folder ?? "", tower?.placeKey ?? "", ...mains, ...repos.map(repo => repo.main), ...remotePaths].flatMap(dir => (dir ? real(dir) : []))],
 			],
 			names: [
 				["<session>", sessions],
