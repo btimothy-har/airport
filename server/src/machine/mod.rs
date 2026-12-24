@@ -32,6 +32,7 @@ mod plan_checks_tests;
 pub mod plan_notices;
 pub mod plans;
 pub mod reconcile;
+pub mod reset_checkout;
 pub mod routes;
 pub mod runtime;
 pub mod sessions;
