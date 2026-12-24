@@ -125,4 +125,83 @@ mod tests {
         holder.join().unwrap();
         waiter.join().unwrap();
     }
+
+    #[test]
+    fn start_point_serializes_concurrent_fetches_on_same_repo() {
+        use crate::copies::test_support::{
+            FixedClock, Intercept, SandboxRunner, Scratch, fixed_time,
+        };
+        use crate::copies::{RandomUuid, start_point};
+        use crate::host::env_of;
+        use crate::run::{CommandRunner, RunOptions};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let s = Scratch::new("fetch-lock-start-point");
+        let (f1_tx, f1_rx) = mpsc::channel();
+        let (f2_tx, f2_rx) = mpsc::channel();
+        let (go_tx, go_rx) = mpsc::channel();
+        let (f1_tx, f2_tx, go_rx) = (
+            Mutex::new(Some(f1_tx)),
+            Mutex::new(Some(f2_tx)),
+            Mutex::new(Some(go_rx)),
+        );
+        let (active, max_active, fetches) = (
+            AtomicUsize::new(0),
+            AtomicUsize::new(0),
+            AtomicUsize::new(0),
+        );
+        let blocking_fetch = Intercept::new(|p, a, opts| {
+            if p != "git" || !a.contains(&"fetch") {
+                return None;
+            }
+            let idx = fetches.fetch_add(1, Ordering::SeqCst);
+            let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
+            max_active.fetch_max(cur, Ordering::SeqCst);
+            if idx == 0 {
+                if let Some(tx) = f1_tx.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                if let Some(rx) = go_rx.lock().unwrap().take() {
+                    let _ = rx.recv();
+                }
+            } else if let Some(tx) = f2_tx.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            let out = SandboxRunner.run(
+                p,
+                a,
+                RunOptions {
+                    cwd: opts.cwd,
+                    env: opts.env,
+                    env_remove: opts.env_remove,
+                    timeout: opts.timeout,
+                    stdin_file: opts.stdin_file,
+                },
+            );
+            active.fetch_sub(1, Ordering::SeqCst);
+            Some(out)
+        });
+        let repo = s.repo("app");
+        thread::scope(|scope| {
+            let t1 = scope.spawn(|| {
+                let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
+                start_point(&s.ctx(&blocking_fetch, &env, &clock, &RandomUuid), &repo).unwrap()
+            });
+            f1_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            let t2 = scope.spawn(|| {
+                let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
+                start_point(&s.ctx(&blocking_fetch, &env, &clock, &RandomUuid), &repo).unwrap()
+            });
+            assert!(
+                f2_rx.recv_timeout(Duration::from_millis(80)).is_err(),
+                "second fetch must wait while first fetch holds the repo fetch lock"
+            );
+            go_tx.send(()).unwrap();
+            f2_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(t1.join().unwrap(), "refs/remotes/origin/main");
+            assert_eq!(t2.join().unwrap(), "refs/remotes/origin/main");
+        });
+        assert_eq!(fetches.load(Ordering::SeqCst), 2);
+        assert_eq!(max_active.load(Ordering::SeqCst), 1);
+    }
 }
