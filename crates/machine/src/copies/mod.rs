@@ -467,6 +467,12 @@ pub use controller::{
     controller_checkout_path, make_controller_checkout, remove_controller_checkout_on_abort,
 };
 
+mod controller_fetch;
+pub use controller_fetch::{
+    CheckoutStatus, DefaultBranchTarget, fetch_default_branch, inspect_checkout_status,
+    read_checkout_head,
+};
+
 mod partial;
 pub use partial::{PlaceSettings, ServerCopyOptions, make_copy};
 
