@@ -120,6 +120,9 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		const repoA = initRepo(path.join(home, "repo-a"));
 		const repoASub = path.join(repoA, "sub");
 		fs.mkdirSync(repoASub, { recursive: true });
+		fs.writeFileSync(path.join(repoASub, "keep.txt"), "ok\n");
+		git(repoA, "add", ".");
+		git(repoA, "commit", "-m", "add sub");
 		const repoB = initRepo(path.join(home, "repo-b"));
 		const repoEmpty = initRepo(path.join(home, "repo-empty"), false);
 		const plainDir = path.join(home, "plain-dir");
@@ -249,9 +252,20 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		const patchedTower = await human.agents.createTower({ place_key: repoC, label: "repo-c" });
 		const patchedCtrl = await mintTokenFile(srv, { role: "controller", tower_id: patchedTower.id, flight_id: null });
 		const patchedCtrlClient = createClient({ baseUrl: srv.url, token: patchedCtrl.token });
-		await expect(
-			patchedCtrlClient.agents.updateTower(patchedTower.id, { repo: { key: repoB, label: "repo-b", main: repoB } }),
-		).rejects.toThrow("tower repo.main must match tower place_key");
+		await patchedCtrlClient.agents.updateTower(patchedTower.id, { repo: { key: repoB, label: "repo-b", main: repoB } });
+		const patchedNewRes = await postNew(patchedTower.id, { callsign: "escape-1", title: "Escape", charter: "Go" }, patchedCtrl.token);
+		expect(patchedNewRes.status).toBe(400);
+		expect(((await patchedNewRes.json()) as ErrorBody).message).toContain("a tower works in its own folder");
+
+		const subTower = await human.agents.createTower({
+			place_key: repoASub,
+			label: "repo-a",
+			repo: { key: repoA, label: "repo-a", main: repoA },
+		});
+		const subFlRes = await postNew(subTower.id, { callsign: "sub-1", title: "Subfolder", charter: "Go" });
+		expect(subFlRes.status).toBe(201);
+		const subFl: NewFlightResponse = await subFlRes.json();
+		expect(subFl.flight.copy.subfolder).toBe("sub");
 
 		// Client newFlight smoke (auto callsign pick).
 		const auto = await human.machine.newFlight(tower.id, { title: "Auto", charter: "Go" });

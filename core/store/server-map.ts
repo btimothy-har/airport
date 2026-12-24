@@ -36,7 +36,7 @@ export function toTower(t: ServerTower, flights: FlightRecord[]): Tower {
 	return {
 		space: t.id,
 		label: t.label,
-		folder: t.place_key,
+		folder: t.repo?.main ?? t.place_key,
 		placeKey: t.place_key,
 		...(t.repo ? { repo: t.repo.folder ? { key: t.repo.key, label: t.repo.label, main: t.repo.main, folder: true } : { key: t.repo.key, label: t.repo.label, main: t.repo.main } } : {}),
 		...(t.controller ? { controller: { terminal: t.controller.terminal, tab: t.controller.tab, since: t.controller.since, launched: t.controller.launched } } : {}),

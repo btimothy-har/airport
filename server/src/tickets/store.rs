@@ -764,7 +764,8 @@ pub fn list_ticket_places(
     store.with_conn(|conn| {
         let mut places = if let Some(author) = filed_by {
             conn.prepare(concat!(
-                "SELECT t.place_key
+                "SELECT t.place_key,
+                        (SELECT tw.label FROM towers tw WHERE tw.place_key = t.place_key ORDER BY tw.created_at DESC, tw.rowid DESC LIMIT 1)
                  FROM tickets t
                  WHERE t.id IN (
                      SELECT MIN(t2.id) FROM tickets t2
@@ -781,7 +782,8 @@ pub fn list_ticket_places(
             .map_err(internal)?
             .query_map(params![author], |r| {
                 let key: String = r.get(0)?;
-                let label = crate::identifiers::place_label_from_key(&key);
+                let tower_label: Option<String> = r.get(1)?;
+                let label = crate::identifiers::derive_place_label(&key, tower_label.as_deref());
                 Ok(TicketPlace { key, label })
             })
             .map_err(internal)?
@@ -789,11 +791,16 @@ pub fn list_ticket_places(
             .map_err(internal)?
         } else {
             let mut list = conn
-                .prepare("SELECT DISTINCT place_key FROM tickets")
+                .prepare(
+                    "SELECT p.place_key,
+                            (SELECT tw.label FROM towers tw WHERE tw.place_key = p.place_key ORDER BY tw.created_at DESC, tw.rowid DESC LIMIT 1)
+                     FROM (SELECT DISTINCT place_key FROM tickets) p",
+                )
                 .map_err(internal)?
                 .query_map([], |r| {
                     let key: String = r.get(0)?;
-                    let label = crate::identifiers::place_label_from_key(&key);
+                    let tower_label: Option<String> = r.get(1)?;
+                    let label = crate::identifiers::derive_place_label(&key, tower_label.as_deref());
                     Ok(TicketPlace { key, label })
                 })
                 .map_err(internal)?

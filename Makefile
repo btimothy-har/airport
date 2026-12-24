@@ -1,3 +1,4 @@
+HERDR_HOME_EXPLICIT := $(if $(strip $(HERDR_HOME)),$(filter-out undefined,$(origin HERDR_HOME)))
 HERDR_HOME ?= $(HOME)/.config/herdr-app
 CONTAINER ?= podman
 # Empty means the version pinned in ci/package.json; `OMP_VERSION=latest` tests against the newest omp.
@@ -31,7 +32,30 @@ TESTS ?= core/tests $(OMP_OFFLINE_TESTS) herdr-views/tests prompts/tests $(shell
 IMAGE := airport-ci:$(shell { cat Containerfile ci/package.json; echo '$(OMP_VERSION)'; } | git hash-object --stdin | cut -c1-12)
 RUN := $(CONTAINER) run --rm -v "$(CURDIR)":/repo:ro $(IMAGE)
 
-.PHONY: airport template image check check-omp-session typecheck rust-check server-test server-check
+.DEFAULT_GOAL := help
+.PHONY: help airport template image check check-omp-session typecheck rust-check server-test server-check
+
+help:
+	@printf '%s\n' \
+		'Usage: make <target>' \
+		'' \
+		'  help               Show available targets (default; changes nothing)' \
+		'  typecheck          Run TypeScript typecheck in the test container' \
+		'  check              Run container TypeScript tests' \
+		'  rust-check         Run Rust fmt, clippy, unit tests, schema freshness, and build' \
+		'  server-test        Run native server-backed and live-omp tests' \
+		'  server-check       Run rust-check and server-test' \
+		'  image              Build the test container image' \
+		'  template           Build prompts/templates/FLIGHT_TEMPLATE.md' \
+		'  airport            Install into HERDR_HOME (add SERVER=1 for first install or server rebuild)'
+
+ifneq ($(filter airport,$(MAKECMDGOALS)),)
+ifeq ($(HERDR_HOME_EXPLICIT),)
+ifneq ($(strip $(AIRPORT_ROLE)),)
+$(error Refusing to install from an airport session into the default HERDR_HOME ($(HERDR_HOME)); pass HERDR_HOME=<dir> explicitly)
+endif
+endif
+endif
 
 # The development install: builds the Rust `airport` binary (and `airport-server` when SERVER=1) and records the version `dev`. It builds the prompt templates first (`make template`, which needs the test image), so it stays one command. Herdr must be running for that home: it makes the airport layout. It also links $XDG_BIN_HOME/airport (default ~/.local/bin/airport) and binds the airport's keys in <herdr home>/keys.json when its layout:airport section is absent.
 airport: template
