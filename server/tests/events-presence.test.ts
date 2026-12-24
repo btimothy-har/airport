@@ -29,7 +29,7 @@ describe("events presence identity payloads", () => {
 		let session: SessionView;
 		try {
 			session = await registerSession(first.url, first.auth, tower.id, {
-				key: `${tower.id}/hawk-7@t9x2`,
+				agent_id: flight.pilot_agent_id,
 				terminal: "t9x2",
 				run_id: "custom_run_7",
 			});
@@ -82,10 +82,9 @@ describe("events presence identity payloads", () => {
 		);
 		let liveEvent: ServerEvent;
 		try {
-			const session = await registerSession(first.url, first.auth, tower.id, {
-				key: `controller:${tower.id}`,
-				terminal: "t1x1",
-			});
+			const ctrlAgentsRes = await fetch(`${first.url}/api/v1/towers/${tower.id}/agents?kind=controller`, { headers: first.auth });
+			const ctrlAgents = (await ctrlAgentsRes.json()) as { agents: Array<{ id: string }> };
+			const session = await registerSession(first.url, first.auth, tower.id, { agent_id: ctrlAgents.agents[0]!.id, terminal: "t1x1" });
 			const frame = await liveSse.nextEvent();
 			liveEvent = frame.data!;
 			const data = liveEvent.data as SessionPresenceEventData;

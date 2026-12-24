@@ -17,7 +17,7 @@ describe("compaction checkpoints HTTP API", () => {
 	test("controller creates and lists checkpoints across two omp sessions without synthetic session markers", async () => {
 		const { srv, towerId, ctrlKey, ctrl, ctrlAgentId } = await setupTower();
 		await mintPilot(srv, towerId, "kestrel-1", "t1", true, "omp-pilot-row");
-		await registerSession(srv, towerId, ctrl, ctrlKey, `controller:${towerId}`, "omp-1", "run-omp-1");
+		await registerSession(srv, towerId, ctrl, `controller:${towerId}`, "omp-1", "run-omp-1");
 
 		const first = await postCheckpoint(srv, towerId, ctrl, checkpointPayload({
 			compaction_entry_id: "e1", first_kept_entry_id: "k1", reason: "threshold",
@@ -35,7 +35,7 @@ describe("compaction checkpoints HTTP API", () => {
 		expect(first.body.callsign).toBeUndefined();
 		expect(first.body.at).toBeGreaterThan(0);
 
-		await registerSession(srv, towerId, ctrl, ctrlKey, `controller:${towerId}`, "omp-2", "run-omp-2");
+		await registerSession(srv, towerId, ctrl, `controller:${towerId}`, "omp-2", "run-omp-2");
 		const second = await postCheckpoint(srv, towerId, ctrl, checkpointPayload({
 			compaction_entry_id: "e2", reason: "overflow", tokens_before: 30000, summary: "Detailed summary 2",
 		}));
@@ -50,7 +50,7 @@ describe("compaction checkpoints HTTP API", () => {
 		expect(second.body.flight_id).toBeUndefined();
 		expect(second.body.callsign).toBeUndefined();
 
-		await registerSession(srv, towerId, ctrl, ctrlKey, `controller:${towerId}`, null, "run-omp-3");
+		await registerSession(srv, towerId, ctrl, `controller:${towerId}`, null, "run-omp-3");
 		const third = await postCheckpoint(srv, towerId, ctrl, checkpointPayload({
 			compaction_entry_id: "e3", reason: "idle", tokens_before: 1000, summary: "No host session id",
 		}));

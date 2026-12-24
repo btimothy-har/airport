@@ -158,7 +158,7 @@ async function rig(withChecker = false) {
 		rolePath,
 		flightRole(
 			builtTemplates().flight,
-			{ id: "a", flightId: "fl_000000000000000a", title: "Nightly export", charter: "Build the nightly export.", repo: place, terminal: "t1", launched: Date.now(), copy: { path: worktree, branch: "side", base: "main" } },
+			{ id: "a", flightId: "fl_000000000000000a", pilotAgentId: "ag_000000000000000a", title: "Nightly export", charter: "Build the nightly export.", repo: place, terminal: "t1", launched: Date.now(), copy: { path: worktree, branch: "side", base: "main" } },
 			{ tower: "alpha", main: repo },
 		),
 	);
@@ -215,7 +215,7 @@ async function rig(withChecker = false) {
 
 describe("a flight plan, end to end", () => {
 	test("a real flight omp registers on the server, exposes the step/answers flightplan schema without commits or item, and refuses removed review steps", async () => {
-		const { towerId, session, worktree, admin, fly } = await rig();
+		const { towerId, flightId, worktree, admin, fly } = await rig();
 		const flight = fly([
 			{ tool: "flight", input: { op: "status" } },
 			{ tool: "flightplan", input: { op: "file", objectives: ["Export the nightly report"], steps: [{ step: "review", goal: "Review the export" }] } },
@@ -224,7 +224,7 @@ describe("a flight plan, end to end", () => {
 
 		await flight.land();
 
-		const registered = (await admin.agents.listSessions(towerId, session)).find(row => row.key === session);
+		const registered = (await admin.agents.listSessions(towerId, { flight_id: flightId })).at(-1);
 		expect(registered?.omp_session_id).toBeTruthy();
 		expect(registered?.worktree).toBe(worktree);
 

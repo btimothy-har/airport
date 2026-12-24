@@ -42,6 +42,7 @@ export function formatControllerStatus(
 			flight: {
 				id: f.callsign,
 				flightId: f.id,
+				pilotAgentId: "",
 				title: scrub(f.title),
 				charter: "",
 				repo: f.repo.folder ? { key: f.repo.key, label: f.repo.label, main: f.repo.main, folder: true } : { key: f.repo.key, label: f.repo.label, main: f.repo.main },

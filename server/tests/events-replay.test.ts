@@ -34,7 +34,7 @@ describe("events lifecycle replay parity", () => {
 			live.push((await liveSse.nextEvent()).data!);
 			flight = await putFlight(first.url, first.auth, tower.id, "merlin-4", "t4x1");
 			live.push((await liveSse.nextEvent()).data!);
-			session = await registerSession(first.url, first.auth, tower.id, { key: `${tower.id}/merlin-4@t4x1`, terminal: "t4x1" });
+			session = await registerSession(first.url, first.auth, tower.id, { agent_id: flight.pilot_agent_id, terminal: "t4x1" });
 			live.push((await liveSse.nextEvent()).data!);
 			const filed = await fetch(`${first.url}/api/v1/tickets`, {
 				method: "POST",

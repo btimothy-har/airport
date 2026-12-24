@@ -1902,7 +1902,6 @@ export interface components {
         };
         RegisterSessionRequest: {
             agent_id?: null | components["schemas"]["AgentId"];
-            key?: string | null;
             omp_session_id?: string | null;
             run_id?: string | null;
             terminal?: string | null;
@@ -5636,7 +5635,7 @@ export interface operations {
         parameters: {
             query?: {
                 agent_id?: string;
-                prefix?: string;
+                flight_id?: string;
                 include_ended?: boolean;
             };
             header?: never;
@@ -5653,6 +5652,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionViewListResponse"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };

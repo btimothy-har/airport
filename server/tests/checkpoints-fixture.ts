@@ -65,18 +65,17 @@ export async function registerSession(
 	srv: RunningServer,
 	towerId: string,
 	tok: string,
-	key: string,
 	terminal: string,
 	ompSessionId: string | null = null,
 	runId?: string,
 ) {
-	const { res } = await postJson(srv.url, `/api/v1/towers/${towerId}/sessions`, tok, {
-		key,
+	const { res, body } = await postJson<{ id: string; agent_id: string }>(srv.url, `/api/v1/towers/${towerId}/sessions`, tok, {
 		terminal,
 		omp_session_id: ompSessionId,
 		...(runId ? { run_id: runId } : {}),
 	});
 	expect(res.status).toBe(201);
+	return body;
 }
 
 export async function mintPilot(
@@ -110,13 +109,8 @@ export async function mintPilot(
 	});
 	let sessionId: string | null = null;
 	if (register) {
-		const { res, body } = await postJson<{ id: string }>(srv.url, `/api/v1/towers/${towerId}/sessions`, minted.token, {
-			key,
-			terminal: terminalKey,
-			omp_session_id: ompSessionId,
-		});
-		expect(res.status).toBe(201);
-		sessionId = body.id;
+		const sess = await registerSession(srv, towerId, minted.token, terminalKey, ompSessionId);
+		sessionId = sess.id;
 	}
 	return { token: minted.token, key, flightId: fl.id, agentId: fl.pilot_agent_id, sessionId };
 }
@@ -144,16 +138,6 @@ export async function setupTower(placeKey = "/work/project-a") {
 		tower_id: towerId,
 		flight_id: null,
 	});
-	const { res: regRes, body: sess } = await postJson<{ id: string; agent_id: string }>(
-		srv.url,
-		`/api/v1/towers/${towerId}/sessions`,
-		ctrl.token,
-		{
-			key: ctrlKey,
-			terminal: ctrlTerminal,
-			omp_session_id: "omp-row-initial",
-		},
-	);
-	expect(regRes.status).toBe(201);
+	const sess = await registerSession(srv, towerId, ctrl.token, ctrlTerminal, "omp-row-initial");
 	return { home, srv, towerId, ctrlKey, ctrl: ctrl.token, ctrlAgentId: sess.agent_id, ctrlSessionId: sess.id };
 }

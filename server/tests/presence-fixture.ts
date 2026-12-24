@@ -127,7 +127,7 @@ export async function mint(url: string, tok: string, body: Record<string, unknow
 	});
 	expect(res.status).toBe(201);
 	const data = (await res.json()) as MintResp;
-	return { tokenId: data.token_id, raw: fs.readFileSync(data.token_file, "utf8").trim(), flightId: reqBody.flight_id };
+	return { tokenId: data.token_id, raw: fs.readFileSync(data.token_file, "utf8").trim(), flightId: reqBody.flight_id as string | null | undefined };
 }
 
 export async function registerSession(url: string, tok: string, towerId: string, body: Record<string, unknown>) {
@@ -139,31 +139,38 @@ export async function registerSession(url: string, tok: string, towerId: string,
 	return { status: res.status, body: (await res.json()) as SessionView & { error?: string; message?: string } };
 }
 
-export async function getSession(url: string, tok: string, towerId: string, key: string): Promise<SessionView | undefined> {
-	const res = await fetch(`${url}/api/v1/towers/${towerId}/sessions?prefix=${encodeURIComponent(key)}`, {
+export async function getSession(
+	url: string,
+	tok: string,
+	towerId: string,
+	flightId: string,
+	key?: string,
+): Promise<SessionView | undefined> {
+	const res = await fetch(`${url}/api/v1/towers/${towerId}/sessions?flight_id=${encodeURIComponent(flightId)}`, {
 		headers: bearer(tok),
 	});
 	expect(res.status).toBe(200);
 	const data = (await res.json()) as { sessions: SessionView[] };
-	return data.sessions.filter((s) => s.key === key).at(-1);
+	return (key ? data.sessions.filter((s) => s.key === key) : data.sessions).at(-1);
 }
 
 export async function waitForSession(
 	url: string,
 	tok: string,
 	towerId: string,
-	key: string,
+	flightId: string,
 	pred: (s: SessionView) => boolean,
+	key?: string,
 	timeoutMs = 2000,
 ): Promise<SessionView> {
 	const deadline = Date.now() + timeoutMs;
 	let last: SessionView | undefined;
 	while (Date.now() < deadline) {
-		last = await getSession(url, tok, towerId, key);
+		last = await getSession(url, tok, towerId, flightId, key);
 		if (last && pred(last)) return last;
 		await Bun.sleep(20); // Poll subprocess HTTP state until async presence transition completes.
 	}
-	throw new Error(`timed out waiting for session ${key}; last=${JSON.stringify(last)}`);
+	throw new Error(`timed out waiting for session ${key ?? flightId}; last=${JSON.stringify(last)}`);
 }
 
 export async function openSse(url: string, tok: string, query = "") {
