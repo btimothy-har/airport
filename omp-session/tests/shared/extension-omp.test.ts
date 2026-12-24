@@ -121,7 +121,7 @@ async function startOmpServer(reportsEnabled = true): Promise<{
 }> {
 	const running = await startServer(mkHome());
 	const admin = createClient({ baseUrl: running.url, token: running.humanToken });
-	const towerId = (await admin.agents.createTower({ place_key: ALPHA.main, folder: ALPHA.main, label: TOWER.label })).id;
+	const towerId = (await admin.agents.createTower({ place_key: ALPHA.main, label: TOWER.label })).id;
 	const sessionKey = `${towerId}/a@t7`;
 	await admin.agents.updateTower(towerId, { space_folder: ALPHA.main, repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main }, reports_enabled: reportsEnabled });
 	const ctrlMint = await mintTokenFile(running, { role: "controller", tower_id: towerId });

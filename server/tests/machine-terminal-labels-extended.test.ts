@@ -64,7 +64,7 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
 		await standIn.waitConnected();
 		const human = srv.humanToken;
-		const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
+		const tw1 = await createTower(srv, human, { place_key: repo });
 
 		const keepId = await putFlight(srv, tw1, repo, "keep-1", "t-keep", wtKeep);
 		const staleId = await putFlight(srv, tw1, repo, "stale-1", "t-stale", wtKeep);
@@ -124,7 +124,7 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
 		await standIn.waitConnected();
 		const human = srv.humanToken;
-		const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
+		const tw1 = await createTower(srv, human, { place_key: repo });
 		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null })).token;
 		const targetId = await putFlight(srv, tw1, repo, "target-1", "t-target", wt);
 		const holderId = await putFlight(srv, tw1, repo, "holder-1", "t-holder", wt);
@@ -204,7 +204,7 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
 		await standIn.waitConnected();
 		const human = srv.humanToken;
-		const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
+		const tw1 = await createTower(srv, human, { place_key: repo });
 
 		await putFlight(srv, tw1, repo, "owl-1", "t-owl", wt);
 		await putFlight(srv, tw1, repo, "sentinel-1", "t-sentinel", wt);
@@ -239,7 +239,7 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		await standIn.waitConnected();
 		const human = srv.humanToken;
 		const realRepo = fs.realpathSync(repo);
-		const tw1 = await createTower(srv, human, { place_key: realRepo, folder: realRepo });
+		const tw1 = await createTower(srv, human, { place_key: realRepo });
 		expect((await fetch(`${srv.url}/api/v1/towers/${tw1}`, {
 			method: "PATCH",
 			headers: hdrs(human),
@@ -284,7 +284,7 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		});
 		await standIn.waitConnected();
 		const backdated = Date.now() - 120_000;
-		const rival = await createTower(srv, srv.humanToken, { place_key: "/other", folder: "/other", workspace_id: "sp-gone" });
+		const rival = await createTower(srv, srv.humanToken, { place_key: "/other", workspace_id: "sp-gone" });
 		const rivalTok = await mintTokenFile(srv, { role: "controller", tower_id: rival, flight_id: null });
 		expect((await fetch(`${srv.url}/api/v1/towers/${rival}`, {
 			method: "PATCH",

@@ -184,9 +184,9 @@ describe("the controller's pushed inbox notifier", () => {
 			if (url.includes("/api/v1/events") && !injected) {
 				injected = true;
 				const frames = [
-					`event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: controller.space, total: 6, updates: 6, messages: 0, conditions: 0 } })}\n\n`,
-					`event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: "other", total: 9, updates: 9, messages: 0, conditions: 0 } })}\n\n`,
-					`event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: controller.space, total: 6, updates: 5, messages: 1, conditions: 0 } })}\n\n`,
+					`event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: controller.space, total: 6, updates: 6, messages: 0, conditions: 0} })}\n\n`,
+					`event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: "other", total: 9, updates: 9, messages: 0, conditions: 0} })}\n\n`,
+					`event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: controller.space, total: 6, updates: 5, messages: 1, conditions: 0} })}\n\n`,
 					`event: resync\ndata: {}\n\n`,
 				].join("");
 				return new Response(frames, { status: 200, headers: { "content-type": "text/event-stream" } });

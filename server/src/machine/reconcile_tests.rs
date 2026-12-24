@@ -54,7 +54,7 @@ pub(super) fn setup() -> (PathBuf, ReconcileDeps, broadcast::Receiver<ServerEven
     let store = Arc::new(
         Store::open_for_test(&dir.join("airport.db"), &dir, StoreConfig::default()).unwrap(),
     );
-    let sql = "INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('t1', '/tmp/p1', '/tmp/p1', '', 1000);
+    let sql = "INSERT INTO towers (id, place_key, label, created_at) VALUES ('t1', '/tmp/p1', '', 1000);
                INSERT INTO tower_state (tower_id, ended_at) VALUES ('t1', NULL);
                INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES ('ag_00000000000000c1', 't1', NULL, 'controller', 1000);
                INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab) VALUES ('ag_00000000000000c1', 0, 1000, NULL, NULL, NULL);";
@@ -156,7 +156,7 @@ fn ensure_test_flight(
         return found;
     }
     let _ = c.execute(
-        "INSERT OR IGNORE INTO towers (id, place_key, folder, label, created_at) VALUES (?1, '/tmp/p1', '/tmp/p1', '', 1000)",
+        "INSERT OR IGNORE INTO towers (id, place_key, label, created_at) VALUES (?1, '/tmp/p1', '', 1000)",
         params![tower_id],
     );
     let _ = c.execute(

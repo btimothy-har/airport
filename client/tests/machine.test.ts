@@ -8,7 +8,7 @@ describe("machine client", () => {
 	test("all machine calls send exact paths, queries, and JSON bodies to the real server and map 501/403 errors", async () => {
 		const srv = await startServer(mkHome());
 		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		const tower = await admin.agents.createTower({ place_key: "/work/t1", folder: "/work/t1" });
+		const tower = await admin.agents.createTower({ place_key: "/work/t1" });
 		const flight = await admin.agents.upsertFlight(tower.id, "falcon-10", {
 			callsign: "falcon-10",
 			title: "falcon-10",

@@ -49,7 +49,7 @@ describe("closed flight pilot tokens cannot act as a new flight reusing the call
 		const twRes = await fetch(`${srv.url}/api/v1/towers`, {
 			method: "POST",
 			headers: { ...bearer(srv.humanToken), "content-type": "application/json" },
-			body: JSON.stringify({ place_key: "/work/closed-del", folder: "/work/closed-del", label: "del" }),
+			body: JSON.stringify({ place_key: "/work/closed-del", label: "del" }),
 		});
 		expect(twRes.status).toBe(201);
 		const tower = (await twRes.json()) as { id: string };
@@ -109,7 +109,7 @@ describe("closed flight pilot tokens cannot act as a new flight reusing the call
 					let result: Record<string, unknown> = {};
 					if (req.method === "hello") result = { generation: 1, core: { id: "c1", name: "standin" } };
 					else if (req.method === "events.subscribe") result = { seq: 1, terminals: [] };
-					socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result })}\n`);
+					socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result})}\n`);
 				}
 			});
 		});
@@ -122,7 +122,7 @@ describe("closed flight pilot tokens cannot act as a new flight reusing the call
 				method: "POST",
 				headers: { ...bearer(srv.humanToken), "content-type": "application/json" },
 				body: JSON.stringify({
-					place_key: realRepo, folder: realRepo, label: "close",
+					place_key: realRepo, label: "close",
 					repo: { key: realRepo, label: "close", main: realRepo },
 				}),
 			});

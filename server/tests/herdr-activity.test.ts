@@ -49,7 +49,7 @@ describe("Herdr-only status and inbox read behaviour", () => {
 		const srv = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath, AIRPORT_IDLE_MS: "120", AIRPORT_CLOCK_TICK_MS: "40" });
 		await standIn.waitConnected(1);
 		const tok = srv.humanToken;
-		const { id: t1 } = (await (await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/p1", folder: "/p1" })).json()) as { id: string };
+		const { id: t1 } = (await (await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/p1" })).json()) as { id: string };
 		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: t1 })).token;
 		const flights: Record<string, { id: string; token: string }> = {};
 		for (const [f, term] of [["fw", "pw"], ["fd", "pd"], ["fo", "po"], ["fx", "px"]] as const) {
@@ -83,7 +83,7 @@ describe("Herdr-only status and inbox read behaviour", () => {
 		expect(db.query<{ data_version: number }, []>("PRAGMA data_version").get()!.data_version).toBe(verBefore);
 		db.close();
 		const s2 = await startServer(mkHome());
-		const { id: t2 } = (await (await post(`${s2.url}/api/v1/towers`, s2.humanToken, { place_key: "/p2", folder: "/p2" })).json()) as { id: string };
+		const { id: t2 } = (await (await post(`${s2.url}/api/v1/towers`, s2.humanToken, { place_key: "/p2" })).json()) as { id: string };
 		await addFlight(s2, t2, "f1", "p1");
 		expect((await getJson<TowerStatus>(`${s2.url}/api/v1/towers/${t2}/status`, s2.humanToken)).flights[0]).toMatchObject({ activity: null, activity_changed_at: null, condition: null });
 	});

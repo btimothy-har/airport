@@ -121,16 +121,6 @@ pub fn create_tower(
     let id = crate::store::mint_tower_id()?;
     let place_key = crate::identifiers::validate_place_key("place_key", &req.place_key)
         .map_err(StoreError::BadRequest)?;
-    let folder = match req.folder {
-        Some(raw) => {
-            let t = raw.trim().to_string();
-            if t.is_empty() {
-                return Err(StoreError::BadRequest("folder must be non-empty".into()));
-            }
-            t
-        }
-        None => place_key.clone(),
-    };
     let label = match req.label {
         Some(raw) => {
             let t = raw.trim().to_string();
@@ -193,9 +183,9 @@ pub fn create_tower(
         }
         let newest = crate::tickets::news::newest_update_id(&tx)?;
         tx.execute(
-            "INSERT INTO towers (id, place_key, folder, label, created_log_cursor, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![&id, &place_key, &folder, &label, newest, at],
+            "INSERT INTO towers (id, place_key, label, created_log_cursor, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![&id, &place_key, &label, newest, at],
         )
         .map_err(internal)?;
         if let Err(err) = tx.execute(
@@ -250,7 +240,7 @@ pub fn update_tower(
     tower_id: &str,
     req: UpdateTowerRequest,
 ) -> Result<Tower, StoreError> {
-    // Tower folder and label are immutable identity fields on `towers`.
+    // Tower place_key and label are immutable identity fields on `towers`.
     if req
         .space_folder
         .as_deref()
@@ -311,10 +301,10 @@ pub fn update_tower(
         }
 
         if let Some(next) = &req.repo
-            && next.main != existing.folder
+            && next.main != existing.place_key
         {
             return Err(StoreError::BadRequest(
-                "tower repo.main must match tower folder".into(),
+                "tower repo.main must match tower place_key".into(),
             ));
         }
         if let (Some(prev), Some(next)) = (&existing.repo, &req.repo)
@@ -658,7 +648,7 @@ pub(crate) fn read_tower_status_conn(
         });
 
     let place = if include_place {
-        crate::places::store::resolve_place_conn(conn, &tower.folder)
+        crate::places::store::resolve_place_conn(conn, &tower.place_key)
             .ok()
             .flatten()
     } else {
@@ -863,8 +853,8 @@ pub(crate) fn read_tower_status_conn(
     Ok(TowerStatusResponse {
         tower_id: tower.id,
         label: Some(tower.label),
-        place_key: tower.place_key,
-        place_path: tower.folder,
+        place_key: tower.place_key.clone(),
+        place_path: tower.place_key,
         server_commit: env!("AIRPORT_SERVER_COMMIT").to_string(),
         controller_presence,
         place,
@@ -936,7 +926,6 @@ pub fn get_scrub_context(
             &mut seen_paths,
             Some(tower.place_key.clone()),
         );
-        push_unique(&mut place_paths, &mut seen_paths, Some(tower.folder));
         push_unique(&mut place_paths, &mut seen_paths, tower.space_folder);
         if let Some(repo) = &tower.repo {
             push_unique(&mut place_paths, &mut seen_paths, Some(repo.main.clone()));
@@ -1149,7 +1138,6 @@ mod tests {
             .create_tower(
                 CreateTowerRequest {
                     place_key: "/work/repo".into(),
-                    folder: None,
                     label: None,
                     reports_enabled: None,
                     workspace_id: None,

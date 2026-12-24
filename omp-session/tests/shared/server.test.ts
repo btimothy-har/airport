@@ -194,7 +194,6 @@ describe("omp-session against the server", () => {
 		const admin = createClient({ baseUrl: running.url, token: running.humanToken });
 		const towerId = (await admin.agents.createTower({
 			place_key: ALPHA.main,
-			folder: ALPHA.main,
 			label: ALPHA.label,
 		})).id;
 		const flight = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId, [SERVER_URL_FILE_ENV]: urlFile }, { server: { running } });
@@ -764,7 +763,6 @@ describe("omp-session against the server", () => {
 		// Boot the foreign tower's pilot before putting the ended tower at the same place.
 		const foreignTowerId = (await controller.server!.admin.agents.createTower({
 			place_key: `${ALPHA.main}/foreign-sp2`,
-			folder: ALPHA.main,
 			label: ALPHA.label,
 		})).id;
 		const foreignFlight = await boot(
@@ -848,7 +846,6 @@ describe("omp-session against the server", () => {
 		const appKey = fs.realpathSync.native(appDir);
 		const nestedTowerId = (await base.server!.admin.agents.createTower({
 			place_key: appKey,
-			folder: fs.realpathSync.native(mono),
 			label: "app",
 		})).id;
 		await base.server!.admin.agents.updateTower(nestedTowerId, {
@@ -1084,7 +1081,7 @@ describe("omp-session against the server", () => {
 			});
 			await standIn.waitConnected();
 			const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
-			const towerId = (await admin.agents.createTower({ place_key: ALPHA.main, folder: ALPHA.main, label: ALPHA.label })).id;
+			const towerId = (await admin.agents.createTower({ place_key: ALPHA.main, label: ALPHA.label })).id;
 			standIn.setNextSnapshot([
 				{ address: "t7", state: "live", labels: { "herdr.tab": "tab-7", "airport.tower": towerId, "airport.flight": "a" } },
 				{ address: "t8", state: "live", labels: { "airport.tower": towerId, "airport.flight": "b" } },
@@ -1176,7 +1173,7 @@ describe("omp-session against the server", () => {
 			});
 			await standIn.waitConnected();
 			const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
-			const towerId = (await admin.agents.createTower({ place_key: repo, folder: repo, label: "repo" })).id;
+			const towerId = (await admin.agents.createTower({ place_key: repo, label: "repo" })).id;
 			const controller = await boot({ ...CONTROLLER_ENV, AIRPORT_SPACE: towerId }, { server: { running: srv } });
 			await admin.agents.updateTower(towerId, {
 				repo: { key: repo, label: "repo", main: repo },

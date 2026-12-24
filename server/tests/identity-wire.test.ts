@@ -24,7 +24,7 @@ describe("identity fields on the wire", () => {
 		const tRes = await fetch(`${url}/api/v1/towers`, {
 			method: "POST",
 			headers: { ...bearer(human), "content-type": "application/json" },
-			body: JSON.stringify({ place_key: "/work/repo", folder: "/work/repo", label: "repo" }),
+			body: JSON.stringify({ place_key: "/work/repo", label: "repo" }),
 		});
 		expect(tRes.status).toBe(201);
 		const towerId = ((await tRes.json()) as { id: string }).id;
@@ -164,5 +164,16 @@ describe("identity fields on the wire", () => {
 		expect(claimRes.status).toBe(201);
 		const view = (await (await fetch(`${url}/api/v1/tickets/${tkId}`, { headers: bearer(ctrl) })).json()) as TicketView;
 		expect(view.ticket.holding_flight_id).toBe(flightId);
+
+		// Tower creation rejects removed folder field with 400, and Tower JSON omits folder.
+		const badTower = await fetch(`${url}/api/v1/towers`, {
+			method: "POST",
+			headers: { ...bearer(human), "content-type": "application/json" },
+			body: JSON.stringify({ place_key: "/work/dup", folder: "/work/dup" }),
+		});
+		expect(badTower.status).toBe(400);
+		const gotTower = (await (await fetch(`${url}/api/v1/towers/${towerId}`, { headers: bearer(human) })).json()) as Record<string, unknown>;
+		expect(gotTower.place_key).toBe("/work/repo");
+		expect("folder" in gotTower).toBe(false);
 	});
 });

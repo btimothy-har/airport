@@ -77,18 +77,18 @@ async function startHerdr(
 				const req = JSON.parse(line) as { id: number; method: string; params?: Record<string, unknown> };
 				void (async () => {
 					if (req.method === "hello") {
-						socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { generation: 1, core: { id: "c1", name: "standin" } } })}\n`);
+						socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { generation: 1, core: { id: "c1", name: "standin"} } })}\n`);
 						return;
 					}
 					if (req.method === "events.subscribe") {
 						active = socket;
-						socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { seq: evSeq, terminals: wire } })}\n`);
+						socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { seq: evSeq, terminals: wire} })}\n`);
 						connected.resolve();
 						return;
 					}
 					const res = await handler(req.method, req.params ?? {}, socket);
 					if (res !== null) {
-						socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, ...res })}\n`);
+						socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, ...res})}\n`);
 					}
 				})();
 			}
@@ -102,7 +102,7 @@ async function startHerdr(
 	return {
 		waitConnected: () => connected.promise,
 		sendLabels: (terminal: string, labels: Record<string, string>) => {
-			active?.write(`${JSON.stringify({ jsonrpc: "2.0", method: "event", params: { seq: ++evSeq, terminal, type: "labels", data: { labels } } })}\n`);
+			active?.write(`${JSON.stringify({ jsonrpc: "2.0", method: "event", params: { seq: ++evSeq, terminal, type: "labels", data: { labels} } })}\n`);
 		},
 	};
 }
@@ -185,22 +185,22 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		});
 		await herdr.waitConnected();
 		const human = createClient({ baseUrl: srv.url, token: srv.humanToken });
-		const tower = await human.agents.createTower({ place_key: repoA, folder: repoA, label: "repo-a" });
+		const tower = await human.agents.createTower({ place_key: repoA, label: "repo-a" });
 		await human.agents.updateTower(tower.id, {
 			repo: { key: repoA, label: "repo-a", main: repoA },
 			controller: { terminal: "t_ctrl_live", tab: "tab_1", since: 1000, launched: 1000 },
 		});
 		herdr.sendLabels("t_ctrl_live", { "airport.tower": tower.id, "airport.role": "controller" });
-		const endedTower = await human.agents.createTower({ place_key: repoB, folder: repoB, label: "repo-b" });
+		const endedTower = await human.agents.createTower({ place_key: repoB, label: "repo-b" });
 		await human.agents.endTower(endedTower.id);
-		const finishedCtrlTower = await human.agents.createTower({ place_key: repoB, folder: repoB, label: "repo-b" });
+		const finishedCtrlTower = await human.agents.createTower({ place_key: repoB, label: "repo-b" });
 		await human.agents.updateTower(finishedCtrlTower.id, {
 			repo: { key: repoB, label: "repo-b", main: repoB },
 			controller: { terminal: "t_ctrl_done", tab: "tab_2", since: 1000, launched: 1000 },
 		});
-		const emptyTower = await human.agents.createTower({ place_key: repoEmpty, folder: repoEmpty, label: "repo-empty" });
+		const emptyTower = await human.agents.createTower({ place_key: repoEmpty, label: "repo-empty" });
 		await human.agents.updateTower(emptyTower.id, { repo: { key: repoEmpty, label: "repo-empty", main: repoEmpty } });
-		const plainTower = await human.agents.createTower({ place_key: plainReal, folder: plainReal });
+		const plainTower = await human.agents.createTower({ place_key: plainReal });
 
 		const postNew = (tid: string, body: Record<string, unknown>, token = srv.humanToken) =>
 			fetch(`${srv.url}/api/v1/machine/towers/${tid}/flights`, {
@@ -246,7 +246,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(ctrlRes.status).toBe(201);
 
 		const repoC = initRepo(path.join(home, "repo-c"));
-		const patchedTower = await human.agents.createTower({ place_key: repoC, folder: repoC, label: "repo-c" });
+		const patchedTower = await human.agents.createTower({ place_key: repoC, label: "repo-c" });
 		const patchedCtrl = await mintTokenFile(srv, { role: "controller", tower_id: patchedTower.id, flight_id: null });
 		const patchedCtrlClient = createClient({ baseUrl: srv.url, token: patchedCtrl.token });
 		await expect(

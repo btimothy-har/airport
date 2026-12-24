@@ -61,7 +61,7 @@ async function startOkHerdr(sockPath: string) {
 				} else if (req.method === "terminal.wait") {
 					result = { terminal: `t_${seq}`, ended: false, reason: "timeout", turn: 1 };
 				}
-				socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result })}\n`);
+				socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result})}\n`);
 			}
 		});
 	});
@@ -116,7 +116,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights copies, remotes, setup 
 			AIRPORT_LAUNCH_GAP_MS: "0",
 		});
 		const human = createClient({ baseUrl: srv.url, token: srv.humanToken });
-		const tower = await human.agents.createTower({ place_key: repoReal, folder: repoReal, label: "myrepo" });
+		const tower = await human.agents.createTower({ place_key: repoReal, label: "myrepo" });
 		await human.agents.updateTower(tower.id, { repo: { key: repoReal, label: "myrepo", main: repoReal } });
 
 		const listWts = () => {
@@ -169,7 +169,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights copies, remotes, setup 
 			AIRPORT_INSTALL_DIR: installDir,
 		});
 		const human2 = createClient({ baseUrl: srvNoHerdr.url, token: srvNoHerdr.humanToken });
-		const tower2 = await human2.agents.createTower({ place_key: repoReal, folder: repoReal, label: "myrepo" });
+		const tower2 = await human2.agents.createTower({ place_key: repoReal, label: "myrepo" });
 		await human2.agents.updateTower(tower2.id, { repo: { key: repoReal, label: "myrepo", main: repoReal } });
 		const r503 = await fetch(`${srvNoHerdr.url}/api/v1/machine/towers/${tower2.id}/flights`, {
 			method: "POST",

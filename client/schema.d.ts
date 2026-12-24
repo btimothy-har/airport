@@ -1384,7 +1384,6 @@ export interface components {
         };
         CreateTowerRequest: {
             controller?: null | components["schemas"]["ControllerRecord"];
-            folder?: string | null;
             label?: string | null;
             place_key: string;
             repo?: null | components["schemas"]["PlaceRef"];
@@ -2257,7 +2256,6 @@ export interface components {
             created_at: number;
             /** Format: int64 */
             ended_at?: number | null;
-            folder: string;
             id: string;
             label: string;
             place_key: string;

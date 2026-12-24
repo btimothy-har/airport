@@ -536,7 +536,6 @@ describe("flight server mailbox", () => {
 		const admin = createClient({ baseUrl: running.url, token: running.humanToken });
 		const towerId = (await admin.agents.createTower({
 			place_key: ALPHA.main,
-			folder: ALPHA.main,
 			label: ALPHA.label,
 		})).id;
 		const rig = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId, [SERVER_URL_FILE_ENV]: urlFile }, { server: { running } });

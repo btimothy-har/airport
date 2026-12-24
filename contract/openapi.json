@@ -7101,12 +7101,6 @@
               }
             ]
           },
-          "folder": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "label": {
             "type": [
               "string",
@@ -10990,7 +10984,6 @@
         "required": [
           "id",
           "place_key",
-          "folder",
           "label",
           "created_at",
           "reports_enabled"
@@ -11016,9 +11009,6 @@
               "null"
             ],
             "format": "int64"
-          },
-          "folder": {
-            "type": "string"
           },
           "id": {
             "type": "string"

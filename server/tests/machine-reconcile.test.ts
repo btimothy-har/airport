@@ -137,7 +137,7 @@ describe("Herdr feed automatic reconciliation", () => {
 		const srv = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath });
 		await standIn.waitConnected(1);
 		const tok = srv.humanToken;
-		const t1Res = await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1", folder: "/tmp/p1" });
+		const t1Res = await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1" });
 		expect(t1Res.status).toBe(201);
 		const { id: t1 } = (await t1Res.json()) as { id: string };
 
@@ -227,8 +227,8 @@ describe("Herdr feed automatic reconciliation", () => {
 		const srv = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath });
 		await standIn.waitConnected(1);
 		const tok = srv.humanToken;
-		const { id: t1 } = (await (await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1", folder: "/tmp/p1" })).json()) as { id: string };
-		const { id: tOld } = (await (await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p_old", folder: "/tmp/p_old" })).json()) as { id: string };
+		const { id: t1 } = (await (await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1" })).json()) as { id: string };
+		const { id: tOld } = (await (await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p_old" })).json()) as { id: string };
 
 		const mint = async (f: string, term: string) => {
 			const r = await fetch(`${srv.url}/api/v1/towers/${t1}/flights/${f}`, {
@@ -293,7 +293,7 @@ describe("Herdr feed automatic reconciliation", () => {
 		const home = mkHome();
 		const srv1 = await startServer(home);
 		const tok = srv1.humanToken;
-		const { id: t1 } = (await (await post(`${srv1.url}/api/v1/towers`, tok, { place_key: "/tmp/p1", folder: "/tmp/p1" })).json()) as { id: string };
+		const { id: t1 } = (await (await post(`${srv1.url}/api/v1/towers`, tok, { place_key: "/tmp/p1" })).json()) as { id: string };
 		const f1 = await putFlight(srv1.url, tok, t1, "f1", "p1");
 		const pilot1 = (await mintTokenFile(srv1, { role: "pilot", tower_id: t1, flight_id: f1 })).token;
 		await post(`${srv1.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" });
@@ -316,7 +316,7 @@ describe("Herdr feed automatic reconciliation", () => {
 		const srv = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath });
 		await standIn.waitConnected(1);
 		const tok = srv.humanToken;
-		const t1Res = await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1", folder: "/tmp/p1" });
+		const t1Res = await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1" });
 		expect(t1Res.status).toBe(201);
 		const t1 = ((await t1Res.json()) as { id: string }).id;
 		const putFinRes = await fetch(`${srv.url}/api/v1/towers/${t1}/flights/f1`, {
@@ -373,7 +373,7 @@ describe("Herdr feed automatic reconciliation", () => {
 		const srv = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath });
 		await standIn.waitConnected(1);
 		const tok = srv.humanToken;
-		const t1 = ((await (await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1", folder: "/tmp/p1" })).json()) as { id: string }).id;
+		const t1 = ((await (await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1" })).json()) as { id: string }).id;
 		const f1Id = await putFlight(srv.url, tok, t1, "f1", "p_launch");
 		const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: t1, flight_id: f1Id })).token;
 		expect((await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { key: `${t1}/f1@p_other`, terminal: "p_other", run_id: "r1" })).status).toBe(201);
@@ -394,7 +394,7 @@ describe("Herdr feed automatic reconciliation", () => {
 		const srv = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath });
 		await standIn.waitConnected(1);
 		const tok = srv.humanToken;
-		const t1 = ((await (await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1", folder: "/tmp/p1" })).json()) as { id: string }).id;
+		const t1 = ((await (await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1" })).json()) as { id: string }).id;
 		standIn.sendMissed([
 			{ address: "p_old", state: "live", labels: { "airport.tower": t1, "airport.flight": "f1" } },
 			{ address: "p_new", state: "live", labels: { "airport.tower": t1, "airport.flight": "f1" } },

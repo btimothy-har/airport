@@ -67,7 +67,6 @@ async fn recover_disk_result_applies_valid_report_and_enqueues_plan_check_withou
         .create_tower(
             CreateTowerRequest {
                 place_key: wt_str.clone(),
-                folder: Some(wt_str.clone()),
                 label: None,
                 reports_enabled: None,
                 workspace_id: None,
@@ -193,7 +192,6 @@ async fn stale_try_one_report_is_rejected_once_try_two_is_active() {
         .create_tower(
             CreateTowerRequest {
                 place_key: wt_str.clone(),
-                folder: Some(wt_str.clone()),
                 label: None,
                 reports_enabled: None,
                 workspace_id: None,
@@ -367,7 +365,6 @@ async fn external_post_deliveries_refuses_plan_check_for_all_roles() {
         .create_tower(
             CreateTowerRequest {
                 place_key: "/tmp/repo".into(),
-                folder: Some("/tmp/repo".into()),
                 label: None,
                 reports_enabled: None,
                 workspace_id: None,
@@ -517,7 +514,6 @@ async fn checker_agent_creation_error_is_propagated_not_swallowed() {
         .create_tower(
             CreateTowerRequest {
                 place_key: wt_str.clone(),
-                folder: Some(wt_str.clone()),
                 label: None,
                 reports_enabled: None,
                 workspace_id: None,

@@ -12,7 +12,7 @@ async fn callsign_pick_avoids_other_tower_flights_and_open_ticket_reserved_names
         .store
         .with_conn(|c| {
             c.execute_batch(
-                "INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('tw_2', '/other', '/other', '', 1000);
+                "INSERT INTO towers (id, place_key, label, created_at) VALUES ('tw_2', '/other', '', 1000);
                  INSERT INTO tower_state (tower_id, ended_at) VALUES ('tw_2', NULL);
                  INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES ('ag_c000000000000002', 'tw_2', NULL, 'controller', 1000);
                  INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab) VALUES ('ag_c000000000000002', 0, 1000, NULL, NULL, NULL);",
@@ -220,7 +220,7 @@ async fn callsign_pick_prefers_bird_not_already_used_by_this_tower() {
         .store
         .with_conn(|c| {
             c.execute_batch(
-                "INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('tw_2', '/other', '/other', '', 1000);
+                "INSERT INTO towers (id, place_key, label, created_at) VALUES ('tw_2', '/other', '', 1000);
                  INSERT INTO tower_state (tower_id, ended_at) VALUES ('tw_2', NULL);
                  INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES ('ag_c000000000000002', 'tw_2', NULL, 'controller', 1000);
                  INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab) VALUES ('ag_c000000000000002', 0, 1000, NULL, NULL, NULL);",

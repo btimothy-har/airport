@@ -205,7 +205,7 @@ describe("the controller's standing rules", () => {
 
 	test("a rule of another tower does not show", async () => {
 		const rig = await boot(CONTROLLER_ENV);
-		const otherTower = (await rig.server!.admin.agents.createTower({ place_key: BRAVO.main, folder: BRAVO.main, label: BRAVO.label })).id;
+		const otherTower = (await rig.server!.admin.agents.createTower({ place_key: BRAVO.main, label: BRAVO.label })).id;
 		await (await padFor(rig, otherTower)).create(otherTower, { text: "Rule of another tower.", standing_rule: true });
 		expect(await turn(rig)).toEqual({ systemPrompt: ["omp's prompt", NO_RULES] });
 	});

@@ -27,7 +27,6 @@ async function foreignTower(rig: Rig, label: string, place = ALPHA.main): Promis
 	if (existing) return existing;
 	const created = await srv.admin.agents.createTower({
 		place_key: `${ALPHA.main}/foreign-${label}`,
-		folder: place,
 		label: path.basename(place),
 	});
 	map.set(label, created.id);

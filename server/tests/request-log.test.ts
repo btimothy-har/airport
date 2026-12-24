@@ -155,7 +155,7 @@ describe("airport-server request log", () => {
 		const towerRes = await fetch(`${url}/api/v1/towers`, {
 			method: "POST",
 			headers: { ...auth, "content-type": "application/json" },
-			body: JSON.stringify({ place_key: "/work/repo", folder: "/tmp/repo" }),
+			body: JSON.stringify({ place_key: "/work/repo" }),
 		});
 		expect(towerRes.status).toBe(201);
 		const { id: towerId } = (await towerRes.json()) as { id: string };
@@ -196,7 +196,7 @@ describe("airport-server request log", () => {
 		const towerRes = await fetch(`${url}/api/v1/towers`, {
 			method: "POST",
 			headers: { ...auth, "content-type": "application/json" },
-			body: JSON.stringify({ place_key: "/work/repo", folder: "/tmp/repo" }),
+			body: JSON.stringify({ place_key: "/work/repo" }),
 		});
 		expect(towerRes.status).toBe(201);
 		const { id: towerId } = (await towerRes.json()) as { id: string };
@@ -291,7 +291,7 @@ describe("airport-server request log", () => {
 			const r = await fetch(`${url}/api/v1/towers`, {
 				method: "POST",
 				headers: { ...auth, "content-type": "application/json" },
-				body: JSON.stringify({ place_key: `/work/${slug}`, folder: `/tmp/${slug}` }),
+				body: JSON.stringify({ place_key: `/work/${slug}` }),
 			});
 			expect(r.status).toBe(201);
 			const { id } = (await r.json()) as { id: string };

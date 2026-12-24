@@ -78,7 +78,7 @@ export async function withMockSse(
 		await waitFor(() => stream !== undefined);
 		await body(async (updates, messages, conditions = 0) => {
 			const total = updates + messages + conditions;
-			const frame = `event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: controller.space, total, updates, messages, conditions } })}\n\n`;
+			const frame = `event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: controller.space, total, updates, messages, conditions} })}\n\n`;
 			stream!.enqueue(encoder.encode(frame));
 			await Bun.sleep(30);
 		});

@@ -91,7 +91,6 @@ function bearer(tok: string): Record<string, string> {
 async function mkTower(url: string, humanToken: string, place_key: string): Promise<string> {
 	const r = await api<{ id: string }>(url, "/api/v1/towers", "POST", bearer(humanToken), {
 		place_key,
-		folder: place_key,
 	});
 	expect(r.status).toBe(201);
 	return r.body.id;
@@ -453,7 +452,6 @@ describe("single-place towers, cross-place controller access, and between-tower 
 		const s = await startServer();
 		const towerRes = await api<{ error: string }>(s.url, "/api/v1/towers", "POST", bearer(s.humanToken), {
 			place_key: badPlaceKey,
-			folder: "/tmp/bad",
 		});
 		expect(towerRes.status).toBe(400);
 		expect(towerRes.body.error).toBe("bad_request");
@@ -480,7 +478,6 @@ describe("single-place towers, cross-place controller access, and between-tower 
 		const s = await startServer();
 		const towerRes = await api<{ place_key: string }>(s.url, "/api/v1/towers", "POST", bearer(s.humanToken), {
 			place_key: "/work/site.git",
-			folder: "/work/site.git",
 		});
 		expect(towerRes.status).toBe(201);
 		expect(towerRes.body.place_key).toBe("/work/site.git");

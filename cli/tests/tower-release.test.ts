@@ -11,7 +11,7 @@ describeCli("airport tower release CLI specs", target => {
 	test("refuses bad subcommands, agent sessions, and missing server configuration", async () => {
 		const f = await createCliFixture({ server: true });
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		const tower = await admin.agents.createTower({ place_key: f.placeKey, folder: f.repo, label: "alpha" });
+		const tower = await admin.agents.createTower({ place_key: f.placeKey, label: "alpha" });
 		const tok = await admin.http.mintToken({ role: "controller", tower_id: tower.id, flight_id: null });
 		const ctrl = createClient({ baseUrl: f.server!.url, tokenFile: tok.token_file });
 		await ctrl.agents.claimFolder(tower.id);
@@ -55,7 +55,7 @@ describeCli("airport tower release CLI specs", target => {
 		const otherKey = fs.realpathSync.native(other);
 
 		const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-		const tower = await admin.agents.createTower({ place_key: f.placeKey, folder: f.repo, label: "alpha" });
+		const tower = await admin.agents.createTower({ place_key: f.placeKey, label: "alpha" });
 		const tok = await admin.http.mintToken({ role: "controller", tower_id: tower.id, flight_id: null });
 		const rawToken = fs.readFileSync(tok.token_file, "utf8").trim();
 		const ctrl = createClient({ baseUrl: f.server!.url, tokenFile: tok.token_file });

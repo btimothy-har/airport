@@ -51,7 +51,7 @@ describe("flight terminal label ownership guard", () => {
 			const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
 			await standIn.waitConnected();
 			const human = srv.humanToken;
-			const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
+			const tw1 = await createTower(srv, human, { place_key: repo });
 			await setSnapshot(standIn.standIn, [
 				{ address: "t1", state: "live", labels: makeLabels(tw1), status: { app: "omp", state: "idle" } },
 			]);
@@ -96,7 +96,7 @@ describe("flight terminal label ownership guard", () => {
 			const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
 			await standIn.waitConnected();
 			const human = srv.humanToken;
-			const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
+			const tw1 = await createTower(srv, human, { place_key: repo });
 			await setSnapshot(standIn.standIn, [
 				{ address: "t1", state: "live", labels: makeLabels(tw1), status: { app: "omp", state: "idle" } },
 			]);
@@ -146,7 +146,7 @@ describe("flight terminal label ownership guard", () => {
 			);
 			await standIn.waitConnected();
 			const human = srv.humanToken;
-			const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
+			const tw1 = await createTower(srv, human, { place_key: repo });
 			await setSnapshot(standIn.standIn, [
 				{ address: "t1", state: "live", labels: { "herdr.tab": "tab1", ...makeLabels(tw1) }, status: { app: "omp", state: "idle" } },
 			]);

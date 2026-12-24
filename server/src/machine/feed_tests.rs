@@ -261,7 +261,7 @@ async fn clear_activity_marks_active_towers_only_and_logs_errors_without_stallin
     store
         .with_conn(|c| {
             c.execute_batch(
-                "INSERT INTO towers(id, place_key, folder, label, created_at) VALUES ('t1', '/p1', '/p1', '', 1), ('t_old', '/p2', '/p2', '', 1);
+                "INSERT INTO towers(id, place_key, label, created_at) VALUES ('t1', '/p1', '', 1), ('t_old', '/p2', '', 1);
                  INSERT INTO tower_state(tower_id, ended_at) VALUES ('t1', NULL), ('t_old', 2);
                  INSERT INTO flights(id, tower_id, callsign, title, charter, repo_json, effort, created_at)
                    VALUES ('fl_0000000000000001', 't1', 'f1', 'a', 'c', '{}', 'med', 1),

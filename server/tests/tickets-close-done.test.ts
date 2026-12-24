@@ -16,7 +16,6 @@ describe("tickets close and done transitions", () => {
 		const t1bRes = await api<{ id: string }>(w.url, "/api/v1/towers", "POST", bearer(w.humanToken), {
 			place_key: "/work/repo-t1b",
 			label: "Repo T1B",
-			folder: "/tmp/t1b",
 		});
 		expect(t1bRes.status).toBe(201);
 		const t1b = t1bRes.body.id;

@@ -66,7 +66,6 @@ export async function mkTower(url: string, tok: string, placeKeyOrSlug = "/work/
 	const placeKey = placeKeyOrSlug.startsWith("/") ? placeKeyOrSlug : `/work/repo-${placeKeyOrSlug}`;
 	const r = await api<{ id: string }>(url, "/api/v1/towers", "POST", bearer(tok), {
 		place_key: placeKey,
-		folder: placeKey,
 	});
 	expect(r.status).toBe(201);
 	return r.body.id;

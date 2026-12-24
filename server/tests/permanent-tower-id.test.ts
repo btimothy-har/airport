@@ -15,7 +15,7 @@ test("creating a tower always mints an ID, refuses requests carrying id, and enf
 		fetch(`${url}/api/v1/towers`, {
 			method: "POST",
 			headers: hdrs,
-			body: JSON.stringify({ place_key: place, folder: place, ...fields }),
+			body: JSON.stringify({ place_key: place, ...fields }),
 		});
 
 	const created = await create("/work/project");
@@ -53,7 +53,7 @@ test("create tower rejects '.', '..', padded dots, and backslashes in workspace_
 		fetch(`${url}/api/v1/towers`, { method: "POST", headers: hdrs, body: JSON.stringify(body) });
 
 	for (const workspace_id of [".", "..", " . ", " .. ", "a\\b", "\\"]) {
-		const res = await postTower({ place_key: "/work/bad-ws", folder: "/work/bad-ws", workspace_id });
+		const res = await postTower({ place_key: "/work/bad-ws", workspace_id });
 		expect(res.status).toBe(400);
 		const err = (await res.json()) as { error: string };
 		expect(err.error).toBe("bad_request");
@@ -61,7 +61,7 @@ test("create tower rejects '.', '..', padded dots, and backslashes in workspace_
 	const before = (await (await fetch(`${url}/api/v1/towers`, { headers: hdrs })).json()) as { towers: unknown[] };
 	expect(before.towers).toEqual([]);
 
-	const ok = await postTower({ place_key: "/work/dot-ok", folder: "/work/dot-ok", workspace_id: "ws.1" });
+	const ok = await postTower({ place_key: "/work/dot-ok", workspace_id: "ws.1" });
 	expect(ok.status).toBe(201);
 	const after = (await (await fetch(`${url}/api/v1/towers`, { headers: hdrs })).json()) as { towers: Array<{ workspace_id: string | null }> };
 	expect(after.towers.map(t => t.workspace_id)).toEqual(["ws.1"]);
@@ -79,7 +79,7 @@ async function workspaceFixture() {
 	return {
 		server, request,
 		create: (slug: string, workspace_id?: string | null, place = `/work/${slug}`) =>
-			request("/towers", "POST", { place_key: place, folder: place, workspace_id }),
+			request("/towers", "POST", { place_key: place, workspace_id }),
 		patch: (id: string, body: object, token?: string) => request(`/towers/${id}`, "PATCH", body, token),
 		mint: async (role: "controller" | "pilot", tower_id: string, existingFlightId?: string) => {
 			let flightId = existingFlightId ?? "owl-1";

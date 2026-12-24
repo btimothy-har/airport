@@ -134,7 +134,6 @@ async function startWorld(): Promise<TestWorld> {
 	const human = createClient({ baseUrl: readUrlFile(server.urlFile), tokenFile: server.humanTokenFile });
 	const createdTower = await human.agents.createTower({
 		place_key: placeKey,
-		folder: repo,
 		label: TOWER_LABEL,
 	});
 	const towerId = createdTower.id;

@@ -196,7 +196,7 @@ async function bootWithProxy() {
 	});
 	proxies.push(proxy);
 	const admin = createClient({ baseUrl: running.url, token: running.humanToken });
-	const towerId = (await admin.agents.createTower({ place_key: ALPHA.main, folder: ALPHA.main, label: ALPHA.label })).id;
+	const towerId = (await admin.agents.createTower({ place_key: ALPHA.main, label: ALPHA.label })).id;
 	const pilotAgentId = await upsertPilot(admin, towerId);
 	const rig = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId, [SERVER_URL_ENV]: proxy.url.toString() }, { server: { running, directUrl: true } });
 	const waitSettled = () => until("SSE ready and initial drains to complete", () => eventsOpened && listCompleted >= 2);
@@ -665,7 +665,7 @@ describe("flight mailbox single-flight gate, matching, shutdown, and isolation",
 	test("drain claims only rows addressed to this tower and terminal, leaving other towers and terminals pending", async () => {
 		const { rig, pilotAgentId, controllerAgentId } = await startFlight();
 		const admin = rig.server!.admin;
-		const otherTower = (await admin.agents.createTower({ place_key: `${ALPHA.main}-other`, folder: ALPHA.main, label: ALPHA.label })).id;
+		const otherTower = (await admin.agents.createTower({ place_key: `${ALPHA.main}-other`, label: ALPHA.label })).id;
 		const otherTowerPilot = await upsertPilot(admin, otherTower, "a", "t7");
 		const pilotT6 = await upsertPilot(admin, rig.space, "b", "t6");
 		const pilotT8 = await upsertPilot(admin, rig.space, "c", "t8");
@@ -821,7 +821,7 @@ describe("flight mailbox direct-row boundary validation", () => {
 	beforeAll(async () => {
 		sharedServer = await startServer(mkHome());
 		const admin = createClient({ baseUrl: sharedServer.url, token: sharedServer.humanToken });
-		sharedTowerId = (await admin.agents.createTower({ place_key: ALPHA.main, folder: ALPHA.main, label: ALPHA.label })).id;
+		sharedTowerId = (await admin.agents.createTower({ place_key: ALPHA.main, label: ALPHA.label })).id;
 		await admin.agents.upsertFlight(sharedTowerId, "a", {
 			callsign: "a",
 			title: "Flight a",

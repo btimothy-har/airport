@@ -99,7 +99,7 @@ async function runServeExpectFail(home: string) {
 }
 
 async function mkTower(url: string, tok: string, placeKey = "/work/repo-t1"): Promise<string> {
-	const r = await api<{ id: string }>(url, "/api/v1/towers", "POST", bearer(tok), { place_key: placeKey, folder: placeKey });
+	const r = await api<{ id: string }>(url, "/api/v1/towers", "POST", bearer(tok), { place_key: placeKey });
 	expect(r.status).toBe(201);
 	return r.body.id;
 }
