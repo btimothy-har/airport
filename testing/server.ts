@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -178,4 +179,15 @@ export function recordFetch(): { calls: RecordedCall[]; fetch: FetchLike } {
 		return globalThis.fetch(input, init);
 	};
 	return { calls, fetch: wrapped };
+}
+
+/** Marks a tower as ended by an earlier build in a test store (no runtime route can end a tower). */
+export function markTowerEnded(home: string, towerId: string, endedAt = 1): void {
+	const db = new Database(path.join(home, "airport.db"));
+	try {
+		db.run("PRAGMA busy_timeout = 5000");
+		db.run("UPDATE tower_state SET ended_at = ?, workspace_id = NULL WHERE tower_id = ?", [endedAt, towerId]);
+	} finally {
+		db.close(true);
+	}
 }

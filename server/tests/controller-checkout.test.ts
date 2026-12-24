@@ -181,31 +181,24 @@ describe("controller detached checkout through open_tower", () => {
 		expect(tabNews(shim.readLog())).toHaveLength(0);
 	});
 
-	test("blocked setup_command for A does not block B or ending A, and A aborts and cleans up without a tab", async () => {
+	test("blocked setup_command for A does not block opening B", async () => {
 		const { home, realHome } = mkDir();
 		const repoA = initGitRepo(path.join(realHome, "repo-a"));
 		const repoB = initGitRepo(path.join(realHome, "repo-b"));
 		const [enteredA, releaseA] = [path.join(realHome, "setup-a.entered"), path.join(realHome, "setup-a.release")];
-		const { shim, req, open, putPlace } = await startRig([space("sp-a", repoA)], { home, newTabTerminal: "t-b", newSpaceId: "sp-b" });
+		const { shim, open, putPlace } = await startRig([space("sp-a", repoA)], { home, newTabTerminal: "t-b", newSpaceId: "sp-b" });
 		await putPlace({ folder: repoA, setup_command: `touch "${enteredA}" && while [ ! -f "${releaseA}" ]; do sleep 0.02; done` });
 		const openA = open();
-		let twAId = "";
 		try {
 			await waitForFs(realHome, () => fs.existsSync(enteredA));
 			const openB = await open({ folder: repoB, restore: false });
 			expect(openB.status).toBe(200);
 			expect(await readJson<OpenTowerResponse>(openB)).toMatchObject({ created: true, workspace_id: "sp-b" });
-			const { towers } = await readJson<{ towers: Array<{ id: string }> }>(await req("GET", `/towers?place_key=${encodeURIComponent(repoA)}`));
-			expect(towers).toHaveLength(1);
-			twAId = towers[0]!.id;
-			const endA = await req("POST", `/towers/${twAId}/end`, {});
-			expect(endA.status).toBe(200);
-			expect((await readJson<{ ended: boolean }>(endA)).ended).toBe(true);
 		} finally { fs.writeFileSync(releaseA, "go"); }
-		expect((await openA).status).toBe(409);
-		expect(fs.existsSync(path.join(realHome, ".airport", "wt", "repo-a", `controller-${twAId}`))).toBe(false);
-		expect(git(repoA, ["worktree", "list", "--porcelain"])).not.toContain(`controller-${twAId}`);
-		expect(tabNews(shim.readLog()).map(t => t.space)).toEqual(["sp-b"]);
+		const resA = await openA;
+		expect(resA.status).toBe(200);
+		expect(await readJson<OpenTowerResponse>(resA)).toMatchObject({ created: true, workspace_id: "sp-a" });
+		expect(tabNews(shim.readLog()).map(t => t.space)).toEqual(["sp-b", "sp-a"]);
 	}, 20_000);
 
 	test("concurrent active open and explicit folder choose for the same place serialize under place_lock", async () => {

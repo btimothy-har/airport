@@ -380,9 +380,6 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
 }
 
 fn classify_transport_error(err: ureq::Error) -> TransportError {
-    if matches!(&err, ureq::Error::Timeout(_)) {
-        return TransportError::Fatal(ClientError::new(0, "timeout", err.to_string()));
-    }
     if let ureq::Error::Io(io_err) = &err
         && io_err.kind() == io::ErrorKind::ConnectionRefused
     {

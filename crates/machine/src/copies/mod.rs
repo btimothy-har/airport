@@ -412,7 +412,7 @@ pub use controller_fetch::{
 };
 
 mod partial;
-pub use partial::{PlaceSettings, ServerCopyOptions, checkout_kind, make_copy};
+pub use partial::{PlaceSettings, ServerCopyOptions, make_copy};
 
 #[cfg(test)]
 mod partial_tests;

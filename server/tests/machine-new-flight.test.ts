@@ -194,8 +194,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 			controller: { terminal: "t_ctrl_live", tab: "tab_1", since: 1000, launched: 1000 },
 		});
 		herdr.sendLabels("t_ctrl_live", { "airport.tower": tower.id, "airport.role": "controller" });
-		const endedTower = await human.agents.createTower({ place_key: repoB, label: "repo-b" });
-		await human.agents.endTower(endedTower.id);
 		const finishedCtrlTower = await human.agents.createTower({ place_key: repoB, label: "repo-b" });
 		await human.agents.updateTower(finishedCtrlTower.id, {
 			repo: { key: repoB, label: "repo-b", main: repoB },
@@ -326,7 +324,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		for (const [tid, body, substr] of [
 			[tower.id, { callsign: "falcon-10", title: "T", charter: "C" }, `flight falcon-10 (${created.flight.id}) exists already`],
 			[tower.id, { callsign: "heron-13", title: "T", charter: "C" }, "a closed flight of this tower had that name and still holds open tickets"],
-			[endedTower.id, { callsign: "wren-1", title: "T", charter: "C" }, "has ended"],
 		] as const) {
 			const r = await postNew(tid, body);
 			expect(r.status).toBe(409);

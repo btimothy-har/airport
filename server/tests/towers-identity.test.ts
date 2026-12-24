@@ -7,7 +7,6 @@ import { testServerEnv } from "../../testing/server.ts";
 
 type Tower = components["schemas"]["Tower"];
 type UpsertFlightRequest = components["schemas"]["UpsertFlightRequest"];
-type MintTokenResponse = components["schemas"]["MintTokenResponse"];
 
 const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../../target/debug/airport-server");
 const temps: string[] = [];
@@ -131,44 +130,6 @@ describe("towers identity and state split", () => {
 		expect(badScratch.status).toBe(403);
 	});
 
-	test("end_tower refuses while an open flight exists and succeeds when only closed flights remain", async () => {
-		const { url, token } = await startServer();
-
-		const tower = (await (
-			await fetch(`${url}/api/v1/towers`, {
-				method: "POST",
-				headers: { ...bearer(token), "content-type": "application/json" },
-				body: JSON.stringify({ place_key: "/repo/one", label: "one" }),
-			})
-		).json()) as Tower;
-
-		const put = await fetch(`${url}/api/v1/towers/${tower.id}/flights`, {
-			method: "POST",
-			headers: { ...bearer(token), "content-type": "application/json" },
-			body: JSON.stringify(sampleUpsert("falcon-11", "term-1", 100)),
-		});
-		expect(put.status).toBe(201);
-		const f1 = (await put.json()) as { id: string };
-
-		const endBlocked = await fetch(`${url}/api/v1/towers/${tower.id}/end`, {
-			method: "POST",
-			headers: bearer(token),
-		});
-		expect(endBlocked.status).toBe(409);
-
-		const del = await fetch(`${url}/api/v1/towers/${tower.id}/flights/${f1.id}?expected_terminal=term-1`, {
-			method: "DELETE",
-			headers: bearer(token),
-		});
-		expect(del.status).toBe(204);
-
-		const endOk = await fetch(`${url}/api/v1/towers/${tower.id}/end`, {
-			method: "POST",
-			headers: bearer(token),
-		});
-		expect(endOk.status).toBe(200);
-	});
-
 	test("subfolder tower keeps its own label distinct from its repository label", async () => {
 		const { url, token } = await startServer();
 
@@ -193,57 +154,5 @@ describe("towers identity and state split", () => {
 		const fetched = (await fetchedRes.json()) as Tower;
 		expect(fetched.label).toBe("web");
 		expect(fetched.repo?.label).toBe("app");
-	});
-
-	test("end_tower updates controller.since only when the controller had a live session", async () => {
-		const { url, token } = await startServer();
-
-		const makeTower = async (placeKey: string, terminal: string, tab: string) => {
-			const res = await fetch(`${url}/api/v1/towers`, {
-				method: "POST",
-				headers: { ...bearer(token), "content-type": "application/json" },
-				body: JSON.stringify({
-					place_key: placeKey,
-					controller: { terminal, tab, since: 1000, launched: 1000 },
-				}),
-			});
-			expect(res.status).toBe(201);
-			return (await res.json()) as Tower;
-		};
-
-		const liveTower = await makeTower("/work/end-live", "ctrl-live", "tab-live");
-		const mintRes = await fetch(`${url}/api/v1/tokens`, {
-			method: "POST",
-			headers: { ...bearer(token), "content-type": "application/json" },
-			body: JSON.stringify({ role: "controller", tower_id: liveTower.id }),
-		});
-		expect(mintRes.status).toBe(201);
-		const ctrlToken = fs.readFileSync(((await mintRes.json()) as MintTokenResponse).token_file, "utf8").trim();
-		const regRes = await fetch(`${url}/api/v1/towers/${liveTower.id}/sessions`, {
-			method: "POST",
-			headers: { ...bearer(ctrlToken), "content-type": "application/json" },
-			body: JSON.stringify({ run_id: "run-live-1", terminal: "ctrl-live" }),
-		});
-		expect(regRes.status).toBe(201);
-
-		const endAndReadController = async (towerId: string) => {
-			const endedRes = await fetch(`${url}/api/v1/towers/${towerId}/end`, {
-				method: "POST",
-				headers: bearer(token),
-			});
-			expect(endedRes.status).toBe(200);
-			const agents = (await (
-				await fetch(`${url}/api/v1/towers/${towerId}/agents`, { headers: bearer(token) })
-			).json()) as { agents: Array<{ kind: string; present: boolean; current_session_id: string | null; since: number }> };
-			const ctrl = agents.agents.find(a => a.kind === "controller")!;
-			expect(ctrl.present).toBe(false);
-			expect(ctrl.current_session_id).toBeNull();
-			return ctrl;
-		};
-
-		expect((await endAndReadController(liveTower.id)).since).toBeGreaterThan(1000);
-
-		const idleTower = await makeTower("/work/end-idle", "ctrl-idle", "tab-idle");
-		expect((await endAndReadController(idleTower.id)).since).toBe(1000);
 	});
 });

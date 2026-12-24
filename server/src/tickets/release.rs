@@ -1,40 +1,7 @@
-use crate::contract::ServerEvent;
-use crate::store::{StoreConfig, StoreError, internal};
-use crate::tickets::actors::ActorRef;
+use crate::store::{StoreError, internal};
 use crate::tickets::store::{StoredTicket, TICKET_FROM, TICKET_SELECT, row_to_stored_ticket};
 use airport_protocol::{AgentId, FlightId};
-use rusqlite::{OptionalExtension, Transaction, params};
-
-pub(crate) fn release_tickets_for_tower_tx(
-    tx: &Transaction<'_>,
-    cfg: StoreConfig,
-    tower_id: &str,
-    author: &ActorRef,
-    reason: &str,
-    now: i64,
-) -> Result<(Vec<i64>, Vec<ServerEvent>), StoreError> {
-    let held: Vec<StoredTicket> = tx
-        .prepare(&format!(
-            "SELECT {TICKET_SELECT} {TICKET_FROM}
-             WHERE t.state IN ('claimed', 'blocked') AND ha.tower_id = ?1
-             ORDER BY t.id ASC"
-        ))
-        .map_err(internal)?
-        .query_map(params![tower_id], row_to_stored_ticket)
-        .map_err(internal)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(internal)?;
-    let (released, events) = crate::tickets::updates::release_stored_tickets_tx(
-        tx,
-        cfg,
-        held,
-        author,
-        reason,
-        Some(tower_id),
-        now,
-    )?;
-    Ok((released.into_iter().map(|t| t.id).collect(), events))
-}
+use rusqlite::{OptionalExtension, params};
 
 pub(crate) enum ReleaseTarget {
     Flight(FlightId),
