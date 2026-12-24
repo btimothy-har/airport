@@ -289,16 +289,11 @@ describe("session conversation switch and set-once identity fields", () => {
 		]);
 	});
 
-	test("same-conversation re-register is an idempotent no-op, leaves set or null insert-only fields untouched, and PATCH returns 404", async () => {
+	async function setupFlight(placeKey: string) {
 		const { url, token } = await startServer();
 		const jh = { ...bearer(token), "content-type": "application/json" };
-
 		const tower = (await (
-			await fetch(`${url}/api/v1/towers`, {
-				method: "POST",
-				headers: jh,
-				body: JSON.stringify({ place_key: "/repo/set-once" }),
-			})
+			await fetch(`${url}/api/v1/towers`, { method: "POST", headers: jh, body: JSON.stringify({ place_key: placeKey }) })
 		).json()) as Tower;
 		const f1Res = await fetch(`${url}/api/v1/towers/${tower.id}/flights`, {
 			method: "POST",
@@ -307,7 +302,6 @@ describe("session conversation switch and set-once identity fields", () => {
 		});
 		expect(f1Res.status).toBe(201);
 		const f1 = (await f1Res.json()) as FlightRecord;
-
 		const postSession = async (body: Record<string, unknown>) => {
 			const res = await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, {
 				method: "POST",
@@ -317,67 +311,70 @@ describe("session conversation switch and set-once identity fields", () => {
 			expect(res.status).toBe(201);
 			return (await res.json()) as SessionView;
 		};
+		return { url, token, jh, tower, f1, postSession };
+	}
 
-		const s1 = await postSession({
-			run_id: "r1",
-			omp_session_id: "omp-1",
-			worktree: "/wt/a",
-			transcript_path: "/t/1.jsonl",
-		});
+	test("same-conversation re-register leaves null and set worktree, omp_session_id, and transcript_path untouched", async () => {
+		const { url, token, tower, f1, postSession } = await setupFlight("/repo/insert-only");
 
-		// Same values on re-register (POST) are an idempotent no-op.
-		const samePost = await postSession({
-			run_id: "r1",
-			omp_session_id: "omp-1",
-			worktree: "/wt/a",
-			transcript_path: "/t/1.jsonl",
-		});
-		expect(samePost.id).toBe(s1.id);
-
-		// PATCH /sessions/{id} is removed (404) and leaves the row untouched.
-		const patchRemoved = await fetch(`${url}/api/v1/towers/${tower.id}/sessions/${s1.id}`, {
-			method: "PATCH",
-			headers: jh,
-			body: JSON.stringify({ terminal: "t1", worktree: "/wt/other" }),
-		});
-		expect(patchRemoved.status).toBe(404);
-
-		// A later POST naming a different worktree or transcript_path for the same live conversation
-		// leaves the row untouched: no new row, no 409, and original worktree/transcript_path preserved.
-		const diffWtPost = await postSession({
-			run_id: "r1",
-			omp_session_id: "omp-1",
-			worktree: "/wt/other",
-			transcript_path: "/t/other.jsonl",
-		});
-		expect(diffWtPost).toMatchObject({
-			id: s1.id,
-			worktree: "/wt/a",
-			transcript_path: "/t/1.jsonl",
-			omp_session_id: "omp-1",
-			presence: "live",
-			ended_reason: null,
-		});
-
-		const rowsRes = await fetch(`${url}/api/v1/towers/${tower.id}/sessions?agent_id=${f1.pilot_agent_id}`, { headers: bearer(token) });
-		const rowsBody = (await rowsRes.json()) as SessionViewListResponse;
-		expect(rowsBody.sessions).toHaveLength(1);
-		expect(rowsBody.sessions[0]).toMatchObject({ id: s1.id, worktree: "/wt/a", omp_session_id: "omp-1", presence: "live" });
-
-		// A row inserted with null omp_session_id stays null on same-run re-register (no backfill and no switch).
-		const s2 = await postSession({ run_id: "r2" });
-		const s2Rereg = await postSession({
-			run_id: "r2",
+		const sNull = await postSession({ run_id: "r-null" });
+		expect(sNull).toMatchObject({ id: sNull.id, worktree: null, omp_session_id: null, transcript_path: null });
+		const lateExplicit = await postSession({
+			run_id: "r-null",
 			worktree: "/wt/late",
 			omp_session_id: "omp-late",
 			transcript_path: "/t/late.jsonl",
 		});
-		expect(s2Rereg).toMatchObject({
-			id: s2.id,
-			worktree: null,
-			omp_session_id: null,
-			transcript_path: null,
-			presence: "live",
+		expect(lateExplicit).toMatchObject({ id: sNull.id, worktree: null, omp_session_id: null, transcript_path: null, presence: "live" });
+		const lateOmittedRun = await postSession({
+			worktree: "/wt/late-2",
+			omp_session_id: "omp-late-2",
+			transcript_path: "/t/late-2.jsonl",
 		});
+		expect(lateOmittedRun).toMatchObject({ id: sNull.id, worktree: null, omp_session_id: null, transcript_path: null, presence: "live" });
+
+		const sSet = await postSession({
+			run_id: "r-set",
+			omp_session_id: "omp-1",
+			worktree: "/wt/a",
+			transcript_path: "/t/1.jsonl",
+		});
+		expect(sSet.id).not.toBe(sNull.id);
+		expect((await postSession({ run_id: "r-set", omp_session_id: "omp-1", worktree: "/wt/a", transcript_path: "/t/1.jsonl" })).id).toBe(sSet.id);
+		const diffPost = await postSession({
+			run_id: "r-set",
+			omp_session_id: "omp-1",
+			worktree: "/wt/other",
+			transcript_path: "/t/other.jsonl",
+		});
+		expect(diffPost).toMatchObject({ id: sSet.id, worktree: "/wt/a", omp_session_id: "omp-1", transcript_path: "/t/1.jsonl", presence: "live", ended_reason: null });
+
+		const listed = ((await (await fetch(`${url}/api/v1/towers/${tower.id}/sessions?agent_id=${f1.pilot_agent_id}`, { headers: bearer(token) })).json()) as SessionViewListResponse).sessions;
+		expect(listed).toHaveLength(2);
+		expect(listed[0]).toMatchObject({ id: sNull.id, worktree: null, omp_session_id: null, transcript_path: null, ended_reason: "replaced" });
+		expect(listed[1]).toMatchObject({ id: sSet.id, worktree: "/wt/a", omp_session_id: "omp-1", transcript_path: "/t/1.jsonl", presence: "live" });
+	});
+
+	test("PATCH /sessions/{id} and {encoded_key} return 404 and leave the row untouched", async () => {
+		const { url, token, jh, tower, f1, postSession } = await setupFlight("/repo/patch-removed");
+		const s1 = await postSession({
+			run_id: "r1",
+			worktree: "/wt/original",
+			omp_session_id: "omp-original",
+			transcript_path: "/t/original.jsonl",
+		});
+
+		for (const ref of [s1.id, encodeURIComponent(s1.key)]) {
+			const res = await fetch(`${url}/api/v1/towers/${tower.id}/sessions/${ref}`, {
+				method: "PATCH",
+				headers: jh,
+				body: JSON.stringify({ terminal: "t1", worktree: "/wt/changed", omp_session_id: "omp-changed", transcript_path: "/t/changed.jsonl" }),
+			});
+			expect(res.status, `PATCH ref=${ref}`).toBe(404);
+		}
+
+		const listed = ((await (await fetch(`${url}/api/v1/towers/${tower.id}/sessions?agent_id=${f1.pilot_agent_id}`, { headers: bearer(token) })).json()) as SessionViewListResponse).sessions;
+		expect(listed).toHaveLength(1);
+		expect(listed[0]).toMatchObject({ id: s1.id, worktree: "/wt/original", omp_session_id: "omp-original", transcript_path: "/t/original.jsonl", presence: "live" });
 	});
 });

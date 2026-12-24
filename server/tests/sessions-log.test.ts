@@ -158,7 +158,7 @@ describe("append-only sessions log, omp uniqueness, and condition ack resets", (
 		});
 		expect(ompConflict.status).toBe(409);
 		const jh = { ...bearer(token), "content-type": "application/json" };
-		// Put falcon-11 into a real `held` condition, ack it, then same-run re-register (run_id: "r1") keeps the ack and does not backfill null fields.
+		// Put falcon-11 into a real `held` condition, ack it, then same-run re-register (run_id: "r1") keeps the ack (B5).
 		const f1TokFile = ((await (await fetch(`${url}/api/v1/tokens`, { method: "POST", headers: jh, body: JSON.stringify({ role: "pilot", tower_id: tower.id, flight_id: f1.id }) })).json()) as { token_file: string }).token_file;
 		const f1Jh = { ...bearer(fs.readFileSync(f1TokFile, "utf8").trim()), "content-type": "application/json" };
 		const planRes = await fetch(`${url}/api/v1/plans/flight`, { method: "POST", headers: f1Jh, body: JSON.stringify({ flight_id: f1.id, base: "main", objectives: ["o"], tickets: [], steps: [{ id: "r", kind: "research", goal: "g", criteria: ["ok"] }, { id: "b", kind: "build", goal: "g", criteria: ["ok"] }] }) });
@@ -169,7 +169,6 @@ describe("append-only sessions log, omp uniqueness, and condition ack resets", (
 		expect((await fetch(`${url}/api/v1/towers/${tower.id}/inbox/read`, { method: "POST", headers: jh, body: JSON.stringify({ conditions: [{ flight_id: f1.id, flight_terminal: "falcon-11@t1", condition: "held", hold_number: 1 }] }) })).status).toBe(200);
 		const sameRun = (await (await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, { method: "POST", headers: jh, body: JSON.stringify({ agent_id: f1.pilot_agent_id, terminal: "t1", run_id: "r1", worktree: "/wt/falcon-11" }) })).json()) as SessionView;
 		expect(sameRun.id).toBe(s1.id);
-		expect(sameRun.worktree).toBeNull();
 		const stateAfterSameRun = (await (await fetch(`${url}/api/v1/towers/${tower.id}/controller`, { headers: bearer(token) })).json()) as ControllerState;
 		expect(stateAfterSameRun.conditions.some(c => c.flight_terminal === "falcon-11@t1" && c.condition === "held")).toBe(true);
 		// New run_id "r2" marks s1 ended_reason="replaced" and inserts new run s2.
@@ -192,7 +191,7 @@ describe("append-only sessions log, omp uniqueness, and condition ack resets", (
 		expect(history.sessions[0]!.ended_reason).toBe("replaced");
 		expect(history.sessions[1]!.id).toBe(s2.id);
 		expect(history.sessions[1]!.ended_at).toBeNull();
-		// Once s1 ended, omp-1 can be reused by f2; re-registering ended r1 returns 409; PATCH /sessions/{id} returns 404; DELETE /sessions returns 405.
+		// Once s1 ended, omp-1 can be reused by f2; re-registering ended r1 returns 409; DELETE /sessions returns 405.
 		expect(
 			(
 				await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, {
@@ -211,15 +210,6 @@ describe("append-only sessions log, omp uniqueness, and condition ack resets", (
 				})
 			).status,
 		).toBe(409);
-		expect(
-			(
-				await fetch(`${url}/api/v1/towers/${tower.id}/sessions/${s1.id}`, {
-					method: "PATCH",
-					headers: { ...bearer(token), "content-type": "application/json" },
-					body: JSON.stringify({ worktree: "/wt/other" }),
-				})
-			).status,
-		).toBe(404);
 		expect((await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, { method: "DELETE", headers: bearer(token) })).status).toBe(405);
 
 		// Closing f1 ends s2 with ended_reason="closed" without deleting it and clears agent present/current_session_id.
@@ -276,10 +266,9 @@ describe("append-only sessions log, omp uniqueness, and condition ack resets", (
 		expect((await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, { method: "POST", headers: jsonHdrs(token), body: JSON.stringify({ agent_id: f1.pilot_agent_id, key: `${tower.id}/heron-22@t2`, terminal: "t2" }) })).status).toBe(400);
 		expect((await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, { method: "POST", headers: jsonHdrs(token), body: JSON.stringify({ key: `${tower.id}/falcon-11@t1`, terminal: "t2" }) })).status).toBe(400);
 
-		// Pilot A gets 403 on POST with pilot B's agent_id; PATCH route is removed (404).
+		// Pilot A gets 403 on POST with pilot B's agent_id.
 		const minted = (await (await fetch(`${url}/api/v1/tokens`, { method: "POST", headers: jsonHdrs(token), body: JSON.stringify({ role: "pilot", tower_id: tower.id, flight_id: f1.id }) })).json()) as { token_file: string };
 		const pilotATok = fs.readFileSync(minted.token_file, "utf8").trim();
 		expect((await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, { method: "POST", headers: jsonHdrs(pilotATok), body: JSON.stringify({ agent_id: f2.pilot_agent_id, terminal: "t1" }) })).status).toBe(403);
-		expect((await fetch(`${url}/api/v1/towers/${tower.id}/sessions/${ctrlSess.id}`, { method: "PATCH", headers: jsonHdrs(pilotATok), body: JSON.stringify({ worktree: "/wt/hijack" }) })).status).toBe(404);
 	});
 });

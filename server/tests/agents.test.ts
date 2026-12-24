@@ -386,7 +386,7 @@ describe("agents flights endpoints", () => {
 });
 
 describe("agents sessions endpoints", () => {
-	test("sessions enforce append-only order, re-register preservation, literal prefix matching, and refuse PATCH/DELETE", async () => {
+	test("sessions enforce append-only order, re-register preservation, literal prefix matching, and refuse DELETE", async () => {
 		const home = mkHome();
 		const first = await startServer(home);
 		const { url, auth } = first;
@@ -404,7 +404,7 @@ describe("agents sessions endpoints", () => {
 
 		await putTestFlight(url, auth, towerId, "fix-build", { terminal: "s1" });
 		await putTestFlight(url, auth, towerId, "fixxbuild", { terminal: "s5" });
-		const s1 = await register(`${towerId}/fix-build@s1`, "s1", "r1");
+		await register(`${towerId}/fix-build@s1`, "s1", "r1");
 		await register(`${towerId}/fixxbuild@s5`, "s5", "r5");
 		const s2 = await register(`${towerId}/fix-build@s2`, "s2", "r2", { worktree: "/tmp/wt-s2", omp_session_id: "omp-2" });
 		expect(s2).toMatchObject({
@@ -414,13 +414,6 @@ describe("agents sessions endpoints", () => {
 			omp_session_id: "omp-2",
 		});
 
-		// PATCH /sessions/{id} is removed (404).
-		const removedPatch = await fetch(`${url}/api/v1/towers/${towerId}/sessions/${encodeURIComponent(s1.id!)}`, {
-			method: "PATCH",
-			headers: { ...auth, "content-type": "application/json" },
-			body: JSON.stringify({ worktree: "/tmp/bad" }),
-		});
-		expect(removedPatch.status).toBe(404);
 		// Re-registering the live session preserves existing fields rather than clearing them.
 		const rereg = await register(`${towerId}/fix-build@s2`, "s2");
 		expect(rereg).toMatchObject({ key: `${towerId}/fix-build@s2`, terminal: "s2", worktree: "/tmp/wt-s2", omp_session_id: "omp-2" });

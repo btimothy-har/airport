@@ -151,15 +151,13 @@ describe("the flight's session", () => {
 		expect((await sessionRowOf(flight))?.worktree).toBe(flight.dir);
 	});
 
-	test("a flight's session facts are insert-only on same-conversation re-register, and a new omp session id opens a new session row", async () => {
+	test("a turn keeps the row; a new omp session id opens a new row", async () => {
 		const flight = await boot(FLIGHT_ENV);
 		await upsertAlphaFlight(flight);
 		await flight.fire("session_start");
 		const turn = () => flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
 		const firstRow = await sessionRowOf(flight);
 		expect(firstRow?.omp_session_id).toBe("omp-1");
-		const rereg = await flight.server!.admin.agents.registerSession(flight.space, { key: sessionKeyOf(flight), terminal: "t7", run_id: firstRow!.run_id, worktree: "/tmp/other-wt", omp_session_id: "omp-1" });
-		expect(rereg).toMatchObject({ id: firstRow!.id, worktree: flight.dir, omp_session_id: "omp-1" });
 		await turn();
 		expect((await sessionRowOf(flight))?.id).toBe(firstRow!.id);
 		flight.sessionId = "omp-2";

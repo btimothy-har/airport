@@ -115,7 +115,6 @@ describe("agents client", () => {
 		});
 		await agents.registerSession(towerId, { key: `${towerId}/f1@p1`, terminal: "p1", omp_session_id: "omp-1" });
 		await agents.registerSession(towerId, { key: `${towerId}/f2@p2`, terminal: "p2" });
-		expect("updateSession" in agents).toBe(false);
 		expect(await agents.listSessions(towerId, `${towerId}/f1@`)).toMatchObject([
 			{ key: `${towerId}/f1@p1`, terminal: "p1", omp_session_id: "omp-1", worktree: null },
 		]);
