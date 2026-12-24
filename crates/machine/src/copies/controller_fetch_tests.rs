@@ -1,6 +1,7 @@
 use super::*;
 use crate::copies::test_support::{
-    FixedClock, Intercept, SandboxRunner, Scratch, commit_file, fixed_time, run_git,
+    FixedClock, Intercept, SandboxRunner, Scratch, cmd_out, commit_file, fixed_time, git_exit,
+    run_git,
 };
 use crate::copies::{RandomUuid, ServerCopyOptions, make_controller_checkout};
 use crate::host::env_of;
@@ -23,7 +24,7 @@ fn make_checkout(s: &Scratch, tower_id: &str) -> std::path::PathBuf {
 }
 
 #[test]
-fn origin_fetch_reports_behind_count_and_leaves_checkout_untouched() {
+fn origin_fetch_uses_timeout_and_batch_mode_and_leaves_checkout_untouched() {
     let s = Scratch::new("ctrl-fetch-origin");
     let checkout = make_checkout(&s, "tw_origin1");
     let head_before = run_git(&checkout, &["rev-parse", "HEAD"]);
@@ -45,7 +46,6 @@ fn origin_fetch_reports_behind_count_and_leaves_checkout_untouched() {
         target,
         DefaultBranchTarget {
             branch: "main".into(),
-            target_ref: "refs/remotes/origin/main".into(),
             target_sha: tip.clone(),
         }
     );
@@ -55,25 +55,7 @@ fn origin_fetch_reports_behind_count_and_leaves_checkout_untouched() {
         .iter()
         .find(|(prog, args, ..)| prog == "git" && args.iter().any(|a| a == "fetch"))
         .expect("expected a git fetch invocation");
-    assert!(
-        fetch_call.1.windows(5).any(|w| w
-            == [
-                "-c",
-                "gc.auto=0",
-                "fetch",
-                "origin",
-                "+refs/heads/main:refs/remotes/origin/main"
-            ]),
-        "unexpected fetch args: {:?}",
-        fetch_call.1
-    );
     assert_eq!(fetch_call.3, Some(NET_TIMEOUT));
-    assert!(
-        fetch_call
-            .2
-            .iter()
-            .any(|(k, v)| k == "GIT_TERMINAL_PROMPT" && v == "0")
-    );
     assert!(
         fetch_call
             .2
@@ -82,21 +64,6 @@ fn origin_fetch_reports_behind_count_and_leaves_checkout_untouched() {
     );
     drop(calls);
 
-    let status = inspect_checkout_status(&SandboxRunner, &checkout, &target)
-        .expect("inspect checkout status");
-    assert_eq!(
-        status,
-        CheckoutStatus {
-            head: head_before.clone(),
-            target: tip,
-            branch: "main".into(),
-            behind: 2,
-        }
-    );
-    assert_eq!(
-        read_checkout_head(&SandboxRunner, &checkout),
-        Some(head_before.clone())
-    );
     assert_eq!(run_git(&checkout, &["rev-parse", "HEAD"]), head_before);
     assert_eq!(
         run_git(&checkout, &["status", "--porcelain"]),
@@ -113,73 +80,253 @@ fn origin_fetch_reports_behind_count_and_leaves_checkout_untouched() {
 }
 
 #[test]
-fn origin_without_symbolic_head_uses_ls_remote_symref() {
-    let s = Scratch::new("ctrl-fetch-symref");
-    run_git(
-        &s.main_dir,
-        &["symbolic-ref", "-d", "refs/remotes/origin/HEAD"],
-    );
+fn fetch_leaves_fetch_head_untouched_and_skips_remote_tags() {
+    let s = Scratch::new("ctrl-fetch-no-side-effects");
+    let fetch_head = s.main_dir.join(".git/FETCH_HEAD");
+    fs::write(&fetch_head, "sentinel-fetch-head\n").unwrap();
 
-    let tip = commit_file(&s.peer, "next.txt", "next\n");
-    run_git(&s.peer, &["push", "-q", "origin", "main"]);
+    commit_file(&s.peer, "tagged.txt", "tag\n");
+    run_git(&s.peer, &["tag", "v1.0"]);
+    run_git(&s.peer, &["push", "-q", "origin", "main", "refs/tags/v1.0"]);
 
     let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
     let ctx = s.ctx(&SandboxRunner, &env, &clock, &RandomUuid);
-    let target = fetch_default_branch(&ctx, &s.repo("app")).expect("fetch via ls-remote");
+    fetch_default_branch(&ctx, &s.repo("app")).expect("fetch default branch");
 
     assert_eq!(
-        target,
-        DefaultBranchTarget {
-            branch: "main".into(),
-            target_ref: "refs/remotes/origin/main".into(),
-            target_sha: tip,
-        }
+        fs::read_to_string(&fetch_head).unwrap(),
+        "sentinel-fetch-head\n"
+    );
+    assert_ne!(
+        git_exit(
+            &s.main_dir,
+            &["show-ref", "--verify", "--quiet", "refs/tags/v1.0"]
+        ),
+        0,
+        "fetch must not import remote tags"
     );
 }
 
 #[test]
-fn broken_origin_fails_closed() {
-    let s = Scratch::new("ctrl-fetch-broken");
-    run_git(
-        &s.main_dir,
-        &[
-            "remote",
-            "set-url",
-            "origin",
-            "file:///nonexistent-remote-path",
-        ],
-    );
+fn inspect_checkout_status_counts_not_moved_behind_force_back_and_diverged() {
+    enum Case {
+        NotMoved,
+        BehindTwo,
+        ForcePushedBack,
+        Diverged,
+    }
+    let rows = [
+        ("not moved", Case::NotMoved, 0u32, 0u32),
+        ("behind by two", Case::BehindTwo, 0, 2),
+        ("force-pushed backwards", Case::ForcePushedBack, 1, 0),
+        ("diverged", Case::Diverged, 1, 1),
+    ];
+    for (label, case, want_ahead, want_behind) in rows {
+        let s = Scratch::new(&format!("ctrl-status-{}", label.replace([' ', '-'], "_")));
+        let base_tip = run_git(&s.peer, &["rev-parse", "HEAD"]);
+        let checkout = match case {
+            Case::NotMoved | Case::BehindTwo => make_checkout(&s, "tw_status"),
+            Case::ForcePushedBack | Case::Diverged => {
+                commit_file(&s.peer, "extra.txt", "extra\n");
+                run_git(&s.peer, &["push", "-q", "origin", "main"]);
+                make_checkout(&s, "tw_status")
+            }
+        };
+        let head = run_git(&checkout, &["rev-parse", "HEAD"]);
+        let want_target = match case {
+            Case::NotMoved => head.clone(),
+            Case::BehindTwo => {
+                commit_file(&s.peer, "first.txt", "1\n");
+                let tip = commit_file(&s.peer, "second.txt", "2\n");
+                run_git(&s.peer, &["push", "-q", "origin", "main"]);
+                tip
+            }
+            Case::ForcePushedBack => {
+                run_git(&s.peer, &["reset", "--hard", &base_tip]);
+                run_git(&s.peer, &["push", "-q", "--force", "origin", "main"]);
+                base_tip
+            }
+            Case::Diverged => {
+                run_git(&s.peer, &["reset", "--hard", &base_tip]);
+                let tip = commit_file(&s.peer, "other.txt", "other\n");
+                run_git(&s.peer, &["push", "-q", "--force", "origin", "main"]);
+                tip
+            }
+        };
 
-    let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
-    let ctx = s.ctx(&SandboxRunner, &env, &clock, &RandomUuid);
-    let err = fetch_default_branch(&ctx, &s.repo("app")).expect_err("broken origin must fail");
-    assert!(
-        err.message.contains("git fetch origin"),
-        "unexpected error: {}",
-        err.message
-    );
-    assert_eq!(
-        read_checkout_head(&SandboxRunner, &s.root.join("missing-checkout")),
-        None
-    );
+        let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
+        let ctx = s.ctx(&SandboxRunner, &env, &clock, &RandomUuid);
+        let target = fetch_default_branch(&ctx, &s.repo("app")).expect(label);
+        let status = inspect_checkout_status(&SandboxRunner, &checkout, &target).expect(label);
+        assert_eq!(
+            status,
+            CheckoutStatus {
+                head: head.clone(),
+                target: want_target,
+                branch: "main".into(),
+                ahead: want_ahead,
+                behind: want_behind,
+            },
+            "case: {label}"
+        );
+        assert_eq!(
+            read_checkout_head(&SandboxRunner, &checkout),
+            Some(head),
+            "case: {label}"
+        );
+    }
+}
+
+#[test]
+fn origin_default_branch_resolution_handles_missing_dangling_and_renamed_head() {
+    enum Case {
+        MissingOriginHead,
+        DanglingLocalOriginHead,
+        RenamedOnRemote,
+    }
+    for (label, case) in [
+        ("missing origin/HEAD", Case::MissingOriginHead),
+        ("dangling local origin/HEAD", Case::DanglingLocalOriginHead),
+        ("renamed default branch on remote", Case::RenamedOnRemote),
+    ] {
+        let s = Scratch::new(&format!("ctrl-origin-{}", label.replace([' ', '/'], "_")));
+        let (want_branch, want_tip) = match case {
+            Case::MissingOriginHead => {
+                run_git(
+                    &s.main_dir,
+                    &["symbolic-ref", "-d", "refs/remotes/origin/HEAD"],
+                );
+                let tip = commit_file(&s.peer, "next.txt", "next\n");
+                run_git(&s.peer, &["push", "-q", "origin", "main"]);
+                ("main", tip)
+            }
+            Case::DanglingLocalOriginHead => {
+                run_git(
+                    &s.main_dir,
+                    &["update-ref", "-d", "refs/remotes/origin/main"],
+                );
+                let tip = commit_file(&s.peer, "next.txt", "next\n");
+                run_git(&s.peer, &["push", "-q", "origin", "main"]);
+                ("main", tip)
+            }
+            Case::RenamedOnRemote => {
+                run_git(&s.peer, &["checkout", "-q", "-b", "trunk"]);
+                let tip = commit_file(&s.peer, "trunk.txt", "trunk\n");
+                run_git(&s.peer, &["push", "-q", "origin", "trunk"]);
+                run_git(&s.origin, &["symbolic-ref", "HEAD", "refs/heads/trunk"]);
+                run_git(&s.peer, &["push", "-q", "origin", ":main"]);
+                ("trunk", tip)
+            }
+        };
+
+        let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
+        let ctx = s.ctx(&SandboxRunner, &env, &clock, &RandomUuid);
+        let target = fetch_default_branch(&ctx, &s.repo("app")).expect(label);
+        assert_eq!(
+            target,
+            DefaultBranchTarget {
+                branch: want_branch.into(),
+                target_sha: want_tip,
+            },
+            "case: {label}"
+        );
+        if matches!(case, Case::RenamedOnRemote) {
+            assert_eq!(
+                run_git(&s.main_dir, &["symbolic-ref", "refs/remotes/origin/HEAD"]),
+                "refs/remotes/origin/main",
+                "fetch must never rewrite refs/remotes/origin/HEAD"
+            );
+        }
+    }
+}
+
+#[test]
+fn fetch_failure_cases_fail_closed() {
+    enum Case {
+        BrokenUrl,
+        Timeout,
+        DeletedDefaultBranch,
+        RemoteGetUrlError,
+    }
+    let rows = [
+        ("broken URL", Case::BrokenUrl, "git fetch origin"),
+        ("timeout", Case::Timeout, "timed out"),
+        (
+            "deleted default branch",
+            Case::DeletedDefaultBranch,
+            "git fetch origin",
+        ),
+        (
+            "remote get-url error",
+            Case::RemoteGetUrlError,
+            "remote get-url",
+        ),
+    ];
+    for (label, case, want_fragment) in rows {
+        let s = Scratch::new(&format!("ctrl-fail-{}", label.replace(' ', "_")));
+        let runner = Intercept::new(|p, a, _| match case {
+            Case::Timeout if p == "git" && a.contains(&"fetch") => {
+                Some(cmd_out(124, "", "timed out after 120000 ms"))
+            }
+            Case::RemoteGetUrlError
+                if p == "git" && a.ends_with(&["remote", "get-url", "origin"]) =>
+            {
+                Some(cmd_out(128, "", "fatal: corrupt config\n"))
+            }
+            _ => None,
+        });
+        match case {
+            Case::BrokenUrl => {
+                run_git(
+                    &s.main_dir,
+                    &[
+                        "remote",
+                        "set-url",
+                        "origin",
+                        "file:///nonexistent-remote-path",
+                    ],
+                );
+            }
+            Case::DeletedDefaultBranch => {
+                run_git(&s.origin, &["symbolic-ref", "HEAD", "refs/heads/ghost"]);
+                run_git(&s.peer, &["push", "-q", "origin", ":main"]);
+            }
+            Case::Timeout | Case::RemoteGetUrlError => {}
+        }
+
+        let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
+        let ctx = s.ctx(&runner, &env, &clock, &RandomUuid);
+        let err = fetch_default_branch(&ctx, &s.repo("app"))
+            .expect_err(&format!("{label} must fail closed"));
+        assert!(
+            err.message.contains(want_fragment),
+            "case {label}: expected `{want_fragment}` in `{}`",
+            err.message
+        );
+    }
 }
 
 #[test]
 fn no_origin_resolves_local_main_and_master_without_fetch() {
-    for branch_name in ["main", "master"] {
+    for (branch_name, want_ok) in [("main", true), ("master", true), ("dev", false)] {
         let s = Scratch::new(&format!("ctrl-fetch-local-{branch_name}"));
         run_git(&s.main_dir, &["remote", "remove", "origin"]);
-        if branch_name == "master" {
-            run_git(&s.main_dir, &["branch", "-m", "main", "master"]);
+        if branch_name != "main" {
+            run_git(&s.main_dir, &["branch", "-m", "main", branch_name]);
+        }
+
+        let runner = Intercept::new(|_, _, _| None);
+        let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
+        let ctx = s.ctx(&runner, &env, &clock, &RandomUuid);
+
+        if !want_ok {
+            assert!(fetch_default_branch(&ctx, &s.repo("app")).is_err());
+            continue;
         }
 
         let checkout = make_checkout(&s, &format!("tw_local_{branch_name}"));
         let head_before = run_git(&checkout, &["rev-parse", "HEAD"]);
         let tip = commit_file(&s.main_dir, "local.txt", "local\n");
-
-        let runner = Intercept::new(|_, _, _| None);
-        let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
-        let ctx = s.ctx(&runner, &env, &clock, &RandomUuid);
 
         let target =
             fetch_default_branch(&ctx, &s.repo("app")).expect("resolve local default branch");
@@ -187,7 +334,6 @@ fn no_origin_resolves_local_main_and_master_without_fetch() {
             target,
             DefaultBranchTarget {
                 branch: branch_name.into(),
-                target_ref: format!("refs/heads/{branch_name}"),
                 target_sha: tip.clone(),
             }
         );
@@ -207,67 +353,75 @@ fn no_origin_resolves_local_main_and_master_without_fetch() {
                 head: head_before,
                 target: tip,
                 branch: branch_name.into(),
+                ahead: 0,
                 behind: 1,
             }
         );
     }
-
-    let s = Scratch::new("ctrl-fetch-local-none");
-    run_git(&s.main_dir, &["remote", "remove", "origin"]);
-    run_git(&s.main_dir, &["branch", "-m", "main", "dev"]);
-    let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
-    let ctx = s.ctx(&SandboxRunner, &env, &clock, &RandomUuid);
-    assert!(fetch_default_branch(&ctx, &s.repo("app")).is_err());
 }
 
 #[test]
-fn fetch_default_branch_serializes_with_checkout_creation_on_same_repo() {
+fn head_reads_bound_ceiling_and_validate_oid_length() {
+    let s = Scratch::new("ctrl-fetch-ceiling");
+    let lost_git = s.main_dir.join("lost-git-checkout");
+    fs::create_dir_all(&lost_git).unwrap();
+    let target = DefaultBranchTarget {
+        branch: "main".into(),
+        target_sha: run_git(&s.main_dir, &["rev-parse", "HEAD"]),
+    };
+
+    assert_eq!(read_checkout_head(&SandboxRunner, &lost_git), None);
+    assert!(inspect_checkout_status(&SandboxRunner, &lost_git, &target).is_err());
+    assert_eq!(
+        read_checkout_head(&SandboxRunner, &s.root.join("missing-checkout")),
+        None
+    );
+
+    let sha256 = "a".repeat(64);
+    let sha256_runner = Intercept::new(|p, a, _| {
+        if p == "git" && a.contains(&"rev-parse") {
+            Some(cmd_out(0, &format!("{sha256}\n"), ""))
+        } else if p == "git" && a.contains(&"rev-list") {
+            Some(cmd_out(0, "0\t3\n", ""))
+        } else {
+            None
+        }
+    });
+    assert_eq!(
+        read_checkout_head(&sha256_runner, &lost_git),
+        Some(sha256.clone())
+    );
+    let status = inspect_checkout_status(&sha256_runner, &lost_git, &target).unwrap();
+    assert_eq!((status.head, status.ahead, status.behind), (sha256, 0, 3));
+
+    let bad_oid = Intercept::new(|p, a, _| {
+        (p == "git" && a.contains(&"rev-parse")).then(|| cmd_out(0, "not-a-sha\n", ""))
+    });
+    assert_eq!(read_checkout_head(&bad_oid, &lost_git), None);
+    assert!(inspect_checkout_status(&bad_oid, &lost_git, &target).is_err());
+}
+
+#[test]
+fn try_fetch_default_branch_skips_when_fetch_lock_is_held() {
     use crate::run::RunOptions;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Mutex, mpsc};
     use std::thread;
     use std::time::Duration;
 
-    let repo_a = Scratch::new("ctrl-fetch-lock-a");
-    let repo_b = Scratch::new("ctrl-fetch-lock-b");
-    #[cfg(unix)]
-    let link_a = {
-        let link = repo_a.home.join("repo-a-link");
-        std::os::unix::fs::symlink(&repo_a.main_dir, &link).unwrap();
-        link
-    };
-    #[cfg(not(unix))]
-    let link_a = repo_a.main_dir.clone();
-
-    let ((f1_tx, f1_rx), (f2_tx, f2_rx), (go_tx, go_rx)) =
-        (mpsc::channel(), mpsc::channel(), mpsc::channel());
-    let (f1_tx, f2_tx, go_rx) = (
-        Mutex::new(Some(f1_tx)),
-        Mutex::new(Some(f2_tx)),
-        Mutex::new(Some(go_rx)),
-    );
-    let (active, max_active, fetches) = (
-        AtomicUsize::new(0),
-        AtomicUsize::new(0),
-        AtomicUsize::new(0),
-    );
-    let runner = Intercept::new(|p, a, opts| {
+    let s = Scratch::new("ctrl-fetch-trylock");
+    let ((in_fetch_tx, in_fetch_rx), (release_tx, release_rx)) = (mpsc::channel(), mpsc::channel());
+    let (in_fetch_tx, release_rx) = (Mutex::new(Some(in_fetch_tx)), Mutex::new(Some(release_rx)));
+    let blocking_runner = Intercept::new(|p, a, opts| {
         if p != "git" || !a.contains(&"fetch") {
             return None;
         }
-        let idx = fetches.fetch_add(1, Ordering::SeqCst);
-        max_active.fetch_max(active.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
-        if idx == 0 {
-            if let Some(tx) = f1_tx.lock().unwrap().take() {
-                let _ = tx.send(());
-            }
-            if let Some(rx) = go_rx.lock().unwrap().take() {
-                let _ = rx.recv();
-            }
-        } else if let Some(tx) = f2_tx.lock().unwrap().take() {
+        if let Some(tx) = in_fetch_tx.lock().unwrap().take() {
             let _ = tx.send(());
         }
-        let out = SandboxRunner.run(
+        if let Some(rx) = release_rx.lock().unwrap().take() {
+            let _ = rx.recv();
+        }
+        Some(SandboxRunner.run(
             p,
             a,
             RunOptions {
@@ -277,58 +431,38 @@ fn fetch_default_branch_serializes_with_checkout_creation_on_same_repo() {
                 timeout: opts.timeout,
                 stdin_file: opts.stdin_file,
             },
-        );
-        active.fetch_sub(1, Ordering::SeqCst);
-        Some(out)
+        ))
     });
 
-    let a = repo_a.repo("app");
-    let a_link = Repo {
-        main: link_a,
-        label: "app".into(),
-    };
-    thread::scope(|s| {
-        let t1 = s.spawn(|| {
+    let repo = s.repo("app");
+    thread::scope(|scope| {
+        let holder = scope.spawn(|| {
             let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
-            fetch_default_branch(&repo_a.ctx(&runner, &env, &clock, &RandomUuid), &a).unwrap()
-        });
-        f1_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-
-        let (env_b, clock_b) = (env_of(&[]), FixedClock(fixed_time()));
-        let b = repo_b.repo("web");
-        assert_eq!(
-            fetch_default_branch(
-                &repo_b.ctx(&SandboxRunner, &env_b, &clock_b, &RandomUuid),
-                &b
-            )
-            .unwrap()
-            .branch,
-            "main"
-        );
-
-        let t2 = s.spawn(|| {
-            let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
-            let ctx = repo_a.ctx(&runner, &env, &clock, &RandomUuid);
+            let ctx = s.ctx(&blocking_runner, &env, &clock, &RandomUuid);
             let opts = ServerCopyOptions {
-                tower_dir: &repo_a.main_dir,
+                tower_dir: &s.main_dir,
                 place: None,
             };
-            make_controller_checkout(&ctx, &a_link, "tw_lock_test", opts).unwrap()
+            make_controller_checkout(&ctx, &repo, "tw_trylock", opts).unwrap()
         });
-        assert!(
-            f2_rx.recv_timeout(Duration::from_millis(80)).is_err(),
-            "checkout creation on the same repo must wait for active fetch_default_branch"
+        in_fetch_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        let probe_runner = Intercept::new(|_, _, _| None);
+        let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
+        let probe_ctx = s.ctx(&probe_runner, &env, &clock, &RandomUuid);
+        assert_eq!(
+            try_fetch_default_branch(&probe_ctx, &repo).unwrap(),
+            None,
+            "try_fetch_default_branch must skip while another operation holds the fetch lock"
         );
-        go_tx.send(()).unwrap();
-        f2_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_eq!(t1.join().unwrap().branch, "main");
-        assert!(t2.join().unwrap().path.join(".git").is_file());
+        assert!(probe_runner.git_calls().is_empty());
+
+        release_tx.send(()).unwrap();
+        assert!(holder.join().unwrap().path.join(".git").is_file());
+
+        let target = try_fetch_default_branch(&probe_ctx, &repo)
+            .unwrap()
+            .expect("try_fetch_default_branch must succeed once lock is released");
+        assert_eq!(target.branch, "main");
     });
-    assert_eq!(
-        (
-            fetches.load(Ordering::SeqCst),
-            max_active.load(Ordering::SeqCst)
-        ),
-        (2, 1)
-    );
 }
