@@ -10,7 +10,6 @@ use airport_machine::copies::{
     CopyContext, CopyError, RandomUuid, Repo, ServerCopyOptions, could_not_make, drop_fresh,
     make_copy,
 };
-use airport_machine::flight_state::{flight_of_session, tower_session_prefix};
 use airport_machine::host::{ProcessEnv, SystemClock, user_home_from_env, user_shell};
 use airport_machine::launch::{PRODUCT_WORDS, bird_of, normalize_title, pick_callsign};
 use airport_machine::run::SystemRunner;
@@ -35,7 +34,7 @@ use crate::machine::live::{
 use crate::places::store::resolve_place;
 use crate::routes::{AppState, map_err};
 use crate::store::{StoreError, internal};
-use crate::tickets::reserved::open_ticket_actors_with_prefix;
+use crate::tickets::reserved::reserved_callsigns_in_tower;
 
 const FLIGHT_ID_SOURCE: &str = "^[a-z][a-z0-9-]{0,23}$";
 const MAX_CHARTER_CHARS: usize = 8000;
@@ -116,14 +115,10 @@ pub async fn handle_new_flight(
         Ok(f) => f,
         Err(err) => return map_err(err),
     };
-    let reserved: HashSet<String> =
-        match open_ticket_actors_with_prefix(&state.store, &tower_session_prefix(&tower.id)) {
-            Ok(actors) => actors
-                .iter()
-                .map(|a| flight_of_session(a).to_string())
-                .collect(),
-            Err(err) => return map_err(err),
-        };
+    let reserved = match reserved_callsigns_in_tower(&state.store, &tower.id) {
+        Ok(r) => r,
+        Err(err) => return map_err(err),
+    };
 
     let explicit_id = req.callsign;
     let who = match &explicit_id {

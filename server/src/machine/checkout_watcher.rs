@@ -35,9 +35,7 @@ pub(crate) trait WatcherClock: Send + Sync {
     fn sleep(&self, dur: Duration) -> impl Future<Output = ()> + Send;
 }
 
-#[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct TokioWatcherClock;
-
 impl WatcherClock for TokioWatcherClock {
     fn sleep(&self, dur: Duration) -> impl Future<Output = ()> + Send {
         tokio::time::sleep(dur)
@@ -47,26 +45,26 @@ impl WatcherClock for TokioWatcherClock {
 type Entry = (String, Repo, String);
 
 fn to_entry(t: Tower) -> Option<Entry> {
-    if t.ended_at.is_some() {
-        return None;
-    }
-    let (repo, path) = (t.repo?, t.controller_checkout_path?);
+    let ((), r, path) = (
+        t.ended_at.is_none().then_some(())?,
+        t.repo?,
+        t.controller_checkout_path?,
+    );
     Some((
         t.id,
         Repo {
-            main: repo.main.into(),
-            label: repo.label,
+            main: r.main.into(),
+            label: r.label,
         },
         path,
     ))
 }
 
 fn to_event(data: UpdatedData) -> ServerEvent {
-    let tower_id = Some(data.tower_id.clone());
     ServerEvent {
         id: 0,
         event_type: EventType::ControllerCheckoutUpdated,
-        tower_id,
+        tower_id: Some(data.tower_id.clone()),
         at: now_ms(),
         data: ServerEventData::ControllerCheckoutUpdated(data),
     }
@@ -169,18 +167,23 @@ impl CheckoutWatcher {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) async fn tick_once(&self) {
-        match self.active() {
+    /// Runs one tick. Returns `true` when no watched repository towers remain (caller should park).
+    pub(crate) async fn tick_once(&self) -> bool {
+        let active = match self.active() {
+            Ok(list) if list.is_empty() => {
+                self.0.store_err_logged.store(false, Ordering::SeqCst);
+                self.cache().clear();
+                return true;
+            }
             Ok(list) => {
                 self.0.store_err_logged.store(false, Ordering::SeqCst);
-                self.tick_active(list).await;
+                list
             }
-            Err(err) => self.log_store_error_once(&err),
-        }
-    }
-
-    async fn tick_active(&self, active: Vec<Entry>) {
+            Err(err) => {
+                self.log_store_error_once(&err);
+                return false;
+            }
+        };
         let ids: HashSet<&str> = active.iter().map(|e| e.0.as_str()).collect();
         self.cache().retain(|id, _| ids.contains(id.as_str()));
 
@@ -188,7 +191,6 @@ impl CheckoutWatcher {
         for e in active {
             by_repo.entry(real(&e.1.main)).or_default().push(e);
         }
-
         let mut join_set = JoinSet::new();
         for (main, group) in by_repo {
             let label = group.first().map(|e| e.1.label.clone()).unwrap_or_default();
@@ -211,6 +213,7 @@ impl CheckoutWatcher {
                 None => break,
             }
         }
+        false
     }
 
     fn apply_repo_result(&self, group: Vec<Entry>, result: RepoProbeResult) {
@@ -262,34 +265,27 @@ impl CheckoutWatcher {
         Some(tokio::spawn(async move {
             let mut sh = w.0.sh.clone();
             while !*sh.borrow() {
-                match w.active() {
-                    Ok(list) if list.is_empty() => {
-                        w.0.store_err_logged.store(false, Ordering::SeqCst);
-                        w.cache().clear();
-                        tokio::select! {
-                            biased;
-                            _ = sh.changed() => break,
-                            _ = w.0.notify.notified() => continue,
-                        }
-                    }
-                    Ok(list) => {
-                        w.0.store_err_logged.store(false, Ordering::SeqCst);
-                        tokio::select! {
-                            biased;
-                            _ = sh.changed() => break,
-                            _ = w.tick_active(list) => {}
-                        }
-                    }
-                    Err(err) => w.log_store_error_once(&err),
-                }
+                let parked = tokio::select! {
+                    biased;
+                    _ = sh.changed() => break,
+                    p = w.tick_once() => p,
+                };
                 if *sh.borrow() {
                     break;
                 }
-                tokio::select! {
-                    biased;
-                    _ = sh.changed() => break,
-                    _ = w.0.notify.notified() => {}
-                    _ = clock.sleep(interval) => {}
+                if parked {
+                    tokio::select! {
+                        biased;
+                        _ = sh.changed() => break,
+                        _ = w.0.notify.notified() => {}
+                    }
+                } else {
+                    tokio::select! {
+                        biased;
+                        _ = sh.changed() => break,
+                        _ = w.0.notify.notified() => {}
+                        _ = clock.sleep(interval) => {}
+                    }
                 }
             }
         }))

@@ -304,7 +304,7 @@ describe("single-place towers, cross-place controller access, and between-tower 
 		["pilot done on claimed", "claimed", "pilot2", "POST", "/updates", { state: "done", text: "no" }],
 		["controller release on claimed", "claimed", "ctrl2", "POST", "/updates", { state: "ready", text: "release" }],
 		["controller withdraw on claimed", "claimed", "ctrl2", "DELETE", "/assignment", undefined],
-		["controller assign with seen_holder on claimed", "claimed", "ctrl2", "PUT", "/assignment", (w: { t1: string; f2Id: string }) => ({ flight_id: w.f2Id, seen_holder: `${w.t1}/f1@term1` })],
+		["controller assign with seen_holding_flight_id on claimed", "claimed", "ctrl2", "PUT", "/assignment", (w: { f1Id: string; f2Id: string }) => ({ flight_id: w.f2Id, seen_holding_flight_id: w.f1Id })],
 		["controller same-state blocked", "blocked", "ctrl2", "POST", "/updates", { state: "blocked", text: "note" }],
 		["pilot claim on human-assigned blocked", "blocked_assigned", "pilot2", "POST", "/updates", { state: "claimed", text: "hijack" }],
 	] as const)(
@@ -320,7 +320,7 @@ describe("single-place towers, cross-place controller access, and between-tower 
 			if (setupState === "blocked_assigned") {
 				await api(w.url, `/api/v1/tickets/${shared.id}/assignment`, "PUT", bearer(w.humanToken), {
 					flight_id: w.f2Id,
-					seen_holder: `${w.t1}/f1@term1`,
+					seen_holding_flight_id: w.f1Id,
 				});
 			}
 

@@ -1,5 +1,5 @@
 /**
- * What only a controller's session has: its tools, the prompt it is given and the agents it may send, wired in the order omp is told of them.
+ * What only a controller's session has: its tools and the prompt it is given, wired in the order omp is told of them.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -20,12 +20,6 @@ import { registerCheckoutNotice } from "./checkout-notice.ts";
 
 /** omp's closing block tells an agent to go on until the task is complete and to verify by running it; a controller ends its turn once its flights are started. */
 const OMP_CRITICAL = /\n*<critical>\n- Each response MUST advance the task[\s\S]*?<\/critical>/;
-/** How the description of omp's `task` tool marks an agent whose tools only read. */
-const READ_ONLY_AGENT = /`([\w-]+)`(?: \(configured models: [^)\n]*\))? \(read-only, no edits\)/g;
-/** An agent the description of omp's `task` tool lists, read-only or not. */
-const LISTED_AGENT = /^- `([\w-]+)`/gm;
-/** Agents a controller may send though omp does not mark them read-only: they have a shell but no edit tool, and read and check a change without making one. */
-const CHECKING_AGENTS = ["flight-reviewer"];
 
 /** The lines of this file that name the `report` tool, trimmed: what a prompt loses while reporting is off. */
 function reportLines(file: string): Set<string> {
@@ -41,8 +35,7 @@ function withoutLines(text: string, lines: Set<string>): string {
 }
 
 export function registerController(s: AirportSession): void {
-	const { pi, space, self, terminal, store } = s;
-	const ctrlTerminal = terminal || self;
+	const { pi, space, terminal, store } = s;
 	let registered = false;
 	let ended = false;
 	let runEnded = false;
@@ -61,7 +54,7 @@ export function registerController(s: AirportSession): void {
 			if (!registered || identified !== id) {
 				const transcriptPath = ctx.sessionManager.getSessionFile?.()?.trim() || undefined;
 				const agentId = await store.registerSession(space, {
-					terminal: ctrlTerminal,
+					...(terminal ? { terminal } : {}),
 					runId: s.runId,
 					...(id ? { ompSessionId: id } : {}),
 					...(transcriptPath ? { transcriptPath } : {}),
@@ -165,16 +158,6 @@ export function registerController(s: AirportSession): void {
 		return { systemPrompt: [...mapped, standingRulesBlock(read)] };
 	});
 	registerScratchpadCommand(s);
-	// An agent that can edit would change the checkout the controller sits in, with no worktree, branch or place among the flights;
-	// the rule holds at every depth, so a controller's subagents send only these agents too.
-	pi.on("before_subagent_spawn", event => {
-		const described = pi.getAllTools().find(tool => tool.name === "task")?.description ?? "";
-		const readOnly = Array.from(described.matchAll(READ_ONLY_AGENT), match => match[1]);
-		const listed = Array.from(described.matchAll(LISTED_AGENT), match => match[1]);
-		const sendable = [...readOnly, ...CHECKING_AGENTS.filter(agent => listed.includes(agent) && !readOnly.includes(agent))];
-		if (sendable.includes(event.agent)) return undefined;
-		return { block: true, reason: `A controller sends only agents that change nothing (${sendable.join(", ") || "none are installed"}). Work that changes anything goes to a flight.` };
-	});
 	pi.on("session_switch", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return;
 		lastCtx = ctx;

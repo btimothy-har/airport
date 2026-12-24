@@ -8,7 +8,7 @@ import { readBuild, type Build } from "../../core/host/build.ts";
 import { type Tower, AirportError, type Flight } from "../../core/store/store.ts";
 import { CONTROLLER_ROLE } from "../../core/format/text.ts";
 import { controllerName, sessionName } from "../../core/store/tickets/names.ts";
-import { holderLabel } from "./ticket-text.ts";
+import { holderLabel, type TicketHolder } from "./ticket-text.ts";
 import { openSessionStore, type SessionStore } from "./store.ts";
 /** Tools that change files or run a change in the controller's own session; `ask`, whose open dialog holds back every later update; and `wait`, which holds a controller's turn open and keeps the tower's updates out. A flight keeps `wait`. */
 const WORK_TOOLS = ["edit", "write", "ast_edit", "eval", "checkpoint", "rewind", "ask", "wait"];
@@ -29,13 +29,15 @@ export interface AirportSession {
 	self: string;
 	/** Process-scoped run id registered with the server and bound to SSE. */
 	runId: string;
+	/** Server-assigned flight id for a flight session (`AIRPORT_FLIGHT_ID`). */
+	flightId?: string;
 	/** Server-assigned agent id returned by session registration. */
 	agentId?: string;
 	value: (name: string) => string;
 	store: SessionStore;
 	needTower: () => Promise<Tower>;
 	/** Words a holder in the `ticket` tool's lines, as the tower's store lists its flights now; an unreadable store lists none, so holders show as without titles. */
-	holderLabeller: () => Promise<(holder: string) => string>;
+	holderLabeller: () => Promise<(ticket: TicketHolder) => string>;
 	activate: () => Promise<void>;
 	install: string;
 	started: Build | undefined;
@@ -60,20 +62,10 @@ export function createSession(pi: ExtensionAPI): AirportSession | undefined {
 	const controller = role === CONTROLLER_ROLE;
 	const [home, space, terminal] = ["AIRPORT_HOME", "AIRPORT_SPACE", "HC_TERMINAL_ID"].map(value);
 	const self = controller ? controllerName(space) : sessionName(space, value("AIRPORT_FLIGHT"), terminal);
+	const flightId = controller ? undefined : value("AIRPORT_FLIGHT_ID") || undefined;
 	const runId = /^run_[0-9a-f]{16}$/.test(value("AIRPORT_RUN_ID")) ? value("AIRPORT_RUN_ID") : newRunId();
 	const store = openSessionStore(env);
 	const needTower = (): Promise<Tower> => store.needTower(space);
-	/** Words a holder in the `ticket` tool's lines, as the tower's store lists its flights now; an unreadable store lists none, so holders show as without titles. */
-	const holderLabeller = async (): Promise<(holder: string) => string> => {
-		let flights: Flight[] = [];
-		try {
-			flights = (await store.loadTower(space))?.flights ?? [];
-		} catch (error) {
-			if (!(error instanceof AirportError)) throw error;
-		}
-		return holder => holderLabel(holder, self, space, flights);
-	};
-
 	const activate = async (): Promise<void> => {
 		// A controller has no work tool; a flight has no `ask`: a dialog stops its turn with nobody to answer, and a decision goes to the controller with `flight send`.
 		const allowReport = !(await store.reportsOff(space));
@@ -82,5 +74,16 @@ export function createSession(pi: ExtensionAPI): AirportSession | undefined {
 	};
 	const install = path.join(import.meta.dir, "..", "..");
 	const started = readBuild(install);
-	return { pi, role, controller, home, space, terminal, self, runId, value, store, needTower, holderLabeller, activate, install, started, reports: 0, repairMailbox: undefined };
+	/** Words a holder in the `ticket` tool's lines, as the tower's store lists its flights now; an unreadable store lists none, so holders show as without titles. */
+	const holderLabeller = async (): Promise<(ticket: TicketHolder) => string> => {
+		let flights: Flight[] = [];
+		try {
+			flights = (await store.loadTower(space))?.flights ?? [];
+		} catch (error) {
+			if (!(error instanceof AirportError)) throw error;
+		}
+		return ticket => holderLabel(ticket, { flightId, agentId: session.agentId }, flights);
+	};
+	const session: AirportSession = { pi, role, controller, home, space, terminal, self, runId, flightId, value, store, needTower, holderLabeller, activate, install, started, reports: 0, repairMailbox: undefined };
+	return session;
 }
