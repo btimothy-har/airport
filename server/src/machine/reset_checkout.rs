@@ -30,9 +30,28 @@ pub async fn reset_checkout(
     }
 
     let tower_guard = state.machine.tower_lock(&tower_id).lock_owned().await;
-    let tower = match load_active_tower(&state, &tower_id) {
-        Ok(t) => t,
-        Err(res) => return res,
+    let tower = match state.store.get_tower(&tower_id) {
+        Ok(Some(t)) if t.ended_at.is_some() => {
+            return api_error(StatusCode::CONFLICT, "tower_ended", "the tower has ended");
+        }
+        Ok(Some(t)) => t,
+        Ok(None) => {
+            return api_error(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "the tower was not found",
+            );
+        }
+        Err(err) => {
+            state
+                .request_log
+                .log_job_error("checkout_reset", classify_store_error(&err));
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "the reset failed; the server log has the detail",
+            );
+        }
     };
     let (Some(repo_ref), Some(checkout_str)) = (
         tower.repo.as_ref(),

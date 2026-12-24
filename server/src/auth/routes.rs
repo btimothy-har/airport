@@ -307,3 +307,56 @@ pub async fn revoke_token(
         Err(err) => map_store_err(err),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contract::ControllerCheckoutUpdatedData;
+    use airport_protocol::AgentId;
+
+    #[test]
+    fn controller_checkout_updated_visible_only_to_own_tower_controller() {
+        let ev = ServerEvent {
+            id: 0,
+            event_type: EventType::ControllerCheckoutUpdated,
+            tower_id: Some("tw_1".into()),
+            at: 1,
+            data: ServerEventData::ControllerCheckoutUpdated(ControllerCheckoutUpdatedData {
+                tower_id: "tw_1".into(),
+                checkout_path: "/wt/ctrl-1".into(),
+                branch: Some("main".into()),
+                head: Some("a".repeat(40)),
+                target: Some("b".repeat(40)),
+                ahead: 0,
+                behind: 1,
+                error_kind: None,
+                seq: 1,
+            }),
+        };
+        let id = |role: TokenRole, tower_id: Option<&str>| AuthIdentity {
+            role,
+            agent_id: None,
+            tower_id: tower_id.map(Into::into),
+            flight_id: None,
+            flight_callsign: None,
+            terminal_key: None,
+        };
+        let agent = AgentId::new("controller:tw_1");
+        assert!(!event_visible_to(&ev, &id(TokenRole::Human, None), None));
+        assert!(event_visible_to(
+            &ev,
+            &id(TokenRole::Controller, Some("tw_1")),
+            Some(&agent)
+        ));
+        assert!(!event_visible_to(
+            &ev,
+            &id(TokenRole::Controller, Some("tw_2")),
+            None
+        ));
+        assert!(!event_visible_to(
+            &ev,
+            &id(TokenRole::Pilot, Some("tw_1")),
+            None
+        ));
+    }
+}

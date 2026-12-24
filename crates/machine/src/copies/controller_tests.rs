@@ -327,3 +327,101 @@ fn stale_prune_and_atomic_claim_race() {
         );
     });
 }
+
+#[test]
+fn no_origin_falls_back_to_detached_head_for_controller_only() {
+    use crate::copies::{reset_controller_checkout, start_point, try_fetch_default_branch};
+
+    let s = Scratch::new("ctrl-no-origin");
+    let custom_repo = s.root.join("custom-repo");
+    fs::create_dir_all(&custom_repo).unwrap();
+    run_git(&custom_repo, &["init", "-q", "-b", "develop"]);
+    fs::write(custom_repo.join("a.txt"), "v1\n").unwrap();
+    run_git(&custom_repo, &["add", "a.txt"]);
+    run_git(
+        &custom_repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "-m",
+            "init",
+        ],
+    );
+    let first_sha = run_git(&custom_repo, &["rev-parse", "HEAD"]);
+
+    let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
+    let ctx = s.ctx(&SandboxRunner, &env, &clock, &RandomUuid);
+    let repo = Repo {
+        main: custom_repo.clone(),
+        label: "custom".into(),
+    };
+    let place = place_of(&s, Some(&s.wt_root), &[], None);
+
+    // Flights' rule is unchanged: no origin and no local main/master still fails.
+    assert!(start_point(&ctx, &repo).is_err());
+
+    // Controller checkout falls back to the main checkout's HEAD commit (detached).
+    let checkout = make_controller_checkout(
+        &ctx,
+        &repo,
+        "tw_custom",
+        ServerCopyOptions {
+            tower_dir: &custom_repo,
+            place: Some(&place),
+        },
+    )
+    .unwrap();
+    assert_eq!(run_git(&checkout.path, &["rev-parse", "HEAD"]), first_sha);
+    assert_ne!(git_exit(&checkout.path, &["symbolic-ref", "-q", "HEAD"]), 0);
+
+    // Advancing develop on the main checkout is seen by the watcher fetch and applied by reset.
+    fs::write(custom_repo.join("a.txt"), "v2\n").unwrap();
+    run_git(&custom_repo, &["add", "a.txt"]);
+    run_git(
+        &custom_repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "-m",
+            "v2",
+        ],
+    );
+    let second_sha = run_git(&custom_repo, &["rev-parse", "HEAD"]);
+
+    let target = try_fetch_default_branch(&ctx, &repo).unwrap().unwrap();
+    assert_eq!(target.target_sha, second_sha);
+    assert_eq!(target.branch, "");
+
+    let reset = reset_controller_checkout(&ctx, &repo, &checkout.path, None).unwrap();
+    assert_eq!(reset.head, second_sha);
+    assert_eq!(reset.previous_head, first_sha);
+    assert_eq!(reset.branch, "");
+
+    // A repository with no commits at all keeps the clear refusal.
+    let unborn = s.root.join("unborn-repo");
+    fs::create_dir_all(&unborn).unwrap();
+    run_git(&unborn, &["init", "-q", "-b", "develop"]);
+    let unborn_repo = Repo {
+        main: unborn.clone(),
+        label: "unborn".into(),
+    };
+    let err = make_controller_checkout(
+        &ctx,
+        &unborn_repo,
+        "tw_unborn",
+        ServerCopyOptions {
+            tower_dir: &unborn,
+            place: Some(&place),
+        },
+    )
+    .unwrap_err();
+    assert!(err.message.contains("no commit"), "got: {}", err.message);
+}

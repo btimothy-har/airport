@@ -157,6 +157,35 @@ fn transition_sequence_table_covers_fresh_behind_force_back_errors_and_recovery(
 }
 
 #[test]
+fn first_observation_up_to_date_emits_once_then_stays_silent() {
+    let a = "a".repeat(40);
+    let mut seq = 0u64;
+    let mut next_seq = || {
+        seq += 1;
+        seq
+    };
+    let first = transition(
+        None,
+        "tw_1",
+        "/wt/ctrl-1",
+        st("main", &a, &a, 0, 0),
+        &mut next_seq,
+    );
+    assert_eq!(
+        first.emit,
+        Some(ev(Some("main"), Some(&a), Some(&a), 0, 0, None, 1))
+    );
+    let second = transition(
+        Some(&first.next),
+        "tw_1",
+        "/wt/ctrl-1",
+        st("main", &a, &a, 0, 0),
+        &mut next_seq,
+    );
+    assert_eq!(second.emit, None);
+}
+
+#[test]
 fn validates_branch_ref_names_table() {
     let too_long = "x".repeat(256);
     for (input, want) in [
