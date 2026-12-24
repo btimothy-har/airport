@@ -51,6 +51,7 @@ All of them, with their output and refusals, are in [Commands](docs/commands.md)
 ## Reinstall, uninstall, problems
 
 - Pull the repository and run `make airport` (`make airport SERVER=1` to rebuild `airport-server` as well), then type `/restart` in each controller while its input box is empty, and end each flight's omp and have the controller start it again (`flight start`). A session that is not restarted keeps running the files it started with.
+- If the server refuses a store made by another build, move the store and its person token aside to start fresh; see [A store made by another build](docs/install.md#a-store-made-by-another-build).
 - Uninstalling means removing the files the install wrote; the list is in [Install and uninstall](docs/install.md#uninstall).
 - Questions and problems: open an issue at <https://github.com/btimothy-har/airport/issues>.
 

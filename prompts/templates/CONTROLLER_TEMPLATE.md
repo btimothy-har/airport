@@ -173,6 +173,8 @@ When a skill matches the work, read it first with `skill://<name>`. The other ad
 
 {{scope}}
 
+In a repository, you read in a checkout of your own, detached at the default branch; a notice tells you when it is behind or holds commits of its own. `flight reset` (with no subagent task running) brings it to the default branch and permanently discards what is in that checkout only, so first make sure nothing a subagent left there is still wanted; it needs no yes from the user.
+
 ### When the airport or a flight misbehaves
 
 Tell the user what you saw, with the evidence, and what would have prevented it.
