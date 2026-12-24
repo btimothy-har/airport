@@ -1,18 +1,24 @@
-//! State transitions, validation, and deduplication cache for `CheckoutWatcher`.
+//! Pure state transitions, validation, and repository probe for the controller checkout watcher.
 
 use crate::contract::{ControllerCheckoutErrorKind, ControllerCheckoutUpdatedData};
-use airport_machine::copies::CheckoutStatus;
+use airport_machine::copies::{
+    CheckoutStatus, CopyContext, RandomUuid, Repo, inspect_checkout_status, read_checkout_head,
+    try_fetch_default_branch,
+};
+use airport_machine::host::{ProcessEnv, SystemClock, user_shell};
+use airport_machine::run::SystemRunner;
+use std::path::PathBuf;
 
 const MAX_BRANCH_BYTES: usize = 255;
 
 #[derive(Debug, Clone)]
-pub(crate) enum RepoProbeResult {
+pub enum RepoProbeResult {
     Skipped,
     Outcomes(Vec<ProbeOutcome>),
 }
 
 #[derive(Debug, Clone)]
-pub(crate) enum ProbeOutcome {
+pub enum ProbeOutcome {
     Status(CheckoutStatus),
     FetchFailed {
         kind: ControllerCheckoutErrorKind,
@@ -26,26 +32,76 @@ pub(crate) enum ProbeOutcome {
     },
 }
 
+pub trait CheckoutProbe: Send + Sync {
+    fn probe_repo(&self, repo: &Repo, checkouts: &[PathBuf]) -> RepoProbeResult;
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SystemCheckoutProbe;
+
+impl CheckoutProbe for SystemCheckoutProbe {
+    fn probe_repo(&self, repo: &Repo, checkouts: &[PathBuf]) -> RepoProbeResult {
+        let (runner, clock, uuid, env) = (SystemRunner, SystemClock, RandomUuid, ProcessEnv);
+        let ctx = CopyContext {
+            runner: &runner,
+            env: &env,
+            clock: &clock,
+            uuid: &uuid,
+            user_home: PathBuf::new(),
+            shell: user_shell(&env),
+        };
+        match try_fetch_default_branch(&ctx, repo) {
+            Ok(None) => RepoProbeResult::Skipped,
+            Err(err) => {
+                let kind = classify_fetch_error(&err.message);
+                RepoProbeResult::Outcomes(
+                    checkouts
+                        .iter()
+                        .map(|p| ProbeOutcome::FetchFailed {
+                            kind,
+                            head: read_checkout_head(&runner, p),
+                            detail: err.message.clone(),
+                        })
+                        .collect(),
+                )
+            }
+            Ok(Some(target)) => RepoProbeResult::Outcomes(
+                checkouts
+                    .iter()
+                    .map(|p| match inspect_checkout_status(&runner, p, &target) {
+                        Ok(status) => ProbeOutcome::Status(status),
+                        Err(err) => ProbeOutcome::CheckoutUnreadable {
+                            branch: target.branch.clone(),
+                            target: target.target_sha.clone(),
+                            detail: err.message,
+                        },
+                    })
+                    .collect(),
+            ),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
-pub(crate) enum Cache {
+pub enum Cache {
     UpToDate,
     Moved(ControllerCheckoutUpdatedData),
     Failed(ControllerCheckoutUpdatedData),
 }
 
-pub(crate) struct Transition {
-    pub(crate) next: Cache,
-    pub(crate) emit: Option<ControllerCheckoutUpdatedData>,
-    pub(crate) log_detail: Option<String>,
+pub struct Transition {
+    pub next: Cache,
+    pub emit: Option<ControllerCheckoutUpdatedData>,
+    pub log_detail: Option<String>,
 }
 
-pub(crate) fn validate_commit_oid(raw: &str) -> Option<String> {
+pub fn validate_commit_oid(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     ((trimmed.len() == 40 || trimmed.len() == 64) && trimmed.bytes().all(|b| b.is_ascii_hexdigit()))
         .then(|| trimmed.to_string())
 }
 
-pub(crate) fn validate_branch_name(raw: &str) -> Option<String> {
+pub fn validate_branch_name(raw: &str) -> Option<String> {
     if raw.is_empty()
         || raw.len() > MAX_BRANCH_BYTES
         || raw.starts_with('/')
@@ -56,12 +112,12 @@ pub(crate) fn validate_branch_name(raw: &str) -> Option<String> {
         || raw.contains("..")
         || raw.contains("//")
         || raw.contains("@{")
+        || raw.bytes().any(|b| {
+            b < 0x20
+                || b == 0x7f
+                || matches!(b, b' ' | b'~' | b'^' | b':' | b'?' | b'*' | b'[' | b'\\')
+        })
     {
-        return None;
-    }
-    if raw.bytes().any(|b| {
-        b < 0x20 || b == 0x7f || matches!(b, b' ' | b'~' | b'^' | b':' | b'?' | b'*' | b'[' | b'\\')
-    }) {
         return None;
     }
     for part in raw.split('/') {
@@ -72,7 +128,7 @@ pub(crate) fn validate_branch_name(raw: &str) -> Option<String> {
     Some(raw.to_string())
 }
 
-pub(crate) fn classify_fetch_error(message: &str) -> ControllerCheckoutErrorKind {
+pub fn classify_fetch_error(message: &str) -> ControllerCheckoutErrorKind {
     if message.contains("no default branch") || message.contains("no local main or master") {
         ControllerCheckoutErrorKind::NoDefaultBranch
     } else {
@@ -80,7 +136,7 @@ pub(crate) fn classify_fetch_error(message: &str) -> ControllerCheckoutErrorKind
     }
 }
 
-pub(crate) fn transition(
+pub fn transition(
     prev: Option<&Cache>,
     tower_id: &str,
     checkout_path: &str,
@@ -89,10 +145,10 @@ pub(crate) fn transition(
 ) -> Transition {
     match outcome {
         ProbeOutcome::Status(s) => {
-            let valid_head = validate_commit_oid(&s.head);
-            let valid_target = validate_commit_oid(&s.target);
             let valid_branch = validate_branch_name(&s.branch);
-            let (Some(head), Some(target)) = (valid_head, valid_target) else {
+            let (Some(head), Some(target)) =
+                (validate_commit_oid(&s.head), validate_commit_oid(&s.target))
+            else {
                 return transition(
                     prev,
                     tower_id,
@@ -135,9 +191,8 @@ pub(crate) fn transition(
                         && p.behind == s.behind
             );
             if same {
-                let kept = prev.cloned().unwrap_or(Cache::UpToDate);
                 return Transition {
-                    next: kept,
+                    next: prev.cloned().unwrap_or(Cache::UpToDate),
                     emit: None,
                     log_detail: None,
                 };
@@ -160,15 +215,9 @@ pub(crate) fn transition(
             }
         }
         ProbeOutcome::FetchFailed { kind, head, detail } => {
-            let valid_head = head.as_deref().and_then(validate_commit_oid);
-            let same = matches!(
-                prev,
-                Some(Cache::Failed(p)) if p.error_kind == Some(kind)
-            );
-            if same {
-                let kept = prev.cloned().unwrap_or(Cache::UpToDate);
+            if matches!(prev, Some(Cache::Failed(p)) if p.error_kind == Some(kind)) {
                 return Transition {
-                    next: kept,
+                    next: prev.cloned().unwrap_or(Cache::UpToDate),
                     emit: None,
                     log_detail: None,
                 };
@@ -177,7 +226,7 @@ pub(crate) fn transition(
                 tower_id: tower_id.into(),
                 checkout_path: checkout_path.into(),
                 branch: None,
-                head: valid_head,
+                head: head.as_deref().and_then(validate_commit_oid),
                 target: None,
                 ahead: 0,
                 behind: 0,
@@ -197,17 +246,15 @@ pub(crate) fn transition(
         } => {
             let valid_branch = validate_branch_name(&branch);
             let valid_target = validate_commit_oid(&target);
-            let same = matches!(
+            if matches!(
                 prev,
                 Some(Cache::Failed(p))
                     if p.error_kind == Some(ControllerCheckoutErrorKind::CheckoutUnreadable)
                         && p.branch == valid_branch
                         && p.target == valid_target
-            );
-            if same {
-                let kept = prev.cloned().unwrap_or(Cache::UpToDate);
+            ) {
                 return Transition {
-                    next: kept,
+                    next: prev.cloned().unwrap_or(Cache::UpToDate),
                     emit: None,
                     log_detail: None,
                 };
