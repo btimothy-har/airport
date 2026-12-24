@@ -6,6 +6,8 @@ export type EventType = components["schemas"]["EventType"];
 export type ServerEvent = components["schemas"]["ServerEvent"];
 export type ResyncData = components["schemas"]["ResyncData"];
 export type ResyncReason = components["schemas"]["ResyncReason"];
+export type ControllerCheckoutErrorKind = components["schemas"]["ControllerCheckoutErrorKind"];
+export type ControllerCheckoutUpdatedData = components["schemas"]["ControllerCheckoutUpdatedData"];
 
 export interface EventStreamOptions {
 	towerId?: string;

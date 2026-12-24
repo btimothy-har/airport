@@ -145,7 +145,7 @@ describe("roles", () => {
 			session_start: 3,
 			before_agent_start: 1,
 			session_shutdown: 2,
-			agent_end: 2,
+			agent_end: 3,
 			tool_call: 1,
 			tool_result: 1,
 			auto_compaction_start: 1,
