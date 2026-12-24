@@ -330,9 +330,7 @@ describe("reading tickets and places", () => {
 				p => p.key,
 			),
 		).toEqual(["/work/z-repo", "/work/m-repo", "/work/a-repo"]);
-		expect((await api<TicketPlaceList>(w.url, "/api/v1/tickets/places?filed_by=nobody", "GET", bearer(w.humanToken))).body.places).toEqual(
-			[],
-		);
+		expect((await api(w.url, "/api/v1/tickets/places?filed_by=nobody", "GET", bearer(w.humanToken))).status).toBe(400);
 	});
 });
 

@@ -656,7 +656,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 
 		const byHolder = await api<TicketListResponse>(
 			w.url,
-			`/api/v1/tickets?holder=${encodeURIComponent(`${w.t1}/f1@term1`)}`,
+			`/api/v1/tickets?holder=${encodeURIComponent(w.f1Id)}`,
 			"GET",
 			bearer(w.ctrl1),
 		);

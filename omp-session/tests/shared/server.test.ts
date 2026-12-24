@@ -751,7 +751,7 @@ describe("omp-session against the server", () => {
 		await controller.server!.admin.agents.deleteFlight(controller.space, listedA.id);
 
 		const pull = await controller.run("flight", { op: "updates", status: true });
-		expect(pull.text).toContain("#1 went back to the queue: flight a (closed) let it go;");
+		expect(pull.text).toContain(`#1 went back to the queue: flight a (${listedA.id}) (closed) let it go;`);
 		expect(pull.text).toContain(`- From flight a (${listedA.id}),`);
 		expect(pull.text).toContain("  | Final note");
 	});
