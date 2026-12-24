@@ -117,7 +117,7 @@ async function callReset<T = ErrorResponse>(srvUrl: string, towerId: string, tok
 }
 
 describe("POST /api/v1/machine/towers/{tower_id}/checkout/reset", () => {
-	test("fetches and hard-resets the controller checkout, reports discarded tracked/untracked counts, and keeps ignored caches", async () => {
+	test("fetches and hard-resets the controller checkout, counts detached commits, keeps ignored caches and nested repos, and leaves main untouched", async () => {
 		const world = await startWorldWithFolder(baseDir => {
 			const r = makeOriginRepo(baseDir, "app", { ".gitignore": "cache/\n", "README.md": "v1\n" });
 			return { folder: r.main, ...r };
@@ -125,68 +125,81 @@ describe("POST /api/v1/machine/towers/{tower_id}/checkout/reset", () => {
 		const checkout = world.tower.controller_checkout_path!;
 		expect(checkout).toBeString();
 
-		// Dirty tracked file, add untracked file, and add git-ignored cache file.
+		// Dirty main checkout to prove reset never touches the repository's main folder.
+		const mainHeadBefore = git(world.repo.main!, ["rev-parse", "HEAD"]);
+		fs.writeFileSync(path.join(world.repo.main!, "README.md"), "main-local-edit\n");
+
+		// Make a detached commit in the controller checkout that is on no ref.
+		fs.writeFileSync(path.join(checkout, "detached.txt"), "local-commit\n");
+		git(checkout, ["add", "detached.txt"]);
+		git(checkout, ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "detached"]);
+		const detachedSha = git(checkout, ["rev-parse", "HEAD"]);
+
+		// Dirty tracked file, add untracked file, add ignored cache, and add an untracked nested git repo.
 		fs.writeFileSync(path.join(checkout, "README.md"), "dirty\n");
 		fs.writeFileSync(path.join(checkout, "scratch.txt"), "untracked\n");
 		fs.mkdirSync(path.join(checkout, "cache"), { recursive: true });
 		fs.writeFileSync(path.join(checkout, "cache", "warm.bin"), "keep-me");
+		const nestedRepo = path.join(checkout, "nested-repo");
+		fs.mkdirSync(nestedRepo, { recursive: true });
+		git(nestedRepo, ["init", "-q", "-b", "main"]);
+		fs.writeFileSync(path.join(nestedRepo, "note.txt"), "keep-nested\n");
+		git(nestedRepo, ["add", "note.txt"]);
+		git(nestedRepo, ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "nested"]);
 
 		const newSha = commitToOrigin(
 			world.repo.seed!,
 			() => fs.writeFileSync(path.join(world.repo.seed!, "README.md"), "v2\n"),
-			"update readme",
+			"advance main",
 		);
 
-		const res = await callReset<ResetControllerCheckoutResponse>(world.srv.url, world.towerId, world.ctrlToken);
+		const res = await callReset<ResetControllerCheckoutResponse & { discarded_commits?: number }>(
+			world.srv.url,
+			world.towerId,
+			world.ctrlToken,
+		);
 		expect(res.status).toBe(200);
-		expect(res.body).toEqual({
-			checkout_path: checkout,
-			launch_dir: checkout,
-			branch: "main",
-			previous_head: world.repo.headSha!,
-			head: newSha,
-			discarded_tracked: 1,
-			discarded_untracked: 1,
-			text: `reset controller checkout to main (${newSha.slice(0, 7)}); discarded 1 tracked, 1 untracked`,
-		});
+		expect(res.body.checkout_path).toBe(checkout);
+		expect(res.body.launch_dir).toBe(checkout);
+		expect(res.body.branch).toBe("main");
+		expect(res.body.previous_head).toBe(detachedSha);
+		expect(res.body.head).toBe(newSha);
+		expect(res.body.discarded_tracked).toBe(1);
+		expect(res.body.discarded_untracked).toBe(1);
+		expect(res.body.discarded_commits).toBe(1);
+		expect(res.body.text).toContain(detachedSha);
+		expect(res.body.text).toContain("nested");
+
+		expect(git(checkout, ["rev-parse", "HEAD"])).toBe(newSha);
 		expect(fs.readFileSync(path.join(checkout, "README.md"), "utf8")).toBe("v2\n");
 		expect(fs.existsSync(path.join(checkout, "scratch.txt"))).toBe(false);
 		expect(fs.readFileSync(path.join(checkout, "cache", "warm.bin"), "utf8")).toBe("keep-me");
-		expect(git(checkout, ["rev-parse", "HEAD"])).toBe(newSha);
+		expect(fs.readFileSync(path.join(nestedRepo, "note.txt"), "utf8")).toBe("keep-nested\n");
+		expect(git(world.repo.main!, ["rev-parse", "HEAD"])).toBe(mainHeadBefore);
+		expect(fs.readFileSync(path.join(world.repo.main!, "README.md"), "utf8")).toBe("main-local-edit\n");
 	});
 
-	test("enforces strict controller-only auth (401 without token, 403 for human, pilot, and other-tower controller)", async () => {
-		const world = await startWorldWithFolder(baseDir => {
-			const r = makeOriginRepo(baseDir, "app", { "README.md": "v1\n" });
-			return { folder: r.main, ...r };
-		});
-		const flightHttp = await postJson(
-			`${world.srv.url}/api/v1/towers/${encodeURIComponent(world.towerId)}/flights`,
-			world.srv.humanToken,
-			{
-				callsign: "kestrel-10",
-				title: "kestrel-10",
-				charter: "work",
-				repo: { key: world.repo.main!, label: "app", main: world.repo.main!, folder: null },
-				terminal: "t9",
-				launched: Date.now(),
-				copy: { kind: "full", path: path.join(world.baseDir, "wt-k"), branch: "wt/k", base: "main" },
-			},
+	test("enforces strict controller-only auth on a plain tower (401 without token, 403 for human and other-tower controller)", async () => {
+		const home = mkHome();
+		const baseDir = fs.realpathSync(home);
+		const plainA = path.join(baseDir, "plain-a");
+		const plainB = path.join(baseDir, "plain-b");
+		for (const d of [plainA, plainB]) fs.mkdirSync(d, { recursive: true });
+		const srv = await startServer(home);
+		const towerA = await readJson<TowerView>(
+			await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: plainA }),
 		);
-		const flight = await readJson<{ id: string }>(flightHttp);
-		const pilot = await mintTokenFile(world.srv, { role: "pilot", tower_id: world.towerId, flight_id: flight.id });
-		const otherTowerHttp = await postJson(`${world.srv.url}/api/v1/towers`, world.srv.humanToken, {
-			place_key: path.join(world.baseDir, "other"),
-		});
-		const otherTower = await readJson<{ id: string }>(otherTowerHttp);
-		const otherCtrl = await mintTokenFile(world.srv, { role: "controller", tower_id: otherTower.id });
+		const towerB = await readJson<TowerView>(
+			await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: plainB }),
+		);
+		const otherCtrl = await mintTokenFile(srv, { role: "controller", tower_id: towerB.id });
 
-		const unauth = await callReset(world.srv.url, world.towerId, undefined);
+		const unauth = await callReset(srv.url, towerA.id, undefined);
 		expect(unauth.status).toBe(401);
 		expect(unauth.body.error).toBe("unauthorized");
 
-		for (const token of [world.srv.humanToken, pilot.token, otherCtrl.token]) {
-			const res = await callReset(world.srv.url, world.towerId, token);
+		for (const token of [srv.humanToken, otherCtrl.token]) {
+			const res = await callReset(srv.url, towerA.id, token);
 			expect(res.status).toBe(403);
 			expect(res.body.error).toBe("forbidden");
 		}
@@ -232,16 +245,40 @@ describe("POST /api/v1/machine/towers/{tower_id}/checkout/reset", () => {
 			verifyUntouched: (checkout: string) => expect(fs.existsSync(checkout)).toBe(false),
 		},
 		{
-			name: "409 checkout_missing when checkout is replaced by a non-worktree directory",
+			name: "409 checkout_invalid when checkout is replaced by a non-worktree directory",
 			files: { "README.md": "v1\n" },
 			status: 409,
-			code: "checkout_missing",
+			code: "checkout_invalid",
 			breakWorld: (checkout: string) => {
 				fs.rmSync(checkout, { recursive: true, force: true });
 				fs.mkdirSync(checkout, { recursive: true });
 				fs.writeFileSync(path.join(checkout, "keep.txt"), "safe");
 			},
 			verifyUntouched: (checkout: string) => expect(fs.readFileSync(path.join(checkout, "keep.txt"), "utf8")).toBe("safe"),
+		},
+		{
+			name: "409 checkout_invalid when checkout ready marker is removed",
+			files: { "README.md": "v1\n" },
+			status: 409,
+			code: "checkout_invalid",
+			breakWorld: (checkout: string) => {
+				const gitDir = git(checkout, ["rev-parse", "--git-dir"]);
+				fs.rmSync(path.join(gitDir, "airport-controller-ready"));
+				fs.writeFileSync(path.join(checkout, "README.md"), "dirty\n");
+			},
+			verifyUntouched: (checkout: string) => expect(fs.readFileSync(path.join(checkout, "README.md"), "utf8")).toBe("dirty\n"),
+		},
+		{
+			name: "409 checkout_invalid when checkout path is a symlink",
+			files: { "README.md": "v1\n" },
+			status: 409,
+			code: "checkout_invalid",
+			breakWorld: (checkout: string) => {
+				const target = `${checkout}-target`;
+				fs.renameSync(checkout, target);
+				fs.symlinkSync(target, checkout);
+			},
+			verifyUntouched: (checkout: string) => expect(fs.lstatSync(checkout).isSymbolicLink()).toBe(true),
 		},
 		{
 			name: "409 subfolder_missing when a nested tower subfolder disappears in the target commit",

@@ -9066,6 +9066,7 @@
           "head",
           "discarded_tracked",
           "discarded_untracked",
+          "discarded_commits",
           "text"
         ],
         "properties": {
@@ -9074,6 +9075,11 @@
           },
           "checkout_path": {
             "type": "string"
+          },
+          "discarded_commits": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           },
           "discarded_tracked": {
             "type": "integer",
