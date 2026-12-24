@@ -120,7 +120,7 @@ describe("POST /api/v1/machine/towers/open — adoption, relaunch, rollback, loc
 		expect(String(sendCall?.params.text)).toContain("omp-session/controller/controller.sh");
 	});
 
-	test("rolls back claims accurately, serializes with end_tower, and finishes without cancellation on caller disconnect", async () => {
+	test("rolls back claims accurately, serializes concurrent opens, and finishes without cancellation on caller disconnect", async () => {
 		const home = mkHome();
 		const repo = initGitRepo(path.join(home, "repo"));
 		const airportHome = path.join(home, "ap");
@@ -168,8 +168,9 @@ describe("POST /api/v1/machine/towers/open — adoption, relaunch, rollback, loc
 		expect(fs.lstatSync(tokenLink).isSymbolicLink()).toBe(true);
 		expect((await listCtrlTokens(twId)).some(t => t.token_id === reused.tokenId)).toBe(true);
 
-		// 4. Caller disconnect mid-tab.new: spawned task keeps lock until done, finishes saving controller, then end_tower runs.
+		// 4. Caller disconnect mid-tab.new: spawned task keeps lock until done, finishes saving controller, then next open runs.
 		shim.setFailTabNew(false);
+		shim.setNextTerm("t30");
 		const entered = path.join(home, "tab-new.entered");
 		const release = path.join(home, "tab-new.release");
 		shim.setBlock("tab.new", entered, release);
@@ -180,28 +181,31 @@ describe("POST /api/v1/machine/towers/open — adoption, relaunch, rollback, loc
 		for (let i = 0; i < 200 && !fs.existsSync(entered); i++) Atomics.wait(sab, 0, 0, 10);
 		expect(fs.existsSync(entered)).toBe(true);
 		expect((await listClaims()).some(c => c.tower_id === twId)).toBe(true);
-		// Abort HTTP client while tab.new is still running; end_tower must STILL wait on open_tower_lock.
+		// Abort HTTP client while tab.new is still running; a concurrent open for another folder must STILL wait on open_tower_lock.
 		ac.abort();
 		await openPromise;
-		const endPromise = postJson(`${srv.url}/api/v1/towers/${twId}/end`, srv.humanToken, {});
+		const otherRepo = initGitRepo(path.join(home, "other-repo"));
+		const secondOpen = postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, { folder: otherRepo, restore: false });
 		expect(
 			await Promise.race([
-				endPromise.then(() => "ended"),
+				secondOpen.then(() => "done"),
 				Bun.sleep(300).then(() => "waiting"),
 			]),
 		).toBe("waiting");
 
+		standIn.setTerminal({ address: "t30", state: "live", labels: { "airport.tower": twId, "airport.role": "controller" }, status: { app: "omp", state: "idle" } });
 		fs.writeFileSync(release, "go");
-		const endRes = await endPromise;
-		expect(endRes.status).toBe(200);
-		expect(await listClaims()).toEqual([]);
-		// The detached open task finished saving controller and moving the tab before end_tower acquired the lock.
+		const secondRes = await secondOpen;
+		expect(secondRes.status).toBe(200);
+		expect((await listClaims()).some(c => c.tower_id === twId)).toBe(true);
+		// The detached open task finished saving controller and moving the tab before the next open acquired the lock.
 		expect(shim.readLog().some(l => l.startsWith("do tab.move"))).toBe(true);
 		expect(shim.readLog().some(l => l.startsWith("do pane.split"))).toBe(false);
 
 		// 5. Already-held claim preserved when ownShell relaunch fails at write_role.
 		shim.setBlock(null, null, null);
-		shim.setSpaces([{ id: "sp1", folder: repo, machine: null, active: true, tabs: [] }]);
+		const repo2 = initGitRepo(path.join(home, "repo2"));
+		shim.setSpaces([{ id: "sp2", folder: repo2, machine: null, active: true, tabs: [] }]);
 		shim.setNextTerm("t40");
 		const opened2 = await readJson<OpenTowerResponse>(await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {}));
 		const tw2 = opened2.tower_id!;
@@ -216,7 +220,7 @@ describe("POST /api/v1/machine/towers/open — adoption, relaunch, rollback, loc
 			state: "live",
 			pid: 42,
 			status: null,
-			foreground: { pid: 42, name: "zsh", argv: ["zsh"], cwd: repo },
+			foreground: { pid: 42, name: "zsh", argv: ["zsh"], cwd: repo2 },
 		});
 		fs.unlinkSync(path.join(home, "install", "prompts/templates/CONTROLLER_TEMPLATE.md"));
 		expect((await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, { restore: true })).status).toBe(500);

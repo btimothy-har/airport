@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import * as path from "node:path";
 import type { components } from "../../client/schema.d.ts";
+import { markTowerEnded } from "../../testing/server.ts";
 import { api, bearer, createTicketHarness, mkTower } from "./tickets-fixture.ts";
 
 type TowerViewListResponse = components["schemas"]["TowerViewListResponse"];
@@ -117,10 +118,10 @@ describe("same-millisecond tie-breaking by insertion rowid", () => {
 			"POST /api/v1/tickets attributes a human filing to the newest tower by rowid on same-millisecond tie",
 			async (ctx: { home: string; url: string; humanToken: string }) => {
 				const placeKey = "/repo/tie-event-tower";
-				let pair: [string, string] | undefined;
 				let prev = await mkTower(ctx.url, ctx.humanToken, placeKey);
+				let pair: [string, string] | undefined;
 				for (let i = 0; i < 32 && !pair; i++) {
-					expect((await api(ctx.url, `/api/v1/towers/${prev}/end`, "POST", bearer(ctx.humanToken))).status).toBe(200);
+					markTowerEnded(ctx.home, prev);
 					const next = await mkTower(ctx.url, ctx.humanToken, placeKey);
 					if (prev > next) pair = [prev, next];
 					prev = next;
@@ -128,10 +129,8 @@ describe("same-millisecond tie-breaking by insertion rowid", () => {
 				expect(pair).toBeDefined();
 				const [first, second] = pair!;
 				const db = new Database(path.join(ctx.home, "airport.db"));
-				db.run("UPDATE towers SET created_at = 1000 WHERE id IN (?, ?)", [first, second]);
-				db.run("UPDATE towers SET created_at = 500 WHERE place_key = ? AND id NOT IN (?, ?)", [placeKey, first, second]);
+				db.run("UPDATE towers SET created_at = 1000 WHERE place_key = ?", [placeKey]);
 				db.close(true);
-
 				const ev = await readFirstSseEvent(ctx.url, ctx.humanToken, async () => {
 					const res = await api(ctx.url, "/api/v1/tickets", "POST", bearer(ctx.humanToken), {
 						place_key: placeKey,

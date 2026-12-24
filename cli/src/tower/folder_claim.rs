@@ -1,23 +1,21 @@
-//! Folder claim inspection/release and `airport tower release|end|flights [<folder>]`.
+//! Folder claim inspection/release and `airport tower release|flights [<folder>]`.
 
 use crate::AirportError;
 use crate::auth::airport_home;
 use crate::guards;
-use crate::http::{ClientError, HttpClient, RetryPolicy, ServerConfig, Transport, UreqTransport};
+use crate::http::{ClientError, HttpClient, ServerConfig, Transport};
 use crate::places::SERVER_OLDER_MESSAGE;
-use crate::tower::tower_lock::{TOWER_LOCK_REFRESH_MS, TOWER_LOCK_STALE_MS, with_tower_lock};
+use airport_machine::Clock;
+use airport_machine::Env;
 use airport_machine::claims::{folder_place_key, lexical_abs};
 use airport_machine::controller::is_local_space_id;
 use airport_machine::text::encode_segment;
-use airport_machine::{Clock, Env, SystemClock};
 use airport_protocol::{
-    EndTowerResponse, FlightListResponse, FolderClaim, FolderClaimListResponse, TowerListResponse,
+    FlightListResponse, FolderClaim, FolderClaimListResponse, TowerListResponse,
 };
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 use std::{fs, io};
 
-const END_TOWER_TIMEOUT: Duration = Duration::from_secs(960);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FolderClaimErrorKind {
     ServerOlder,
@@ -187,105 +185,6 @@ pub fn release_folder_by_hand(
         claim.tower_id
     ))
 }
-fn remove_if_present(path: &Path) -> Result<(), AirportError> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(AirportError::new(err.to_string())),
-    }
-}
-
-pub fn end_tower_by_hand(
-    env: &dyn Env,
-    cwd: Option<&Path>,
-    clock: &dyn Clock,
-    folder_arg: Option<&str>,
-) -> Result<String, AirportError> {
-    guards::refuse_as_agent(
-        env,
-        "airport tower end runs in a plain terminal, not in a controller's or flight's session",
-    )?;
-    let cfg = ServerConfig::require_from_env(env)?;
-    let base = cfg.admin_client(env)?;
-    let admin = HttpClient::with_parts(
-        UreqTransport::with_timeouts(Duration::from_secs(5), END_TOWER_TIMEOUT),
-        SystemClock,
-        cfg.base_url(),
-        base.token_file().map(Path::to_path_buf),
-        RetryPolicy::default(),
-    );
-    let home = airport_home(env)?;
-    let place_key = folder_place_key(&resolve_folder_arg(cwd, folder_arg)?);
-    with_tower_lock(
-        &home,
-        clock,
-        TOWER_LOCK_STALE_MS,
-        TOWER_LOCK_REFRESH_MS,
-        || end_tower_with_client(&admin, &home, &place_key),
-    )
-}
-
-pub(crate) fn end_tower_with_client<T: Transport, C: Clock>(
-    admin: &HttpClient<T, C>,
-    home: &Path,
-    place_key: &str,
-) -> Result<String, AirportError> {
-    let list: TowerListResponse = admin
-        .request_json(
-            "GET",
-            &format!("/api/v1/towers?place_key={}", encode_segment(place_key)),
-            true,
-        )
-        .map_err(|e| AirportError::new(e.message))?;
-    let Some(tower) = list.towers.into_iter().next() else {
-        return Err(AirportError::new(format!(
-            "no active tower for {place_key}"
-        )));
-    };
-    let res: EndTowerResponse = admin
-        .request_json(
-            "POST",
-            &format!("/api/v1/towers/{}/end", encode_segment(&tower.id)),
-            true,
-        )
-        .map_err(|e| {
-            if e.code == "timeout" {
-                AirportError::new(format!(
-                    "timed out waiting to end tower {} for {place_key}: the tower may have ended and its checkout may still be being saved ({})",
-                    tower.id, e.message
-                ))
-            } else {
-                AirportError::new(e.message)
-            }
-        })?;
-    if is_local_space_id(&res.tower.id) {
-        remove_if_present(
-            &home
-                .join("spaces")
-                .join(&res.tower.id)
-                .join("controller.token"),
-        )?;
-    }
-    let mut summary = if res.released_tickets.is_empty() {
-        format!("Ended tower {} for {place_key}.", res.tower.id)
-    } else {
-        let ids = res
-            .released_tickets
-            .iter()
-            .map(|id| format!("#{id}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        format!(
-            "Ended tower {} for {place_key} (released tickets: {ids}).",
-            res.tower.id
-        )
-    };
-    if let Some(line) = res.checkout_line.as_deref().filter(|l| !l.is_empty()) {
-        summary.push('\n');
-        summary.push_str(line);
-    }
-    Ok(summary)
-}
 
 pub fn list_tower_flights(
     env: &dyn Env,
@@ -333,15 +232,13 @@ pub fn run_tower(
     args: &[String],
     env: &dyn Env,
     cwd: Option<&Path>,
-    clock: &dyn Clock,
 ) -> Result<Vec<String>, AirportError> {
     let folder = args.get(1).map(String::as_str);
     match (args.first().map(String::as_str), args.len()) {
         (Some("release"), 1 | 2) => Ok(vec![release_folder_by_hand(env, cwd, folder)?]),
-        (Some("end"), 1 | 2) => Ok(vec![end_tower_by_hand(env, cwd, clock, folder)?]),
         (Some("flights"), 1 | 2) => list_tower_flights(env, cwd, folder),
         _ => Err(AirportError::new(
-            "tower needs release | end | flights [<folder>]",
+            "tower needs release | flights [<folder>]",
         )),
     }
 }

@@ -597,7 +597,7 @@ pub(crate) fn release_tickets_for_target_tx(
     let held = held_tickets_for_target_tx(tx, target)?;
     release_stored_tickets_tx(tx, cfg, held, author, reason, event_tower_id, now)
 }
-pub(crate) fn release_stored_tickets_tx(
+fn release_stored_tickets_tx(
     tx: &Transaction<'_>,
     cfg: StoreConfig,
     held: Vec<StoredTicket>,

@@ -66,7 +66,7 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 		expect((await listSessionsHttp(srv.url, srv.humanToken, tower.id, { flight_id: "f1" })).status).toBe(400);
 	});
 
-	test("lists active and ended same-folder towers, classifies all kinds, sorts newest first, filters, limits, and shows holds", async () => {
+	test("lists same-folder tower sessions, classifies all kinds, sorts newest first, filters, limits, and shows holds", async () => {
 		const home = mkHome();
 		const [repoA, repoB, airportHome, ompDir] = ["repo-a", "repo-b", "airport-home", "omp-agent"].map(d => path.join(home, d));
 		fs.mkdirSync(repoA, { recursive: true });
@@ -74,17 +74,14 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 		const srv = await startServer(home, { AIRPORT_HOME: airportHome, PI_CODING_AGENT_DIR: ompDir });
 		const client = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 
-		const oldTower = await client.agents.createTower({ place_key: repoA, label: "repo-a" });
-		const f0 = await createFlight(srv.url, srv.humanToken, oldTower.id, makeFlight("f0", "Old", "t0", repoA));
-		await client.agents.registerSession(oldTower.id, { agent_id: f0.pilot_agent_id, terminal: "t0", omp_session_id: "omp-closed", worktree: `${repoA}-wt-f0` });
-		await client.agents.deleteFlight(oldTower.id, f0.id);
-		await client.agents.endTower(oldTower.id);
-
 		const newTower = await client.agents.createTower({
 			place_key: repoA,
 			label: "repo-a",
 			workspace_id: "sp_attached",
 		});
+		const f0 = await createFlight(srv.url, srv.humanToken, newTower.id, makeFlight("f0", "Old", "t0", repoA));
+		await client.agents.registerSession(newTower.id, { agent_id: f0.pilot_agent_id, terminal: "t0", omp_session_id: "omp-closed", worktree: `${repoA}-wt-f0` });
+		await client.agents.deleteFlight(newTower.id, f0.id);
 		const otherTower = await client.agents.createTower({ place_key: repoB, label: "repo-b" });
 		const f1 = await createFlight(srv.url, srv.humanToken, newTower.id, makeFlight("f1", "Active task", "t2", repoA));
 		await client.agents.registerSession(newTower.id, { agent_id: f1.pilot_agent_id, terminal: "t1", run_id: "r1", omp_session_id: "omp-earlier" });
@@ -126,14 +123,14 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 			["f1", "listed", newTower.id, "Active task", [tkClaimed.id]],
 			["controller", "controller", newTower.id, "repo-a", []],
 			["f1", "earlier", newTower.id, "Earlier work", []],
-			["f0", "closed", oldTower.id, "Oldwork", []],
+			["f0", "closed", newTower.id, "Oldwork", []],
 		]);
 		expect(res.sessions.map(s => s.session_file)).toEqual([tListed, tCtrl, tEarlier, tClosed]);
 		expect(res.text).toContain("Earlier sessions of the repo-a tower's folder, newest first");
 		expect(res.text).toContain(`- f1 (${f1.id}) [listed] Active task\n  workspace sp_attached, terminal t2, worktree ${repoA}-wt-f1`);
 		expect(res.text).toContain(`  omp session omp-listed\n  session file ${tListed}\n  holds #${tkClaimed.id} claimed`);
 		expect(res.text).toContain(`- controller [controller] repo-a\n  workspace sp_attached`);
-		expect(res.text).toContain(`- f0 (${f0.id}) [closed] Oldwork\n  workspace ${oldTower.id}, terminal t0, worktree ${repoA}-wt-f0`);
+		expect(res.text).toContain(`- f0 (${f0.id}) [closed] Oldwork\n  workspace sp_attached, terminal t0, worktree ${repoA}-wt-f0`);
 		expect(res.text).toContain("  started ");
 		expect(res.text).not.toContain(`#${tkBlocked.id}`);
 		expect((await listSessionsHttp(srv.url, srv.humanToken, newTower.id, { flight_id: "" })).body.sessions).toHaveLength(4);

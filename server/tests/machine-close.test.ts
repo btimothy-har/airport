@@ -142,14 +142,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		expect((await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/hawk-1/close`, human)).status).toBe(400);
 		expect((await post(`${srv.url}/api/v1/machine/towers/missing/flights/${hawkId}/close`, human)).status).toBe(404);
 		expect((await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/fl_0000000000000000/close`, human)).status).toBe(404);
-		const endedPlace = fs.mkdtempSync(path.join(home, "ended-"));
-		const tw2Res = await post(`${srv.url}/api/v1/towers`, human, { place_key: endedPlace });
-		expect(tw2Res.status).toBe(201);
-		const tw2 = (await readJson<{ id: string }>(tw2Res)).id;
-		expect((await post(`${srv.url}/api/v1/towers/${tw2}/end`, human, {})).status).toBe(200);
-		const ended = await post(`${srv.url}/api/v1/machine/towers/${tw2}/flights/${hawkId}/close`, human);
-		expect(ended.status).toBe(409);
-		expect((await readJson<{ message: string }>(ended)).message).toBe(`tower '${tw2}' has ended`);
 
 		const home2 = mkHome();
 		const { repo: repo2, wt: wt2 } = makeGitWorktree(home2, "wt-err");

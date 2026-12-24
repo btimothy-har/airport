@@ -236,8 +236,5 @@ describe("POST /api/v1/machine/towers/open — relaunch errors/claims, argv/env,
 			await fetch(`${srv.url}/api/v1/towers?place_key=${encodeURIComponent(monoSub)}`, { headers: auth }),
 		);
 		expect(bySub.towers.map(t => t.id)).toEqual([subOpen.tower_id]);
-		const endRes = await postJson(`${srv.url}/api/v1/towers/${subOpen.tower_id}/end`, srv.humanToken, {});
-		expect(endRes.status).toBe(200);
-		expect((await readJson<{ ended: boolean }>(endRes)).ended).toBe(true);
 	}, 20_000);
 });

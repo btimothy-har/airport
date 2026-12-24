@@ -4,7 +4,7 @@ use airport_machine::run::CommandRunner;
 use airport_machine::{Clock, Env};
 use std::path::Path;
 
-pub const USAGE: &str = "usage: airport open <yazi|lazygit|tower> | tower release|end|flights [<folder>] | place set|list|show|remove ... | install <herdr home> [--server <path>] | server-agent <on|off|restart|status> | version";
+pub const USAGE: &str = "usage: airport open <yazi|lazygit|tower> | tower release|flights [<folder>] | place set|list|show|remove ... | install <herdr home> [--server <path>] | server-agent <on|off|restart|status> | version";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CliOutput {
@@ -102,7 +102,7 @@ fn dispatch(
             crate::install::run_install(args, env, runner, &airport_machine::SystemClock, io)
         }
         "place" => places::run_place(args, env, io.cwd, io.user_home),
-        "tower" => tower::run_tower(args, env, io.cwd, clock),
+        "tower" => tower::run_tower(args, env, io.cwd),
         "open" => tower::open::run_open(args, env, install_dir, runner, clock, io.user_home),
         "choose" => tower::open::run_choose(args, env, runner, io.cwd, io.user_home),
         _ => return None,
