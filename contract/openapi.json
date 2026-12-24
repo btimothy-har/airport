@@ -4615,7 +4615,7 @@
             }
           },
           {
-            "name": "prefix",
+            "name": "flight_id",
             "in": "query",
             "required": false,
             "schema": {
@@ -4638,6 +4638,36 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SessionViewListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -9037,12 +9067,6 @@
               {
                 "$ref": "#/components/schemas/AgentId"
               }
-            ]
-          },
-          "key": {
-            "type": [
-              "string",
-              "null"
             ]
           },
           "omp_session_id": {

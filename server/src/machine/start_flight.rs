@@ -9,7 +9,7 @@ use airport_machine::copies::{
     CopyContext, CopyError, RandomUuid, Repo, ServerCopyOptions, WorkingCopy, could_not_make,
     drop_fresh, make_copy,
 };
-use airport_machine::flight_state::{SessionState, flight_session_key, is_main};
+use airport_machine::flight_state::{SessionState, is_main};
 use airport_machine::host::{ProcessEnv, SystemClock, user_home_from_env, user_shell};
 use airport_machine::launch::LaunchRestart;
 use airport_machine::run::SystemRunner;
@@ -105,12 +105,16 @@ pub async fn start_flight(
     let flight_label = format_flight_label(&flight.callsign, &flight.id);
     let own_term = flight_terminal(&live, &tower.id, &flight.callsign, &flight.terminal).cloned();
     let sess_state = session_state_of_terminal(own_term.as_ref(), flight.launched, now_ms());
-    let session_key = flight_session_key(&tower.id, &flight.callsign, &flight.terminal);
-    let session_row =
-        match sessions_store::list_sessions(&state.store, &tower.id, Some(&session_key)) {
-            Ok(rows) => rows.into_iter().find(|r| r.key == session_key),
-            Err(err) => return map_err(err),
-        };
+    let session_row = match sessions_store::list_sessions_for_agent(
+        &state.store,
+        &tower.id,
+        &flight.pilot_agent_id,
+    ) {
+        Ok(rows) => rows
+            .into_iter()
+            .find(|r| r.terminal.as_deref() == Some(flight.terminal.as_str())),
+        Err(err) => return map_err(err),
+    };
     let unplaced = sess_state == SessionState::Live
         && session_row
             .as_ref()

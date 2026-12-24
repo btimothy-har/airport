@@ -126,7 +126,6 @@ async function openBuild() {
 	);
 	const pilot = createClient({ baseUrl: running.url, tokenFile: rig.server!.tokenFile });
 	await pilot.agents.registerSession(towerId, {
-		key: `${towerId}/a@t7`,
 		terminal: "t7",
 		worktree: wt,
 		omp_session_id: "omp-a",

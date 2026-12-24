@@ -96,7 +96,7 @@ pub fn list_sessions(
     store: &Store,
     tower_id: &str,
     agent_id: Option<&AgentId>,
-    prefix: Option<&str>,
+    flight_id: Option<&FlightId>,
     include_ended: bool,
 ) -> Result<Vec<SessionView>, StoreError> {
     store.with_conn(|conn| {
@@ -106,26 +106,54 @@ pub fn list_sessions(
                 "{SESSION_VIEW_SELECT}
                  WHERE a.tower_id = ?1
                    AND (?2 IS NULL OR s.agent_id = ?2)
-                   AND (?3 = 1 OR s.ended_at IS NULL)
+                   AND (?3 IS NULL OR a.flight_id = ?3)
+                   AND (?4 = 1 OR s.ended_at IS NULL)
                  ORDER BY s.started_at ASC, s.rowid ASC"
             ))
             .map_err(internal)?;
-        let mut rows = stmt
-            .query_map(
-                params![
-                    tower_id,
-                    agent_id.map(AgentId::as_str),
-                    i64::from(include_ended)
-                ],
-                row_to_session_view,
+        stmt.query_map(
+            params![
+                tower_id,
+                agent_id.map(AgentId::as_str),
+                flight_id.map(FlightId::as_str),
+                i64::from(include_ended)
+            ],
+            row_to_session_view,
+        )
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)
+    })
+}
+
+pub(crate) fn list_pilot_sessions_for_tower(
+    store: &Store,
+    tower_id: &str,
+) -> Result<Vec<(SessionView, FlightId, Callsign)>, StoreError> {
+    store.with_conn(|conn| {
+        require_tower(conn, tower_id)?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT s.id, s.agent_id, a.tower_id, a.kind, f.callsign,
+                        s.terminal, s.worktree, s.omp_session_id, s.transcript_path,
+                        s.run_id, s.started_at, s.ended_at, s.ended_reason,
+                        a.flight_id
+                 FROM sessions s
+                 JOIN agents a ON a.id = s.agent_id
+                 JOIN flights f ON f.id = a.flight_id
+                 WHERE a.tower_id = ?1 AND a.kind = 'pilot'
+                 ORDER BY s.started_at DESC, s.rowid DESC",
             )
-            .map_err(internal)?
-            .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
-        if let Some(p) = prefix.filter(|p| !p.is_empty()) {
-            rows.retain(|v| v.key.starts_with(p));
-        }
-        Ok(rows)
+        stmt.query_map(params![tower_id], |r| {
+            let view = row_to_session_view(r)?;
+            let flight_id = FlightId::new(r.get::<_, String>(13)?);
+            let callsign = Callsign::new(r.get::<_, String>(4)?);
+            Ok((view, flight_id, callsign))
+        })
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)
     })
 }
 

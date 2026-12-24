@@ -141,7 +141,7 @@ fn pilot_caller(tower: &str, place: &str, flight: &str, terminal: &str) -> Calle
     CallerScope {
         role: TokenRole::Pilot,
         actor: format!("{tower}/{flight}@{terminal}"),
-        agent_id: Some(airport_protocol::AgentId::new(format!("ag_p{idx:015x}"))),
+        agent_id: Some(airport_protocol::AgentId::new(format!("ag_f{idx:015x}"))),
         flight_id: Some(airport_protocol::FlightId::new(format!("fl_{idx:016x}"))),
         tower_id: Some(tower.into()),
         place_key: Some(place.into()),

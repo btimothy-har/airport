@@ -357,7 +357,7 @@ describe("server sign-in tokens and role auth", () => {
 		const sessRes = await fetch(`${url}/api/v1/towers/${t1}/sessions`, {
 			method: "POST",
 			headers: { ...bearer(token), "content-type": "application/json" },
-			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1" }),
+			body: JSON.stringify({ agent_id: fl1.pilot_agent_id, terminal: "p1" }),
 		});
 		expect(sessRes.status).toBe(201);
 		const ctrlChunk = new TextDecoder().decode((await ctrlSse.body!.getReader().read()).value ?? new Uint8Array());

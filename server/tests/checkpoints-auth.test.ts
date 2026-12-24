@@ -187,14 +187,13 @@ describe("compaction checkpoints auth and scoping", () => {
 		const srv = await startServer(home);
 		const tw1 = await createTower(srv, "/work/tw1");
 		const tw2 = await createTower(srv, "/work/tw2");
-		const ctrl2Key = `controller:${tw2}`;
 		const ctrl2Terminal = `controller:${tw2}`;
 		const ctrl2 = await mintTokenFile(srv, {
 			role: "controller",
 			tower_id: tw2,
 			flight_id: null,
 		});
-		await registerSession(srv, tw2, ctrl2.token, ctrl2Key, ctrl2Terminal);
+		await registerSession(srv, tw2, ctrl2.token, ctrl2Terminal);
 		const kestrel = await mintPilot(srv, tw1, "kestrel-1", "t1");
 		const unregistered = await mintPilot(srv, tw1, "unregistered-9", "t9", false);
 

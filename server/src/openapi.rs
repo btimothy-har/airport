@@ -175,7 +175,7 @@ mod paths {
     pub async fn list_agents() {}
     #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/agents", params(("tower_id" = String, Path)), request_body = CreateAgentRequest, responses((status = 201, body = AgentRecord), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
     pub async fn create_agent() {}
-    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/sessions", params(("tower_id" = String, Path), ("agent_id" = Option<String>, Query), ("prefix" = Option<String>, Query), ("include_ended" = Option<bool>, Query)), responses((status = 200, body = SessionViewListResponse)))]
+    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/sessions", params(("tower_id" = String, Path), ("agent_id" = Option<String>, Query), ("flight_id" = Option<String>, Query), ("include_ended" = Option<bool>, Query)), responses((status = 200, body = SessionViewListResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
     pub async fn list_sessions() {}
     #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/sessions", params(("tower_id" = String, Path)), request_body = RegisterSessionRequest, responses((status = 201, body = SessionView), (status = 400, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
     pub async fn register_session() {}

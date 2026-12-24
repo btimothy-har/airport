@@ -124,12 +124,12 @@ pub(crate) fn insert_presence_event(
     )
 }
 
-pub fn list_sessions(
+pub fn list_sessions_for_agent(
     store: &Store,
     tower_id: &str,
-    prefix: Option<&str>,
+    agent_id: &AgentId,
 ) -> Result<Vec<SessionView>, StoreError> {
-    let mut rows = log_store::list_sessions(store, tower_id, None, prefix, true)?;
+    let mut rows = log_store::list_sessions(store, tower_id, Some(agent_id), None, true)?;
     rows.reverse();
     Ok(rows)
 }
@@ -371,7 +371,6 @@ mod tests {
                 &tower.id,
                 RegisterSessionRequest {
                     agent_id: Some(flight.pilot_agent_id.clone()),
-                    key: None,
                     terminal: Some("t1".into()),
                     run_id: Some(run_id.clone()),
                     worktree: None,

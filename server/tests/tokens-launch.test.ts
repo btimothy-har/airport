@@ -65,7 +65,7 @@ describe("launch recording order and failure reporting", () => {
 								const reg = await fetch(`${serverUrl}/api/v1/towers/${towerId}/sessions`, {
 									method: "POST",
 									headers: { ...bearer(tok), "content-type": "application/json" },
-									body: JSON.stringify({ key: `${towerId}/snipe-4@${addr}`, terminal: addr, run_id: "run_0000000000000099" }),
+									body: JSON.stringify({ terminal: addr, run_id: "run_0000000000000099" }),
 								});
 								waitRegStatus = reg.status;
 								const regBody = (await reg.json()) as { agent_id: string };

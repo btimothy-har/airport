@@ -32,7 +32,7 @@ const EXTENSION_FLAG = `--extension=${path.join(SOURCE_DIR, "extension.ts")}`;
 /** A flight's own launch flag: the built flight template, filled for flight `a` of the tower `Team` as the launch fills it, written into `dir`, as omp's system prompt template. */
 const flightFlag = (dir: string): string => {
 	const file = path.join(dir, "flight-a.md");
-	fs.writeFileSync(file, flightRole(builtTemplates().flight, { id: "a", flightId: "fl_000000000000000a", title: "T", charter: "C", repo: ALPHA, terminal: "t7", launched: 0, copy: { path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" } }, { tower: "Team", main: ALPHA.main }));
+	fs.writeFileSync(file, flightRole(builtTemplates().flight, { id: "a", flightId: "fl_000000000000000a", pilotAgentId: "ag_000000000000000a", title: "T", charter: "C", repo: ALPHA, terminal: "t7", launched: 0, copy: { path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" } }, { tower: "Team", main: ALPHA.main }));
 	return `--system-prompt-template=${file}`;
 };
 
@@ -110,28 +110,22 @@ function isolatedEnv(over: Record<string, string | undefined> = {}): Record<stri
 	});
 }
 
-async function startOmpServer(reportsEnabled = true): Promise<{
-	running: RunningServer;
-	towerId: string;
-	sessionKey: string;
-	admin: AirportClient;
-	controller: AirportClient;
-	controllerEnv: (home: string) => Promise<Record<string, string>>;
-	flightEnv: (home: string, main?: string) => Promise<Record<string, string>>;
-}> {
+async function startOmpServer(reportsEnabled = true) {
 	const running = await startServer(mkHome());
 	const admin = createClient({ baseUrl: running.url, token: running.humanToken });
 	const towerId = (await admin.agents.createTower({ place_key: ALPHA.main, label: TOWER.label })).id;
 	const sessionKey = `${towerId}/a@t7`;
 	await admin.agents.updateTower(towerId, { space_folder: ALPHA.main, repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main }, reports_enabled: reportsEnabled });
+	const ctrlRes = await fetch(`${running.url}/api/v1/towers/${encodeURIComponent(towerId)}/agents?kind=controller`, { headers: { authorization: `Bearer ${running.humanToken}` } });
+	if (!ctrlRes.ok) throw new Error(`list controller agent failed: ${ctrlRes.status}`);
+	const { agents: ctrlAgents } = (await ctrlRes.json()) as { agents: Array<{ id: string }> };
+	const controllerAgentId = ctrlAgents[0]!.id;
 	const ctrlMint = await mintTokenFile(running, { role: "controller", tower_id: towerId });
 	const controller = createClient({ baseUrl: running.url, token: ctrlMint.token });
-	return {
-		running,
-		towerId,
-		sessionKey,
-		admin,
-		controller,
+	const srv = {
+		running, towerId, sessionKey, controllerAgentId, admin, controller,
+		flightId: undefined as string | undefined,
+		pilotAgentId: undefined as string | undefined,
 		controllerEnv: async (home: string) => ({
 			AIRPORT_ROLE: "controller",
 			AIRPORT_HOME: home,
@@ -150,10 +144,13 @@ async function startOmpServer(reportsEnabled = true): Promise<{
 				launched: Date.now(),
 				copy: { kind: "full", path: path.join(home, "wt-a"), branch: "wt/a", base: "main" },
 			});
+			srv.flightId = flight.id;
+			srv.pilotAgentId = flight.pilot_agent_id;
 			const minted = await mintTokenFile(running, { role: "pilot", tower_id: towerId, flight_id: flight.id });
 			return { ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId, AIRPORT_FLIGHT_ID: flight.id, AIRPORT_HOME: home, AIRPORT_MAIN: main, [SERVER_URL_FILE_ENV]: running.urlFile, [TOKEN_FILE_ENV]: minted.tokenFile };
 		},
 	};
+	return srv;
 }
 
 /** The tools and system prompt of the first request an omp started in `dir` sends to its provider, started through the command `launch` when it is given; the capture extension ends omp before the request leaves. */
@@ -575,8 +572,8 @@ export default function (pi) {
 		expect(description).toContain("`claim`");
 		expect(description).not.toContain("`ready`");
 		// Its turn has been prepared by the time the request leaves: the row of its session is registered and placed.
-		const sessions = await srv.admin.agents.listSessions(srv.towerId, srv.sessionKey);
-		expect(sessions.find(s => s.key === srv.sessionKey)).toMatchObject({ key: srv.sessionKey, terminal: "t7", worktree: dir, omp_session_id: expect.any(String) });
+		const sessions = await srv.admin.agents.listSessions(srv.towerId, { flight_id: srv.flightId! });
+		expect(sessions.at(-1)).toMatchObject({ key: srv.sessionKey, terminal: "t7", worktree: dir, omp_session_id: expect.any(String) });
 	}, 120_000);
 
 	test("an omp that is not the process the airport marked with its pid, such as a child of a flight's bash tool, has none of the airport's tools and writes no row over the flight's, with both extensions loaded", async () => {
@@ -586,13 +583,13 @@ export default function (pi) {
 		const srv = await startOmpServer(true);
 		const plain = firstRequest(dir, {}, []);
 		const flightEnv = await srv.flightEnv(home);
-		await srv.admin.agents.registerSession(srv.towerId, { key: srv.sessionKey, terminal: "t7" });
+		await srv.admin.agents.registerSession(srv.towerId, { agent_id: srv.pilotAgentId!, terminal: "t7" });
 
 		const child = firstRequest(dir, { ...flightEnv, AIRPORT_PID: "1" }, [EXTENSION_FLAG, FLIGHTPLAN_FLAG]);
 
 		expect(sorted(child.names)).toEqual(sorted(plain.names));
-		const sessions = await srv.admin.agents.listSessions(srv.towerId, srv.sessionKey);
-		expect(sessions.find(s => s.key === srv.sessionKey)).toMatchObject({ key: srv.sessionKey, terminal: "t7", worktree: null });
+		const sessions = await srv.admin.agents.listSessions(srv.towerId, { flight_id: srv.flightId! });
+		expect(sessions.at(-1)).toMatchObject({ key: srv.sessionKey, terminal: "t7", worktree: null });
 	}, 120_000);
 
 	test("the omp the airport marked with its own pid is the flight: it has the airport's tools", async () => {
@@ -692,8 +689,8 @@ export default function (pi) {
 				if (code !== 0) throw new Error(`omp exited ${code} (${label}): ${stderr}`);
 
 				// The id the airport records for the session is the one in the file's name.
-				const rows = await srv.admin.agents.listSessions(srv.towerId, srv.sessionKey);
-				const id = rows.find(s => s.key === srv.sessionKey)?.omp_session_id;
+				const rows = await srv.admin.agents.listSessions(srv.towerId, { flight_id: srv.flightId! });
+				const id = rows.at(-1)?.omp_session_id;
 				expect(id).toEqual(expect.any(String));
 				const saved = fs.readdirSync(sessions, { recursive: true }).map(String).filter(file => file.endsWith(".jsonl"));
 				const named = saved.filter(file => file.includes(id!));
@@ -775,12 +772,12 @@ export default function (pi) {
 			const first = await interactive(controller, ["--session-dir", sessions, EXTENSION_FLAG]);
 			await first.say("Fix the parser so that it accepts tabs");
 			expect(titles(sessions)).toEqual([[[TOWER_NAME, "user"]]]);
-			const beforeNew = (await srv.admin.agents.listSessions(srv.towerId, `controller:${srv.towerId}`)).filter(r => r.key === `controller:${srv.towerId}`);
+			const beforeNew = await srv.admin.agents.listSessions(srv.towerId, { agent_id: srv.controllerAgentId });
 			expect(beforeNew).toHaveLength(1);
 			expect(beforeNew[0]!.presence).toBe("live");
 			await first.say("/new", false);
 			await first.say("Fix the parser so that it accepts tabs");
-			const afterNew = (await srv.admin.agents.listSessions(srv.towerId, `controller:${srv.towerId}`)).filter(r => r.key === `controller:${srv.towerId}`);
+			const afterNew = await srv.admin.agents.listSessions(srv.towerId, { agent_id: srv.controllerAgentId });
 			expect(afterNew).toHaveLength(2);
 			expect(afterNew[0]).toMatchObject({ id: beforeNew[0]!.id, run_id: beforeNew[0]!.run_id, omp_session_id: beforeNew[0]!.omp_session_id, presence: "ended", ended_reason: "switched" });
 			expect(afterNew[1]).toMatchObject({ run_id: beforeNew[0]!.run_id, presence: "live", ended_reason: null });

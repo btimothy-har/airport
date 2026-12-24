@@ -4,9 +4,7 @@ use crate::contract::api_error;
 use crate::identifiers::{format_flight_label, parse_flight_id};
 use crate::routes::{AppState, map_err};
 use crate::store::now_ms;
-use airport_machine::flight_state::{
-    SessionState, flight_session_key, is_main, session_state_of_parts,
-};
+use airport_machine::flight_state::{SessionState, is_main, session_state_of_parts};
 use airport_machine::text::prompt_line;
 use airport_machine::{Terminal, TerminalState};
 use airport_protocol::{AgentKind, Callsign, FlightId, FlightRecord, Tower};
@@ -243,12 +241,12 @@ pub(crate) fn live_flight<'a>(
         }
         SessionState::Live => {}
     }
-    let key = flight_session_key(&tower.id, &flight.callsign, &flight.terminal);
     let sessions =
-        sessions_store::list_sessions(&state.store, &tower.id, Some(&key)).map_err(map_err)?;
+        sessions_store::list_sessions_for_agent(&state.store, &tower.id, &flight.pilot_agent_id)
+            .map_err(map_err)?;
     if let Some(wt) = sessions
         .into_iter()
-        .find(|s| s.key == key)
+        .find(|s| s.terminal.as_deref() == Some(flight.terminal.as_str()))
         .and_then(|s| s.worktree)
         .filter(|w| !w.is_empty())
         && !is_main(flight, Path::new(&wt))

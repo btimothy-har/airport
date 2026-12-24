@@ -204,7 +204,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		fs.mkdirSync(spaceDir, { recursive: true });
 		fs.writeFileSync(path.join(spaceDir, "flight-hawk-1.token"), "x");
 		fs.writeFileSync(path.join(spaceDir, "flight-hawk-1.token-id"), "y");
-		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/hawk-1@t1`, terminal: "t1", run_id: "r1", worktree: wt, omp_session_id: "omp-1" });
+		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, pilot, { terminal: "t1", run_id: "r1", worktree: wt, omp_session_id: "omp-1" });
 
 		const held = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, title: "held", body: "b" }));
 		await post(`${srv.url}/api/v1/tickets/${held.id}/updates`, human, { state: "ready", text: "go" });
@@ -291,7 +291,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		wrenId = await putFlight(srv, tw1, repo, "wren-4", "t4", wtWren);
 		const owlTok = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: owlId })).token;
 		const wrenTok = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: wrenId })).token;
-		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/owl-2@t2`, terminal: "t2", run_id: "r2", worktree: wt });
+		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, owlTok, { terminal: "t2", run_id: "r2", worktree: wt });
 		const owlTk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, title: "owl", body: "b" }));
 		await post(`${srv.url}/api/v1/tickets/${owlTk.id}/updates`, human, { state: "ready", text: "go" });
 		await post(`${srv.url}/api/v1/tickets/${owlTk.id}/updates`, owlTok, { state: "claimed", text: "owl" });
