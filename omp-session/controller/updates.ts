@@ -6,7 +6,6 @@ import type { InboxCondition, InboxConditionEntry, InboxUnreadCounts, TowerStatu
 import { AirportError, type Tower } from "../../core/store/store.ts";
 import { scrub, since } from "../../core/format/text.ts";
 import { linesOf } from "../../core/store/tickets/entries.ts";
-import { flightOfSession } from "../../core/store/tickets/names.ts";
 import { type LogEntry, type LogKind } from "../../core/store/tickets/types.ts";
 import type { AirportSession } from "../shared/session.ts";
 
@@ -35,16 +34,14 @@ const CONDITION_NEWS: Record<InboxCondition, (terminal: string) => string> = {
 const conditionKey = (entry: InboxConditionEntry): string =>
 	entry.hold_number !== undefined && entry.hold_number !== null ? `${entry.condition} ${entry.hold_number}` : entry.condition;
 const flightWithId = (callsign: string, flightId: string): string => `${callsign} (${flightId})`;
-/** The line of `flight updates` for an unread server condition, resolving open flights by `flight_id` and falling back to `flight_terminal` when closed. */
+/** The line of `flight updates` for an unread server condition, resolving open flights by `flight_id` and falling back to the entry's `callsign` and `terminal` when closed. */
 const conditionLine = (
 	entry: InboxConditionEntry,
 	lookup: (flightId: string) => { callsign: string; terminal: string } | undefined,
 ): string => {
 	const matched = lookup(entry.flight_id);
-	const key = entry.flight_terminal ?? "";
-	const at = key.lastIndexOf("@");
-	const flight = matched?.callsign ?? (at >= 0 ? key.slice(0, at) : key);
-	const terminal = matched?.terminal ?? (at >= 0 ? key.slice(at + 1) : "");
+	const flight = matched?.callsign ?? entry.callsign ?? "";
+	const terminal = matched?.terminal ?? entry.terminal ?? "";
 	const shown = conditionKey(entry);
 	const ask = Object.hasOwn(CONDITION_NEWS, entry.condition) ? CONDITION_NEWS[entry.condition] : undefined;
 	const label = flight ? flightWithId(flight, entry.flight_id) : entry.flight_id;
@@ -113,7 +110,7 @@ export async function updatesAnswer(
 	const authorLabel = (entry: LogEntry<LogKind>): string => {
 		const flightId = entry.authorFlightId!;
 		const matched = openFlightById(flightId);
-		const name = flightWithId(matched?.callsign || flightOfSession(entry.author), flightId);
+		const name = flightWithId(matched?.callsign || entry.authorCallsign || entry.author, flightId);
 		if (!inbox.status) return name;
 		if (!matched) return `${name} (closed)`;
 		return matched.title ? `${name} · ${matched.title}` : name;

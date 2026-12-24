@@ -102,7 +102,7 @@ fn read_inbox_row(
         .unwrap_or((None, 0, 0)))
 }
 
-type AckRow = (String, String, InboxCondition, Option<i64>);
+type AckRow = (String, String, String, InboxCondition, Option<i64>);
 
 fn read_ack_rows(
     conn: &Connection,
@@ -110,7 +110,7 @@ fn read_ack_rows(
 ) -> Result<Vec<AckRow>, StoreError> {
     let mut stmt = conn
         .prepare(
-            "SELECT cca.flight_id, f.callsign || '@' || ast.terminal, cca.condition, cca.hold_number
+            "SELECT cca.flight_id, f.callsign, ast.terminal, cca.condition, cca.hold_number
              FROM controller_condition_acks cca
              JOIN flights f ON f.id = cca.flight_id
              JOIN agents pa ON pa.flight_id = f.id AND pa.kind = 'pilot'
@@ -120,11 +120,11 @@ fn read_ack_rows(
         )
         .map_err(internal)?;
     stmt.query_map(params![controller_agent_id.as_str()], |r| {
-        let cond_s: String = r.get(2)?;
+        let cond_s: String = r.get(3)?;
         let cond = str_to_inbox_condition(&cond_s).ok_or_else(|| {
-            rusqlite::Error::InvalidColumnType(2, "condition".into(), rusqlite::types::Type::Text)
+            rusqlite::Error::InvalidColumnType(3, "condition".into(), rusqlite::types::Type::Text)
         })?;
-        Ok((r.get(0)?, r.get(1)?, cond, r.get(3)?))
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?, cond, r.get(4)?))
     })
     .map_err(internal)?
     .collect::<Result<Vec<_>, _>>()
@@ -145,9 +145,10 @@ fn read_controller_state(conn: &Connection, tower_id: &str) -> Result<Controller
     let conditions = read_ack_rows(conn, &agent_id)?
         .into_iter()
         .map(
-            |(flight_id, flight_terminal, cond, hold_number)| ConditionEntry {
+            |(flight_id, callsign, terminal, cond, hold_number)| ConditionEntry {
                 flight_id: airport_protocol::FlightId::new(flight_id),
-                flight_terminal,
+                callsign: airport_protocol::Callsign::new(callsign),
+                terminal,
                 condition: inbox_to_flight_condition(cond),
                 hold_number,
             },
@@ -211,7 +212,9 @@ pub(crate) fn unread_conditions_conn(
         match controller_agent_id_conn(conn, tower_id)? {
             Some(agent_id) => read_ack_rows(conn, &agent_id)?
                 .into_iter()
-                .map(|(flight_id, _, condition, hold_number)| (flight_id, condition, hold_number))
+                .map(|(flight_id, _, _, condition, hold_number)| {
+                    (flight_id, condition, hold_number)
+                })
                 .collect(),
             None => Vec::new(),
         };

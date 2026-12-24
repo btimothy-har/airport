@@ -127,7 +127,7 @@ async function finishPilotAndWait(standIn: HerdrStandIn, url: string, towerId: s
 	for (const deadline = Date.now() + 2000; Date.now() < deadline; await Bun.sleep(20)) {
 		const inbox = await req<ControllerInboxResponse>(`${url}/api/v1/towers/${towerId}/inbox`, token);
 		expect(inbox.status).toBe(200);
-		if (inbox.body.conditions.some(c => c.flight_terminal === "f1@p1" && c.condition === "ended")) return;
+		if (inbox.body.conditions.some(c => c.callsign === "f1" && c.terminal === "p1" && c.condition === "ended")) return;
 	}
 	throw new Error("inbox did not report f1@p1 ended");
 }
@@ -194,7 +194,7 @@ describe("controller inbox read and mark", () => {
 		expect(inbox.body.messages).toHaveLength(1);
 		expect(inbox.body.messages[0].text).toBe("need ruling");
 		expect(inbox.body.message_cursor).toBe(inbox.body.messages[0].id);
-		expect(inbox.body.conditions).toEqual([{ flight_id: flightId, flight_terminal: "f1@p1", condition: "ended" }]);
+		expect(inbox.body.conditions).toEqual([{ flight_id: flightId, callsign: "f1", terminal: "p1", condition: "ended" }]);
 		const marked = await req<InboxUnreadCounts>(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
 			method: "POST",
 			body: JSON.stringify({
@@ -262,7 +262,7 @@ describe("controller inbox read and mark", () => {
 		const activeMark = await req<InboxUnreadCounts>(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
 			method: "POST",
 			body: JSON.stringify({
-				conditions: [{ flight_id: flightId, flight_terminal: "f1@p1", condition: "ended" }],
+				conditions: [{ flight_id: flightId, callsign: "f1", terminal: "p1", condition: "ended" }],
 			}),
 		});
 		expect(activeMark.status).toBe(200);
@@ -271,14 +271,14 @@ describe("controller inbox read and mark", () => {
 		const staleMark = await req<InboxUnreadCounts>(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
 			method: "POST",
 			body: JSON.stringify({
-				conditions: [{ flight_id: otherFlightId, flight_terminal: "f3@p3", condition: "held", hold_number: 1 }],
+				conditions: [{ flight_id: otherFlightId, callsign: "f3", terminal: "p3", condition: "held", hold_number: 1 }],
 			}),
 		});
 		expect(staleMark.status).toBe(200);
 
 		const state = await req<ControllerState>(`${url}/api/v1/towers/${t1}/controller`, ctrl);
 		expect(state.status).toBe(200);
-		expect(state.body.conditions).toEqual([{ flight_id: flightId, flight_terminal: "f1@p1", condition: "ended" }]);
+		expect(state.body.conditions).toEqual([{ flight_id: flightId, callsign: "f1", terminal: "p1", condition: "ended" }]);
 	});
 
 	test("marking only message_cursor without cursor leaves unread ticket updates unread", async () => {

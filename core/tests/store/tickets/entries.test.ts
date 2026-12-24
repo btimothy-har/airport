@@ -1,20 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { linesOf, logLine, timeline } from "../../../store/tickets/entries.ts";
-import { controllerName, flightOfSession, sessionName } from "../../../store/tickets/names.ts";
 import type { LogEntry, Note } from "../../../store/tickets/types.ts";
-
-describe("session and controller names", () => {
-	test("builds a session name from the space, the flight and the terminal, and a controller name", () => {
-		expect(sessionName("sp1", "fix-build", "t7")).toBe("sp1/fix-build@t7");
-		expect(controllerName("sp1")).toBe("controller:sp1");
-	});
-
-	test("reads the flight back from a session name, and returns a name of another shape whole", () => {
-		expect(flightOfSession("sp1/fix-build@t7")).toBe("fix-build");
-		expect(flightOfSession(controllerName("sp1"))).toBe("controller:sp1");
-		expect(flightOfSession("flight")).toBe("flight");
-	});
-});
 
 describe("logLine", () => {
 	const shown = (author: string): string => author.toUpperCase();

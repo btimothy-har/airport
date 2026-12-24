@@ -341,7 +341,7 @@ describe("read-only tower status endpoint", () => {
 		expect(st.body.queue.ready.map((t) => t.id)).toEqual([tReady.body.id, tAssigned.body.id]);
 		expect(st.body.queue.fresh.map((t) => t.id)).toEqual([tNew.body.id]);
 		expect(st.body.queue.done.map((t) => t.id)).toEqual([tDone.body.id]);
-		expect(st.body.queue.done[0]!.done_by).toBe(`${t1}/f1@p1`);
+		expect(st.body.queue.done[0]!.done_by).toBe("f1");
 	});
 
 	test("status enforces tower isolation, redacts place for pilot, and inbox include_status=true embeds matching status", async () => {

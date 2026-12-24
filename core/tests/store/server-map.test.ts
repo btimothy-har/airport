@@ -92,6 +92,11 @@ describe("core/store/server-map explicit update kinds", () => {
 		expect(toNewsEntry(sampleUpdate({ kind })).kind).toBe(expected);
 	});
 
+	test("toNewsEntry preserves author_callsign as authorCallsign when present", () => {
+		expect(toNewsEntry(sampleUpdate({ kind: "done", author_callsign: "f1" })).authorCallsign).toBe("f1");
+		expect(toNewsEntry(sampleUpdate({ kind: "done" })).authorCallsign).toBeUndefined();
+	});
+
 	test.each([
 		["rerank (empty)", sampleUpdate({ state: "ready", kind: "rerank", text: "" }), { type: "log", kind: "promoted", author: "t1/f1@term1", text: "", at: 1000 }],
 		["return", sampleUpdate({ state: "ready", kind: "return", text: "reopen" }), { type: "log", kind: "released", author: "t1/f1@term1", text: "reopen", at: 1000 }],

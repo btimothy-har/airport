@@ -68,7 +68,7 @@ const TICKET_NEEDS: Record<"controller" | "flight", Partial<Record<TicketOp, (ke
 const REFUSED_AS: Partial<Record<TicketOp, string>> = { after: "set what a ticket waits for", colour: "recolour a label", under: "put tickets under a parent", ready: "make tickets ready", done: "report tickets done" };
 
 export function registerTicketTool(s: AirportSession): void {
-	const { pi, role, controller, space, self, value, store, needTower, holderLabeller } = s;
+	const { pi, role, controller, space, value, store, needTower, holderLabeller } = s;
 	/** A flight writes only on tickets of its own place. */
 	const inOwnPlace = async (id: number): Promise<void> => {
 		if ((await store.getTicket(space, id)).repo !== value("AIRPORT_REPO")) throw new AirportError(`ticket #${id} is in another place`);
@@ -121,7 +121,7 @@ export function registerTicketTool(s: AirportSession): void {
 				return ticketText(await store.getTicket(space, ticket), { flightId: s.flightId, agentId: s.agentId }, await holderLabeller());
 			case "file": {
 				const target: Pick<Repo, "key" | "label"> = own ? (named ?? { key: own.placeKey!, label: own.label }) : { key: value("AIRPORT_REPO"), label: value("AIRPORT_REPO_LABEL") };
-				const filed = await store.fileTicket(space, { repo: target.key, repoLabel: target.label, title, body: text, by: self, parent, after, labels });
+				const filed = await store.fileTicket(space, { repo: target.key, repoLabel: target.label, title, body: text, parent, after, labels });
 				const shown = await store.getTicket(space, filed.id);
 				// A label is agents' text, shown only below `list`'s and `read`'s marking line: the reply counts them.
 				return `filed #${filed.id}${filed.parent === undefined ? "" : ` under #${filed.parent}`}${shown.after.length === 0 ? "" : `, waiting for ${shown.after.map(ref => `#${ref.id}`).join(", ")}`}${shown.labels.length === 0 ? "" : `, with ${shown.labels.length} label${shown.labels.length === 1 ? "" : "s"}`}${own ? "" : ": the controller decides when it is ready"}`;

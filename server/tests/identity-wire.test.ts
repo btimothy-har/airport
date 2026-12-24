@@ -59,20 +59,20 @@ describe("identity fields on the wire", () => {
 		const badCond = await fetch(`${url}/api/v1/towers/${towerId}/inbox/read`, {
 			method: "POST",
 			headers: { ...bearer(ctrl), "content-type": "application/json" },
-			body: JSON.stringify({ conditions: [{ flight_id: "hawk-3", flight_terminal: "hawk-3@t-old", condition: "unregistered" }] }),
+			body: JSON.stringify({ conditions: [{ flight_id: "hawk-3", callsign: "hawk-3", terminal: "t-old", condition: "unregistered" }] }),
 		});
 		expect(badCond.status).toBe(400);
 		const missingCond = await fetch(`${url}/api/v1/towers/${towerId}/inbox/read`, {
 			method: "POST",
 			headers: { ...bearer(ctrl), "content-type": "application/json" },
-			body: JSON.stringify({ conditions: [{ flight_id: "fl_0000000000000000", flight_terminal: "hawk-3@t-old", condition: "unregistered" }] }),
+			body: JSON.stringify({ conditions: [{ flight_id: "fl_0000000000000000", callsign: "hawk-3", terminal: "t-old", condition: "unregistered" }] }),
 		});
 		expect(missingCond.status).toBe(404);
-		// Acking by flight_id matches even when flight_terminal display text does not match.
+		// Acking by flight_id matches even when callsign/terminal display fields do not match.
 		const markRes = await fetch(`${url}/api/v1/towers/${towerId}/inbox/read`, {
 			method: "POST",
 			headers: { ...bearer(ctrl), "content-type": "application/json" },
-			body: JSON.stringify({ conditions: [{ flight_id: flightId, flight_terminal: "stale@wrong", condition: "unregistered" }] }),
+			body: JSON.stringify({ conditions: [{ flight_id: flightId, callsign: "stale", terminal: "wrong", condition: "unregistered" }] }),
 		});
 		expect(markRes.status).toBe(200);
 
@@ -81,7 +81,7 @@ describe("identity fields on the wire", () => {
 		expect(((await inboxAfterAck.json()) as ControllerInboxResponse).conditions).toEqual([]);
 
 		const ctrlState = (await (await fetch(`${url}/api/v1/towers/${towerId}/controller`, { headers: bearer(ctrl) })).json()) as ControllerState;
-		expect(ctrlState.conditions).toEqual([{ flight_id: flightId, flight_terminal: "hawk-3@t-old", condition: "unregistered" }]);
+		expect(ctrlState.conditions).toEqual([{ flight_id: flightId, callsign: "hawk-3", terminal: "t-old", condition: "unregistered" }]);
 
 		// Register pilot session and create a compaction checkpoint; flight_id is fl_... and callsign is hawk-3.
 		const regRes = await fetch(`${url}/api/v1/towers/${towerId}/sessions`, {
