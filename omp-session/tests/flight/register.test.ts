@@ -68,9 +68,8 @@ describe("the flight's session", () => {
 		expect(await sessionRowOf(otherFlight, otherTower, otherKey)).toMatchObject({ key: otherKey, terminal: "t7", worktree: otherFlight.dir, omp_session_id: "omp-1" });
 	});
 
-	test("a flight started in main fills its worktree once on its first turn, and moving to a second working copy opens a new session row cleanly without touching other flights", async () => {
-		const main = fs.realpathSync(os.tmpdir());
-		const flight = await boot({ ...FLIGHT_ENV, AIRPORT_MAIN: main });
+	test("a flight records its home folder once at registration as the real path; later turns in a different folder send no update, leave the row unchanged, and break nothing", async () => {
+		const flight = await boot(FLIGHT_ENV);
 		const [first, second] = ["first", "second"].map(name => {
 			const folder = path.join(flight.dir, name);
 			fs.mkdirSync(folder);
@@ -81,25 +80,32 @@ describe("the flight's session", () => {
 		await upsertAlphaFlight(flight, "a", "t7");
 		await upsertAlphaFlight(flight, "b", "t7");
 		await upsertAlphaFlight(flight, "c", "t9");
-		await flight.fire("session_start", {}, flight.ctx({ cwd: main }));
+		await flight.fire("session_start", {}, flight.ctx({ cwd: link }));
 		await flight.server!.admin.agents.registerSession(flight.space, { key: sessionKeyOf(flight, "c", "t9"), terminal: "t9" });
 		await flight.server!.admin.agents.registerSession(flight.space, { key: sessionKeyOf(flight, "b", "t7"), terminal: "t7" });
-		const placed = async (): Promise<unknown> => (await sessionRowOf(flight))?.worktree;
-		const turn = (cwd: string) => flight.fire("before_agent_start", { systemPrompt: ["omp's prompt", `tail ${CRITICAL}`] }, flight.ctx({ cwd }));
+		const initialRow = await sessionRowOf(flight);
+		expect(initialRow).toMatchObject({ worktree: first, omp_session_id: "omp-1", presence: "live" });
 
-		expect(await placed()).toBeNull();
-		expect(await turn(link)).toBeUndefined();
-		expect(await placed()).toBe(first);
-		// Re-running turns in the same real folder (directly or via symlink) is a no-op.
-		expect(await turn(first)).toBeUndefined();
-		expect(await turn(link)).toBeUndefined();
-		// Moving to a different working copy in the same conversation opens a new session row cleanly (no 409 / refusal).
-		const rowBeforeMove = await sessionRowOf(flight);
-		expect(await turn(second)).toBeUndefined();
-		const rowsAfterMove = (await flight.server!.admin.agents.listSessions(flight.space, sessionKeyOf(flight))).filter(r => r.key === sessionKeyOf(flight));
-		expect(rowsAfterMove).toHaveLength(2);
-		expect(rowsAfterMove[0]).toMatchObject({ id: rowBeforeMove!.id, worktree: first, omp_session_id: "omp-1", presence: "ended", ended_reason: "switched" });
-		expect(rowsAfterMove[1]).toMatchObject({ worktree: second, omp_session_id: "omp-1", presence: "live", ended_reason: null, run_id: rowBeforeMove!.run_id });
+		const sessionCalls: string[] = [];
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+			if (url.includes("/sessions")) sessionCalls.push(`${init?.method ?? "GET"} ${url}`);
+			return realFetch(input, init);
+		}) as typeof fetch;
+		try {
+			const turn = (cwd: string) => flight.fire("before_agent_start", { systemPrompt: ["omp's prompt", `tail ${CRITICAL}`] }, flight.ctx({ cwd }));
+			expect(await turn(second)).toBeUndefined();
+			expect(await turn(first)).toBeUndefined();
+			expect(sessionCalls).toEqual([]);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+
+		const rows = (await flight.server!.admin.agents.listSessions(flight.space, sessionKeyOf(flight))).filter(r => r.key === sessionKeyOf(flight));
+		expect(rows).toHaveLength(1);
+		expect(rows[0]).toMatchObject({ id: initialRow!.id, worktree: first, omp_session_id: "omp-1", presence: "live" });
+		expect(flight.notifications).toEqual([]);
 		// The rows of another flight in another terminal, and of another flight in this one, are not touched.
 		expect((await sessionRowOf(flight, flight.space, sessionKeyOf(flight, "c", "t9")))?.worktree).toBeNull();
 		expect((await sessionRowOf(flight, flight.space, sessionKeyOf(flight, "b", "t7")))?.worktree).toBeNull();
@@ -128,14 +134,12 @@ describe("the flight's session", () => {
 		expect(row?.run_id).toMatch(/^run_[0-9a-f]{16}$/);
 	});
 
-	test("a flight in its main checkout records its omp session id at start and its main worktree only at a turn", async () => {
+	test("a flight in its main checkout records its omp session id and home worktree at start", async () => {
 		const main = fs.realpathSync(os.tmpdir());
 		const flight = await boot({ ...FLIGHT_ENV, AIRPORT_MAIN: main });
 		await upsertAlphaFlight(flight);
 		await flight.fire("session_start", {}, flight.ctx({ cwd: main }));
-		expect(await sessionRowOf(flight)).toMatchObject({ key: sessionKeyOf(flight), terminal: "t7", worktree: null, omp_session_id: "omp-1" });
-		await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: main }));
-		expect((await sessionRowOf(flight))?.worktree).toBe(main);
+		expect(await sessionRowOf(flight)).toMatchObject({ key: sessionKeyOf(flight), terminal: "t7", worktree: main, omp_session_id: "omp-1" });
 	});
 
 	test("a flight is not registered again, nor its worktree forgotten, when its session is switched", async () => {
@@ -176,26 +180,6 @@ describe("the flight's session", () => {
 		expect((await sessionRowOf(flight))?.omp_session_id).toBe("omp-2");
 	});
 
-	test("a flight started in main keeps its omp session id even when deferred worktree placement fails", async () => {
-		const main = fs.realpathSync(os.tmpdir());
-		const flight = await boot({ ...FLIGHT_ENV, AIRPORT_MAIN: main });
-		await upsertAlphaFlight(flight);
-		await flight.fire("session_start", {}, flight.ctx({ cwd: main }));
-		const realFetch = globalThis.fetch;
-		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			if (init?.method === "PATCH" && url.includes("/sessions/") && typeof init.body === "string" && init.body.includes("\"worktree\"")) {
-				return new Response(JSON.stringify({ code: "internal", message: "placement unavailable" }), { status: 500, headers: { "content-type": "application/json" } });
-			}
-			return realFetch(input, init);
-		}) as typeof fetch;
-		try {
-			await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
-		} finally {
-			globalThis.fetch = realFetch;
-		}
-		expect(await sessionRowOf(flight)).toMatchObject({ key: sessionKeyOf(flight), omp_session_id: "omp-1", worktree: null });
-	});
 
 	test("a flight registers a process run_id, binds its SSE stream to run_id, and stays live across session_switch", async () => {
 		const flight = await boot(FLIGHT_ENV);
@@ -498,7 +482,8 @@ describe("the flight's session", () => {
 			return realFetch(input, init);
 		}) as typeof fetch;
 		try {
-			// Mid-session 409 on before_agent_start closes the open mailbox immediately.
+			// Mid-session 409 on before_agent_start (new omp session id) closes the open mailbox immediately.
+			flight.sessionId = "omp-2";
 			const out = (await flight.fire("before_agent_start", { systemPrompt: ["flight prompt"] }, flight.ctx({ cwd: otherDir }))) as { systemPrompt: string[] };
 			expect(out.systemPrompt[1]).toContain("flight falcon-10 already holds");
 			const pilotAgentId = (await sessionRowOf(flight))!.agent_id;
@@ -651,10 +636,8 @@ describe("the flight's session", () => {
 		const inMainSub = await boot({ ...FLIGHT_ENV, AIRPORT_MAIN: main });
 		await upsertAlphaFlight(inMainSub);
 		await inMainSub.fire("session_start", {}, inMainSub.ctx({ cwd: mainSub }));
-		expect((await sessionRowOf(inMainSub))?.worktree).toBeNull();
-		expect(await inMainSub.fire("tool_call", { toolName: "bash", input: {} }, inMainSub.ctx({ cwd: mainSub }))).toEqual({ block: true, reason });
-		await inMainSub.fire("before_agent_start", { systemPrompt: [] }, inMainSub.ctx({ cwd: mainSub }));
 		expect((await sessionRowOf(inMainSub))?.worktree).toBe(fs.realpathSync(main));
+		expect(await inMainSub.fire("tool_call", { toolName: "bash", input: {} }, inMainSub.ctx({ cwd: mainSub }))).toEqual({ block: true, reason });
 	});
 
 	test("a flight's folder is judged at each call, not once", async () => {

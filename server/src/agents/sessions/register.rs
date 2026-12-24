@@ -193,13 +193,7 @@ pub fn register_session(
                 return Err(StoreError::Conflict("session run has ended".into()));
             }
         }
-        check_session_conflicts(
-            &tx,
-            tower_id,
-            &agent.id,
-            req.worktree.as_deref(),
-            req.omp_session_id.as_deref(),
-        )?;
+        // Defer conflict check until we know whether the live row already has a fixed home worktree.
 
         struct LiveSessionRow {
             id: SessionId,
@@ -207,11 +201,10 @@ pub fn register_session(
             terminal: Option<String>,
             worktree: Option<String>,
             omp_session_id: Option<String>,
-            transcript_path: Option<String>,
         }
         let live: Option<LiveSessionRow> = tx
             .query_row(
-                "SELECT id, run_id, terminal, worktree, omp_session_id, transcript_path
+                "SELECT id, run_id, terminal, worktree, omp_session_id
                  FROM sessions WHERE agent_id = ?1 AND ended_at IS NULL",
                 params![agent.id.as_str()],
                 |r| {
@@ -221,7 +214,6 @@ pub fn register_session(
                         terminal: r.get(2)?,
                         worktree: r.get(3)?,
                         omp_session_id: r.get(4)?,
-                        transcript_path: r.get(5)?,
                     })
                 },
             )
@@ -236,7 +228,6 @@ pub fn register_session(
                 terminal: live_terminal,
                 worktree: live_worktree,
                 omp_session_id: live_omp,
-                transcript_path: live_transcript,
             }) if req_run_id.is_none() || req_run_id.as_deref() == Some(live_run.as_str()) => {
                 if let Some(req_term) = effective_terminal.as_deref()
                     && live_terminal.as_deref() != Some(req_term)
@@ -246,15 +237,24 @@ pub fn register_session(
                         live_id.as_str()
                     )));
                 }
+                let conflict_wt = if live_worktree.is_none() {
+                    req.worktree.as_deref()
+                } else {
+                    None
+                };
+                check_session_conflicts(
+                    &tx,
+                    tower_id,
+                    &agent.id,
+                    conflict_wt,
+                    req.omp_session_id.as_deref(),
+                )?;
                 let is_conversation_switch = live_omp.is_some()
                     && req.omp_session_id.is_some()
                     && req.omp_session_id != live_omp;
-                let is_worktree_switch = live_worktree.is_some()
-                    && req.worktree.is_some()
-                    && req.worktree != live_worktree;
-                if is_conversation_switch || is_worktree_switch {
-                    // Conversation or working-copy switch in the same process: end current row with 'switched'
-                    // (preserving its omp_session_id and worktree) and open a brand-new row with unbroken presence.
+                if is_conversation_switch {
+                    // Conversation switch in the same process: end current row with 'switched'
+                    // (preserving its omp_session_id and home worktree) and open a brand-new row with unbroken presence.
                     tx.execute(
                         "UPDATE sessions SET ended_at = ?2, ended_reason = 'switched' WHERE id = ?1 AND ended_at IS NULL",
                         params![live_id.as_str(), now],
@@ -262,13 +262,7 @@ pub fn register_session(
                     .map_err(internal)?;
                     let new_id = mint_session_id()?;
                     let new_terminal = effective_terminal.or(live_terminal);
-                    let new_worktree = req.worktree.or(live_worktree);
-                    let new_omp = req.omp_session_id.or(live_omp);
-                    let new_transcript = if is_conversation_switch {
-                        req.transcript_path
-                    } else {
-                        req.transcript_path.or(live_transcript)
-                    };
+                    let new_worktree = live_worktree.or(req.worktree);
                     tx.execute(
                         "INSERT INTO sessions (id, agent_id, run_id, terminal, worktree, omp_session_id, transcript_path, started_at, ended_at, ended_reason)
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, NULL)",
@@ -278,8 +272,8 @@ pub fn register_session(
                             live_run,
                             new_terminal,
                             new_worktree,
-                            new_omp,
-                            new_transcript,
+                            req.omp_session_id,
+                            req.transcript_path,
                             now
                         ],
                     )
@@ -293,14 +287,7 @@ pub fn register_session(
                     let evs = vec![insert_presence_event(&tx, cfg, tower_id, &view, now)?];
                     (view, None, evs)
                 } else {
-                    // Same conversation and working copy: fill-when-NULL only; refuse overwriting transcript_path.
-                    if let (Some(req_tp), Some(cur_tp)) = (req.transcript_path.as_deref(), live_transcript.as_deref())
-                        && req_tp != cur_tp
-                    {
-                        return Err(StoreError::Conflict(
-                            "session transcript_path cannot be overwritten".into(),
-                        ));
-                    }
+                    // Same conversation: a session's home worktree is fixed once set; leave already-set fields untouched.
                     tx.execute(
                         "UPDATE sessions SET worktree = COALESCE(worktree, ?2),
                          omp_session_id = COALESCE(omp_session_id, ?3),
@@ -319,6 +306,13 @@ pub fn register_session(
             }
             // Transition 3 & 4: replace live session (if any) and insert a fresh session row.
             live_opt => {
+                check_session_conflicts(
+                    &tx,
+                    tower_id,
+                    &agent.id,
+                    req.worktree.as_deref(),
+                    req.omp_session_id.as_deref(),
+                )?;
                 let replaced = if let Some(LiveSessionRow { id: live_id, run_id: live_run, .. }) = live_opt {
                     tx.execute(
                         "UPDATE sessions SET ended_at = ?2, ended_reason = 'replaced' WHERE id = ?1 AND ended_at IS NULL",

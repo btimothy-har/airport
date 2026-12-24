@@ -8,7 +8,7 @@ import { fixedServerErrorMessage, sessionAirportError } from "./index.ts";
 
 type TowersDomain = Pick<
 	SessionStore,
-	"loadTower" | "needTower" | "reportsOff" | "registerSession" | "placeSession" | "sessionRow" | "claimFolder" | "towerStatus"
+	"loadTower" | "needTower" | "reportsOff" | "registerSession" | "sessionRow" | "claimFolder" | "towerStatus"
 >;
 
 export function serverTowers(client: AirportClient): TowersDomain {
@@ -50,16 +50,6 @@ export function serverTowers(client: AirportClient): TowersDomain {
 					...(row.transcriptPath !== undefined ? { transcript_path: row.transcriptPath } : {}),
 				});
 				return view.agent_id;
-			} catch (error) {
-				if (error instanceof ClientError && error.status === 409) {
-					throw new AirportError(error.message.trim() || fixedServerErrorMessage(error), "conflict");
-				}
-				sessionAirportError(error);
-			}
-		},
-		async placeSession(space, key, terminal, worktree) {
-			try {
-				await client.agents.updateSession(space, key, { terminal, worktree });
 			} catch (error) {
 				if (error instanceof ClientError && error.status === 409) {
 					throw new AirportError(error.message.trim() || fixedServerErrorMessage(error), "conflict");
