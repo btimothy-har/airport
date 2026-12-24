@@ -96,6 +96,16 @@ pub fn register_session(
     tower_id: &str,
     req: RegisterSessionRequest,
 ) -> Result<(SessionView, Option<String>, bool), StoreError> {
+    register_session_at(store, events_tx, tower_id, req, now_ms())
+}
+
+pub(crate) fn register_session_at(
+    store: &Store,
+    events_tx: &broadcast::Sender<ServerEvent>,
+    tower_id: &str,
+    req: RegisterSessionRequest,
+    now: i64,
+) -> Result<(SessionView, Option<String>, bool), StoreError> {
     if req.agent_id.is_none() && req.key.is_none() {
         return Err(StoreError::BadRequest(
             "either agent_id or key is required".into(),
@@ -124,7 +134,6 @@ pub fn register_session(
         req.terminal
     };
     let cfg = store.cfg();
-    let now = now_ms();
 
     let (view, replaced_run, events) = store.with_conn(|conn| {
         let tx = conn

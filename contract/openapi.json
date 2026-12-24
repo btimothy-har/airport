@@ -2586,6 +2586,16 @@
               }
             }
           },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "501": {
             "description": "",
             "content": {
@@ -9478,12 +9488,6 @@
             "type": "integer",
             "format": "int64"
           },
-          "terminal": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "tree": {
             "type": [
               "string",
@@ -10017,7 +10021,7 @@
       "ServerEventData": {
         "oneOf": [
           {
-            "$ref": "#/components/schemas/Tower"
+            "$ref": "#/components/schemas/TowerCreatedEventData"
           },
           {
             "$ref": "#/components/schemas/DeliveryCreatedData"
@@ -10506,12 +10510,6 @@
           "ticket_id"
         ],
         "properties": {
-          "assigned_to": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "callsign": {
             "oneOf": [
               {
@@ -10783,6 +10781,22 @@
           },
           "author": {
             "type": "string"
+          },
+          "author_flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
+            ]
+          },
+          "author_tower_id": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "closed_as": {
             "oneOf": [
@@ -11063,6 +11077,64 @@
           },
           "id": {
             "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "place_key": {
+            "type": "string"
+          },
+          "repo": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PlaceRef"
+              }
+            ]
+          },
+          "reports_enabled": {
+            "type": "boolean"
+          },
+          "space_folder": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspace_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "TowerCreatedEventData": {
+        "type": "object",
+        "required": [
+          "place_key",
+          "label",
+          "reports_enabled"
+        ],
+        "properties": {
+          "controller": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ControllerRecord"
+              }
+            ]
+          },
+          "ended_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           },
           "label": {
             "type": "string"

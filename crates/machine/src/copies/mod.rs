@@ -261,6 +261,10 @@ pub fn subfolder_of(root: &Path, target: &Path) -> Option<String> {
 }
 
 pub(crate) fn start_point(ctx: &CopyContext<'_>, place: &Repo) -> Result<String, CopyError> {
+    with_repo_fetch_lock(&place.main, || start_point_locked(ctx, place))
+}
+
+fn start_point_locked(ctx: &CopyContext<'_>, place: &Repo) -> Result<String, CopyError> {
     let git = Git {
         ctx,
         dir: &place.main,
@@ -468,7 +472,7 @@ mod setup_rollback_tests;
 #[cfg(test)]
 mod gap_tests;
 mod worktree_lock;
-use worktree_lock::with_repo_worktree_lock;
+use worktree_lock::{with_repo_fetch_lock, with_repo_worktree_lock};
 
 pub mod nested;
 pub use nested::{

@@ -223,7 +223,7 @@ describe("events stream", () => {
 	test("stops dispatching buffered frames after close(), does not advance cursor on handler throw, and aborts leaked stream", async () => {
 		const enc = new TextEncoder();
 		const frame = (id: number) =>
-			`id: ${id}\nevent: tower_created\ndata: ${JSON.stringify({ id, type: "tower_created", tower_id: "t1", at: 1000, data: { id: "t1"} })}\n\n`;
+			`id: ${id}\nevent: tower_created\ndata: ${JSON.stringify({ id, type: "tower_created", tower_id: "t1", at: 1000, data: { place_key: "/work/app", label: "app", reports_enabled: false } })}\n\n`;
 
 		let attempt = 0;
 		const aborted: boolean[] = [];

@@ -75,6 +75,8 @@ export interface LogEntry<K extends LogKind = HistoryLogKind> {
 	ticket: number;
 	kind: K;
 	author: string;
+	authorFlightId?: string;
+	authorTowerId?: string;
 	/** `given` and `sent back`: the controller's text, when it gave one; `released` and `let go`: the reason, and the branch when there was one; `closed`: how it closed, one of `CLOSE_REASONS`; else empty. */
 	text: string;
 	at: number;

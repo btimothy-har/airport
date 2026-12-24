@@ -223,7 +223,7 @@ describe("durability and database open", () => {
 		const negRun = await runServeExpectFail(homeNeg);
 		expect(negRun.exitCode).not.toBe(0);
 		expect(negRun.stderr).toContain(
-			"this database was made by another build of the airport (schema version -1, this build uses 2)",
+			"this database was made by another build of the airport (schema version -1, this build uses 3)",
 		);
 		expect(fs.readFileSync(negPath).equals(negBytes)).toBe(true);
 		expect([`${negPath}-wal`, `${negPath}-shm`].map(f => fs.existsSync(f))).toEqual([false, false]);
@@ -242,7 +242,7 @@ describe("durability and database open", () => {
 		const walRun = await runServeExpectFail(s.home);
 		expect(walRun.exitCode).not.toBe(0);
 		expect(walRun.stderr).toContain(
-			"this database was made by another build of the airport (schema version 999, this build uses 2)",
+			"this database was made by another build of the airport (schema version 999, this build uses 3)",
 		);
 		expect(fs.readFileSync(walPath).equals(walBytes)).toBe(true);
 		expect([`${walPath}-wal`, `${walPath}-shm`].map(f => fs.existsSync(f))).toEqual([false, false]);
@@ -328,9 +328,7 @@ describe("reading tickets and places", () => {
 				p => p.key,
 			),
 		).toEqual(["/work/z-repo", "/work/m-repo", "/work/a-repo"]);
-		expect((await api<TicketPlaceList>(w.url, "/api/v1/tickets/places?filed_by=nobody", "GET", bearer(w.humanToken))).body.places).toEqual(
-			[],
-		);
+		expect((await api(w.url, "/api/v1/tickets/places?filed_by=nobody", "GET", bearer(w.humanToken))).status).toBe(400);
 	});
 });
 

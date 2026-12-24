@@ -241,11 +241,11 @@ describe("compaction checkpoints HTTP API", () => {
 		expect(body.error).toBe("bad_request");
 	});
 
-	test("persists checkpoints and monotonic sequence across server restarts on schema v2", async () => {
+	test("persists checkpoints and monotonic sequence across server restarts on schema v3", async () => {
 		const { home, srv, towerId, ctrlKey, ctrl } = await setupTower();
 		const db = new Database(path.join(home, "airport.db"), { readonly: true });
 		try {
-			expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(2);
+			expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(3);
 		} finally {
 			db.close();
 		}
