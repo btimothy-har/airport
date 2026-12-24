@@ -21,6 +21,7 @@ pub struct MachineRuntime {
     pub herdr_app_home: Option<PathBuf>,
     pub path_env: Option<String>,
     launch_turn: LaunchTurn,
+    place_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     open_tower_lock: Arc<tokio::sync::Mutex<()>>,
     tower_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     settling_terminals: Arc<Mutex<HashMap<String, usize>>>,
@@ -109,6 +110,7 @@ impl MachineRuntime {
             herdr_app_home,
             path_env,
             launch_turn: LaunchTurn::new(launch_gap),
+            place_locks: Mutex::new(HashMap::new()),
             open_tower_lock: Arc::new(tokio::sync::Mutex::new(())),
             tower_locks: Mutex::new(HashMap::new()),
             settling_terminals: Arc::new(Mutex::new(HashMap::new())),
@@ -128,6 +130,7 @@ impl MachineRuntime {
             herdr_app_home: None,
             path_env: None,
             launch_turn: LaunchTurn::default(),
+            place_locks: Mutex::new(HashMap::new()),
             open_tower_lock: Arc::new(tokio::sync::Mutex::new(())),
             tower_locks: Mutex::new(HashMap::new()),
             settling_terminals: Arc::new(Mutex::new(HashMap::new())),
@@ -140,6 +143,17 @@ impl MachineRuntime {
             .as_ref()
             .ok_or_else(|| StoreError::Internal("Herdr socket is not configured".into()))?;
         Ok(HerdrClient::new(HerdrEndpoint::from_socket(socket.clone())))
+    }
+
+    pub fn place_lock(&self, place_key: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut guard = self
+            .place_locks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard
+            .entry(place_key.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
     }
 
     pub fn tower_lock(&self, tower_id: &str) -> Arc<tokio::sync::Mutex<()>> {

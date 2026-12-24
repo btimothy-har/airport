@@ -107,6 +107,7 @@ fn sessions_on_old_files_covers_store_order_missing_term_mismatches_role_rewrite
         label: label.into(),
         space_folder: Some("/r".into()),
         repo: None,
+        controller_checkout_path: None,
         controller: Some(ControllerRecord {
             agent_id: None,
             terminal: term.into(),

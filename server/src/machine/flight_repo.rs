@@ -227,6 +227,7 @@ mod tests {
                 main: s,
                 folder: None,
             }),
+            controller_checkout_path: None,
             controller: None,
             workspace_id: Some("sp1".into()),
         }
