@@ -222,42 +222,6 @@ pub(super) fn make_controller_checkout_with_setup_timeout(
     })
 }
 
-/// Removes a tower's controller checkout when its tower was ended while setup ran:
-/// verifies the expected controller path is not a symlink and is a linked worktree of `place`,
-/// then runs `rollback` and returns any leftover diagnostic (empty string when cleanly removed).
-pub fn remove_controller_checkout_on_abort(
-    ctx: &CopyContext<'_>,
-    place: &Repo,
-    tower_id: &str,
-    server: ServerCopyOptions<'_>,
-) -> Result<String, CopyError> {
-    let folder = controller_checkout_path(ctx, place, tower_id, &server)?;
-    match fs::symlink_metadata(&folder) {
-        Ok(meta) if !meta.file_type().is_symlink() => {}
-        Ok(_) => {
-            return Err(CopyError::new(format!(
-                "refusing to remove {}: path is a symlink",
-                folder.display()
-            )));
-        }
-        Err(err) => {
-            return Err(CopyError::new(format!(
-                "refusing to remove {}: {err}",
-                folder.display()
-            )));
-        }
-    }
-    let linked = is_linked_worktree(ctx, place, &folder).map_err(CopyError::new)?;
-    if !linked {
-        return Err(CopyError::new(format!(
-            "refusing to remove {}: not a linked worktree of {}",
-            folder.display(),
-            place.main.display()
-        )));
-    }
-    Ok(rollback(ctx, place, &folder, true))
-}
-
 #[cfg(test)]
 #[path = "controller_tests.rs"]
 mod tests;

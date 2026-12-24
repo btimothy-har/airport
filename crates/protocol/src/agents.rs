@@ -178,6 +178,10 @@ pub struct EndTowerResponse {
     pub tower: Tower,
     pub ended: bool,
     pub released_tickets: Vec<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout_line: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
