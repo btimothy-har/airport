@@ -136,7 +136,7 @@ describe("ticket: a flight's operations", () => {
 		expect(await flight.run("ticket", { op: "file", title: "  Add a flag  ", text: "Why.\nHow.", repo: BRAVO.main })).toEqual({ text: "filed #1: the controller decides when it is ready" });
 		expect(await flight.run("ticket", { op: "file", title: "Second", text: "b" })).toEqual({ text: "filed #2: the controller decides when it is ready" });
 		const view = await admin.tickets.get(1);
-		expect(view.ticket).toMatchObject({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Add a flag", body: "Why.\nHow.", state: "new", filed_by: sessionOf(flight), holder: null, rank: null });
+		expect(view.ticket).toMatchObject({ place_key: ALPHA.main, place_label: "alpha", title: "Add a flag", body: "Why.\nHow.", state: "new", filed_by: sessionOf(flight), holder: null, rank: null });
 		expect(view.updates.map(u => [u.state, u.author])).toEqual([["new", sessionOf(flight)]]);
 		expect(flight.gitCalls()).toEqual([]);
 		expect(await flight.run("ticket", { op: "file", title: "", text: "b" })).toEqual(refused("file needs title, text"));
@@ -632,7 +632,7 @@ describe("ticket: the controller's operations", () => {
 		expect((await controller.run("ticket", { op: "close", ticket: parent, as: "completed" })).isError).toBe(true);
 		expect(await controller.run("ticket", { op: "close", ticket: explored, as: "completed" })).toEqual({ text: `closed #${explored} as completed` });
 		expect((await admin.tickets.get(explored)).ticket).toMatchObject({ state: "closed", closed_as: "completed", pull: null });
-		expect((await controller.run("ticket", { op: "read", ticket: explored })).text.split("\n")[0]).toBe(`Ticket #${explored} [closed] in ${ALPHA.label}, filed by ${controllerOf(controller)} · closed as completed`);
+		expect((await controller.run("ticket", { op: "read", ticket: explored })).text.split("\n")[0]).toBe(`Ticket #${explored} [closed] in alpha, filed by ${controllerOf(controller)} · closed as completed`);
 		expect((await controller.run("ticket", { op: "list", state: "closed" })).text).toContain(`#${explored} [closed] An exploration`);
 		expect((await controller.run("ticket", { op: "close", ticket: explored, as: "completed" })).isError).toBe(true);
 		expect([(await admin.tickets.get(parent)).ticket.state, (await admin.tickets.get(child)).ticket.state]).toEqual(["new", "new"]);

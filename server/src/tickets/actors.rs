@@ -147,7 +147,8 @@ pub(crate) const TICKET_SELECT: &str = concat!(
     t.claimed_at,
     (SELECT l.value FROM ticket_links l WHERE l.ticket_id = t.id AND l.kind = 'branch' ORDER BY l.id DESC LIMIT 1),
     (SELECT l.value FROM ticket_links l WHERE l.ticket_id = t.id AND l.kind = 'pull' ORDER BY l.id DESC LIMIT 1),
-    t.closed_as, t.parent, t.created_at, t.updated_at"
+    t.closed_as, t.parent, t.created_at, t.updated_at,
+    (SELECT tw.label FROM towers tw WHERE tw.place_key = t.place_key ORDER BY tw.created_at DESC, tw.rowid DESC LIMIT 1)"
 );
 
 pub(crate) const TICKET_FROM: &str = "
@@ -183,7 +184,8 @@ pub(crate) fn row_to_stored_ticket(r: &rusqlite::Row<'_>) -> rusqlite::Result<St
     let holding_flight_id = r.get::<_, Option<String>>(9)?.map(FlightId::new);
     let assigned_flight_id = r.get::<_, Option<String>>(13)?.map(FlightId::new);
     let place_key: String = r.get(1)?;
-    let place_label = crate::identifiers::place_label_from_key(&place_key);
+    let tower_label: Option<String> = r.get(21)?;
+    let place_label = crate::identifiers::derive_place_label(&place_key, tower_label.as_deref());
     Ok(StoredTicket {
         ticket: Ticket {
             id: r.get(0)?,

@@ -253,7 +253,7 @@ describe("the environment", () => {
 		const sessions = await flight.server!.admin.agents.listSessions(flight.space, sessionName);
 		expect(sessions.find(s => s.key === sessionName)).toMatchObject({ key: sessionName, terminal: "t7", worktree: flight.dir, omp_session_id: "omp-1" });
 		expect(await flight.run("ticket", { op: "file", title: "t", text: "b" })).toEqual({ text: "filed #1: the controller decides when it is ready" });
-		expect((await flight.server!.admin.tickets.get(1)).ticket).toMatchObject({ place_key: ALPHA.main, place_label: ALPHA.label, filed_by: sessionName });
+		expect((await flight.server!.admin.tickets.get(1)).ticket).toMatchObject({ place_key: ALPHA.main, place_label: "alpha", filed_by: sessionName });
 		await flight.server!.admin.tickets.postUpdate(1, { state: "ready", text: "" });
 		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
 		expect((await flight.run("ticket", { op: "list" })).text).toBe(`${LISTING}\n#1 [claimed] t · held by a (you) · Flight a · last: claimed`);
