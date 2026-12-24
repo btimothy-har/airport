@@ -224,13 +224,11 @@ pub(super) fn resolve_mint_target(
                 if status.as_deref() != Some("open") {
                     return Err(StoreError::Conflict("flight is closed".into()));
                 }
+                let terminal = terminal
+                    .ok_or_else(|| internal(format!("pilot agent '{id}' missing terminal")))?;
                 return Ok(ResolvedMintTarget {
                     agent_id: Some(AgentId::new(id)),
-                    terminal_key: Some(
-                        terminal.ok_or_else(|| {
-                            internal(format!("pilot agent '{id}' missing terminal"))
-                        })?,
-                    ),
+                    terminal_key: Some(terminal),
                 });
             }
             let (Some(tid), Some(fid)) = (tower_id, flight_id) else {
