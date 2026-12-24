@@ -1,7 +1,7 @@
 # Read by each controller's omp through --config, which wins over the user's config.yml.
 # Sets only the host settings the airport's controller rules depend on; model roles, appearance and approval stay the person's.
 worktree:
-  # The controller stays in the tower's folder, never in a session worktree.
+  # The controller runs in its own detached checkout (or the tower's folder when none is set), never in an omp session worktree.
   onStart: "off"
 task:
   isolation:

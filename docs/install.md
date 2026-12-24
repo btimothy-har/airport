@@ -41,13 +41,26 @@ After updating, restart the controllers and flights as described below.
 
 ### Live sessions
 
-An install never restarts a session or types into one. It lists the live controllers and flights it can find. In each controller, type `/restart` with the input box empty to resume the same conversation in place with the new files. End each flight's omp and have the controller start it again (`flight start`) to relaunch it with its newly rendered prompt and launch command; `/restart` alone does not do that. If changing state folders, end and start sessions afresh instead of using `/restart`, which keeps their old environment.
+An install never restarts a session or types into one. While it lists live sessions, it rewrites each controller's role file, then lists the live controllers and flights it can find. In each controller, type `/restart` with the input box empty to resume the same conversation in place with the new files. When listing fails, some role files may not have been rewritten, so end each controller's omp and run `airport open tower` instead of `/restart`. A controller started before its tower had a checkout gets its own detached checkout only when the tower is opened again (quit its omp and run `airport open tower`); `/restart` keeps such a controller where it was, with no checkout, no checkout notice, and `flight reset` refused. End each flight's omp and have the controller start it again (`flight start`) to relaunch it with its newly rendered prompt and launch command; `/restart` alone does not do that. If changing state folders, end and start sessions afresh instead of using `/restart`, which keeps their old environment.
 
 The session footer warns when its airport build no longer matches the installed build or when the running server is out of date. If a plain `make airport` left an older server binary installed, the footer tells you to run `make airport SERVER=1` before `airport server-agent restart`. Run those commands in a plain terminal, not in omp's input box.
 
+## A store made by another build
+
+The server refuses a database whose schema version does not match its own build (`this database was made by another build of the airport (schema version <version>, this build uses <current>): move it and its person token aside to start fresh`), and refuses to initialize a fresh database while an old person token is still in place (`a person token already exists at <path> for another database: move it aside or set AIRPORT_ADMIN_TOKEN_FILE`).
+
+Nothing is converted and there is no procedure for carrying data over. To start fresh:
+
+1. End every controller and flight.
+2. Stop the server (`airport server-agent off` on macOS, or stop it through your service manager).
+3. Move the store (`AIRPORT_SERVER_DB_PATH`, else `<server home>/airport.db`, and any `-wal` and `-shm` sidecars) and the person token (`~/.config/airport/human-token`, or `$XDG_CONFIG_HOME/airport/human-token` / `$AIRPORT_ADMIN_TOKEN_FILE`) aside.
+4. Run the install.
+5. Start the server again (`airport server-agent on` on macOS, or through your service manager).
+6. Open each tower again (`airport open tower` or `cmd-alt-t`).
+
 ## Uninstall
 
-Switch to another layout (`herdr-app do layout.switch --name main`) and close the `tower` tabs by hand. Stop the server before removing its files: on macOS, `airport server-agent off` unloads and removes `~/Library/LaunchAgents/com.btimothy-har.airport.server.plist`; if you started the server yourself, stop it with its service manager or terminal.
+Switch to another layout (`herdr-app do layout.switch '{"name":"main"}'`) and close the `tower` tabs by hand. Stop the server before removing its files: on macOS, `airport server-agent off` unloads and removes `~/Library/LaunchAgents/com.btimothy-har.airport.server.plist`; if you started the server yourself, stop it with its service manager or terminal.
 
 Remove the following:
 
@@ -57,6 +70,6 @@ Remove the following:
 - The airport bindings (`airport.yazi`, `airport.lazygit`, `airport.tower`) from `layout:airport` in `<herdr home>/keys.json`, or from the section you moved them to.
 - The `~/.local/bin/airport` (or `$XDG_BIN_HOME/airport`) link, only if it points to this install's wrapper.
 
-To delete your data too, remove the state folder, server home, and person token (`$XDG_CONFIG_HOME/airport/human-token` or `~/.config/airport/human-token`) listed in [Where files are kept](where-files-are-kept.md). This deletes server tickets, tokens, and backups in the server home, as well as any data in the state folder you remove. Flight working copies under `~/.airport/wt/` and their branches are not removed.
+To delete your data too, remove the state folder, server home, and person token (`$XDG_CONFIG_HOME/airport/human-token` or `~/.config/airport/human-token`) listed in [Where files are kept](where-files-are-kept.md). This deletes server tickets, tokens, and backups in the server home, as well as any data in the state folder you remove. Flight working copies under `~/.airport/wt/`, controller checkouts (`~/.airport/wt/<place>/controller-<tower id>`), and their branches are not removed; remove a controller checkout by hand with `git worktree remove`.
 
 The extras are in omp's agent folder (see [Extras](extras.md)). Delete the files `airport-extras.json` lists (each key is a path below the agent folder), or just the ones you want, then delete `airport-extras.json` itself and, when no install is running, `airport-extras.lock`. The roster `WATCHDOG.yml` is one of the listed files. The next install lays a deleted file again but leaves a file of your own in its place.

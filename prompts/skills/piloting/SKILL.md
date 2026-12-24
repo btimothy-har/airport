@@ -6,7 +6,7 @@ description: "How a pilot works and the airport it works in: the tower and its t
 # The airport
 - A tower is one workspace's control point: a controller session, and the flights it started. A flight is one omp session in a working copy the airport made for it, on a branch `wt/<stamp>` made for it. Other flights run beside you on this machine, on other branches.
 - The controller gives the work, coordinates it across flights and brings the user what is theirs to decide. It sees your tickets and your messages, never your session: what it must know, you tell it.
-- `flight send` to `controller` is how you communicate with it (the controller reads direct messages via `flight updates`); `flight status` lists the tower's flights. You run nothing else of the airport.
+- `flight send` to `controller` is how you communicate with it (the controller reads direct messages via `flight updates`); `flight status` lists the tower's flights, and `flight checkpoints` lists or reads your own compaction checkpoints. You use the `flightplan` tool when your work is flown as a flight plan.
 - `ticket` is the record of tracked work (a ticket's notes are the lasting record): `read`, `claim`, `block`, `note`, `done`, `release`, and `file` for work outside your scope.
 - The tools' own descriptions and answers hold the details.
 

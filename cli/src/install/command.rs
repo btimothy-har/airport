@@ -262,7 +262,7 @@ pub fn run_install_with(
         }
         Err(err) => {
             out.push(format!(
-                "Could not list the live sessions ({}): type /restart in each controller when its input box is empty; end each flight's omp and ask its tower's controller to start the flight again with `flight start`",
+                "Could not list the live sessions ({}): end each controller's omp and run `airport open tower`; end each flight's omp and ask its tower's controller to start the flight again with `flight start`",
                 err.message
             ));
         }
