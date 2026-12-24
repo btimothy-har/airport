@@ -1,37 +1,28 @@
 /**
- * Real pinned omp (as controller) against a real scratch Rust server with a thin SSE/reset proxy,
- * verifying live moved-branch custom-aside delivery and `flight { op: "reset" }` end to end.
+ * Real pinned omp (as controller) against a real scratch Rust server, verifying
+ * `flight { op: "reset" }` end to end from tool call through the real reset endpoint.
  */
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { createClient, type ControllerCheckoutUpdatedData } from "../../../client/index.ts";
-import { folderPlaceKey } from "../../../core/host/run.ts";
 import { SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
-import { isolatedOmpEnv, mkScratchDir, spawnInteractiveOmp, toolTurns, until, userTexts } from "../../../testing/live-omp.ts";
+import { ompBinary } from "../../../testing/extension-rig.ts";
+import { EXTENSION_FLAG, isolatedOmpEnv, mkScratchDir, toolTurns } from "../../../testing/live-omp.ts";
+import { makeHerdrAppShim, makeInstallDir, postJson, readJson, startStandIn } from "../../../testing/open-tower-standin.ts";
 import { partsOf, resultText, standInProvider } from "../../../testing/provider.ts";
 import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../../testing/server.ts";
 import { git, gitSandbox } from "../../../testing/world.ts";
 
+const gitHead = (dir: string): string =>
+	Bun.spawnSync(["git", "-C", dir, "rev-parse", "HEAD"], { stdout: "pipe" }).stdout.toString().trim();
+
 gitSandbox();
 
-const openProcs: Bun.Subprocess[] = [];
 const openProviders: { stop: () => void }[] = [];
-const openProxies: { stop: () => void }[] = [];
 const scratchDirs: string[] = [];
 
 afterEach(async () => {
-	while (openProcs.length) {
-		const proc = openProcs.pop()!;
-		try {
-			proc.kill();
-			await proc.exited;
-		} catch {
-			// already exited
-		}
-	}
 	while (openProviders.length) openProviders.pop()!.stop();
-	while (openProxies.length) openProxies.pop()!.stop();
 	await cleanupTestServers();
 });
 
@@ -39,130 +30,90 @@ afterAll(() => {
 	for (const dir of scratchDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-describe("real pinned omp controller checkout notice and reset", () => {
-	test("delivers a moved-branch custom aside notice to the model, runs flight reset, and deduplicates repeat events", async () => {
-		const dir = mkScratchDir("airport-checkout-omp-", scratchDirs);
-		const repo = path.join(dir, "repo");
-		const airportHome = path.join(dir, "airport-home");
-		for (const folder of [repo, airportHome]) fs.mkdirSync(folder, { recursive: true });
-		const placeKey = folderPlaceKey(repo);
-		git(repo, "init", "-q", "-b", "main");
-		fs.writeFileSync(path.join(repo, "README.md"), "hi\n");
-		git(repo, "add", "README.md");
-		git(repo, "commit", "-q", "-m", "init");
+describe("real pinned omp controller flight reset", () => {
+	test("runs flight reset end to end against the real server and hard-resets the controller checkout", async () => {
+		const dir = mkScratchDir("airport-reset-omp-", scratchDirs);
+		const origin = path.join(dir, "origin.git");
+		const seed = path.join(dir, "seed");
+		const main = path.join(dir, "app");
+		const userHome = path.join(dir, "user-home");
+		for (const folder of [origin, seed, userHome]) fs.mkdirSync(folder, { recursive: true });
+		git(origin, "init", "-q", "--bare", "-b", "main");
+		git(seed, "init", "-q", "-b", "main");
+		fs.writeFileSync(path.join(seed, ".gitignore"), "cache/\n");
+		fs.writeFileSync(path.join(seed, "README.md"), "v1\n");
+		git(seed, "add", ".");
+		git(seed, "commit", "-q", "-m", "v1");
+		git(seed, "remote", "add", "origin", origin);
+		git(seed, "push", "-q", "-u", "origin", "main");
+		git(dir, "clone", "-q", origin, main);
 
-		const server = await startServer(mkHome());
-		const human = createClient({ baseUrl: server.url, tokenFile: server.humanTokenFile });
-		const tower = await human.agents.createTower({ place_key: placeKey, label: "team" });
-		await human.agents.updateTower(tower.id, { repo: { key: placeKey, label: "team", main: repo } });
-		const controllerMint = await mintTokenFile(server, { role: "controller", tower_id: tower.id });
-
-		const encoder = new TextEncoder();
-		const resetCalls: string[] = [];
-		const sseReady = Promise.withResolvers<void>();
-		let sseCtrl: ReadableStreamDefaultController<Uint8Array> | undefined;
-		const resetPath = `/api/v1/machine/towers/${encodeURIComponent(tower.id)}/checkout/reset`;
-
-		const proxy = Bun.serve({
-			hostname: "127.0.0.1",
-			port: 0,
-			idleTimeout: 255,
-			async fetch(req) {
-				const url = new URL(req.url);
-				if (req.method === "POST" && url.pathname === resetPath) {
-					resetCalls.push(url.pathname);
-					return new Response(
-						JSON.stringify({
-							checkout_path: repo,
-							launch_dir: repo,
-							branch: "main",
-							previous_head: "aaaa111",
-							head: "bbbb222",
-							discarded_tracked: 1,
-							discarded_untracked: 0,
-							text: "reset controller checkout to main (bbbb222); discarded 1 tracked, 0 untracked",
-						}),
-						{ status: 200, headers: { "content-type": "application/json" } },
-					);
-				}
-				const upstream = await fetch(`${server.url}${url.pathname}${url.search}`, {
-					method: req.method,
-					headers: req.headers,
-					body: req.method === "GET" || req.method === "HEAD" ? undefined : req.body,
-				});
-				if (url.pathname === "/api/v1/events" && upstream.ok && upstream.body) {
-					const reader = upstream.body.getReader();
-					const stream = new ReadableStream<Uint8Array>({
-						start(ctrl) {
-							sseCtrl = ctrl;
-							sseReady.resolve();
-							void (async () => {
-								try {
-									for (let r = await reader.read(); !r.done; r = await reader.read()) ctrl.enqueue(r.value);
-								} catch {
-									// closed
-								} finally {
-									try { ctrl.close(); } catch { /* closed */ }
-								}
-							})();
-						},
-						cancel() { void reader.cancel(); },
-					});
-					return new Response(stream, { status: upstream.status, headers: upstream.headers });
-				}
-				return upstream;
-			},
+		const home = mkHome();
+		const realHome = fs.realpathSync(home);
+		const standIn = await startStandIn(home, []);
+		const shim = makeHerdrAppShim(home, [{ id: "sp1", folder: main, machine: null, active: true, tabs: [] }], {
+			newTabTerminal: "t10",
 		});
-		openProxies.push({ stop: () => proxy.stop(true) });
+		const server = await startServer(home, {
+			AIRPORT_HERDR_SOCKET: standIn.sockPath,
+			AIRPORT_HOME: path.join(realHome, "ap"),
+			AIRPORT_INSTALL_DIR: makeInstallDir(home),
+			HOME: userHome,
+			PATH: `${shim.binDir}:${process.env.PATH ?? ""}`,
+		});
+		await standIn.waitConnected();
 
-		const proxyUrlFile = path.join(dir, "proxy.url");
-		fs.writeFileSync(proxyUrlFile, `http://127.0.0.1:${proxy.port}\n`);
+		const openedRes = await postJson(`${server.url}/api/v1/machine/towers/open`, server.humanToken, {});
+		expect(openedRes.status).toBe(200);
+		const opened = await readJson<{ tower_id: string }>(openedRes);
+		const towerId = opened.tower_id;
+		const tower = await readJson<{ controller_checkout_path: string }>(
+			await fetch(`${server.url}/api/v1/towers/${encodeURIComponent(towerId)}`, {
+				headers: { authorization: `Bearer ${server.humanToken}` },
+			}),
+		);
+		const checkout = tower.controller_checkout_path;
+		fs.writeFileSync(path.join(checkout, "README.md"), "dirty\n");
+		fs.writeFileSync(path.join(checkout, "stray.txt"), "untracked\n");
+		fs.mkdirSync(path.join(checkout, "cache"), { recursive: true });
+		fs.writeFileSync(path.join(checkout, "cache", "warm"), "keep\n");
 
+		fs.writeFileSync(path.join(seed, "README.md"), "v2\n");
+		git(seed, "add", "README.md");
+		git(seed, "commit", "-q", "-m", "v2");
+		git(seed, "push", "-q", "origin", "main");
+		const v2Sha = gitHead(seed);
+
+		const controllerMint = await mintTokenFile(server, { role: "controller", tower_id: towerId });
 		const provider = standInProvider([{ tool: "flight", input: { op: "reset" } }, "text"]);
 		openProviders.push(provider);
-		const live = await spawnInteractiveOmp(
-			repo,
-			{
+
+		const proc = Bun.spawn([ompBinary(), "-p", "--no-session", "--no-title", EXTENSION_FLAG, "Reset the checkout."], {
+			cwd: checkout,
+			env: {
 				...isolatedOmpEnv(dir, "controller", provider.url),
 				AIRPORT_ROLE: "controller",
-				AIRPORT_SPACE: tower.id,
-				AIRPORT_HOME: airportHome,
-				[SERVER_URL_FILE_ENV]: proxyUrlFile,
+				AIRPORT_SPACE: towerId,
+				AIRPORT_HOME: path.join(realHome, "ap"),
+				[SERVER_URL_FILE_ENV]: server.urlFile,
 				[TOKEN_FILE_ENV]: controllerMint.tokenFile,
 			},
-			openProcs,
-		);
-		await sseReady.promise;
-		await until("controller SSE stream live", async () => {
-			const row = (await human.agents.listSessions(tower.id, `controller:${tower.id}`)).find(r => r.key === `controller:${tower.id}`);
-			return row?.presence === "live";
+			stdout: "pipe",
+			stderr: "pipe",
 		});
+		const code = await proc.exited;
+		expect(code).toBe(0);
 
-		const data: ControllerCheckoutUpdatedData = {
-			tower_id: tower.id,
-			checkout_path: repo,
-			branch: "main",
-			head: "aaaa111",
-			target: "bbbb222",
-			behind: 2,
-			error: null,
-		};
-		const frame = encoder.encode(
-			`data: ${JSON.stringify({ id: 0, type: "controller_checkout_updated", tower_id: tower.id, at: Date.now(), data })}\n\n`,
-		);
-		sseCtrl!.enqueue(frame);
-		sseCtrl!.enqueue(frame);
-		await until("controller saw notice and ran flight reset", () => toolTurns(provider.requests).length >= 2);
-		await live.stop();
 		const turns = toolTurns(provider.requests);
 		expect(turns).toHaveLength(2);
-		const expectedNotice =
-			'Your checkout is 2 commits behind main; run `flight { op: "reset" }` when no subagent tasks are running to update it.';
-		const noticeHits = userTexts(turns.at(-1)!).filter(t => t.includes(expectedNotice));
-		expect(noticeHits).toHaveLength(1);
 		const resetResult = partsOf(turns[1].messages.at(-1))[0];
 		expect(resetResult?.is_error ?? false).toBe(false);
-		expect(resultText(resetResult)).toBe("reset controller checkout to main (bbbb222); discarded 1 tracked, 0 untracked");
-		expect(resetCalls).toHaveLength(1);
+		expect(resultText(resetResult)).toBe(
+			`reset controller checkout to main (${v2Sha.slice(0, 7)}); discarded 1 tracked, 1 untracked`,
+		);
+		expect(gitHead(checkout)).toBe(v2Sha);
+		expect(fs.readFileSync(path.join(checkout, "README.md"), "utf8")).toBe("v2\n");
+		expect(fs.existsSync(path.join(checkout, "stray.txt"))).toBe(false);
+		expect(fs.readFileSync(path.join(checkout, "cache", "warm"), "utf8")).toBe("keep\n");
 	}, 120_000);
 });

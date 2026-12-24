@@ -5,7 +5,7 @@ use crate::extract::ApiQuery;
 use crate::machine::open_tower;
 use crate::machine::park;
 use crate::machine::sessions::{MachineSessionsQuery, handle_list_sessions};
-use crate::machine::{assign, close, messages, new_flight, plans, start_flight};
+use crate::machine::{assign, close, messages, new_flight, plans, reset_checkout, start_flight};
 use crate::routes::AppState;
 use axum::{
     Router,
@@ -49,6 +49,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/v1/machine/towers/{tower_id}/plans/{plan_id}/answer",
             post(plans::answer_plan),
+        )
+        .route(
+            "/api/v1/machine/towers/{tower_id}/checkout/reset",
+            post(reset_checkout::reset_checkout),
         )
 }
 

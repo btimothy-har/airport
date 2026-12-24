@@ -41,7 +41,7 @@ pub(super) fn relaunch_shell_line(launch_dir: &Path, argv: &[String]) -> String 
     format!("cd -- {dir} && {cmd}")
 }
 
-fn with_copy_ctx<T>(user_home: PathBuf, f: impl FnOnce(&CopyContext<'_>) -> T) -> T {
+pub(super) fn with_copy_ctx<T>(user_home: PathBuf, f: impl FnOnce(&CopyContext<'_>) -> T) -> T {
     let (runner, clock, uuid) = (SystemRunner, SystemClock, RandomUuid);
     let ctx = CopyContext {
         runner: &runner,

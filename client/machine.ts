@@ -23,16 +23,7 @@ export type AssignFlightRequest = components["schemas"]["AssignFlightRequest"];
 export type AssignFlightResponse = components["schemas"]["AssignFlightResponse"];
 export type AnswerPlanRequest = components["schemas"]["AnswerPlanRequest"];
 export type AnswerPlanResponse = components["schemas"]["AnswerPlanResponse"];
-export interface ResetControllerCheckoutResponse {
-	checkout_path: string;
-	launch_dir: string;
-	branch: string;
-	previous_head: string;
-	head: string;
-	discarded_tracked: number;
-	discarded_untracked: number;
-	text: string;
-}
+export type ResetControllerCheckoutResponse = components["schemas"]["ResetControllerCheckoutResponse"];
 
 export interface MachineClient {
 	openTower(req: OpenTowerRequest, opts?: { signal?: AbortSignal }): Promise<OpenTowerResponse>;

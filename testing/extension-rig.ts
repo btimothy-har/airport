@@ -316,7 +316,6 @@ export async function boot(
 		["controller", "look.ts"],
 		["controller", "window.ts"],
 		["controller", "reset-guard.ts"],
-		["controller", "checkout-notice.ts"],
 		["controller", "updates.ts"],
 		["controller", "flight-tool.ts"],
 		["controller", "flightplan-tool.ts"],
