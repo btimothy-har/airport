@@ -99,6 +99,13 @@ describe("tickets holder, assignee, and withdrawals by flight and agent id", () 
 		const claimSecond = await postUpdate(s.url, pilotSecond, tkWithdrawn.id, { state: "claimed", text: "fresh flight" });
 		expect(claimSecond.status).toBe(201);
 		expect(claimSecond.body.ticket.holder).toBe(`${t1}/falcon-1@term-a`);
+		// List holder filter separates closed first and open second despite identical callsign and terminal.
+		const heldByFirst = await api<TicketListResponse>(s.url, `/api/v1/tickets?holder=${encodeURIComponent(first.id)}`, "GET", bearer(s.humanToken));
+		expect(heldByFirst.status).toBe(200);
+		expect(heldByFirst.body.tickets.map(r => r.ticket.id)).toEqual([tkHeld.id]);
+		const heldBySecond = await api<TicketListResponse>(s.url, `/api/v1/tickets?holder=${encodeURIComponent(second.id)}`, "GET", bearer(s.humanToken));
+		expect(heldBySecond.status).toBe(200);
+		expect(heldBySecond.body.tickets.map(r => r.ticket.id)).toEqual([tkWithdrawn.id]);
 
 		// Second flight does NOT inherit first flight's assignment on tkDone (refused 409).
 		expect((await postUpdate(s.url, pilotSecond, tkDone.id, { state: "claimed", text: "stale assign" })).status).toBe(409);
@@ -205,23 +212,62 @@ describe("tickets holder, assignee, and withdrawals by flight and agent id", () 
 		expect(sess.status).toBe(200);
 		expect(sess.body.sessions.some(row => row.name === "heron-7" && row.held_tickets.includes(tk.id))).toBe(true);
 
-		// List filters match display text only (not raw opaque FlightId).
-		const byDisplay = await api<TicketListResponse>(
-			s.url,
-			`/api/v1/tickets?holder=${encodeURIComponent(`${t1}/heron-7@term-h7`)}`,
-			"GET",
-			bearer(ctrl),
-		);
-		expect(byDisplay.status).toBe(200);
-		expect(byDisplay.body.tickets.map(r => r.ticket.id)).toEqual([tk.id]);
-
-		const byRawId = await api<TicketListResponse>(
+		// List holder filter matches by FlightId, AgentId, or "human" and refuses key/callsign text with 400.
+		const byFlightId = await api<TicketListResponse>(
 			s.url,
 			`/api/v1/tickets?holder=${encodeURIComponent(f1.id)}`,
 			"GET",
 			bearer(ctrl),
 		);
-		expect(byRawId.body.tickets).toEqual([]);
+		expect(byFlightId.status).toBe(200);
+		expect(byFlightId.body.tickets.map(r => r.ticket.id)).toEqual([tk.id]);
+
+		const byOtherFlightId = await api<TicketListResponse>(
+			s.url,
+			`/api/v1/tickets?holder=${encodeURIComponent(f2.id)}`,
+			"GET",
+			bearer(ctrl),
+		);
+		expect(byOtherFlightId.status).toBe(200);
+		expect(byOtherFlightId.body.tickets).toEqual([]);
+
+		const agents = await api<{ agents: Array<{ id: string; kind: string; flight_id: string | null }> }>(
+			s.url,
+			`/api/v1/towers/${t1}/agents`,
+			"GET",
+			bearer(ctrl),
+		);
+		const f1AgentId = agents.body.agents.find(a => a.kind === "pilot" && a.flight_id === f1.id)!.id;
+		const ctrlAgentId = agents.body.agents.find(a => a.kind === "controller")!.id;
+
+		const tkCtrl = await mkTicket(s.url, ctrl, { place_key: "/work/repo-id", title: "Ctrl held" });
+		await postUpdate(s.url, ctrl, tkCtrl.id, { state: "ready", text: "go" });
+		await postUpdate(s.url, ctrl, tkCtrl.id, { state: "claimed", text: "taking" });
+		const tkHuman = await mkTicket(s.url, s.humanToken, { place_key: "/work/repo-id", title: "Human held" });
+		await postUpdate(s.url, s.humanToken, tkHuman.id, { state: "ready", text: "go" });
+		await postUpdate(s.url, s.humanToken, tkHuman.id, { state: "claimed", text: "taking" });
+
+		const byPilotAgent = await api<TicketListResponse>(s.url, `/api/v1/tickets?holder=${encodeURIComponent(f1AgentId)}`, "GET", bearer(s.humanToken));
+		expect(byPilotAgent.status).toBe(200);
+		expect(byPilotAgent.body.tickets.map(r => r.ticket.id)).toEqual([tk.id]);
+
+		const byCtrlAgent = await api<TicketListResponse>(s.url, `/api/v1/tickets?holder=${encodeURIComponent(ctrlAgentId)}`, "GET", bearer(s.humanToken));
+		expect(byCtrlAgent.status).toBe(200);
+		expect(byCtrlAgent.body.tickets.map(r => r.ticket.id)).toEqual([tkCtrl.id]);
+
+		const byHuman = await api<TicketListResponse>(s.url, "/api/v1/tickets?holder=human", "GET", bearer(s.humanToken));
+		expect(byHuman.status).toBe(200);
+		expect(byHuman.body.tickets.map(r => r.ticket.id)).toEqual([tkHuman.id]);
+
+		const byEmpty = await api<TicketListResponse>(s.url, "/api/v1/tickets?holder=", "GET", bearer(s.humanToken));
+		expect(byEmpty.status).toBe(200);
+		expect(byEmpty.body.tickets.map(r => r.ticket.id)).toEqual([tk.id, tkCtrl.id, tkHuman.id]);
+
+		for (const bad of [`${t1}/heron-7@term-h7`, "heron-7", `controller:${t1}`, "nobody"]) {
+			const res = await api<ErrBody>(s.url, `/api/v1/tickets?holder=${encodeURIComponent(bad)}`, "GET", bearer(s.humanToken));
+			expect(res.status).toBe(400);
+			expect(res.body.error).toBe("bad_request");
+		}
 		expect(f2.id).toMatch(/^fl_[0-9a-f]{16}$/);
 	});
 

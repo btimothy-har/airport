@@ -121,14 +121,6 @@ macro_rules! actor_display_sql {
 }
 pub(crate) use actor_display_sql;
 
-pub(crate) const HOLDER_DISPLAY_SQL: &str = "
-    CASE t.holder_kind
-        WHEN 'human' THEN 'human'
-        WHEN 'controller' THEN 'controller:' || ha.tower_id
-        WHEN 'flight' THEN hf.tower_id || '/' || hf.callsign || '@' || COALESCE(hast.terminal, '')
-        ELSE NULL
-    END";
-
 pub(crate) const TICKET_SELECT: &str = concat!(
     "t.id, t.place_key, t.title, t.body, t.state, t.rank, ",
     actor_display_sql!("t.filed_by_kind", "fa", "ff", "fast"),
@@ -164,7 +156,7 @@ pub(crate) const TICKET_FROM: &str = "
 pub(crate) const UPDATE_SELECT: &str = concat!(
     "u.id, u.ticket_id, u.state, u.kind, ",
     actor_display_sql!("u.author_kind", "ua", "uf", "uast"),
-    ", u.text, u.closed_as, u.at"
+    ", ua.flight_id, ua.tower_id, u.text, u.closed_as, u.at"
 );
 
 pub(crate) const UPDATE_FROM: &str = "

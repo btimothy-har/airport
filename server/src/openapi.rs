@@ -116,7 +116,7 @@ mod paths {
     #[utoipa::path(post, path = "/api/v1/tickets/release-all", request_body = ReleaseAllTicketsRequest, responses((status = 200, body = ReleaseAllTicketsResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn release_all_tickets() {}
 
-    #[utoipa::path(get, path = "/api/v1/tickets/places", params(("filed_by" = Option<String>, Query)), responses((status = 200, body = TicketPlaceListResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/tickets/places", params(("filed_by" = Option<String>, Query)), responses((status = 200, body = TicketPlaceListResponse), (status = 400, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn list_ticket_places() {}
 
     #[utoipa::path(get, path = "/api/v1/tickets/{ticket_id}", params(("ticket_id" = i64, Path)), responses((status = 200, body = TicketView), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]

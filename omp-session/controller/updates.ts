@@ -6,23 +6,23 @@ import type { InboxCondition, InboxConditionEntry, InboxUnreadCounts, TowerStatu
 import { AirportError, type Tower } from "../../core/store/store.ts";
 import { scrub, since } from "../../core/format/text.ts";
 import { linesOf } from "../../core/store/tickets/entries.ts";
-import { flightOfSession, isControllerName, sessionPrefix, terminalOfSession } from "../../core/store/tickets/names.ts";
+import { flightOfSession, isControllerName } from "../../core/store/tickets/names.ts";
 import { type LogEntry, type LogKind } from "../../core/store/tickets/types.ts";
 import type { AirportSession } from "../shared/session.ts";
 
 // A line names a flight by its id, and by `<id> · <title>` when the status lists it: the title is the controller's own text going back to the same controller.
 // What a line asks of the controller cites no number of its role: `done` ranks by what is the user's decision, `filed` keeps one topic at a time.
-const LOG_NEWS: Partial<Record<LogKind, (entry: LogEntry<LogKind>, label: (author: string) => string, space: string) => string>> = {
+const LOG_NEWS: Partial<Record<LogKind, (entry: LogEntry<LogKind>, label: (entry: LogEntry<LogKind>) => string, space: string) => string>> = {
 	done: (entry, label) =>
-		`Flight ${label(entry.author)} reports done on #${entry.ticket}: judge its done note against the ticket and the change (checks green on its head, the diff does what the ticket asks within its size, lean and proven, each review finding fixed, declined for a reason that holds, or filed); a missing or thin review, or an airport ticket number in the pull request, sends the ticket back; then rank what of it is the user's decision, and bring it with your judgement.`,
+		`Flight ${label(entry)} reports done on #${entry.ticket}: judge its done note against the ticket and the change (checks green on its head, the diff does what the ticket asks within its size, lean and proven, each review finding fixed, declined for a reason that holds, or filed); a missing or thin review, or an airport ticket number in the pull request, sends the ticket back; then rank what of it is the user's decision, and bring it with your judgement.`,
 	blocked: (entry, label) =>
-		`Flight ${label(entry.author)} marked #${entry.ticket} blocked: read it with \`ticket read\` to see what blocks it, then decide or bring it to the user.`,
+		`Flight ${label(entry)} marked #${entry.ticket} blocked: read it with \`ticket read\` to see what blocks it, then decide or bring it to the user.`,
 	filed: (entry, label, space) =>
-		`${entry.author.startsWith(sessionPrefix(space)) ? `Flight ${label(entry.author)}` : "A flight of another tower"} filed #${entry.ticket}: read it; it waits its turn under one topic at a time unless it ranks at the top of what goes to the user.`,
-	released: (entry, label) => isControllerName(entry.author) || entry.author === "human"
+		`${entry.authorTowerId === space ? `Flight ${label(entry)}` : "A flight of another tower"} filed #${entry.ticket}: read it; it waits its turn under one topic at a time unless it ranks at the top of what goes to the user.`,
+	released: (entry, label) => isControllerName(entry.author) || entry.author === "human" || entry.author === "program"
 		? `#${entry.ticket} went back to the queue: its flight's session ended; assign it again, to a new flight or to its own once it is started again.`
-		: `#${entry.ticket} went back to the queue: the session of flight ${label(entry.author)} ended; assign it again, to a new flight or to its own once it is started again.`,
-	"let go": (entry, label) => `#${entry.ticket} went back to the queue: flight ${label(entry.author)} let it go; read its reason and notes, then assign it where the work goes.`,
+		: `#${entry.ticket} went back to the queue: the session of flight ${label(entry)} ended; assign it again, to a new flight or to its own once it is started again.`,
+	"let go": (entry, label) => `#${entry.ticket} went back to the queue: flight ${label(entry)} let it go; read its reason and notes, then assign it where the work goes.`,
 };
 /** What a flight's server condition asks of the controller, by condition. `terminal` is the flight's terminal. A screen is read with `--lines 0`: a read of lines above 0 sends scroll input to a program that tracks the mouse. */
 const CONDITION_NEWS: Record<InboxCondition, (terminal: string) => string> = {
@@ -36,12 +36,16 @@ const CONDITION_NEWS: Record<InboxCondition, (terminal: string) => string> = {
 const conditionKey = (entry: InboxConditionEntry): string =>
 	entry.hold_number !== undefined && entry.hold_number !== null ? `${entry.condition} ${entry.hold_number}` : entry.condition;
 const flightWithId = (callsign: string, flightId: string): string => `${callsign} (${flightId})`;
-/** The line of `flight updates` for an unread server condition, keyed `<flight id>@<terminal>`. */
-const conditionLine = (entry: InboxConditionEntry): string => {
+/** The line of `flight updates` for an unread server condition, resolving open flights by `flight_id` and falling back to `flight_terminal` when closed. */
+const conditionLine = (
+	entry: InboxConditionEntry,
+	lookup: (flightId: string) => { callsign: string; terminal: string } | undefined,
+): string => {
+	const matched = lookup(entry.flight_id);
 	const key = entry.flight_terminal ?? "";
 	const at = key.lastIndexOf("@");
-	const flight = at >= 0 ? key.slice(0, at) : key;
-	const terminal = at >= 0 ? key.slice(at + 1) : "";
+	const flight = matched?.callsign ?? (at >= 0 ? key.slice(0, at) : key);
+	const terminal = matched?.terminal ?? (at >= 0 ? key.slice(at + 1) : "");
 	const shown = conditionKey(entry);
 	const ask = Object.hasOwn(CONDITION_NEWS, entry.condition) ? CONDITION_NEWS[entry.condition] : undefined;
 	const label = flight ? flightWithId(flight, entry.flight_id) : entry.flight_id;
@@ -97,29 +101,33 @@ export async function updatesAnswer(
 	if (signal?.aborted) throw new AirportError("the call was stopped: nothing was marked read");
 
 	const statusFlights = inbox.status?.flights ?? [];
-	const statusByCallsign = new Map(statusFlights.map(flight => [flight.callsign, flight]));
-	const towerByCallsign = new Map(tower.flights.map(flight => [flight.id, flight]));
-	const statusLabelOf = (callsign: string): string => {
-		const found = statusByCallsign.get(callsign);
-		if (!found) return callsign;
-		const name = flightWithId(found.callsign, found.id);
-		return found.title ? `${name} · ${found.title}` : name;
-	};
-	const authorLabel = (author: string): string => {
-		const callsign = flightOfSession(author);
-		if (!author.startsWith(sessionPrefix(space))) return callsign;
+	const statusById = new Map(statusFlights.map(flight => [flight.id, flight]));
+	const towerById = new Map(tower.flights.map(flight => [flight.flightId, flight]));
+	const openFlightById = (flightId: string): { callsign: string; terminal: string; title: string } | undefined => {
 		if (inbox.status) {
-			const found = statusByCallsign.get(callsign);
-			if (!found) return `${callsign} (closed)`;
-			return found.terminal === terminalOfSession(author) ? statusLabelOf(callsign) : `${callsign} (an earlier session)`;
+			const fromStatus = statusById.get(flightId);
+			return fromStatus ? { callsign: fromStatus.callsign, terminal: fromStatus.terminal, title: fromStatus.title } : undefined;
 		}
-		const listed = towerByCallsign.get(callsign);
-		return listed && listed.terminal === terminalOfSession(author) ? flightWithId(callsign, listed.flightId) : callsign;
+		const fromTower = towerById.get(flightId);
+		return fromTower ? { callsign: fromTower.id, terminal: fromTower.terminal, title: fromTower.title } : undefined;
+	};
+	const authorLabel = (entry: LogEntry<LogKind>): string => {
+		const flightId = entry.authorFlightId;
+		if (!flightId) return flightOfSession(entry.author);
+		const matched = openFlightById(flightId);
+		const callsign = matched?.callsign || flightOfSession(entry.author);
+		const name = flightWithId(callsign, flightId);
+		if (inbox.status) {
+			const fromStatus = statusById.get(flightId);
+			if (!fromStatus) return `${name} (closed)`;
+			return fromStatus.title ? `${name} · ${fromStatus.title}` : name;
+		}
+		return name;
 	};
 	const postAuthorLabel = (callsign: string, flightId: string | null | undefined): string => {
 		if (!flightId) return callsign;
 		const label = flightWithId(callsign, flightId);
-		const title = tower.flights.find(f => f.flightId === flightId)?.title;
+		const title = openFlightById(flightId)?.title;
 		return title ? `${label} · ${title}` : label;
 	};
 	const unreadNews: { line: string; id: number }[] = [];
@@ -136,7 +144,7 @@ export async function updatesAnswer(
 		text: message.text,
 		id: message.id,
 	}));
-	const conditions = inbox.conditions.map(conditionLine);
+	const conditions = inbox.conditions.map(entry => conditionLine(entry, openFlightById));
 	const head = includeStatus && inbox.status ? formatServerStatus(inbox.status) : undefined;
 	let size = Buffer.byteLength([...(head ? [head, ""] : []), ...conditions].join("\n"));
 	let count = 0;

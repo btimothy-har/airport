@@ -74,7 +74,12 @@ fn parse_list_query(pairs: Vec<(String, String)>) -> Result<ListTicketsFilter, R
                     ));
                 }
             },
-            "holder" => filter.holder = Some(v),
+            "holder" => {
+                let trimmed = v.trim();
+                if !trimmed.is_empty() {
+                    filter.holder = Some(store::parse_holder_filter(trimmed).map_err(map_err)?);
+                }
+            }
             "assigned_flight_id" => {
                 let trimmed = v.trim();
                 if !trimmed.is_empty() {
@@ -143,7 +148,19 @@ async fn list_ticket_places(
         Ok(c) => c,
         Err(e) => return map_err(e),
     };
-    match store::list_ticket_places(&state.store, &caller, q.filed_by) {
+    let filed_by = match q
+        .filed_by
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => match store::parse_filed_by_filter(raw) {
+            Ok(f) => Some(f),
+            Err(e) => return map_err(e),
+        },
+        None => None,
+    };
+    match store::list_ticket_places(&state.store, &caller, filed_by) {
         Ok(places) => (StatusCode::OK, Json(TicketPlaceListResponse { places })).into_response(),
         Err(e) => map_err(e),
     }

@@ -3,14 +3,17 @@ use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::events::insert_event_tx;
 use crate::store::{Store, StoreError, internal, now_ms};
 pub(crate) use crate::tickets::actors::{
-    ActorRef, HOLDER_DISPLAY_SQL, StoredTicket, TICKET_FROM, TICKET_SELECT, UPDATE_FROM,
-    UPDATE_SELECT, actor_display_sql, holder_belongs_to_other_tower, row_to_stored_ticket,
+    ActorRef, StoredTicket, TICKET_FROM, TICKET_SELECT, UPDATE_FROM, UPDATE_SELECT,
+    holder_belongs_to_other_tower, row_to_stored_ticket,
 };
 pub use crate::tickets::actors::{CallerScope, resolve_caller};
 use crate::tickets::contract::{
     CloseReason, CreateTicketRequest, LabelColour, LabelName, ListedTicket, Ticket,
     TicketCreatedEventData, TicketLabel, TicketPlace, TicketRef, TicketState, TicketUnderCount,
     TicketUpdate, TicketUpdateKind, TicketView, TicketWaitRef,
+};
+pub use crate::tickets::filters::{
+    FiledByFilter, HolderFilter, parse_filed_by_filter, parse_holder_filter,
 };
 use crate::tickets::links::links_of;
 pub use crate::tickets::metadata::{
@@ -125,7 +128,7 @@ pub struct ListTicketsFilter {
     pub tower_id: Option<String>,
     pub states: Vec<TicketState>,
     pub open: Option<bool>,
-    pub holder: Option<String>,
+    pub holder: Option<HolderFilter>,
     pub assigned_flight_id: Option<airport_protocol::FlightId>,
     pub label: Option<String>,
 }
@@ -210,7 +213,7 @@ pub(super) fn row_to_update(r: &rusqlite::Row<'_>) -> rusqlite::Result<TicketUpd
         .map(|s| str_to_state(&s))
         .transpose()?;
     let closed_as = r
-        .get::<_, Option<String>>(6)?
+        .get::<_, Option<String>>(8)?
         .map(|s| str_to_close(&s))
         .transpose()?;
     Ok(TicketUpdate {
@@ -219,9 +222,13 @@ pub(super) fn row_to_update(r: &rusqlite::Row<'_>) -> rusqlite::Result<TicketUpd
         state,
         kind: str_to_kind(&r.get::<_, String>(3)?)?,
         author: r.get(4)?,
-        text: r.get(5)?,
+        author_flight_id: r
+            .get::<_, Option<String>>(5)?
+            .map(airport_protocol::FlightId::new),
+        author_tower_id: r.get(6)?,
+        text: r.get(7)?,
         closed_as,
-        at: r.get(7)?,
+        at: r.get(9)?,
     })
 }
 
@@ -608,10 +615,12 @@ pub fn list_tickets(
         .tower_id
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
-    let holder_param = filter
-        .holder
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let (holder_mode, holder_val): (&str, Option<String>) = match filter.holder {
+        None => ("none", None),
+        Some(HolderFilter::Flight(fid)) => ("flight", Some(fid.into_inner())),
+        Some(HolderFilter::Agent(aid)) => ("agent", Some(aid.into_inner())),
+        Some(HolderFilter::Human) => ("human", None),
+    };
     let assigned_param = filter
         .assigned_flight_id
         .as_ref()
@@ -670,10 +679,15 @@ pub fn list_tickets(
             .prepare(&format!(
                 "SELECT {TICKET_SELECT} {TICKET_FROM}
                  WHERE (?1 = 0 OR t.state <> 'closed')
-                   AND (?2 IS NULL OR {HOLDER_DISPLAY_SQL} = ?2)
-                  AND (?3 IS NULL OR t.assigned_flight_id = ?3)
-                   AND (?4 IS NULL OR EXISTS (
-                       SELECT 1 FROM ticket_labels g WHERE g.ticket_id = t.id AND g.label = ?4
+                   AND (
+                       ?2 = 'none'
+                       OR (?2 = 'flight' AND t.holder_kind = 'flight' AND ha.flight_id = ?3)
+                       OR (?2 = 'agent' AND t.holding_agent_id = ?3)
+                       OR (?2 = 'human' AND t.holder_kind = 'human')
+                   )
+                   AND (?4 IS NULL OR t.assigned_flight_id = ?4)
+                   AND (?5 IS NULL OR EXISTS (
+                       SELECT 1 FROM ticket_labels g WHERE g.ticket_id = t.id AND g.label = ?5
                    ))
                  ORDER BY (t.state <> 'ready') ASC,
                           CASE t.state WHEN 'ready' THEN t.rank END ASC,
@@ -683,7 +697,8 @@ pub fn list_tickets(
             .query_map(
                 params![
                     i64::from(open_only),
-                    holder_param,
+                    holder_mode,
+                    holder_val,
                     assigned_param,
                     label_param
                 ],
@@ -756,31 +771,33 @@ pub fn list_tickets(
 pub fn list_ticket_places(
     store: &Store,
     caller: &CallerScope,
-    filed_by: Option<String>,
+    filed_by: Option<FiledByFilter>,
 ) -> Result<Vec<TicketPlace>, StoreError> {
-    let filed_by = filed_by
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
     store.with_conn(|conn| {
-        let mut places = if let Some(author) = filed_by {
-            conn.prepare(concat!(
+        let mut places = if let Some(filter) = filed_by {
+            let (mode, val): (&str, Option<String>) = match filter {
+                FiledByFilter::Agent(aid) => ("agent", Some(aid.into_inner())),
+                FiledByFilter::Flight(fid) => ("flight", Some(fid.into_inner())),
+                FiledByFilter::Human => ("human", None),
+                FiledByFilter::Program => ("program", None),
+            };
+            conn.prepare(
                 "SELECT t.place_key,
                         (SELECT tw.label FROM towers tw WHERE tw.place_key = t.place_key ORDER BY tw.created_at DESC, tw.rowid DESC LIMIT 1)
                  FROM tickets t
                  WHERE t.id IN (
                      SELECT MIN(t2.id) FROM tickets t2
                      LEFT JOIN agents fa ON fa.id = t2.filed_by_agent_id
-                     LEFT JOIN agent_state fast ON fast.agent_id = fa.id
-                     LEFT JOIN flights ff ON ff.id = fa.flight_id
-                     WHERE ",
-                actor_display_sql!("t2.filed_by_kind", "fa", "ff", "fast"),
-                " = ?1
+                     WHERE (?1 = 'agent' AND t2.filed_by_agent_id = ?2)
+                        OR (?1 = 'flight' AND fa.flight_id = ?2)
+                        OR (?1 = 'human' AND t2.filed_by_kind = 'human')
+                        OR (?1 = 'program' AND t2.filed_by_kind = 'program')
                      GROUP BY t2.place_key
                  )
-                 ORDER BY t.id ASC"
-            ))
+                 ORDER BY t.id ASC",
+            )
             .map_err(internal)?
-            .query_map(params![author], |r| {
+            .query_map(params![mode, val], |r| {
                 let key: String = r.get(0)?;
                 let tower_label: Option<String> = r.get(1)?;
                 let label = crate::identifiers::derive_place_label(&key, tower_label.as_deref());
