@@ -2,10 +2,21 @@ import { ClientError } from "./errors.ts";
 import { type HttpClient, parseErrorResponse } from "./http.ts";
 import type { components } from "./schema.d.ts";
 
-export type EventType = components["schemas"]["EventType"];
-export type ServerEvent = components["schemas"]["ServerEvent"];
+export type EventType = components["schemas"]["EventType"] | "controller_checkout_updated";
+export type ServerEvent =
+	| components["schemas"]["ServerEvent"]
+	| { id: number; type: "controller_checkout_updated"; tower_id?: string | null; at: number; data: ControllerCheckoutUpdatedData };
 export type ResyncData = components["schemas"]["ResyncData"];
 export type ResyncReason = components["schemas"]["ResyncReason"];
+export interface ControllerCheckoutUpdatedData {
+	tower_id: string;
+	checkout_path: string;
+	branch: string | null;
+	head: string | null;
+	target: string | null;
+	behind: number;
+	error: string | null;
+}
 
 export interface EventStreamOptions {
 	towerId?: string;

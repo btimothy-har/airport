@@ -4,17 +4,24 @@
  */
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { createClient, readUrlFile, type AirportClient } from "../../../client/index.ts";
 import { folderPlaceKey } from "../../../core/host/run.ts";
 import { SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
-import { partsOf, type ProviderRequest, type Reply, resultText, standInProvider } from "../../../testing/provider.ts";
-import { cleanHostEnv, cleanupTestServers, mintTokenFile, mkHome, type RunningServer, startServer } from "../../../testing/server.ts";
+import {
+	EXTENSION_FLAG,
+	isolatedOmpEnv,
+	mkScratchDir,
+	ompBinary,
+	spawnInteractiveOmp,
+	toolTurns,
+	until,
+	userTexts,
+} from "../../../testing/live-omp.ts";
+import { partsOf, type Reply, resultText, standInProvider } from "../../../testing/provider.ts";
+import { cleanupTestServers, mintTokenFile, mkHome, type RunningServer, startServer } from "../../../testing/server.ts";
 import { git, gitSandbox } from "../../../testing/world.ts";
 
-const REPO_ROOT = path.join(import.meta.dir, "..", "..", "..");
-const EXTENSION_FLAG = `--extension=${path.join(REPO_ROOT, "omp-session", "shared", "extension.ts")}`;
 const TOWER_LABEL = "team";
 const FLIGHT_ID = "a";
 const TERMINAL = "t1";
@@ -25,17 +32,6 @@ const openProcs: Bun.Subprocess[] = [];
 const openProviders: { stop: () => void }[] = [];
 const scratchDirs: string[] = [];
 
-function ompBinary(): string {
-	const omp = Bun.which("omp");
-	if (!omp) throw new Error("`omp` not found on PATH");
-	return omp;
-}
-
-function scratch(): string {
-	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "airport-omp-srv-")));
-	scratchDirs.push(dir);
-	return dir;
-}
 
 afterEach(async () => {
 	while (openProcs.length) {
@@ -55,27 +51,6 @@ afterAll(() => {
 	for (const dir of scratchDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-/** Removes ANSI CSI and OSC escape sequences so terminal output can be matched as plain text. */
-const stripAnsi = (raw: string): string =>
-	raw
-		.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
-		.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "");
-
-/** Polls `holds` until true or 30 s elapses. */
-async function until(what: string, holds: () => boolean | Promise<boolean>): Promise<void> {
-	for (const end = Date.now() + 30_000; !(await holds()); await Bun.sleep(100)) {
-		if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-	}
-}
-
-/** Extracts all plain-text blocks from user messages of a provider request. */
-const userTexts = (request: ProviderRequest): string[] =>
-	request.messages
-		.filter(m => m.role === "user")
-		.flatMap(m => (typeof m.content === "string" ? [m.content] : partsOf(m).flatMap(p => (p.type === "text" && p.text ? [p.text] : []))));
-
-const toolTurns = (requests: ProviderRequest[]): ProviderRequest[] =>
-	requests.filter(r => r.tools?.length && !userTexts(r).some(t => t.includes("<composer-prediction>")));
 
 interface TestWorld {
 	towerId: string;
@@ -94,30 +69,10 @@ interface TestWorld {
 	restartServer: () => Promise<void>;
 }
 
-/** Builds an isolated scratch agent/XDG environment so host omp settings and plugins never leak into native runs. */
-function isolatedOmpEnv(root: string, roleTag: string, providerUrl: string): Record<string, string | undefined> {
-	const base = path.join(root, `omp-${roleTag}`);
-	const [homeDir, agentDir, cfgDir, xdgCfg, xdgData, xdgState, xdgCache] = ["home", "agent", "cfg", "xdg-cfg", "xdg-data", "xdg-state", "xdg-cache"].map(name => path.join(base, name));
-	for (const folder of [homeDir, agentDir, cfgDir, xdgCfg, xdgData, xdgState, xdgCache]) fs.mkdirSync(folder, { recursive: true });
-	fs.writeFileSync(path.join(agentDir, "config.yml"), "setupVersion: 2\nstartup:\n  setupWizard: false\n");
-	return cleanHostEnv({
-		GIT_CONFIG_NOSYSTEM: "1",
-		GIT_CONFIG_GLOBAL: "/dev/null",
-		HOME: homeDir,
-		PI_CODING_AGENT_DIR: agentDir,
-		PI_CONFIG_DIR: cfgDir,
-		XDG_CONFIG_HOME: xdgCfg,
-		XDG_DATA_HOME: xdgData,
-		XDG_STATE_HOME: xdgState,
-		XDG_CACHE_HOME: xdgCache,
-		ANTHROPIC_BASE_URL: providerUrl,
-		ANTHROPIC_API_KEY: "placeholder-no-requests-are-sent",
-	});
-}
 
 /** Starts a fresh Rust server with one git-repo tower, one flight, and minted controller + pilot tokens. */
 async function startWorld(): Promise<TestWorld> {
-	const dir = scratch();
+	const dir = mkScratchDir("airport-omp-srv-", scratchDirs);
 	const repo = path.join(dir, "repo");
 	const worktree = path.join(dir, "wt-a");
 	const airportHome = path.join(dir, "airport-home");
@@ -204,24 +159,8 @@ async function startWorld(): Promise<TestWorld> {
 }
 
 /** Spawns a real interactive omp in a PTY and waits for its first terminal title draw. */
-async function spawnInteractive(cwd: string, env: Record<string, string | undefined>) {
-	let output = "";
-	const decoder = new TextDecoder();
-	const proc = Bun.spawn([ompBinary(), "--no-session", "--no-title", EXTENSION_FLAG], {
-		cwd,
-		env,
-		terminal: { cols: 160, rows: 40, data: (_terminal, chunk) => void (output += decoder.decode(chunk, { stream: true })) },
-	});
-	openProcs.push(proc);
-	await until("omp's first terminal title", () => output.includes("\x1b]0;π"));
-	return {
-		screen: () => stripAnsi(output),
-		stop: async () => {
-			proc.kill();
-			await proc.exited;
-		},
-	};
-}
+const spawnInteractive = (cwd: string, env: Record<string, string | undefined>) =>
+	spawnInteractiveOmp(cwd, env, openProcs);
 
 /** Runs a real omp in print mode to completion. */
 async function runPrint(cwd: string, env: Record<string, string | undefined>): Promise<void> {

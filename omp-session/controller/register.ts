@@ -15,6 +15,8 @@ import { registerFlightTool } from "./flight-tool.ts";
 import { registerFlightplanTool } from "./flightplan-tool.ts";
 import { registerScratchpadTool } from "./scratchpad-tool.ts";
 import { registerScratchpadCommand } from "./scratchpad-command.ts";
+import { registerResetGuard } from "./reset-guard.ts";
+import { registerCheckoutNotice } from "./checkout-notice.ts";
 
 /** omp's closing block tells an agent to go on until the task is complete and to verify by running it; a controller ends its turn once its flights are started. */
 const OMP_CRITICAL = /\n*<critical>\n- Each response MUST advance the task[\s\S]*?<\/critical>/;
@@ -78,7 +80,7 @@ export function registerController(s: AirportSession): void {
 		stream?.close();
 		stream = undefined;
 		void store
-			.subscribeTowerEvents(space, ["inbox_unread_updated"], {
+			.subscribeTowerEvents(space, ["inbox_unread_updated", "controller_checkout_updated"], {
 				lastEventId,
 				runId: s.runId,
 				onEvent: event => {
@@ -93,6 +95,8 @@ export function registerController(s: AirportSession): void {
 								conditions: data.conditions,
 							});
 						}
+					} else if (event.type === "controller_checkout_updated") {
+						checkoutNotice.onCheckoutUpdated(lastCtx, event.data);
 					}
 				},
 				onResync: () => {
@@ -130,12 +134,15 @@ export function registerController(s: AirportSession): void {
 		connectStream(stream?.lastEventId);
 	};
 	const look = registerLook(s);
-	registerFlightTool(s, look);
+	const checkoutNotice = registerCheckoutNotice(s);
+	const resetGuard = registerResetGuard(pi);
+	registerFlightTool(s, look, resetGuard, ctx => checkoutNotice.onReset(ctx));
 	registerFlightplanTool(s);
 	registerScratchpadTool(s);
 	pi.on("before_agent_start", async (event, ctx) => {
 		if (ctx.agent.kind !== "main") return undefined;
 		look.onTurnStart(ctx);
+		checkoutNotice.onTurnStart(ctx);
 		if (runEnded) {
 			s.runId = newRunId();
 			registered = false;
@@ -172,12 +179,14 @@ export function registerController(s: AirportSession): void {
 		if (ctx.agent.kind !== "main") return;
 		lastCtx = ctx;
 		look.stop(ctx);
+		checkoutNotice.stop(ctx);
 		await tryRecord(ctx);
 		look.refresh(ctx, true);
 	});
 	pi.on("session_shutdown", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return;
 		look.stop(ctx);
+		checkoutNotice.stop(ctx);
 		tuiOpen = false;
 		lastCtx = undefined;
 		generation++;
