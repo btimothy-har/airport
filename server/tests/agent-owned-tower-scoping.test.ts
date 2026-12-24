@@ -32,7 +32,6 @@ async function createTowerWithPilot(srv: RunningServer, home: string, name: stri
 	fs.mkdirSync(repo, { recursive: true });
 	const created = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", {
 		place_key: repo,
-		folder: repo,
 		label: name,
 	});
 	expect(created.status).toBe(201);
