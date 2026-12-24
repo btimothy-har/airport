@@ -137,14 +137,13 @@ describe("roles", () => {
 		expect(line(flight!, "label")).toContain("sets the labels of a ticket of your place");
 	});
 
-	test("a controller handles session start and switch, turn preparation, subagent spawns, tool calls/results, turn ends and shutdown; a flight handles start, switch (two), turn preparation, tool calls, the messages omp starts and shutdown", async () => {
+	test("a controller handles session start and switch, turn preparation, tool calls/results, turn ends and shutdown; a flight handles start, switch (two), turn preparation, tool calls, the messages omp starts and shutdown", async () => {
 		const handled = (rig: Rig): Record<string, number> => Object.fromEntries([...rig.handlers].map(([event, list]) => [event, list.length]));
 		// The first start handler of each names the session.
 		expect(handled(await boot(CONTROLLER_ENV))).toEqual({
 			session_switch: 3,
 			session_start: 3,
 			before_agent_start: 1,
-			before_subagent_spawn: 1,
 			session_shutdown: 2,
 			agent_end: 2,
 			tool_call: 1,
@@ -166,23 +165,15 @@ describe("roles", () => {
 		});
 	});
 
-	test("in a subagent no handler registers, times, changes the prompt, switches a tool or blocks a tool call, and a controller's subagent sends only agents that change nothing", async () => {
+	test("in a subagent no handler registers, times, changes the prompt, switches a tool or blocks a tool call or subagent spawn", async () => {
 		for (const env of [CONTROLLER_ENV, SERVER_FLIGHT_ENV]) {
 			const rig = await boot({ ...env, ...(env.AIRPORT_ROLE === "flight" && { AIRPORT_MAIN: fs.realpathSync(os.tmpdir()) }) });
 			const sub = rig.ctx({ agent: { kind: "sub" }, cwd: fs.realpathSync(os.tmpdir()) });
 			const results = [];
-			for (const [event, payload] of [["session_start", {}], ["session_switch", {}], ["before_agent_start", { systemPrompt: [`text\n\n${CRITICAL}`] }], ["tool_call", { toolName: "bash" }], ["message_start", { message: { role: "user", content: "x" } }], ["session_shutdown", {}]] as const) {
+			for (const [event, payload] of [["session_start", {}], ["session_switch", {}], ["before_agent_start", { systemPrompt: [`text\n\n${CRITICAL}`] }], ["before_subagent_spawn", { agent: "task" }], ["tool_call", { toolName: "bash" }], ["message_start", { message: { role: "user", content: "x" } }], ["session_shutdown", {}]] as const) {
 				results.push(await rig.fire(event, payload, sub));
 			}
 			for (const returned of results) unchanged(returned);
-			const spawn = (agent: string) => rig.fire("before_subagent_spawn", { agent }, sub);
-			if (env === CONTROLLER_ENV) {
-				expect(await spawn("task")).toEqual({ block: true, reason: "A controller sends only agents that change nothing (scout, devils-advocate). Work that changes anything goes to a flight." });
-				unchanged(await spawn("scout"));
-				rig.taskDescription = "- `scout` (read-only, no edits): x\n- `flight-reviewer`: y\n- `task`: w";
-				unchanged(await spawn("flight-reviewer"));
-				expect(await spawn("task")).toEqual({ block: true, reason: "A controller sends only agents that change nothing (scout, flight-reviewer). Work that changes anything goes to a flight." });
-			} else unchanged(await spawn("task"));
 			expect(rig.timers).toEqual([]);
 			expect(rig.activations).toEqual([]);
 		}
