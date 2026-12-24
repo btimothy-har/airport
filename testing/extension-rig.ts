@@ -237,6 +237,8 @@ export interface Rig {
 	sent: unknown[][];
 	/** The arguments of each `pi.sendMessage`: a message that reaches the model. */
 	messages: unknown[][];
+	/** Optional hook called at the start of `pi.sendMessage` (e.g. to simulate a host throw). */
+	onSendMessage?: () => void;
 	/** The commands registered with `pi.registerCommand`, by name. */
 	commands: Map<string, Command>;
 	/** Each view `ctx.ui.custom` mounted, with the options it was given. */
@@ -320,6 +322,7 @@ export async function boot(
 		["controller", "look.ts"],
 		["controller", "window.ts"],
 		["controller", "reset-guard.ts"],
+		["controller", "checkout-notice.ts"],
 		["controller", "updates.ts"],
 		["controller", "flight-tool.ts"],
 		["controller", "flightplan-tool.ts"],
@@ -570,6 +573,7 @@ export async function boot(
 			return (args[1] as { deliverAs?: string } | undefined)?.deliverAs === "aside" ? rig.queue() : rig.deliver();
 		},
 		sendMessage: (...args: unknown[]) => {
+			rig.onSendMessage?.();
 			rig.messages.push(args);
 		},
 		getSessionName: () => rig.session.name,
