@@ -1,5 +1,5 @@
 import * as fs from "node:fs";
-import { ClientError, type ClientErrorConstructor, NotImplementedError } from "./errors.ts";
+import { ClientError, type ClientErrorConstructor } from "./errors.ts";
 import type { components } from "./schema.d.ts";
 
 export type ErrorResponse = components["schemas"]["ErrorResponse"];
@@ -161,9 +161,6 @@ export async function parseErrorResponse(
 		} catch {
 			message = text;
 		}
-	}
-	if (res.status === 501) {
-		return new NotImplementedError(message, method, path);
 	}
 	return new errorClass(message, res.status, code);
 }
