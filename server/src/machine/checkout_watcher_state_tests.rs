@@ -157,6 +157,52 @@ fn transition_sequence_table_covers_fresh_behind_force_back_errors_and_recovery(
 }
 
 #[test]
+fn first_observation_up_to_date_emits_once_then_refreshes_silently() {
+    let (a, b) = ("a".repeat(40), "b".repeat(40));
+    let mut seq = 0u64;
+    let mut next_seq = || {
+        seq += 1;
+        seq
+    };
+    let first = transition(
+        None,
+        "tw_1",
+        "/wt/ctrl-1",
+        st("main", &a, &a, 0, 0),
+        &mut next_seq,
+    );
+    assert_eq!(
+        first.emit,
+        Some(ev(Some("main"), Some(&a), Some(&a), 0, 0, None, 1))
+    );
+    let second = transition(
+        Some(&first.next),
+        "tw_1",
+        "/wt/ctrl-2",
+        st("trunk", &b, &b, 0, 0),
+        &mut next_seq,
+    );
+    assert_eq!(second.emit, None);
+    let Cache::UpToDate(stored) = second.next else {
+        panic!("expected Cache::UpToDate");
+    };
+    assert_eq!(
+        stored,
+        UpdatedData {
+            tower_id: "tw_1".into(),
+            checkout_path: "/wt/ctrl-2".into(),
+            branch: Some("trunk".into()),
+            head: Some(b.clone()),
+            target: Some(b),
+            ahead: 0,
+            behind: 0,
+            error_kind: None,
+            seq: 1,
+        }
+    );
+}
+
+#[test]
 fn validates_branch_ref_names_table() {
     let too_long = "x".repeat(256);
     for (input, want) in [

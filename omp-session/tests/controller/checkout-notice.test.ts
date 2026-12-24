@@ -310,4 +310,26 @@ describe("controller checkout notice", () => {
 			expect(checkoutNotices(controller)).toHaveLength(1);
 		});
 	});
+
+	test("an up-to-date event after restart clears stale behind and failed state so /new stays quiet and a later failure run announces", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		await withCheckoutSse(controller, async ({ push }) => {
+			await push(makeEvent(controller.space, { seq: 4, behind: 2, head: HEAD_A, target: HEAD_B }));
+			expect(checkoutNotices(controller)).toHaveLength(1);
+
+			// First observation after a server restart emits up-to-date (seq resets to 1).
+			await push(makeEvent(controller.space, { seq: 1, behind: 0, ahead: 0, head: HEAD_B, target: HEAD_B }));
+			await controller.fire("session_switch");
+			expect(checkoutNotices(controller)).toHaveLength(1);
+
+			// Same for a remembered failure: up-to-date clears it so /new is silent and the next failure announces.
+			await push(makeEvent(controller.space, { seq: 2, head: HEAD_B, target: null, error_kind: "fetch_failed" }));
+			expect(checkoutNotices(controller)).toHaveLength(2);
+			await push(makeEvent(controller.space, { seq: 1, behind: 0, ahead: 0, head: HEAD_B, target: HEAD_B }));
+			await controller.fire("session_switch");
+			expect(checkoutNotices(controller)).toHaveLength(2);
+			await push(makeEvent(controller.space, { seq: 2, head: HEAD_B, target: null, error_kind: "fetch_failed" }));
+			expect(checkoutNotices(controller)).toHaveLength(3);
+		});
+	});
 });

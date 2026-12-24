@@ -6,7 +6,8 @@ use super::partial::{
 };
 use super::remove::is_linked_worktree;
 use super::{
-    CopyContext, CopyError, Git, Repo, TREE_TIMEOUT, first_line, io_error_code, real, start_point,
+    CopyContext, CopyError, Git, Repo, TREE_TIMEOUT, controller_start_point, first_line,
+    io_error_code, real,
 };
 use crate::text::prompt_line;
 use std::fs;
@@ -83,7 +84,7 @@ fn worktree_git_dir(ctx: &CopyContext<'_>, folder: &Path) -> Result<PathBuf, Cop
 
 /// Inspects `path` as a controller checkout of `place.main`.
 ///
-/// - `Ok(Missing)` when `path` does not exist on disk.
+/// - `Ok(Missing)` when `path` does not exist on disk or is an empty plain directory.
 /// - `Ok(Complete)` when `path` is a real linked worktree of `place.main` and carries the ready
 ///   marker inside its private git dir.
 /// - `Ok(Incomplete)` when `path` is a real linked worktree of `place.main` without the ready
@@ -102,6 +103,17 @@ pub fn check_controller_checkout(
                 path.display(),
                 place.main.display()
             )));
+        }
+        Ok(meta) if meta.file_type().is_dir() => {
+            let mut entries = fs::read_dir(path).map_err(|err| {
+                CopyError::new(format!(
+                    "cannot inspect controller checkout path {}: {err}",
+                    path.display()
+                ))
+            })?;
+            if entries.next().is_none() {
+                return Ok(ControllerCheckoutState::Missing);
+            }
         }
         Ok(_) => {}
         Err(err) if err.kind() == ErrorKind::NotFound => {
@@ -156,7 +168,7 @@ pub(super) fn make_controller_checkout_with_setup_timeout(
 ) -> Result<ControllerCheckout, CopyError> {
     validate_tower_id(tower_id)?;
     let cfg = resolve_checkout_config(ctx, place, server)?;
-    let base = start_point(ctx, place)?;
+    let base = controller_start_point(ctx, place)?;
     let real_dir = ensure_worktree_root_dir(ctx, place, server)?;
     let folder = real_dir.join(format!("controller-{tower_id}"));
     match check_controller_checkout(ctx, place, &folder)? {
@@ -175,7 +187,17 @@ pub(super) fn make_controller_checkout_with_setup_timeout(
                 )));
             }
         }
-        ControllerCheckoutState::Missing => {}
+        ControllerCheckoutState::Missing => {
+            if let Err(err) = fs::remove_dir(&folder)
+                && err.kind() != ErrorKind::NotFound
+            {
+                return Err(CopyError::new(format!(
+                    "cannot remove empty controller checkout folder {}: {}",
+                    folder.display(),
+                    io_error_code(&err)
+                )));
+            }
+        }
     }
     if let Err(err) = fs::create_dir(&folder) {
         if err.kind() == ErrorKind::AlreadyExists {

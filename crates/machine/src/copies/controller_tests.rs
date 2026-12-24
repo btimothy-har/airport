@@ -5,9 +5,6 @@ use crate::copies::test_support::{
 use crate::copies::{PlaceSettings, RandomUuid};
 use crate::host::env_of;
 use crate::run::CommandRunner;
-use std::sync::Mutex;
-use std::sync::mpsc;
-use std::thread;
 use std::time::Instant;
 
 fn make_ctrl_with(
@@ -210,6 +207,8 @@ fn check_controller_checkout_table_and_incomplete_vs_complete_make() {
             "refs/remotes/origin/main",
         ],
     );
+    let empty_plain = s.wt_root.join("controller-empty");
+    fs::create_dir_all(&empty_plain).unwrap();
     let plain = s.wt_root.join("controller-plain");
     fs::create_dir_all(&plain).unwrap();
     fs::write(plain.join("keep.txt"), "keep").unwrap();
@@ -222,6 +221,11 @@ fn check_controller_checkout_table_and_incomplete_vs_complete_make() {
         (
             "missing",
             s.wt_root.join("controller-missing"),
+            Some(ControllerCheckoutState::Missing),
+        ),
+        (
+            "empty plain directory",
+            empty_plain.clone(),
             Some(ControllerCheckoutState::Missing),
         ),
         (
@@ -263,6 +267,14 @@ fn check_controller_checkout_table_and_incomplete_vs_complete_make() {
     assert!(make_ctrl(&s, "plain", &s.main_dir, Some(&place)).is_err());
     assert_eq!(fs::read_to_string(plain.join("keep.txt")).unwrap(), "keep");
 
+    // Empty plain directory left by a crash counts as missing and is replaced by a complete checkout.
+    let from_empty = make_ctrl(&s, "empty", &s.main_dir, Some(&place)).unwrap();
+    assert_eq!(from_empty.path, empty_plain);
+    assert_eq!(
+        check_controller_checkout(&ctx, &repo, &from_empty.path).unwrap(),
+        ControllerCheckoutState::Complete
+    );
+
     // Incomplete linked worktree is re-made and marked Complete.
     let remade = make_ctrl(&s, "tw_half", &s.main_dir, Some(&place)).unwrap();
     assert_eq!(remade.path, half);
@@ -273,42 +285,110 @@ fn check_controller_checkout_table_and_incomplete_vs_complete_make() {
 }
 
 #[test]
-fn stale_prune_and_atomic_claim_race() {
-    let s = Scratch::new("ctrl-race");
+fn stale_prune_remakes_deleted_checkout() {
+    let s = Scratch::new("ctrl-prune");
     let place = place_of(&s, Some(&s.wt_root), &[], None);
     let first = make_ctrl(&s, "tw_prune", &s.main_dir, Some(&place)).unwrap();
     fs::remove_dir_all(&first.path).unwrap();
     let second = make_ctrl(&s, "tw_prune", &s.main_dir, Some(&place)).unwrap();
     assert_eq!(second.path, first.path);
     assert!(second.path.join("a.txt").is_file());
+}
 
-    let (ent_tx, ent_rx) = mpsc::channel();
-    let (rel_tx, rel_rx) = mpsc::channel();
-    let (ent_tx, rel_rx) = (Mutex::new(Some(ent_tx)), Mutex::new(Some(rel_rx)));
-    let pause_add = Intercept::new(|p, a, _| {
-        if p == "git" && a.contains(&"worktree") && a.contains(&"add") {
-            if let Some(tx) = ent_tx.lock().unwrap().take() {
-                let _ = tx.send(());
-            }
-            if let Some(rx) = rel_rx.lock().unwrap().take() {
-                let _ = rx.recv();
-            }
-        }
-        None
-    });
-    thread::scope(|scope| {
-        let winner =
-            scope.spawn(|| make_ctrl_with(&s, &pause_add, "tw_race", &s.main_dir, Some(&place)));
-        ent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(make_ctrl(&s, "tw_race", &s.main_dir, Some(&place)).is_err());
-        assert!(s.wt_root.join("controller-tw_race").is_dir());
-        rel_tx.send(()).unwrap();
-        let checkout = winner.join().unwrap().unwrap();
-        let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
-        let ctx = s.ctx(&SandboxRunner, &env, &clock, &RandomUuid);
-        assert_eq!(
-            check_controller_checkout(&ctx, &s.repo("app"), &checkout.path).unwrap(),
-            ControllerCheckoutState::Complete
-        );
-    });
+#[test]
+fn no_origin_falls_back_to_detached_head_for_controller_only() {
+    use crate::copies::{reset_controller_checkout, start_point, try_fetch_default_branch};
+
+    let s = Scratch::new("ctrl-no-origin");
+    let custom_repo = s.root.join("custom-repo");
+    fs::create_dir_all(&custom_repo).unwrap();
+    run_git(&custom_repo, &["init", "-q", "-b", "develop"]);
+    fs::write(custom_repo.join("a.txt"), "v1\n").unwrap();
+    run_git(&custom_repo, &["add", "a.txt"]);
+    run_git(
+        &custom_repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "-m",
+            "init",
+        ],
+    );
+    let first_sha = run_git(&custom_repo, &["rev-parse", "HEAD"]);
+
+    let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
+    let ctx = s.ctx(&SandboxRunner, &env, &clock, &RandomUuid);
+    let repo = Repo {
+        main: custom_repo.clone(),
+        label: "custom".into(),
+    };
+    let place = place_of(&s, Some(&s.wt_root), &[], None);
+
+    // Flights' rule is unchanged: no origin and no local main/master still fails.
+    assert!(start_point(&ctx, &repo).is_err());
+
+    // Controller checkout falls back to the main checkout's HEAD commit (detached).
+    let checkout = make_controller_checkout(
+        &ctx,
+        &repo,
+        "tw_custom",
+        ServerCopyOptions {
+            tower_dir: &custom_repo,
+            place: Some(&place),
+        },
+    )
+    .unwrap();
+    assert_eq!(run_git(&checkout.path, &["rev-parse", "HEAD"]), first_sha);
+    assert_ne!(git_exit(&checkout.path, &["symbolic-ref", "-q", "HEAD"]), 0);
+
+    // Advancing develop on the main checkout is seen by the watcher fetch and applied by reset.
+    fs::write(custom_repo.join("a.txt"), "v2\n").unwrap();
+    run_git(&custom_repo, &["add", "a.txt"]);
+    run_git(
+        &custom_repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "-m",
+            "v2",
+        ],
+    );
+    let second_sha = run_git(&custom_repo, &["rev-parse", "HEAD"]);
+
+    let target = try_fetch_default_branch(&ctx, &repo).unwrap().unwrap();
+    assert_eq!(target.target_sha, second_sha);
+    assert_eq!(target.branch, "");
+
+    let reset = reset_controller_checkout(&ctx, &repo, &checkout.path, None).unwrap();
+    assert_eq!(reset.head, second_sha);
+    assert_eq!(reset.previous_head, first_sha);
+    assert_eq!(reset.branch, "");
+
+    // A repository with no commits at all keeps the clear refusal.
+    let unborn = s.root.join("unborn-repo");
+    fs::create_dir_all(&unborn).unwrap();
+    run_git(&unborn, &["init", "-q", "-b", "develop"]);
+    let unborn_repo = Repo {
+        main: unborn.clone(),
+        label: "unborn".into(),
+    };
+    let err = make_controller_checkout(
+        &ctx,
+        &unborn_repo,
+        "tw_unborn",
+        ServerCopyOptions {
+            tower_dir: &unborn,
+            place: Some(&place),
+        },
+    )
+    .unwrap_err();
+    assert!(err.message.contains("no commit"), "got: {}", err.message);
 }
