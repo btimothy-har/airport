@@ -1,5 +1,7 @@
 # Airport
 
+> **Airport is frozen.** [Boathouse](https://github.com/btimothy-har/boathouse) replaces it and is being built now. Until Boathouse launches, airport takes only fixes for lost work, lost messages, or agents that can't start, and no fix changes the database format. The frozen version is commit `0631dae`.
+
 The airport is for people who run several coding agents at once and want one of them to coordinate the rest. It extends Herdr (a terminal workspace manager): where you ask for it, a workspace gets a `tower` tab with a controller agent. You tell the controller what you want. It writes the work down as tickets and hands them to flights, agents that each work in a copy of your repository of their own.
 
 - **Controller**: the agent that coordinates a tower. It does not do the work itself.
