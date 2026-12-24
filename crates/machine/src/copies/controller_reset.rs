@@ -75,8 +75,8 @@ pub fn reset_controller_checkout(
         Err(err) => return Err(ResetCheckoutError::CheckoutMissing(err.message)),
     }
 
-    let base = start_point(ctx, place)
-        .map_err(|err| ResetCheckoutError::FetchFailed(err.message))?;
+    let base =
+        start_point(ctx, place).map_err(|err| ResetCheckoutError::FetchFailed(err.message))?;
     let branch = branch_display_name(&base);
 
     let main_git = Git {
