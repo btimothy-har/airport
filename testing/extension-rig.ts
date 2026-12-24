@@ -84,9 +84,6 @@ export const OPAQUE_ZOD = new Proxy(
 		},
 	},
 );
-const TASK_DESCRIPTION = "# Available Agents\n- `scout` (read-only, no edits): Fast scout\n- `devils-advocate` (read-only, no edits): Second opinion\n- `task`: General-purpose subagent";
-/** Tools beside `task`, whose descriptions list a read-only agent and `flight-reviewer`: only the description of `task` counts. */
-const OTHER_TOOLS = [{ name: "notes", description: "- `fixer` (read-only, no edits): x\n- `flight-reviewer`: x" }, { name: "tasks", description: "- `fixer2` (read-only, no edits): x" }];
 export const CRITICAL = "<critical>\n- Each response MUST advance the task; completion only stopping condition.\n- MUST default to informed action.\n</critical>";
 export const OTHER_CRITICAL = "<critical>\n- Never mind this one.\n</critical>";
 /** The interval of the extension's version check; the poll's timers never run at it in these tests. */
@@ -249,7 +246,6 @@ export interface Rig {
 	idle: () => boolean;
 	/** The other timers `ctx.setTimeout` started: the look a second after a turn ends. */
 	delayed: Timer[];
-	taskDescription: string | undefined;
 	/** What `ctx.sessionManager.getSessionId()` answers. */
 	sessionId: string;
 	/** The session's name as omp keeps it: `pi.setSessionName` records it as the user's, as omp does, and `pi.appendEntry` adds a custom entry. */
@@ -463,7 +459,6 @@ export async function boot(
 		deliver: async () => {},
 		queue: async () => {},
 		idle: () => !turning,
-		taskDescription: TASK_DESCRIPTION,
 		sessionId: "omp-1",
 		session: { entries: [] },
 		ctx: (over = {}) => ({
@@ -559,7 +554,6 @@ export async function boot(
 		},
 		registerTool: (tool: Tool) => rig.tools.push(tool),
 		registerCommand: (name: string, command: Command) => rig.commands.set(name, command),
-		getAllTools: () => [...OTHER_TOOLS, ...(rig.taskDescription === undefined ? [] : [{ name: "task", description: rig.taskDescription }])],
 		getActiveTools: () => [...rig.active],
 		setActiveTools: async (names: string[]) => {
 			rig.active = [...names];
