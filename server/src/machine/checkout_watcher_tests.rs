@@ -29,14 +29,15 @@ impl CheckoutProbe for FakeProbe {
         if let Some(RepoProbeResult::Skipped) = g.0.get(&repo.main) {
             return RepoProbeResult::Skipped;
         }
-        let outs = checkouts
-            .iter()
-            .map(|p| match &g.0[p] {
-                RepoProbeResult::Outcomes(list) => list[0].clone(),
-                RepoProbeResult::Skipped => unreachable!(),
-            })
-            .collect();
-        RepoProbeResult::Outcomes(outs)
+        RepoProbeResult::Outcomes(
+            checkouts
+                .iter()
+                .map(|p| match &g.0[p] {
+                    RepoProbeResult::Outcomes(list) => list[0].clone(),
+                    RepoProbeResult::Skipped => unreachable!(),
+                })
+                .collect(),
+        )
     }
 }
 
@@ -83,7 +84,7 @@ impl Drop for Rig {
 }
 
 impl Rig {
-    fn new(tag: &str, iv: Option<Duration>) -> Self {
+    fn with_probe(tag: &str, iv: Option<Duration>, custom: Option<Arc<dyn CheckoutProbe>>) -> Self {
         let dir = super::test_support::unique_temp_dir(tag);
         let store = Arc::new(
             Store::open_for_test(&dir.join("a.db"), &dir, StoreConfig::default()).unwrap(),
@@ -92,12 +93,13 @@ impl Rig {
         let (tx, rx) = broadcast::channel(32);
         let (sh_tx, sh_rx) = watch::channel(false);
         let probe = FakeProbe::default();
+        let p: Arc<dyn CheckoutProbe> = custom.unwrap_or_else(|| Arc::new(probe.clone()));
         let w = CheckoutWatcher::new(
             Arc::clone(&store),
             Arc::clone(&connections),
             tx.clone(),
             iv,
-            Arc::new(probe.clone()),
+            p,
             sh_rx,
             RequestLog::noop(),
         );
@@ -113,26 +115,26 @@ impl Rig {
         }
     }
 
-    fn add(&self, place: &str, main: Option<&str>, wt: Option<&str>) -> String {
-        let repo = main.map(|m| PlaceRef {
-            key: m.into(),
+    fn new(tag: &str, iv: Option<Duration>) -> Self {
+        Self::with_probe(tag, iv, None)
+    }
+
+    fn add(&self, place: &str, main: &str, wt: &str) -> String {
+        let repo = PlaceRef {
+            key: main.into(),
             label: "app".into(),
-            main: m.into(),
+            main: main.into(),
             folder: None,
-        });
-        let req: CreateTowerRequest = serde_json::from_value(serde_json::json!({
-            "place_key": place,
-            "repo": repo,
-        }))
-        .unwrap();
+        };
+        let req: CreateTowerRequest =
+            serde_json::from_value(serde_json::json!({ "place_key": place, "repo": repo }))
+                .unwrap();
         let t = self.store.create_tower(req, &self.tx).unwrap();
-        if let Some(p) = wt {
-            set_controller_checkout_path(&self.store, &t.id, p).unwrap();
-        }
+        set_controller_checkout_path(&self.store, &t.id, wt).unwrap();
         t.id
     }
 
-    fn connect_controller(&self, tower_id: &str) -> ConnectionGuard {
+    fn connect(&self, tower_id: &str) -> ConnectionGuard {
         let id = AuthIdentity {
             role: TokenRole::Controller,
             agent_id: None,
@@ -197,7 +199,7 @@ async fn watches_tower_only_while_controller_stream_is_connected() {
     let mut rig = Rig::new("cw-watch", Some(Duration::from_millis(50)));
     let clock = FakeClock::default();
     let (a, b) = ("a".repeat(40), "b".repeat(40));
-    let t1 = rig.add("/work/app", Some("/work/app"), Some("/wt/app/ctrl-1"));
+    let t1 = rig.add("/work/app", "/work/app", "/wt/app/ctrl-1");
     rig.set("/wt/app/ctrl-1", behind(&a, &b, 1));
 
     let handle = rig.w.spawn_with_clock(clock.clone()).expect("interval");
@@ -207,10 +209,9 @@ async fn watches_tower_only_while_controller_stream_is_connected() {
         (0, 0)
     );
 
-    let conn = rig.connect_controller(&t1);
+    let conn = rig.connect(&t1);
     clock.entered.notified().await;
-    assert_eq!(rig.calls().len(), 1);
-    assert_eq!(rig.drain().len(), 1);
+    assert_eq!((rig.calls().len(), rig.drain().len()), (1, 1));
     assert!(rig.w.initial_event(&t1).is_some());
 
     drop(conn);
@@ -232,10 +233,11 @@ async fn deduplicates_fetch_per_repo_skips_locked_and_prunes_ended_tower() {
     let mut rig = Rig::new("cw-dedup", None);
     let (repo, wt_a, wt_b) = ("/work/app", "/wt/app/ctrl-a", "/wt/app/ctrl-b");
     let (a, b) = ("a".repeat(40), "b".repeat(40));
-    let ta = rig.add("/work/app/pkg-a", Some(repo), Some(wt_a));
-    let tb = rig.add("/work/app/pkg-b", Some(repo), Some(wt_b));
-    let _ca = rig.connect_controller(&ta);
-    let _cb = rig.connect_controller(&tb);
+    let (ta, tb) = (
+        rig.add("/work/app/pkg-a", repo, wt_a),
+        rig.add("/work/app/pkg-b", repo, wt_b),
+    );
+    let (_ca, _cb) = (rig.connect(&ta), rig.connect(&tb));
 
     rig.set(wt_a, behind(&a, &b, 2));
     rig.set(wt_b, behind(&a, &b, 1));
@@ -247,7 +249,6 @@ async fn deduplicates_fetch_per_repo_skips_locked_and_prunes_ended_tower() {
     want.sort();
     assert_eq!(ids, want);
 
-    // Skipped tick (fetch lock held) keeps cached state intact.
     rig.probe
         .0
         .lock()
@@ -268,8 +269,8 @@ async fn store_error_keeps_cache_and_sleeps_instead_of_parking() {
     let mut rig = Rig::new("cw-store-err", Some(Duration::from_millis(50)));
     let clock = FakeClock::default();
     let (a, b) = ("a".repeat(40), "b".repeat(40));
-    let t1 = rig.add("/work/app", Some("/work/app"), Some("/wt/app/ctrl-1"));
-    let _conn = rig.connect_controller(&t1);
+    let t1 = rig.add("/work/app", "/work/app", "/wt/app/ctrl-1");
+    let _conn = rig.connect(&t1);
     rig.set("/wt/app/ctrl-1", behind(&a, &b, 2));
 
     let handle = rig.w.spawn_with_clock(clock.clone()).expect("interval");
@@ -320,58 +321,31 @@ async fn probes_repos_concurrently_and_exits_on_shutdown_despite_hung_probe() {
         }
     }
 
-    let dir = super::test_support::unique_temp_dir("cw-concurrent");
-    let store =
-        Arc::new(Store::open_for_test(&dir.join("a.db"), &dir, StoreConfig::default()).unwrap());
-    let connections = ConnectionRegistry::new();
-    let (tx, mut rx) = broadcast::channel(32);
-    let (sh_tx, sh_rx) = watch::channel(false);
     let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = mpsc::channel();
     let (a, b) = ("a".repeat(40), "b".repeat(40));
-    let (slow_repo, fast_repo) = (dir.join("slow-repo"), dir.join("fast-repo"));
-    std::fs::create_dir_all(&slow_repo).unwrap();
-    std::fs::create_dir_all(&fast_repo).unwrap();
+    let slow_dir = super::test_support::unique_temp_dir("cw-slow");
+    let fast_dir = super::test_support::unique_temp_dir("cw-fast");
     let probe = Arc::new(BlockingProbe {
-        slow_repo: airport_machine::copies::real(&slow_repo),
+        slow_repo: airport_machine::copies::real(&slow_dir),
         entered: Mutex::new(Some(entered_tx)),
         release: Mutex::new(Some(release_rx)),
         fast_outcome: behind(&a, &b, 1),
     });
-    let w = CheckoutWatcher::new(
-        Arc::clone(&store),
-        Arc::clone(&connections),
-        tx.clone(),
-        Some(Duration::from_secs(60)),
-        probe,
-        sh_rx,
-        RequestLog::noop(),
-    );
-
-    let add_and_connect = |main: &PathBuf, wt: &str| {
-        let m = main.to_string_lossy().into_owned();
-        let req: CreateTowerRequest = serde_json::from_value(serde_json::json!({
-            "place_key": m,
-            "repo": PlaceRef { key: m.clone(), label: "r".into(), main: m, folder: None },
-        }))
-        .unwrap();
-        let t = store.create_tower(req, &tx).unwrap();
-        set_controller_checkout_path(&store, &t.id, wt).unwrap();
-        let id = AuthIdentity {
-            role: TokenRole::Controller,
-            agent_id: None,
-            tower_id: Some(t.id.clone()),
-            flight_id: None,
-            flight_callsign: None,
-            terminal_key: None,
-        };
-        let (guard, _rx) = connections.register("tok", &id, None, None);
-        (t.id, guard)
+    let mut rig = Rig::with_probe("cw-conc", Some(Duration::from_secs(60)), Some(probe));
+    let slow_s = slow_dir.to_string_lossy().into_owned();
+    let fast_s = fast_dir.to_string_lossy().into_owned();
+    let (_gs, t_fast, _gf) = {
+        let ts = rig.add(&slow_s, &slow_s, "/wt/slow");
+        let tf = rig.add(&fast_s, &fast_s, "/wt/fast");
+        let (gs, gf) = (rig.connect(&ts), rig.connect(&tf));
+        (gs, tf, gf)
     };
-    let (_t_slow, _gs) = add_and_connect(&slow_repo, "/wt/slow");
-    let (t_fast, _gf) = add_and_connect(&fast_repo, "/wt/fast");
 
-    let handle = w.spawn_with_clock(FakeClock::default()).expect("interval");
+    let handle = rig
+        .w
+        .spawn_with_clock(FakeClock::default())
+        .expect("interval");
     tokio::time::timeout(Duration::from_secs(5), entered_rx)
         .await
         .unwrap()
@@ -379,7 +353,7 @@ async fn probes_repos_concurrently_and_exits_on_shutdown_despite_hung_probe() {
 
     let ev = tokio::time::timeout(Duration::from_secs(2), async {
         loop {
-            if let Ok(ev) = rx.recv().await
+            if let Ok(ev) = rig.rx.recv().await
                 && let ServerEventData::ControllerCheckoutUpdated(d) = ev.data
             {
                 return d;
@@ -390,11 +364,12 @@ async fn probes_repos_concurrently_and_exits_on_shutdown_despite_hung_probe() {
     .expect("fast repo must not be delayed by hung slow repo");
     assert_eq!((ev.tower_id, ev.behind), (t_fast, 1));
 
-    sh_tx.send(true).unwrap();
+    rig.sh_tx.send(true).unwrap();
     tokio::time::timeout(Duration::from_secs(2), handle)
         .await
         .unwrap()
         .unwrap();
     let _ = release_tx.send(());
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&slow_dir);
+    let _ = std::fs::remove_dir_all(&fast_dir);
 }

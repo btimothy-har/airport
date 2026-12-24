@@ -50,8 +50,7 @@ fn to_entry(t: Tower) -> Option<Entry> {
     if t.ended_at.is_some() {
         return None;
     }
-    let repo = t.repo?;
-    let path = t.controller_checkout_path?;
+    let (repo, path) = (t.repo?, t.controller_checkout_path?);
     Some((
         t.id,
         Repo {
@@ -163,10 +162,6 @@ impl CheckoutWatcher {
         }
     }
 
-    fn clear_store_error_flag(&self) {
-        self.0.store_err_logged.store(false, Ordering::SeqCst);
-    }
-
     pub fn initial_event(&self, tower_id: &str) -> Option<ServerEvent> {
         match self.cache().get(tower_id)? {
             Cache::Moved(d) | Cache::Failed(d) => Some(to_event(d.clone())),
@@ -174,17 +169,18 @@ impl CheckoutWatcher {
         }
     }
 
+    #[cfg(test)]
     pub(crate) async fn tick_once(&self) {
-        let active = match self.active() {
+        match self.active() {
             Ok(list) => {
-                self.clear_store_error_flag();
-                list
+                self.0.store_err_logged.store(false, Ordering::SeqCst);
+                self.tick_active(list).await;
             }
-            Err(err) => {
-                self.log_store_error_once(&err);
-                return;
-            }
-        };
+            Err(err) => self.log_store_error_once(&err),
+        }
+    }
+
+    async fn tick_active(&self, active: Vec<Entry>) {
         let ids: HashSet<&str> = active.iter().map(|e| e.0.as_str()).collect();
         self.cache().retain(|id, _| ids.contains(id.as_str()));
 
@@ -203,20 +199,16 @@ impl CheckoutWatcher {
         }
 
         let mut sh = self.0.sh.clone();
-        loop {
-            if *sh.borrow() {
-                break;
-            }
+        while !*sh.borrow() {
             let next = tokio::select! {
                 biased;
                 _ = sh.changed() => break,
                 res = join_set.join_next() => res,
             };
-            let Some(joined) = next else {
-                break;
-            };
-            if let Ok((group, result)) = joined {
-                self.apply_repo_result(group, result);
+            match next {
+                Some(Ok((group, result))) => self.apply_repo_result(group, result),
+                Some(Err(_)) => {}
+                None => break,
             }
         }
     }
@@ -272,7 +264,7 @@ impl CheckoutWatcher {
             while !*sh.borrow() {
                 match w.active() {
                     Ok(list) if list.is_empty() => {
-                        w.clear_store_error_flag();
+                        w.0.store_err_logged.store(false, Ordering::SeqCst);
                         w.cache().clear();
                         tokio::select! {
                             biased;
@@ -280,28 +272,18 @@ impl CheckoutWatcher {
                             _ = w.0.notify.notified() => continue,
                         }
                     }
-                    Ok(_) => w.clear_store_error_flag(),
-                    Err(err) => {
-                        w.log_store_error_once(&err);
+                    Ok(list) => {
+                        w.0.store_err_logged.store(false, Ordering::SeqCst);
                         tokio::select! {
                             biased;
                             _ = sh.changed() => break,
-                            _ = w.0.notify.notified() => {}
-                            _ = clock.sleep(interval) => {}
+                            _ = w.tick_active(list) => {}
                         }
-                        continue;
                     }
-                }
-                tokio::select! {
-                    biased;
-                    _ = sh.changed() => break,
-                    _ = w.tick_once() => {}
+                    Err(err) => w.log_store_error_once(&err),
                 }
                 if *sh.borrow() {
                     break;
-                }
-                if matches!(&w.active(), Ok(list) if list.is_empty()) {
-                    continue;
                 }
                 tokio::select! {
                     biased;
