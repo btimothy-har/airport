@@ -149,9 +149,27 @@ fn save_and_remove(
         .trim()
         .to_string();
     if branch.is_empty() {
-        branch = format!("{}-head-{}", copy.branch, unix_ms(ctx.clock.now_system()));
-        if let Err(why) = step(&["branch", &branch, "HEAD"]) {
-            return stays(why);
+        let reachable = inside.timed(
+            &[
+                "for-each-ref",
+                "--contains",
+                "HEAD",
+                "refs/heads",
+                "refs/remotes",
+            ],
+            TREE_TIMEOUT,
+        );
+        if reachable.code != 0 {
+            return stays(format!(
+                "git for-each-ref failed: {}",
+                first_line(&reachable.stderr)
+            ));
+        }
+        if reachable.stdout.trim().is_empty() {
+            branch = format!("{}-head-{}", copy.branch, unix_ms(ctx.clock.now_system()));
+            if let Err(why) = step(&["branch", &branch, "HEAD"]) {
+                return stays(why);
+            }
         }
     }
     let add_args: &[&str] = if copy.kind == WorkingCopyKind::Partial {
@@ -248,9 +266,14 @@ fn save_and_remove(
     } else {
         String::new()
     };
+    let branch_part = if branch.is_empty() {
+        String::new()
+    } else {
+        format!("; its branch {branch} stays in the repository")
+    };
     RemoveResult {
         line: format!(
-            "Its working copy {} was removed; its branch {branch} stays in the repository{patched}{ignored_part}",
+            "Its working copy {} was removed{branch_part}{patched}{ignored_part}",
             copy.path.display()
         ),
         kept: false,

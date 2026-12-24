@@ -5,8 +5,8 @@ use crate::places::store::resolve_place;
 use crate::routes::AppState;
 use airport_machine::controller::shell_line;
 use airport_machine::copies::{
-    ControllerCheckoutState, CopyContext, CopyError, RandomUuid, Repo, ServerCopyOptions,
-    WorkingCopy, WorkingCopyKind, check_controller_checkout, checkout_kind,
+    ControllerCheckoutState, CopyContext, CopyError, RandomUuid, RemoveResult, Repo,
+    ServerCopyOptions, WorkingCopy, WorkingCopyKind, check_controller_checkout, checkout_kind,
     controller_checkout_path, make_controller_checkout, remove_copy, subfolder_of,
 };
 use airport_machine::host::{ProcessEnv, SystemClock, user_shell};
@@ -132,9 +132,14 @@ pub(crate) async fn remove_checkout(
     tower_id: &str,
     repo: PlaceRef,
     path: PathBuf,
-) {
+) -> RemoveResult {
+    let stays = |why: String| RemoveResult {
+        line: format!("Its working copy stays at {}: {why}", path.display()),
+        kept: true,
+        patch_path: None,
+    };
     let Some(user_home) = state.machine.user_home.clone() else {
-        return;
+        return stays("cannot locate user home directory".into());
     };
     let _tower = state.machine.tower_lock(tower_id).lock_owned().await;
     let tower_id = tower_id.to_string();
@@ -142,14 +147,21 @@ pub(crate) async fn remove_checkout(
         main: repo.main.into(),
         label: repo.label,
     };
-    let _ = tokio::task::spawn_blocking(move || {
+    let path_for_task = path.clone();
+    match tokio::task::spawn_blocking(move || {
         with_copy_ctx(user_home, |ctx| {
-            let kind = if path.is_dir() {
-                match checkout_kind(ctx, &path) {
+            let kind = if path_for_task.is_dir() {
+                match checkout_kind(ctx, &path_for_task) {
                     Ok(kind) => kind,
                     Err(err) => {
-                        eprintln!("airport-server checkout cleanup (tower {tower_id}): {err}");
-                        return;
+                        return RemoveResult {
+                            line: format!(
+                                "Its working copy stays at {}: {err}",
+                                path_for_task.display()
+                            ),
+                            kept: true,
+                            patch_path: None,
+                        };
                     }
                 }
             } else {
@@ -157,19 +169,17 @@ pub(crate) async fn remove_checkout(
             };
             let copy = WorkingCopy {
                 kind,
-                path,
+                path: path_for_task,
                 branch: format!("controller-{tower_id}"),
                 base: String::new(),
                 subfolder: None,
             };
-            let result = remove_copy(ctx, &repo, &copy);
-            if result.kept {
-                eprintln!(
-                    "airport-server checkout cleanup (tower {tower_id}): {}",
-                    result.line
-                );
-            }
-        });
+            remove_copy(ctx, &repo, &copy)
+        })
     })
-    .await;
+    .await
+    {
+        Ok(result) => result,
+        Err(err) => stays(format!("checkout cleanup task failed: {err}")),
+    }
 }

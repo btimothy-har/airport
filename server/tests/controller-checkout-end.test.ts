@@ -53,7 +53,8 @@ async function rig(home: string, initial: AppSpaceFixture, next?: AppSpaceFixtur
 	await standIn.waitConnected();
 	const api = `${srv.url}/api/v1`;
 	return {
-		shim, open: () => postJson(`${api}/machine/towers/open`, srv.humanToken),
+		standIn, shim, srv,
+		open: () => postJson(`${api}/machine/towers/open`, srv.humanToken),
 		end: (id: string) => postJson(`${api}/towers/${id}/end`, srv.humanToken),
 		get: (route: string) => fetch(`${api}${route}`, { headers: { authorization: `Bearer ${srv.humanToken}` } }),
 	};
@@ -75,13 +76,76 @@ test("ending a repo tower saves tracked and untracked work before removing its c
 
 	const ended = await end(id!);
 	expect(ended.status).toBe(200);
-	expect(await readJson(ended)).toMatchObject({ ended: true, tower: { controller_checkout_path: null } });
+	const patchPath = path.join(home, ".airport", "wt", "app", `controller-${id}.patch`);
+	const body = await readJson<components["schemas"]["EndTowerResponse"]>(ended);
+	expect(body).toMatchObject({ ended: true, patch_path: patchPath, tower: { controller_checkout_path: null } });
+	expect(body.checkout_line).toContain(patchPath);
+	expect(body.checkout_line).toContain("30 days");
+	expect(git(repo, "for-each-ref", "--format=%(refname:short)", `refs/heads/controller-${id}-head-*`).trim()).toBe("");
 	expect(await readJson(await get(`/towers/${id}`))).toMatchObject({ controller_checkout_path: null });
 	expect(fs.existsSync(checkout)).toBe(false);
 	expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(checkout);
-	git(repo, "apply", path.join(home, ".airport", "wt", "app", `controller-${id}.patch`));
+	git(repo, "apply", patchPath);
 	expect(fs.readFileSync(path.join(repo, "README.md"), "utf8")).toBe("edited tracked content\n");
 	expect(fs.readFileSync(path.join(repo, "note.txt"), "utf8")).toBe("new untracked content\n");
+});
+
+test("ending a repo tower keeps the checkout and stored path while its controller terminal is live", async () => {
+	const home = fs.realpathSync(mkHome());
+	const repo = initGitRepo(path.join(home, "app"));
+	const { standIn, open, end, get } = await rig(home, space("sp1", repo));
+	const opened = await open();
+	expect(opened.status).toBe(200);
+	const { tower_id: id } = await readJson<components["schemas"]["OpenTowerResponse"]>(opened);
+	const tw = await readJson<Tower>(await get(`/towers/${id}`));
+	const checkout = tw.controller_checkout_path!;
+	await standIn.syncSnapshot([
+		{ address: tw.controller!.terminal, state: "live", labels: { "airport.tower": id!, "airport.role": "controller" } },
+	], 1);
+
+	const ended = await end(id!);
+	expect(ended.status).toBe(200);
+	const body = await readJson<components["schemas"]["EndTowerResponse"]>(ended);
+	expect(body).toMatchObject({ ended: true, tower: { controller_checkout_path: checkout } });
+	expect(body.checkout_line).toContain(checkout);
+	expect(body.checkout_line).toContain("still live");
+	expect(await readJson(await get(`/towers/${id}`))).toMatchObject({ controller_checkout_path: checkout });
+	expect(fs.existsSync(checkout)).toBe(true);
+});
+
+test("ending a tower while controller checkout setup runs aborts open with 409 and removes the worktree", async () => {
+	const home = fs.realpathSync(mkHome());
+	const repo = initGitRepo(path.join(home, "app"));
+	const started = path.join(home, "setup-started");
+	const release = path.join(home, "setup-release");
+	const { srv, open, end } = await rig(home, space("sp1", repo));
+	const setPlace = await fetch(`${srv.url}/api/v1/places`, {
+		method: "PUT",
+		headers: { authorization: `Bearer ${srv.humanToken}`, "content-type": "application/json" },
+		body: JSON.stringify({
+			folder: repo,
+			setup_command: `touch ${JSON.stringify(started)} && while [ ! -f ${JSON.stringify(release)} ]; do sleep 0.05; done`,
+		}),
+	});
+	expect(setPlace.status).toBe(200);
+
+	const openPromise = open();
+	const deadline = Date.now() + 5000;
+	while (!fs.existsSync(started) && Date.now() < deadline) await Bun.sleep(25);
+	expect(fs.existsSync(started)).toBe(true);
+	const towers = await readJson<components["schemas"]["TowerListResponse"]>(
+		await fetch(`${srv.url}/api/v1/towers?place_key=${encodeURIComponent(repo)}`, { headers: { authorization: `Bearer ${srv.humanToken}` } }),
+	);
+	const id = towers.towers[0]!.id;
+	const checkout = path.join(home, ".airport", "wt", "app", `controller-${id}`);
+
+	const endRes = await end(id);
+	expect(endRes.status).toBe(200);
+	fs.writeFileSync(release, "go");
+	const openRes = await openPromise;
+	expect(openRes.status).toBe(409);
+	expect(fs.existsSync(checkout)).toBe(false);
+	expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(checkout);
 });
 
 test.each([

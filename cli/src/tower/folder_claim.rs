@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{fs, io};
 
-const END_TOWER_TIMEOUT: Duration = Duration::from_secs(660);
+const END_TOWER_TIMEOUT: Duration = Duration::from_secs(960);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FolderClaimErrorKind {
     ServerOlder,
@@ -221,50 +221,70 @@ pub fn end_tower_by_hand(
         clock,
         TOWER_LOCK_STALE_MS,
         TOWER_LOCK_REFRESH_MS,
-        || {
-            let list: TowerListResponse = admin
-                .request_json(
-                    "GET",
-                    &format!("/api/v1/towers?place_key={}", encode_segment(&place_key)),
-                    true,
-                )
-                .map_err(|e| AirportError::new(e.message))?;
-            let Some(tower) = list.towers.into_iter().next() else {
-                return Err(AirportError::new(format!(
-                    "no active tower for {place_key}"
-                )));
-            };
-            let res: EndTowerResponse = admin
-                .request_json(
-                    "POST",
-                    &format!("/api/v1/towers/{}/end", encode_segment(&tower.id)),
-                    true,
-                )
-                .map_err(|e| AirportError::new(e.message))?;
-            if is_local_space_id(&res.tower.id) {
-                remove_if_present(
-                    &home
-                        .join("spaces")
-                        .join(&res.tower.id)
-                        .join("controller.token"),
-                )?;
-            }
-            if res.released_tickets.is_empty() {
-                Ok(format!("Ended tower {} for {place_key}.", res.tower.id))
-            } else {
-                let ids = res
-                    .released_tickets
-                    .iter()
-                    .map(|id| format!("#{id}"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                Ok(format!(
-                    "Ended tower {} for {place_key} (released tickets: {ids}).",
-                    res.tower.id
-                ))
-            }
-        },
+        || end_tower_with_client(&admin, &home, &place_key),
     )
+}
+
+pub(crate) fn end_tower_with_client<T: Transport, C: Clock>(
+    admin: &HttpClient<T, C>,
+    home: &Path,
+    place_key: &str,
+) -> Result<String, AirportError> {
+    let list: TowerListResponse = admin
+        .request_json(
+            "GET",
+            &format!("/api/v1/towers?place_key={}", encode_segment(place_key)),
+            true,
+        )
+        .map_err(|e| AirportError::new(e.message))?;
+    let Some(tower) = list.towers.into_iter().next() else {
+        return Err(AirportError::new(format!(
+            "no active tower for {place_key}"
+        )));
+    };
+    let res: EndTowerResponse = admin
+        .request_json(
+            "POST",
+            &format!("/api/v1/towers/{}/end", encode_segment(&tower.id)),
+            true,
+        )
+        .map_err(|e| {
+            if e.code == "timeout" {
+                AirportError::new(format!(
+                    "timed out waiting to end tower {} for {place_key}: the tower may have ended and its checkout may still be being saved ({})",
+                    tower.id, e.message
+                ))
+            } else {
+                AirportError::new(e.message)
+            }
+        })?;
+    if is_local_space_id(&res.tower.id) {
+        remove_if_present(
+            &home
+                .join("spaces")
+                .join(&res.tower.id)
+                .join("controller.token"),
+        )?;
+    }
+    let mut summary = if res.released_tickets.is_empty() {
+        format!("Ended tower {} for {place_key}.", res.tower.id)
+    } else {
+        let ids = res
+            .released_tickets
+            .iter()
+            .map(|id| format!("#{id}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "Ended tower {} for {place_key} (released tickets: {ids}).",
+            res.tower.id
+        )
+    };
+    if let Some(line) = res.checkout_line.as_deref().filter(|l| !l.is_empty()) {
+        summary.push('\n');
+        summary.push_str(line);
+    }
+    Ok(summary)
 }
 
 pub fn list_tower_flights(
