@@ -97,7 +97,6 @@ pub struct TicketMetadataUpdatedEventData {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct TicketAssignedEventData {
     pub ticket_id: i64,
-    pub assigned_to: Option<String>,
     pub flight_id: Option<airport_protocol::FlightId>,
     pub callsign: Option<airport_protocol::Callsign>,
 }

@@ -1902,7 +1902,6 @@ export interface components {
             result_file?: string | null;
             /** Format: int64 */
             started_at: number;
-            terminal?: string | null;
             tree?: string | null;
             whole_change: boolean;
         };
@@ -2024,7 +2023,7 @@ export interface components {
             tower_id?: string | null;
             type: components["schemas"]["EventType"];
         };
-        ServerEventData: components["schemas"]["Tower"] | components["schemas"]["DeliveryCreatedData"] | components["schemas"]["DeliveryUpdatedData"] | components["schemas"]["WorkspaceMessageEventData"] | components["schemas"]["WorkspaceChannelUpdatedData"] | components["schemas"]["WorkspaceUnreadEventData"] | components["schemas"]["TicketCreatedEventData"] | components["schemas"]["TicketUpdatedEventData"] | components["schemas"]["TicketAssignedEventData"] | components["schemas"]["TicketMetadataUpdatedEventData"] | components["schemas"]["MessageEventData"] | components["schemas"]["ScratchpadEventData"] | components["schemas"]["FlightEventData"] | components["schemas"]["PlanEventData"] | components["schemas"]["SessionPresenceEventData"] | components["schemas"]["InboxUnreadEventData"] | components["schemas"]["ResyncData"];
+        ServerEventData: components["schemas"]["TowerCreatedEventData"] | components["schemas"]["DeliveryCreatedData"] | components["schemas"]["DeliveryUpdatedData"] | components["schemas"]["WorkspaceMessageEventData"] | components["schemas"]["WorkspaceChannelUpdatedData"] | components["schemas"]["WorkspaceUnreadEventData"] | components["schemas"]["TicketCreatedEventData"] | components["schemas"]["TicketUpdatedEventData"] | components["schemas"]["TicketAssignedEventData"] | components["schemas"]["TicketMetadataUpdatedEventData"] | components["schemas"]["MessageEventData"] | components["schemas"]["ScratchpadEventData"] | components["schemas"]["FlightEventData"] | components["schemas"]["PlanEventData"] | components["schemas"]["SessionPresenceEventData"] | components["schemas"]["InboxUnreadEventData"] | components["schemas"]["ResyncData"];
         /** @enum {string} */
         SessionActivity: "working" | "idle" | "blocked" | "error";
         /** @enum {string} */
@@ -2119,7 +2118,6 @@ export interface components {
             updated_at: number;
         };
         TicketAssignedEventData: {
-            assigned_to?: string | null;
             callsign?: null | components["schemas"]["Callsign"];
             flight_id?: null | components["schemas"]["FlightId"];
             /** Format: int64 */
@@ -2261,6 +2259,17 @@ export interface components {
             /** Format: int64 */
             ended_at?: number | null;
             id: string;
+            label: string;
+            place_key: string;
+            repo?: null | components["schemas"]["PlaceRef"];
+            reports_enabled: boolean;
+            space_folder?: string | null;
+            workspace_id?: string | null;
+        };
+        TowerCreatedEventData: {
+            controller?: null | components["schemas"]["ControllerRecord"];
+            /** Format: int64 */
+            ended_at?: number | null;
             label: string;
             place_key: string;
             repo?: null | components["schemas"]["PlaceRef"];

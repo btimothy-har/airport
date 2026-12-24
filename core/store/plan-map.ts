@@ -68,7 +68,6 @@ export function toPlanStep(s: ServerPlanStep): Step {
 						attempt: s.check_state.attempt,
 						wholeChange: s.check_state.whole_change,
 						startedAt: s.check_state.started_at,
-						...(s.check_state.terminal !== undefined && s.check_state.terminal !== null ? { terminal: s.check_state.terminal } : {}),
 						...(s.check_state.result_file !== undefined && s.check_state.result_file !== null ? { resultFile: s.check_state.result_file } : {}),
 						...(s.check_state.patch_id !== undefined && s.check_state.patch_id !== null ? { patchId: s.check_state.patch_id } : {}),
 					},
