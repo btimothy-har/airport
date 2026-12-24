@@ -18,7 +18,7 @@ use crate::tickets::updates::release_tickets_for_target_tx;
 pub(crate) struct CloseSettlement {
     pub released_tickets: Vec<i64>,
     pub revoked_tokens: Vec<(String, Option<String>)>,
-    pub ended_sessions: Vec<(String, String)>,
+    pub ended_sessions: Vec<(AgentId, String)>,
     pub ended_plan: Option<i64>,
     pub events: Vec<ServerEvent>,
 }
@@ -92,7 +92,7 @@ pub(crate) fn settle_and_close_flight(
         let mut ended_sessions = Vec::new();
         for row in &ended_rows {
             events.push(insert_presence_event(&tx, cfg, tower_id, row, now)?);
-            ended_sessions.push((row.key.clone(), row.run_id.clone()));
+            ended_sessions.push((row.agent_id.clone(), row.run_id.clone()));
         }
         let (tickets, ticket_evs) = release_tickets_for_target_tx(
             &tx,
@@ -151,7 +151,7 @@ pub(crate) fn settle_and_close_flight(
 
 pub(crate) struct RestartSettlement {
     pub released_tickets: Vec<i64>,
-    pub ended_sessions: Vec<(String, String)>,
+    pub ended_sessions: Vec<(AgentId, String)>,
     pub events: Vec<ServerEvent>,
 }
 
@@ -198,7 +198,7 @@ pub(crate) fn settle_session_for_restart(
         let mut ended_sessions = Vec::new();
         for row in &ended_rows {
             events.push(insert_presence_event(&tx, cfg, tower_id, row, now)?);
-            ended_sessions.push((row.key.clone(), row.run_id.clone()));
+            ended_sessions.push((row.agent_id.clone(), row.run_id.clone()));
         }
         let mut released_tickets = Vec::new();
         for (fid, _) in &pairs {

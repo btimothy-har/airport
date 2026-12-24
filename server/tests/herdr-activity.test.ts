@@ -31,7 +31,7 @@ async function addFlight(srv: RunningServer, tower: string, flight: string, term
 	const fl = (await putRes.json()) as { id: string };
 	const pilotTok = (await mintTokenFile(srv, { role: "pilot", tower_id: tower, flight_id: fl.id })).token;
 	await post(`${url}/api/v1/towers/${tower}/sessions`, human, { key: `${tower}/${flight}@${term}`, terminal: term, run_id: `r_${flight}` });
-	await openSse(url, pilotTok, `?tower_id=${tower}&session_key=${encodeURIComponent(`${tower}/${flight}@${term}`)}&run_id=r_${flight}`);
+	await openSse(url, pilotTok, `?tower_id=${tower}&run_id=r_${flight}`);
 	await waitUntil(`${flight} live`, async () => (await getJson<TowerStatus>(`${url}/api/v1/towers/${tower}/status`, human)).flights.find(f => f.callsign === flight)?.presence === "live");
 	return { id: fl.id, token: pilotTok };
 }

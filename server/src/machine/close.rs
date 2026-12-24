@@ -142,11 +142,11 @@ pub async fn close_flight(
     let _ = std::fs::remove_file(
         space_dir.join(format!("flight-{}.token-id", flight.callsign.as_str())),
     );
-    for (sess_key, run_id) in settled.ended_sessions {
+    for (agent_id, run_id) in settled.ended_sessions {
         if !run_id.is_empty() {
             state
                 .connections
-                .close_session_run(&tower.id, &sess_key, &run_id);
+                .close_session_run(&tower.id, &agent_id, &run_id);
         }
     }
     for ev in settled.events {

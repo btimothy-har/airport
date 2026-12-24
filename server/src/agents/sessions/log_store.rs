@@ -196,26 +196,31 @@ pub(crate) fn end_sessions_for_agents_tx(
 pub(crate) fn mark_terminal_sessions_ended(
     tx: &Transaction<'_>,
     tower_id: &str,
-    session_key: &str,
+    agent_id: &AgentId,
     terminal: &str,
     run_id: &str,
     now: i64,
 ) -> Result<Option<SessionView>, StoreError> {
-    let mut stmt = tx
-        .prepare(&format!("{SESSION_VIEW_SELECT} WHERE a.tower_id = ?1 AND s.terminal = ?2 AND s.run_id = ?3 AND s.ended_at IS NULL"))
-        .map_err(internal)?;
-    let matches = stmt
-        .query_map(params![tower_id, terminal, run_id], row_to_session_view)
+    let exists: bool = tx
+        .query_row(
+            "SELECT 1
+             FROM sessions s
+             JOIN agents a ON a.id = s.agent_id
+             WHERE a.tower_id = ?1 AND s.agent_id = ?2 AND s.terminal = ?3
+               AND s.run_id = ?4 AND s.ended_at IS NULL
+             LIMIT 1",
+            params![tower_id, agent_id.as_str(), terminal, run_id],
+            |_| Ok(()),
+        )
+        .optional()
         .map_err(internal)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(internal)?;
-    drop(stmt);
-    let Some(target) = matches.into_iter().find(|v| v.key == session_key) else {
+        .is_some();
+    if !exists {
         return Ok(None);
-    };
+    }
     let ended = end_sessions_for_agents_tx(
         tx,
-        std::slice::from_ref(&target.agent_id),
+        std::slice::from_ref(agent_id),
         SessionEndedReason::ProcessGone,
         now,
     )?;
