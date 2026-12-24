@@ -530,6 +530,9 @@ async fn stream_events(
                             }
                             last_sent_id = ev.id;
                         }
+                        if !matches(&ev) {
+                            continue;
+                        }
                         if identity.role == TokenRole::Controller
                             && let ServerEventData::ControllerCheckoutUpdated(d) = &ev.data
                         {
@@ -538,7 +541,9 @@ async fn stream_events(
                             }
                             last_checkout_seq = d.seq;
                         }
-                        if matches(&ev) && !send_or_shutdown(&tx, &mut shutdown_rx, &mut close_rx, sse_frame(&ev)).await {
+                        if !send_or_shutdown(&tx, &mut shutdown_rx, &mut close_rx, sse_frame(&ev))
+                            .await
+                        {
                             break;
                         }
                     }
@@ -689,6 +694,118 @@ mod tests {
                 && text.contains("\"reason\":\"lagged\"")
                 && text.contains("\"latest_id\":5"),
             "expected lagged resync frame in SSE output, got:\n{text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn controller_stream_ignores_other_tower_checkout_seq() {
+        let dir = crate::machine::test_support::unique_temp_dir("sse-seq");
+        let store = Arc::new(
+            Store::open_for_test(&dir.join("airport.db"), &dir, StoreConfig::default()).unwrap(),
+        );
+        let (events_tx, _) = broadcast::channel(16);
+        let (shutdown_tx, _) = watch::channel(false);
+        let make_tower = |place: &str| {
+            store
+                .create_tower(
+                    CreateTowerRequest {
+                        place_key: place.into(),
+                        label: None,
+                        reports_enabled: None,
+                        workspace_id: None,
+                        space_folder: None,
+                        repo: None,
+                        controller: None,
+                    },
+                    &events_tx,
+                )
+                .unwrap()
+                .id
+        };
+        let tower_a = make_tower("/tmp/seq-a");
+        let tower_b = make_tower("/tmp/seq-b");
+        let minted = crate::auth::store::mint_token(
+            &store,
+            crate::auth::MintTokenRequest {
+                role: crate::auth::TokenRole::Controller,
+                agent_id: None,
+                tower_id: Some(tower_a.clone()),
+                flight_id: None,
+            },
+        )
+        .unwrap();
+        let token = std::fs::read_to_string(&minted.token_file)
+            .unwrap()
+            .trim()
+            .to_string();
+        let app = build_router(AppState {
+            store: Arc::clone(&store),
+            events_tx: events_tx.clone(),
+            shutdown_tx: shutdown_tx.clone(),
+            on_delivery_acked: None,
+            request_log: RequestLog::noop(),
+            in_flight: InFlightTracker::new(),
+            connections: ConnectionRegistry::new(),
+            inbox_notifier: Arc::new(crate::agents::towers::InboxNotifier::new(
+                Arc::clone(&store),
+                events_tx.clone(),
+                crate::agents::towers::store::ClockConfig::default(),
+                crate::machine::HerdrFeed::new(),
+            )),
+            clock: crate::agents::towers::store::ClockConfig::default(),
+            herdr: crate::machine::HerdrFeed::new(),
+            machine: Arc::new(crate::machine::MachineRuntime::for_tests()),
+            plan_checks: crate::machine::plan_checks::PlanCheckCoordinator::new(
+                Arc::clone(&store),
+                events_tx.clone(),
+                shutdown_tx.clone(),
+                crate::machine::HerdrFeed::new(),
+                Arc::new(crate::machine::MachineRuntime::for_tests()),
+            ),
+            checkout_watcher: crate::machine::CheckoutWatcher::for_tests(
+                Arc::clone(&store),
+                events_tx.clone(),
+            ),
+        });
+        let req = Request::builder()
+            .uri(format!("/api/v1/events?tower_id={tower_a}"))
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let checkout_ev = |tid: &str, seq: u64| ServerEvent {
+            id: 0,
+            event_type: EventType::ControllerCheckoutUpdated,
+            tower_id: Some(tid.into()),
+            at: now_ms(),
+            data: ServerEventData::ControllerCheckoutUpdated(
+                crate::contract::ControllerCheckoutUpdatedData {
+                    tower_id: tid.into(),
+                    checkout_path: "/wt/ctrl".into(),
+                    branch: Some("main".into()),
+                    head: Some("a".repeat(40)),
+                    target: Some("b".repeat(40)),
+                    ahead: 0,
+                    behind: 1,
+                    error_kind: None,
+                    seq,
+                },
+            ),
+        };
+        // Tower B's higher seq arrives before Tower A's lower seq.
+        let _ = events_tx.send(checkout_ev(&tower_b, 6));
+        let _ = events_tx.send(checkout_ev(&tower_a, 5));
+        tokio::task::yield_now().await;
+        let _ = shutdown_tx.send(true);
+
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let text = String::from_utf8_lossy(&bytes);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            text.contains(&tower_a) && text.contains("\"seq\":5") && !text.contains(&tower_b),
+            "expected tower A seq 5 without tower B in SSE output, got:\n{text}"
         );
     }
 }
