@@ -124,34 +124,3 @@ pub(crate) fn pilot_session_key_matches(
         None => key.starts_with(&format!("{tower_id}/")) && key.ends_with(&format!("@{terminal}")),
     }
 }
-
-pub(crate) fn require_pilot_session(
-    auth: &AuthUser,
-    tower_id: &str,
-    key: &str,
-    terminal: &str,
-) -> Result<(), Response> {
-    if auth.identity.role != TokenRole::Pilot {
-        return Ok(());
-    }
-    let own_term = auth
-        .identity
-        .terminal_key
-        .as_deref()
-        .expect("pilot token carries terminal_key");
-    if terminal != own_term {
-        return Err(api_error(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "pilots can only update their own terminal session",
-        ));
-    }
-    if !pilot_session_key_matches(tower_id, auth.identity.callsign(), own_term, key) {
-        return Err(api_error(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "pilots can only update their own session key",
-        ));
-    }
-    Ok(())
-}

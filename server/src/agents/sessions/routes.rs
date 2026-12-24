@@ -84,7 +84,7 @@ pub async fn register_session(
             if let Some(old_run) = replaced_run {
                 state
                     .connections
-                    .close_session_run(&tower_id, &session.key, &old_run);
+                    .close_session_run(&tower_id, &session.agent_id, &old_run);
             }
             if started_run
                 && let Some(terminal) = session.terminal.clone()

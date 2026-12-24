@@ -2670,7 +2670,6 @@ export interface operations {
             query?: {
                 tower_id?: string;
                 scope?: string;
-                session_key?: string;
                 run_id?: string;
             };
             header?: never;

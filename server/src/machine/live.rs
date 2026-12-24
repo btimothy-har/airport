@@ -9,7 +9,7 @@ use airport_machine::flight_state::{
 };
 use airport_machine::text::prompt_line;
 use airport_machine::{Terminal, TerminalState};
-use airport_protocol::{FlightId, FlightRecord, Tower};
+use airport_protocol::{AgentKind, Callsign, FlightId, FlightRecord, Tower};
 use axum::http::StatusCode;
 use axum::response::Response;
 use std::collections::HashMap;
@@ -56,17 +56,18 @@ pub(crate) fn is_controller_terminal(term: &Terminal, tower_id: &str) -> bool {
         && term.labels.get("airport.role").map(String::as_str) == Some("controller")
 }
 
-/// True iff `term`'s labels name `session_key` in `tower_id` (controller labels when
-/// `session_key` is `controller:<tower_id>`, else flight labels).
-pub(crate) fn is_session_terminal(term: &Terminal, tower_id: &str, session_key: &str) -> bool {
-    if session_key.strip_prefix("controller:") == Some(tower_id) {
-        is_controller_terminal(term, tower_id)
-    } else {
-        is_flight_terminal(
-            term,
-            tower_id,
-            &airport_machine::flight_state::callsign_of_session(session_key),
-        )
+/// True iff `term`'s labels name the given agent role in `tower_id` (controller labels when
+/// `kind == AgentKind::Controller`, else flight labels for `callsign`).
+pub(crate) fn is_session_terminal(
+    term: &Terminal,
+    tower_id: &str,
+    kind: AgentKind,
+    callsign: Option<&Callsign>,
+) -> bool {
+    match kind {
+        AgentKind::Controller => is_controller_terminal(term, tower_id),
+        AgentKind::Pilot => callsign.is_some_and(|cs| is_flight_terminal(term, tower_id, cs)),
+        AgentKind::Checker => false,
     }
 }
 

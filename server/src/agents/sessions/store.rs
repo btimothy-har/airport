@@ -5,7 +5,7 @@ use crate::agents::sessions::contract::{
     AgentId, RegisterSessionRequest, SessionEndedReason, SessionPresence, SessionPresenceEventData,
     SessionView,
 };
-use crate::agents::sessions::{log_store, register, resolve};
+use crate::agents::sessions::{log_store, register};
 use crate::agents::towers::TowerView;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::events::insert_event_tx;
@@ -145,18 +145,14 @@ pub fn register_session(
 
 pub fn check_sse_session_run(
     store: &Store,
-    tower_id: &str,
-    session_key: &str,
+    agent_id: &AgentId,
     req_run_id: Option<&str>,
 ) -> Result<Option<String>, StoreError> {
     store.with_conn(|conn| {
-        let Some(agent) = resolve::resolve_agent_by_key_conn(conn, tower_id, session_key)? else {
-            return Ok(None);
-        };
         let live_run: Option<String> = conn
             .query_row(
                 "SELECT run_id FROM sessions WHERE agent_id = ?1 AND ended_at IS NULL",
-                params![agent.id.as_str()],
+                params![agent_id.as_str()],
                 |r| r.get(0),
             )
             .optional()
@@ -165,7 +161,7 @@ pub fn check_sse_session_run(
             let has_ended: bool = conn
                 .query_row(
                     "SELECT 1 FROM sessions WHERE agent_id = ?1 LIMIT 1",
-                    params![agent.id.as_str()],
+                    params![agent_id.as_str()],
                     |_| Ok(()),
                 )
                 .optional()

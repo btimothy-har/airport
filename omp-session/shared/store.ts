@@ -39,7 +39,7 @@ export interface SessionInbox {
 	status?: TowerStatusResponse;
 }
 
-export type DeliveryStreamOptions = Pick<EventStreamOptions, "lastEventId" | "sessionKey" | "runId" | "onEvent" | "onResync" | "onError">;
+export type DeliveryStreamOptions = Pick<EventStreamOptions, "lastEventId" | "runId" | "onEvent" | "onResync" | "onError">;
 
 export interface SessionStoreOptions {
 	/** HTTP request deadline in milliseconds (defaults to `DEFAULT_REQUEST_TIMEOUT_MS`). */

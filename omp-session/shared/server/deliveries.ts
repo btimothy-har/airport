@@ -15,7 +15,6 @@ export function serverDeliveries(client: AirportClient): DeliveriesDomain {
 			towerId,
 			scope,
 			lastEventId: options.lastEventId,
-			sessionKey: options.sessionKey,
 			runId: options.runId,
 			onEvent: options.onEvent,
 			onResync: options.onResync,

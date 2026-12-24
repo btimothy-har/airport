@@ -10,7 +10,6 @@ export type ResyncReason = components["schemas"]["ResyncReason"];
 export interface EventStreamOptions {
 	towerId?: string;
 	scope?: readonly EventType[];
-	sessionKey?: string;
 	runId?: string;
 	lastEventId?: string;
 	initialRetryMs?: number;
@@ -86,7 +85,6 @@ export function openEventStream(http: HttpClient, options: EventStreamOptions): 
 	const query = {
 		tower_id: options.towerId,
 		scope: options.scope && options.scope.length > 0 ? options.scope.join(",") : undefined,
-		session_key: options.sessionKey,
 		run_id: options.runId,
 	};
 

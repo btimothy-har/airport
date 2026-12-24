@@ -6,6 +6,7 @@ use crate::contract::{
     EventType, HealthResponse, ResyncData, ResyncReason, ServerEvent, ServerEventData, api_error,
 };
 use crate::deliveries::{self, AckHook};
+use crate::extract::ApiQuery;
 use crate::log::{CallerSlot, RequestLog, ServerErrorReason, SseLogged};
 use crate::machine;
 use crate::places;
@@ -18,7 +19,7 @@ use crate::workspace;
 use airport_protocol::ConnectionListResponse;
 use axum::{
     Json, Router,
-    extract::{Path, Query, Request, State},
+    extract::{Path, Request, State},
     http::{HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{
@@ -191,10 +192,10 @@ async fn health() -> Json<HealthResponse> {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct EventsQuery {
     tower_id: Option<String>,
     scope: Option<String>,
-    session_key: Option<String>,
     run_id: Option<String>,
 }
 
@@ -301,7 +302,7 @@ async fn stream_events(
     State(state): State<AppState>,
     auth: AuthUser,
     method: axum::http::Method,
-    Query(query): Query<EventsQuery>,
+    ApiQuery(query): ApiQuery<EventsQuery>,
     headers: HeaderMap,
 ) -> Response {
     let started = Instant::now();
@@ -315,89 +316,43 @@ async fn stream_events(
             "cannot subscribe to another tower's events",
         );
     }
-    let session_key = match auth.identity.role {
+    let (display_session_key, bound_agent) = match auth.identity.role {
         TokenRole::Human => {
-            if query.session_key.is_some() || query.run_id.is_some() {
+            if query.run_id.is_some() {
                 return api_error(
                     StatusCode::BAD_REQUEST,
                     "bad_request",
-                    "human connections cannot bind a session_key or run_id",
+                    "human connections cannot bind a run_id",
                 );
             }
-            None
+            (None, None)
         }
-        TokenRole::Pilot => match query.session_key.as_deref() {
-            Some(raw) => {
-                let sk = raw.trim();
-                if sk.is_empty() {
-                    return api_error(
-                        StatusCode::BAD_REQUEST,
-                        "bad_request",
-                        "session_key must be non-empty",
-                    );
-                }
-                let Some(own_tower) = auth.identity.tower_id.as_deref() else {
-                    return api_error(
-                        StatusCode::FORBIDDEN,
-                        "forbidden",
-                        "pilot token missing tower_id",
-                    );
-                };
-                let own_term = auth
-                    .identity
-                    .terminal_key
-                    .as_deref()
-                    .expect("pilot token carries terminal_key");
-                if let Err(resp) = agents::require_pilot_session(&auth, own_tower, sk, own_term) {
-                    return resp;
-                }
-                Some(sk.to_string())
-            }
-            None => match (
+        TokenRole::Pilot => {
+            let display = match (
                 auth.identity.tower_id.as_deref(),
                 auth.identity.callsign(),
                 auth.identity.terminal_key.as_deref(),
             ) {
                 (Some(t), Some(f), Some(k)) => Some(format!("{t}/{f}@{k}")),
                 _ => None,
-            },
-        },
-        TokenRole::Controller => match query.session_key.as_deref() {
-            Some(raw) => {
-                let sk = raw.trim();
-                if sk.is_empty() {
-                    return api_error(
-                        StatusCode::BAD_REQUEST,
-                        "bad_request",
-                        "session_key must be non-empty",
-                    );
-                }
-                if auth.identity.terminal_key.as_deref() != Some(sk) {
-                    return api_error(
-                        StatusCode::FORBIDDEN,
-                        "forbidden",
-                        "controllers can only bind their own session_key",
-                    );
-                }
-                Some(sk.to_string())
-            }
-            None => auth.identity.terminal_key.clone(),
-        },
+            };
+            (display, auth.identity.agent_id.clone())
+        }
+        TokenRole::Controller => (
+            auth.identity.terminal_key.clone(),
+            auth.identity.agent_id.clone(),
+        ),
     };
     let req_run_id = match agents::sessions::store::validate_run_id(query.run_id) {
         Ok(v) => v,
         Err(e) => return map_err(e),
-    };
-    let bound_session = match (&auth.identity.tower_id, &session_key) {
-        (Some(tid), Some(sk)) => Some((tid.clone(), sk.clone())),
-        _ => None,
     };
     // Register BEFORE verifying token active and session run state in SQLite so a concurrent
     // revoke or end either closes this registered stream or is observed here.
     let (conn_guard, mut close_rx) = state.connections.register(
         &auth.token_id,
         &auth.identity,
-        session_key,
+        display_session_key,
         req_run_id.clone(),
     );
     match auth::store::token_is_active(&state.store, &auth.token_id) {
@@ -413,11 +368,10 @@ async fn stream_events(
             return map_err(e);
         }
     }
-    if let Some((tid, sk)) = &bound_session {
+    if let Some(agent_id) = &bound_agent {
         match agents::sessions::store::check_sse_session_run(
             &state.store,
-            tid,
-            sk,
+            agent_id,
             req_run_id.as_deref(),
         ) {
             Ok(Some(run_id)) => conn_guard.set_run_id(run_id),

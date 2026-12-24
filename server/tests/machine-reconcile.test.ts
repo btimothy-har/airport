@@ -165,7 +165,7 @@ describe("Herdr feed automatic reconciliation", () => {
 		const tk4 = await holdTicket(srv.url, tok, pilot3, "/tmp/p1", "claimed");
 
 		const pilotAc = new AbortController();
-		const pilotReader = (await fetch(`${srv.url}/api/v1/events?tower_id=${t1}&session_key=${encodeURIComponent(`${t1}/f1@p1`)}&run_id=r1`, {
+		const pilotReader = (await fetch(`${srv.url}/api/v1/events?tower_id=${t1}&run_id=r1`, {
 			headers: { authorization: `Bearer ${pilot1}` },
 			signal: pilotAc.signal,
 		})).body!.getReader();

@@ -37,7 +37,7 @@ mod paths {
 
     #[utoipa::path(get, path = "/api/v1/towers/{tower_id}", params(("tower_id" = String, Path)), responses((status = 200, body = TowerView), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
     pub async fn get_tower() {}
-    #[utoipa::path(get, path = "/api/v1/events", params(("tower_id" = Option<String>, Query), ("scope" = Option<String>, Query), ("session_key" = Option<String>, Query), ("run_id" = Option<String>, Query)), responses((status = 200, body = ServerEvent, content_type = "text/event-stream"), (status = 409, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/events", params(("tower_id" = Option<String>, Query), ("scope" = Option<String>, Query), ("run_id" = Option<String>, Query)), responses((status = 200, body = ServerEvent, content_type = "text/event-stream"), (status = 409, body = ErrorResponse)))]
     pub async fn stream_events() {}
 
     #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/connections", params(("tower_id" = String, Path)), responses((status = 200, body = ConnectionListResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
