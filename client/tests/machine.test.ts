@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { AirportError, createClient, type FetchLike, NotImplementedError } from "../index.ts";
+import { AirportError, createClient, type FetchLike } from "../index.ts";
 import { cleanupTestServers, mintTokenFile, mkHome, recordFetch, startServer } from "./helpers.ts";
 
 afterEach(cleanupTestServers);
 
 describe("machine client", () => {
-	test("all machine calls send exact paths, queries, and JSON bodies to the real server and map 501/403 errors", async () => {
+	test("all machine calls send exact paths, queries, and JSON bodies to the real server and map errors", async () => {
 		const srv = await startServer(mkHome());
 		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 		const tower = await admin.agents.createTower({ place_key: "/work/t1" });
@@ -40,7 +40,6 @@ describe("machine client", () => {
 			method: string;
 			path: string;
 			body: unknown;
-			error?: typeof AirportError;
 		}> = [
 			{
 				name: "openTower",
@@ -48,7 +47,6 @@ describe("machine client", () => {
 				method: "POST",
 				path: "/api/v1/machine/towers/open",
 				body: { folder: "/work/repo" },
-				error: AirportError,
 			},
 			{
 				name: "startFlight",
@@ -56,7 +54,6 @@ describe("machine client", () => {
 				method: "POST",
 				path: `/api/v1/machine/towers/t1/flights/${flight.id}/start`,
 				body: undefined,
-				error: AirportError,
 			},
 			{
 				name: "closeFlight",
@@ -64,7 +61,6 @@ describe("machine client", () => {
 				method: "POST",
 				path: `/api/v1/machine/towers/t1/flights/${flight.id}/close`,
 				body: undefined,
-				error: AirportError,
 			},
 			{
 				name: "parkFlight",
@@ -72,7 +68,6 @@ describe("machine client", () => {
 				method: "POST",
 				path: `/api/v1/machine/towers/t1/flights/${flight.id}/park`,
 				body: undefined,
-				error: AirportError,
 			},
 			{
 				name: "sendMessage",
@@ -80,7 +75,6 @@ describe("machine client", () => {
 				method: "POST",
 				path: "/api/v1/machine/towers/t1/messages",
 				body: { to: "controller", text: "ready" },
-				error: AirportError,
 			},
 			{
 				name: "assignFlight",
@@ -88,7 +82,6 @@ describe("machine client", () => {
 				method: "POST",
 				path: `/api/v1/machine/towers/t1/flights/${flight.id}/assign`,
 				body: { ticket: 7, text: "go" },
-				error: AirportError,
 			},
 			{
 				name: "answerPlan",
@@ -96,13 +89,12 @@ describe("machine client", () => {
 				method: "POST",
 				path: "/api/v1/machine/towers/t1/plans/7/answer",
 				body: { action: "approve", hold: 1, words: "ok" },
-				error: AirportError,
 			},
 		];
 
 		for (const item of cases) {
 			rec.calls.length = 0;
-			await expect(item.call(), item.name).rejects.toThrow(item.error ?? NotImplementedError);
+			await expect(item.call(), item.name).rejects.toThrow(AirportError);
 			expect(rec.calls[0], item.name).toMatchObject({
 				method: item.method,
 				url: `${srv.url}${item.path}`,

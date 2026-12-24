@@ -219,7 +219,7 @@ describe("flightplan end wait and cancellation", () => {
 		expectStillRunning(await midBodyTool.run({ op: "end", id: "design", result: "Design done." }));
 	});
 
-	test("server 5xx error after a checked end gives conditional guidance without retrying, while 501 and 401/403/404 stay errors", async () => {
+	test("server 5xx error after a checked end gives conditional guidance without retrying, while 401/403/404 stay errors", async () => {
 		let status = 502;
 		const w = setupServerTool({
 			plan: makePlan([makeStep("spec", "spec", "open")]),
@@ -235,7 +235,7 @@ describe("flightplan end wait and cancellation", () => {
 		}
 		expect(w.seen.filter(call => call.path.endsWith("/end"))).toHaveLength(4);
 
-		for (const code of [401, 403, 404, 501]) {
+		for (const code of [401, 403, 404]) {
 			status = code;
 			expectNotStillRunning(await w.run({ op: "end", id: "spec", result: "Spec done." }));
 		}
