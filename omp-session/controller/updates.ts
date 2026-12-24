@@ -6,11 +6,11 @@ import type { InboxCondition, InboxConditionEntry, InboxUnreadCounts, TowerStatu
 import { AirportError, type Tower } from "../../core/store/store.ts";
 import { scrub, since } from "../../core/format/text.ts";
 import { linesOf } from "../../core/store/tickets/entries.ts";
-import { flightOfSession, isControllerName } from "../../core/store/tickets/names.ts";
+import { flightOfSession } from "../../core/store/tickets/names.ts";
 import { type LogEntry, type LogKind } from "../../core/store/tickets/types.ts";
 import type { AirportSession } from "../shared/session.ts";
 
-// A line names a flight by its id, and by `<id> · <title>` when the status lists it: the title is the controller's own text going back to the same controller.
+// A line names a flight as `<callsign> (<id>)`, and as `<callsign> (<id>) · <title>` when the status lists it: the title is the controller's own text going back to the same controller.
 // What a line asks of the controller cites no number of its role: `done` ranks by what is the user's decision, `filed` keeps one topic at a time.
 const LOG_NEWS: Partial<Record<LogKind, (entry: LogEntry<LogKind>, label: (entry: LogEntry<LogKind>) => string, space: string) => string>> = {
 	done: (entry, label) =>
@@ -19,9 +19,8 @@ const LOG_NEWS: Partial<Record<LogKind, (entry: LogEntry<LogKind>, label: (entry
 		`Flight ${label(entry)} marked #${entry.ticket} blocked: read it with \`ticket read\` to see what blocks it, then decide or bring it to the user.`,
 	filed: (entry, label, space) =>
 		`${entry.authorTowerId === space ? `Flight ${label(entry)}` : "A flight of another tower"} filed #${entry.ticket}: read it; it waits its turn under one topic at a time unless it ranks at the top of what goes to the user.`,
-	released: (entry, label) => isControllerName(entry.author) || entry.author === "human" || entry.author === "program"
-		? `#${entry.ticket} went back to the queue: its flight's session ended; assign it again, to a new flight or to its own once it is started again.`
-		: `#${entry.ticket} went back to the queue: the session of flight ${label(entry)} ended; assign it again, to a new flight or to its own once it is started again.`,
+	released: entry =>
+		`#${entry.ticket} went back to the queue: its flight's session ended; assign it again, to a new flight or to its own once it is started again.`,
 	"let go": (entry, label) => `#${entry.ticket} went back to the queue: flight ${label(entry)} let it go; read its reason and notes, then assign it where the work goes.`,
 };
 /** What a flight's server condition asks of the controller, by condition. `terminal` is the flight's terminal. A screen is read with `--lines 0`: a read of lines above 0 sends scroll input to a program that tracks the mouse. */
@@ -112,17 +111,12 @@ export async function updatesAnswer(
 		return fromTower ? { callsign: fromTower.id, terminal: fromTower.terminal, title: fromTower.title } : undefined;
 	};
 	const authorLabel = (entry: LogEntry<LogKind>): string => {
-		const flightId = entry.authorFlightId;
-		if (!flightId) return flightOfSession(entry.author);
+		const flightId = entry.authorFlightId!;
 		const matched = openFlightById(flightId);
-		const callsign = matched?.callsign || flightOfSession(entry.author);
-		const name = flightWithId(callsign, flightId);
-		if (inbox.status) {
-			const fromStatus = statusById.get(flightId);
-			if (!fromStatus) return `${name} (closed)`;
-			return fromStatus.title ? `${name} · ${fromStatus.title}` : name;
-		}
-		return name;
+		const name = flightWithId(matched?.callsign || flightOfSession(entry.author), flightId);
+		if (!inbox.status) return name;
+		if (!matched) return `${name} (closed)`;
+		return matched.title ? `${name} · ${matched.title}` : name;
 	};
 	const postAuthorLabel = (callsign: string, flightId: string | null | undefined): string => {
 		if (!flightId) return callsign;

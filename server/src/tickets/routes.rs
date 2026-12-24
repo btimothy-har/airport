@@ -75,9 +75,8 @@ fn parse_list_query(pairs: Vec<(String, String)>) -> Result<ListTicketsFilter, R
                 }
             },
             "holder" => {
-                let trimmed = v.trim();
-                if !trimmed.is_empty() {
-                    filter.holder = Some(store::parse_holder_filter(trimmed).map_err(map_err)?);
+                if let Some(h) = store::parse_holder_filter(&v).map_err(map_err)? {
+                    filter.holder = Some(h);
                 }
             }
             "assigned_flight_id" => {
@@ -148,14 +147,9 @@ async fn list_ticket_places(
         Ok(c) => c,
         Err(e) => return map_err(e),
     };
-    let filed_by = match q
-        .filed_by
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    let filed_by = match q.filed_by.as_deref() {
         Some(raw) => match store::parse_filed_by_filter(raw) {
-            Ok(f) => Some(f),
+            Ok(f) => f,
             Err(e) => return map_err(e),
         },
         None => None,

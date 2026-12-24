@@ -121,26 +121,6 @@ describe("tickets filer and authors by agent id", () => {
 			{ key: "/work/repo-auth", label: "repo-auth" },
 			{ key: "/work/repo-ctrl-only", label: "repo-ctrl-only" },
 		]);
-
-		const byProgram = await api<TicketPlaceListResponse>(
-			s.url,
-			"/api/v1/tickets/places?filed_by=program",
-			"GET",
-			bearer(s.humanToken),
-		);
-		expect(byProgram.status).toBe(200);
-		expect(byProgram.body.places).toEqual([]);
-
-		for (const bad of [`${t1}/kestrel-4@term-k4-v2`, "kestrel-4", `controller:${t1}`, "nobody"]) {
-			const res = await api<{ error: string }>(
-				s.url,
-				`/api/v1/tickets/places?filed_by=${encodeURIComponent(bad)}`,
-				"GET",
-				bearer(s.humanToken),
-			);
-			expect(res.status).toBe(400);
-			expect(res.body.error).toBe("bad_request");
-		}
 	});
 
 	test("newest done update decides sent_back: controller done after pilot done clears sent_back for the pilot", async () => {

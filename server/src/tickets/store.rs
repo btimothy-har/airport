@@ -12,6 +12,7 @@ use crate::tickets::contract::{
     TicketCreatedEventData, TicketLabel, TicketPlace, TicketRef, TicketState, TicketUnderCount,
     TicketUpdate, TicketUpdateKind, TicketView, TicketWaitRef,
 };
+use crate::tickets::filters::{FILED_BY_FILTER_SQL, HOLDER_FILTER_SQL};
 pub use crate::tickets::filters::{
     FiledByFilter, HolderFilter, parse_filed_by_filter, parse_holder_filter,
 };
@@ -615,12 +616,7 @@ pub fn list_tickets(
         .tower_id
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
-    let (holder_mode, holder_val): (&str, Option<String>) = match filter.holder {
-        None => ("none", None),
-        Some(HolderFilter::Flight(fid)) => ("flight", Some(fid.into_inner())),
-        Some(HolderFilter::Agent(aid)) => ("agent", Some(aid.into_inner())),
-        Some(HolderFilter::Human) => ("human", None),
-    };
+    let (holder_mode, holder_val) = HolderFilter::sql_params(filter.holder.as_ref());
     let assigned_param = filter
         .assigned_flight_id
         .as_ref()
@@ -679,12 +675,7 @@ pub fn list_tickets(
             .prepare(&format!(
                 "SELECT {TICKET_SELECT} {TICKET_FROM}
                  WHERE (?1 = 0 OR t.state <> 'closed')
-                   AND (
-                       ?2 = 'none'
-                       OR (?2 = 'flight' AND t.holder_kind = 'flight' AND ha.flight_id = ?3)
-                       OR (?2 = 'agent' AND t.holding_agent_id = ?3)
-                       OR (?2 = 'human' AND t.holder_kind = 'human')
-                   )
+                  AND {HOLDER_FILTER_SQL}
                    AND (?4 IS NULL OR t.assigned_flight_id = ?4)
                    AND (?5 IS NULL OR EXISTS (
                        SELECT 1 FROM ticket_labels g WHERE g.ticket_id = t.id AND g.label = ?5
@@ -775,27 +766,19 @@ pub fn list_ticket_places(
 ) -> Result<Vec<TicketPlace>, StoreError> {
     store.with_conn(|conn| {
         let mut places = if let Some(filter) = filed_by {
-            let (mode, val): (&str, Option<String>) = match filter {
-                FiledByFilter::Agent(aid) => ("agent", Some(aid.into_inner())),
-                FiledByFilter::Flight(fid) => ("flight", Some(fid.into_inner())),
-                FiledByFilter::Human => ("human", None),
-                FiledByFilter::Program => ("program", None),
-            };
-            conn.prepare(
+            let (mode, val) = filter.sql_params();
+            conn.prepare(&format!(
                 "SELECT t.place_key,
                         (SELECT tw.label FROM towers tw WHERE tw.place_key = t.place_key ORDER BY tw.created_at DESC, tw.rowid DESC LIMIT 1)
                  FROM tickets t
                  WHERE t.id IN (
                      SELECT MIN(t2.id) FROM tickets t2
                      LEFT JOIN agents fa ON fa.id = t2.filed_by_agent_id
-                     WHERE (?1 = 'agent' AND t2.filed_by_agent_id = ?2)
-                        OR (?1 = 'flight' AND fa.flight_id = ?2)
-                        OR (?1 = 'human' AND t2.filed_by_kind = 'human')
-                        OR (?1 = 'program' AND t2.filed_by_kind = 'program')
+                     WHERE {FILED_BY_FILTER_SQL}
                      GROUP BY t2.place_key
                  )
-                 ORDER BY t.id ASC",
-            )
+                 ORDER BY t.id ASC"
+            ))
             .map_err(internal)?
             .query_map(params![mode, val], |r| {
                 let key: String = r.get(0)?;

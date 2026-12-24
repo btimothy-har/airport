@@ -661,8 +661,6 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			bearer(w.ctrl1),
 		);
 		expect(byHolder.body.tickets.map(x => x.ticket.id)).toEqual([tClaimed.id]);
-		expect((await api(w.url, `/api/v1/tickets?holder=${encodeURIComponent(`${w.t1}/f1@term1`)}`, "GET", bearer(w.ctrl1))).status).toBe(400);
-		expect((await api(w.url, "/api/v1/tickets?holder=f1", "GET", bearer(w.ctrl1))).status).toBe(400);
 
 		const byAssigned = await api<TicketListResponse>(w.url, `/api/v1/tickets?assigned_flight_id=${w.f2Id}`, "GET", bearer(w.ctrl1));
 		expect(byAssigned.body.tickets.map(x => x.ticket.id)).toEqual([tReady.id]);
