@@ -40,7 +40,10 @@ pub(super) fn checked(git: &Git<'_>, args: &[&str], label: &str) -> Result<Comma
     }
 }
 
-fn checkout_kind(ctx: &CopyContext<'_>, tower_dir: &Path) -> Result<WorkingCopyKind, CopyError> {
+pub fn checkout_kind(
+    ctx: &CopyContext<'_>,
+    tower_dir: &Path,
+) -> Result<WorkingCopyKind, CopyError> {
     let res = Git {
         ctx,
         dir: tower_dir,

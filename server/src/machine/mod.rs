@@ -3,6 +3,9 @@ pub mod checker;
 pub(crate) mod checker_checkout;
 mod checker_config;
 mod checker_path;
+pub mod checkout_watcher_state;
+#[cfg(test)]
+mod checkout_watcher_state_tests;
 pub mod close;
 pub mod contract;
 pub(crate) mod controller_checkout;

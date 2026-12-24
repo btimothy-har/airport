@@ -398,19 +398,19 @@ mod remove_tests;
 mod controller;
 pub use controller::{
     ControllerCheckout, ControllerCheckoutState, check_controller_checkout,
-    controller_checkout_path, make_controller_checkout, remove_controller_checkout_on_abort,
+    controller_checkout_path, make_controller_checkout,
 };
 mod controller_reset;
 pub use controller_reset::{ResetCheckoutError, ResetCheckoutOutcome, reset_controller_checkout};
 
 mod controller_fetch;
 pub use controller_fetch::{
-    CheckoutStatus, DefaultBranchTarget, fetch_default_branch, inspect_checkout_status,
-    read_checkout_head, try_fetch_default_branch,
+    CheckoutStatus, DefaultBranchTarget, inspect_checkout_status, read_checkout_head,
+    try_fetch_default_branch,
 };
 
 mod partial;
-pub use partial::{PlaceSettings, ServerCopyOptions, make_copy};
+pub use partial::{PlaceSettings, ServerCopyOptions, checkout_kind, make_copy};
 
 #[cfg(test)]
 mod partial_tests;

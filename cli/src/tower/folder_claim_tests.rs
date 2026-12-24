@@ -1,7 +1,10 @@
 use super::folder_claim::{
-    FolderClaimErrorKind, list_folder_claims, revoke_controller_token, run_tower,
+    FolderClaimErrorKind, end_tower_with_client, list_folder_claims, revoke_controller_token,
+    run_tower,
 };
-use crate::http::RawResponse;
+use crate::http::{
+    BaseUrl, ClientError, HttpClient, RawResponse, RetryPolicy, Transport, TransportError,
+};
 use crate::places::SERVER_OLDER_MESSAGE;
 use crate::test_support::FakeHttp;
 use airport_machine::{SystemClock, env_of};
@@ -77,4 +80,56 @@ fn run_tower_enforces_plain_terminal_and_server_url_guards() {
         let err = run_tower(&owned, &env_of(pairs), None, &SystemClock).unwrap_err();
         assert_eq!(err.message, *exp);
     }
+}
+
+#[test]
+fn end_tower_prints_checkout_outcome_and_warns_on_timeout() {
+    let tower_json = r#"{"id":"tw_0000000000000001","place_key":"/work/app","label":"app","created_at":1,"ended_at":null,"workspace_id":null,"space_folder":null,"repo":null,"reports_enabled":false,"controller_checkout_path":null,"controller":null}"#;
+    let list_body = format!(r#"{{"towers":[{tower_json}]}}"#);
+    let end_body = format!(
+        r#"{{"tower":{tower_json},"ended":true,"released_tickets":[],"checkout_line":"Its working copy /wt/app/controller-tw_0000000000000001 was removed; what was not committed is in /wt/app/controller-tw_0000000000000001.patch, kept for 30 days"}}"#
+    );
+    let home = std::env::temp_dir().join(format!("airport-end-cli-{}", std::process::id()));
+    let http = FakeHttp::new(&[raw(200, &list_body), raw(200, &end_body)]);
+    let out = end_tower_with_client(&http.client(), &home, "/work/app").unwrap();
+    assert!(
+        out.contains("Ended tower tw_0000000000000001 for /work/app.")
+            && out.contains("kept for 30 days"),
+        "unexpected output: {out}"
+    );
+
+    struct TimeoutPost(String);
+    impl Transport for TimeoutPost {
+        fn send(
+            &self,
+            method: &str,
+            _: &str,
+            _: Option<&str>,
+            _: Option<&str>,
+        ) -> Result<RawResponse, TransportError> {
+            if method == "GET" {
+                Ok(raw(200, &self.0))
+            } else {
+                Err(TransportError::Fatal(ClientError::new(
+                    0,
+                    "timeout",
+                    "timeout waiting for response",
+                )))
+            }
+        }
+    }
+    let timeout_client = HttpClient::with_parts(
+        TimeoutPost(list_body),
+        SystemClock,
+        BaseUrl::Static("http://127.0.0.1:1".into()),
+        None,
+        RetryPolicy::default(),
+    );
+    let err = end_tower_with_client(&timeout_client, &home, "/work/app").unwrap_err();
+    assert!(
+        err.message.contains("the tower may have ended")
+            && err.message.contains("checkout may still be being saved"),
+        "unexpected timeout error: {}",
+        err.message
+    );
 }

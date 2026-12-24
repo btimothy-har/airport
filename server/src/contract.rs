@@ -129,6 +129,27 @@ pub struct ResyncData {
     pub latest_id: i64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ControllerCheckoutErrorKind {
+    FetchFailed,
+    NoDefaultBranch,
+    CheckoutUnreadable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ControllerCheckoutUpdatedData {
+    pub tower_id: String,
+    pub checkout_path: String,
+    pub branch: Option<String>,
+    pub head: Option<String>,
+    pub target: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+    pub error_kind: Option<ControllerCheckoutErrorKind>,
+    pub seq: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(untagged)]
 #[allow(clippy::large_enum_variant)]

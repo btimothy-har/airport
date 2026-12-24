@@ -420,3 +420,31 @@ fn remove_copy_refuses_main_checkout_symlinked_main_other_repo_worktree_and_fake
     assert!(wt_b.join("marker.txt").is_file());
     assert!(fake_wt.join("marker.txt").is_file());
 }
+
+#[test]
+fn remove_copy_skips_backup_branch_when_detached_head_is_reachable_from_a_ref() {
+    let s = Scratch::new("rm-detached-reachable");
+    let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
+    let ctx = s.ctx(&SandboxRunner, &env, &clock, &RandomUuid);
+    let copy = make_full_copy(&ctx, &s.repo("alpha"), &s.main_dir).unwrap();
+    run_git(&copy.path, &["checkout", "-q", "--detach", "main"]);
+    let res = remove_copy(&ctx, &s.repo("alpha"), &copy);
+    assert!(!res.kept, "{}", res.line);
+    assert!(
+        !res.line.contains("its branch"),
+        "should not claim a branch was kept: {}",
+        res.line
+    );
+    let branches = run_git(
+        &s.main_dir,
+        &[
+            "for-each-ref",
+            "--format=%(refname:short)",
+            &format!("refs/heads/{}-head-*", copy.branch),
+        ],
+    );
+    assert!(
+        branches.is_empty(),
+        "unexpected backup branch created for reachable detached HEAD: {branches}"
+    );
+}
