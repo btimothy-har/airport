@@ -1921,6 +1921,8 @@ export interface components {
             branch: string;
             checkout_path: string;
             /** Format: int64 */
+            discarded_commits: number;
+            /** Format: int64 */
             discarded_tracked: number;
             /** Format: int64 */
             discarded_untracked: number;

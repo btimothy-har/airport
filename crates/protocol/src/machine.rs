@@ -201,6 +201,7 @@ pub struct ResetControllerCheckoutResponse {
     pub head: String,
     pub discarded_tracked: u64,
     pub discarded_untracked: u64,
+    pub discarded_commits: u64,
     pub text: String,
 }
 
