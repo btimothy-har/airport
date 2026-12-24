@@ -390,18 +390,21 @@ pub fn end_tower(
         tx.execute("DELETE FROM folder_claims WHERE tower_id = ?1", params![tower_id]).map_err(internal)?;
         let revoked_tokens = crate::auth::store::revoke_tower_tokens_tx(&tx, tower_id, now)?;
         tx.execute(
-            "UPDATE sessions
-             SET ended_at = ?2, ended_reason = 'tower_ended'
-             WHERE ended_at IS NULL
-               AND agent_id IN (SELECT id FROM agents WHERE tower_id = ?1)",
+            "UPDATE agent_state
+             SET tab = NULL,
+                 since = CASE
+                     WHEN EXISTS (SELECT 1 FROM sessions s WHERE s.agent_id = agent_state.agent_id AND s.ended_at IS NULL) THEN ?2
+                     ELSE since
+                 END
+             WHERE agent_id IN (SELECT id FROM agents WHERE tower_id = ?1)",
             params![tower_id, now],
         )
         .map_err(internal)?;
         tx.execute(
-            "UPDATE agent_state
-             SET present = 0, current_session_id = NULL, tab = NULL,
-                 since = CASE WHEN present = 1 THEN ?2 ELSE since END
-             WHERE agent_id IN (SELECT id FROM agents WHERE tower_id = ?1)",
+            "UPDATE sessions
+             SET ended_at = ?2, ended_reason = 'tower_ended'
+             WHERE ended_at IS NULL
+               AND agent_id IN (SELECT id FROM agents WHERE tower_id = ?1)",
             params![tower_id, now],
         )
         .map_err(internal)?;
@@ -441,7 +444,7 @@ pub(crate) fn evaluate_flight_conditions(
         .prepare(
             "SELECT f.id, f.callsign, COALESCE(past.terminal, ''), fs.launched,
                     CASE
-                        WHEN past.present = 1 THEN 'live'
+                        WHEN EXISTS (SELECT 1 FROM sessions s WHERE s.agent_id = pa.id AND s.ended_at IS NULL) THEN 'live'
                         WHEN EXISTS (
                             SELECT 1 FROM sessions s
                             WHERE s.agent_id = pa.id AND s.terminal IS past.terminal
@@ -455,8 +458,9 @@ pub(crate) fn evaluate_flight_conditions(
                             ELSE t.updated_at
                         END)
                         FROM tickets t
+                        LEFT JOIN agents ha ON ha.id = t.holding_agent_id
                         WHERE (t.state IN ('claimed', 'blocked')
-                               AND t.holding_flight_id = f.id)
+                              AND ha.flight_id = f.id)
                            OR (t.place_key = ?2
                                AND t.state = 'ready'
                                AND t.holder_kind IS NULL
@@ -615,10 +619,9 @@ pub(crate) fn read_tower_status_conn(
 
     let controller_presence = conn
         .query_row(
-            "SELECT ast.present,
+            "SELECT EXISTS(SELECT 1 FROM sessions s WHERE s.agent_id = ca.id AND s.ended_at IS NULL),
                     EXISTS(SELECT 1 FROM sessions s WHERE s.agent_id = ca.id)
              FROM agents ca
-             JOIN agent_state ast ON ast.agent_id = ca.id
              WHERE ca.tower_id = ?1 AND ca.kind = 'controller'",
             params![tower_id],
             |r| Ok((r.get::<_, i64>(0)? != 0, r.get::<_, i64>(1)? != 0)),
