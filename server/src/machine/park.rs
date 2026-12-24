@@ -56,6 +56,12 @@ pub async fn park_flight(
         Ok(t) => t,
         Err(resp) => return resp,
     };
+    let ended = || {
+        conflict(format!(
+            "flight {}'s session has ended",
+            format_flight_label(&flight.callsign, &flight.id)
+        ))
+    };
     let Some(term) = flight_terminal(&live, &tower.id, &flight.callsign, &flight.terminal) else {
         return ended();
     };

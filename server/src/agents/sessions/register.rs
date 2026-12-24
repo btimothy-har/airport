@@ -46,11 +46,10 @@ pub(crate) fn check_session_conflicts(
         })?;
         let agent_id = AgentId::new(r.get::<_, String>(3)?);
         let terminal: Option<String> = r.get(4)?;
-        Ok(format_conflict_holder(
-            caller_tower_id,
+        Ok(project_session_key(
             &holder_tower,
             kind,
-            callsign.as_deref(),
+            None,
             &agent_id,
             terminal.as_deref(),
         ))

@@ -131,6 +131,13 @@ pub fn is_flight_id_shape(raw: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+pub fn format_flight_label(
+    callsign: &airport_protocol::Callsign,
+    id: &airport_protocol::FlightId,
+) -> String {
+    format!("{callsign} ({id})")
+}
+
 /// Validates that `raw` is a server-minted `FlightId` (`fl_` + 16 lowercase hex chars),
 /// returning `StoreError::BadRequest` otherwise (including when a callsign is supplied).
 pub fn parse_flight_id(raw: &str) -> Result<airport_protocol::FlightId, crate::store::StoreError> {

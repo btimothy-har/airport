@@ -193,7 +193,10 @@ pub fn create_delivery_tx(
                     "sender_agent_id kind does not match sender_kind".into(),
                 ));
             }
-            project_sender(input.sender_kind, callsign)
+            (
+                project_sender(input.sender_kind, agent.callsign),
+                agent.flight_id,
+            )
         }
         None => (project_sender(input.sender_kind, None), None),
     };

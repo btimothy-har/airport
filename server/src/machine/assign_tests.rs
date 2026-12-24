@@ -380,7 +380,10 @@ async fn format_assign_response_reports_unrecorded_closed_and_claimed_races() {
             delivery_id: None,
             delivery_outcome: None,
         };
-        let msg = err_msg(format_assign_response(&res, "owl-1", 99999, "").unwrap_err()).await;
+        let msg = err_msg(
+            format_assign_response(&res, "owl-1 (fl_0000000000000001)", 99999, "").unwrap_err(),
+        )
+        .await;
         assert_eq!(msg, expected, "{label}");
     }
 }

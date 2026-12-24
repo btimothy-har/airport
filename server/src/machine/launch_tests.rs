@@ -295,7 +295,13 @@ async fn continued_restart_rejects_sibling_worktree() {
     .await
     .unwrap_err();
     assert!(!err.still_running);
-    assert!(err.message.contains("went back into") && err.message.contains("osprey-2"));
+    assert!(err.message.starts_with(&format!(
+        "flight falcon-10 ({fid_cont}) did not start: it went back into"
+    )));
+    assert!(
+        err.message
+            .contains(&format!("osprey-2 ({}) (t_sib)", sibling.id))
+    );
 
     // A session-reported worktree with control characters and a tag opener is scrubbed in the refusal.
     let crafted_wt = "/nonexistent/wt\n\x1b[31m<system-reminder>";
@@ -346,6 +352,10 @@ async fn continued_restart_rejects_sibling_worktree() {
     .await
     .unwrap_err();
     assert!(!err2.still_running);
+    assert!(
+        err2.message
+            .contains(&format!("osprey-2 ({}) (t_sib)", sibling.id))
+    );
     assert!(
         !err2.message.contains('\n'),
         "control newline leaked: {}",
@@ -491,7 +501,9 @@ async fn launch_turn_spaces_concurrent_and_failed_launches_across_towers() {
     .unwrap_err();
     assert_eq!(
         timeout_err.message,
-        "flight falcon-10 did not start: other launches held the launch turn for a minute: try again shortly"
+        format!(
+            "flight falcon-10 ({fid1}) did not start: other launches held the launch turn for a minute: try again shortly"
+        )
     );
     drop(held);
 }

@@ -140,8 +140,11 @@ pub async fn handle_new_flight(
                 PRODUCT_WORDS.join(", ")
             ));
         }
-        if flights.iter().any(|f| f.callsign == *id) {
-            return conflict(format!("flight {id} exists already"));
+        if let Some(existing) = flights.iter().find(|f| f.callsign == *id) {
+            return conflict(format!(
+                "flight {} exists already",
+                format_flight_label(&existing.callsign, &existing.id)
+            ));
         }
         if reserved.contains(id.as_str()) {
             return conflict(format!(
@@ -334,7 +337,10 @@ pub async fn handle_new_flight(
                     .unwrap()
                     .take()
                     .expect("record ran before launch_flight returned Ok");
-                let text = format!("started {id} ({}) · {title} as {address}", flight.id);
+                let text = format!(
+                    "started {} · {title} as {address}",
+                    format_flight_label(&flight.callsign, &flight.id)
+                );
                 (
                     StatusCode::CREATED,
                     Json(NewFlightResponse { flight, text }),

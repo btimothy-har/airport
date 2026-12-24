@@ -329,7 +329,13 @@ pub(crate) fn load_agent_in_tower_conn(
              LEFT JOIN flights f ON f.id = a.flight_id
              WHERE a.id = ?1 AND a.tower_id = ?2",
             params![agent_id.as_str(), tower_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            },
         )
         .optional()
         .map_err(internal)?;
@@ -341,7 +347,11 @@ pub(crate) fn load_agent_in_tower_conn(
     };
     let kind = AgentKind::parse(&kind_s)
         .ok_or_else(|| StoreError::Internal(format!("unknown agent kind '{kind_s}'")))?;
-    Ok((kind, callsign))
+    Ok(AgentFlightIdentity {
+        kind,
+        callsign,
+        flight_id: flight_id.map(FlightId::new),
+    })
 }
 
 /// Projects the wire display sender label for an agent kind and optional flight callsign.

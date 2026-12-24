@@ -137,7 +137,10 @@ pub(crate) fn flight_of<'a>(
         return Err(api_error(
             StatusCode::CONFLICT,
             "conflict",
-            format!("flight {} ({fid}) is closed", closed.callsign),
+            format!(
+                "flight {} is closed",
+                format_flight_label(&closed.callsign, &closed.id)
+            ),
         ));
     }
     Err(api_error(
@@ -167,21 +170,14 @@ pub(crate) fn others_in_worktree(
     let target = airport_machine::flight_state::normalize_worktree_for_repo(repo, worktree);
     let mut out = Vec::new();
     for t in &state.store.list_towers(None, None).map_err(map_err)? {
-        for row in sessions_store::list_sessions(&state.store, &t.id, None).map_err(map_err)? {
-            if row.ended_at.is_some() {
-                continue;
-            }
-            let Some(term) = row.terminal.as_deref().filter(|t| !t.is_empty()) else {
-                continue;
-            };
-            let Some(wt) = row.worktree.as_deref().filter(|w| !w.is_empty()) else {
-                continue;
-            };
-            let who = airport_machine::flight_state::callsign_of_session(&row.key);
-            if row.key.starts_with(&own_prefix)
-                || airport_machine::flight_state::normalize_worktree_for_repo(repo, Path::new(wt))
-                    != target
-                || !flight_terminal(live, &t.id, &who, term)
+        let same_tower = t.id == tower.id;
+        for row in pilot_worktree_sessions(&state.store, &t.id).map_err(map_err)? {
+            if &row.flight_id == flight_id
+                || airport_machine::flight_state::normalize_worktree_for_repo(
+                    repo,
+                    Path::new(&row.worktree),
+                ) != target
+                || !flight_terminal(live, &t.id, &row.callsign, &row.terminal)
                     .is_some_and(|i| i.state == TerminalState::Live)
             {
                 continue;
@@ -189,10 +185,16 @@ pub(crate) fn others_in_worktree(
             out.push(if !same_tower && !reveal_other_towers {
                 "a flight of another tower".into()
             } else {
-                format!(
-                    "{who} of the {} tower ({term})",
-                    prompt_line(tower_label(t)),
-                )
+                let label = format_flight_label(&row.callsign, &row.flight_id);
+                let term = row.terminal;
+                if same_tower {
+                    format!("{label} ({term})")
+                } else {
+                    format!(
+                        "{label} of the {} tower ({term})",
+                        prompt_line(tower_label(t))
+                    )
+                }
             });
         }
     }

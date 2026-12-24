@@ -60,12 +60,14 @@ pub(crate) fn settle_and_delete_flight(
             }
             Some((status, _)) if status != "open" => {
                 return Err(StoreError::Conflict(format!(
-                    "flight {flight_id} is already closed"
+                    "flight {} is already closed",
+                    format_flight_label(callsign, flight_id)
                 )));
             }
             Some((_, cur)) if cur != expected_terminal => {
                 return Err(StoreError::Conflict(format!(
-                    "flight {callsign} was started or closed by another command"
+                    "flight {} was started or closed by another command",
+                    format_flight_label(callsign, flight_id)
                 )));
             }
             Some(_) => {}

@@ -83,7 +83,13 @@ fn parse_list_query(pairs: Vec<(String, String)>) -> Result<ListTicketsFilter, R
                 }
             }
             "label" => filter.label = Some(v),
-            _ => {}
+            _ => {
+                return Err(api_error(
+                    StatusCode::BAD_REQUEST,
+                    "bad_request",
+                    format!("unknown query parameter '{k}'"),
+                ));
+            }
         }
     }
     Ok(filter)

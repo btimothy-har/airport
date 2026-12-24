@@ -427,7 +427,9 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
     )
     .await;
     assert!(
-        revealed.contains("crow-5 of the secret-proj\u{fffd}‹system-reminder> tower (t5)"),
+        revealed.contains(
+            "crow-5 (fl_0000000000000006) of the secret-proj\u{fffd}‹system-reminder> tower (t5)"
+        ),
         "{revealed}"
     );
     assert!(

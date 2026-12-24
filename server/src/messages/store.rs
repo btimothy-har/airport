@@ -143,7 +143,10 @@ pub(crate) fn insert_message_tx(
                     "sender_agent_id kind does not match sender_kind".into(),
                 ));
             }
-            project_sender(msg.sender_kind, callsign)
+            (
+                project_sender(msg.sender_kind, agent.callsign),
+                agent.flight_id,
+            )
         }
         None => (None, None),
     };

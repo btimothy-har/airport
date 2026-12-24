@@ -90,7 +90,10 @@ fn check_ticket_holder(
             ticket.id,
             terminal_of_session(by).unwrap_or("")
         ),
-        None => format!("{did}, a flight of another tower: bring it to the user"),
+        None => format!(
+            "ticket #{} is held by a flight of another tower: bring it to the user",
+            ticket.id
+        ),
         Some(owner) => {
             let id = ticket.holding_flight_id.as_ref().unwrap_or(&owner.id);
             let label = format_flight_label(&owner.callsign, id);
@@ -103,8 +106,7 @@ fn check_ticket_holder(
             ) == SessionState::Ended
             {
                 format!(
-                    "{did}: the session of flight {} has ended: close that flight, or start it again on the user's yes",
-                    owner.callsign.as_str()
+                    "{did}: the session of flight {label} has ended: close that flight, or start it again on the user's yes"
                 )
             } else {
                 format!("{did}: ask its pilot to let it go")
