@@ -19,9 +19,11 @@ use std::{fs, io};
 #[derive(Debug)]
 pub(super) enum OpenError {
     BadRequest(String),
+    Conflict(String),
     FolderClaimed(String),
     HerdrUnavailable(Option<String>),
     HerdrApp(String),
+    WorktreeFailed(String),
     Internal(String),
     Store(StoreError),
 }
@@ -36,12 +38,14 @@ impl OpenError {
     pub(super) fn into_response(self) -> Response {
         match self {
             Self::BadRequest(msg) => api_error(StatusCode::BAD_REQUEST, "bad_request", msg),
+            Self::Conflict(msg) => api_error(StatusCode::CONFLICT, "conflict", msg),
             Self::FolderClaimed(msg) => api_error(StatusCode::CONFLICT, "folder_claimed", msg),
             Self::HerdrUnavailable(None) => crate::machine::live::herdr_unavailable(),
             Self::HerdrUnavailable(Some(msg)) => {
                 api_error(StatusCode::SERVICE_UNAVAILABLE, "herdr_unavailable", msg)
             }
             Self::HerdrApp(msg) => api_error(StatusCode::BAD_GATEWAY, "herdr_app_error", msg),
+            Self::WorktreeFailed(msg) => api_error(StatusCode::BAD_GATEWAY, "worktree_failed", msg),
             Self::Internal(msg) => {
                 api_error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", msg)
             }
@@ -56,8 +60,10 @@ impl OpenError {
     pub(super) fn message(&self) -> &str {
         match self {
             Self::BadRequest(m)
+            | Self::Conflict(m)
             | Self::FolderClaimed(m)
             | Self::HerdrApp(m)
+            | Self::WorktreeFailed(m)
             | Self::Internal(m) => m,
             Self::HerdrUnavailable(Some(m)) => m,
             Self::HerdrUnavailable(None) => "cannot reach Herdr core: try again shortly",
@@ -74,9 +80,11 @@ impl OpenError {
     pub(super) fn with_message(self, msg: String) -> Self {
         match self {
             Self::BadRequest(_) => Self::BadRequest(msg),
+            Self::Conflict(_) => Self::Conflict(msg),
             Self::FolderClaimed(_) => Self::FolderClaimed(msg),
             Self::HerdrUnavailable(_) => Self::HerdrUnavailable(Some(msg)),
             Self::HerdrApp(_) => Self::HerdrApp(msg),
+            Self::WorktreeFailed(_) => Self::WorktreeFailed(msg),
             Self::Internal(_) => Self::Internal(msg),
             Self::Store(err) => Self::Store(match err {
                 StoreError::BadRequest(_) => StoreError::BadRequest(msg),

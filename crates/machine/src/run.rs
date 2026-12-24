@@ -20,6 +20,7 @@ pub struct CommandOutput {
 pub struct RunOptions<'a> {
     pub cwd: Option<&'a Path>,
     pub env: &'a [(&'a str, String)],
+    pub env_remove: &'a [&'a str],
     pub timeout: Option<Duration>,
     pub stdin_file: Option<&'a Path>,
 }
@@ -94,6 +95,9 @@ fn run_with_grace(
         .stderr(Stdio::piped());
     if let Some(dir) = options.cwd {
         cmd.current_dir(dir);
+    }
+    for k in options.env_remove {
+        cmd.env_remove(k);
     }
     for (k, v) in options.env {
         cmd.env(k, v);

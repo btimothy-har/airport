@@ -277,10 +277,10 @@ async fn clear_activity_marks_active_towers_only_and_logs_errors_without_stallin
                           ('ag_p1', 't1', 'fl_0000000000000001', 'pilot', 1),
                           ('ag_p2', 't1', 'fl_0000000000000002', 'pilot', 1),
                           ('ag_p3', 't_old', 'fl_0000000000000003', 'pilot', 1);
-                 INSERT INTO agent_state(agent_id, present, since, terminal)
-                   VALUES ('ag_p1', 1, 1, 'p1'),
-                          ('ag_p2', 1, 1, 'p2'),
-                          ('ag_p3', 1, 1, 'p1');
+                INSERT INTO agent_state(agent_id, since, terminal)
+                  VALUES ('ag_p1', 1, 'p1'),
+                         ('ag_p2', 1, 'p2'),
+                         ('ag_p3', 1, 'p1');
                  INSERT INTO controller_condition_acks(agent_id, flight_id, condition, hold_number)
                    VALUES ('ag_c1', 'fl_0000000000000001', 'idle', NULL),
                           ('ag_c1', 'fl_0000000000000001', 'blocked', NULL),

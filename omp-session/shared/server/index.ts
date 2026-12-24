@@ -45,14 +45,11 @@ export function fixedServerErrorMessage(error: ClientError): string {
 		case "invalid_input":
 		case "validation_error":
 			return "the airport server refused the request";
-		case "not_implemented":
-			return "this operation is not available on the airport server";
 	}
 	if (error.status === 401) return "the airport server refused this session's token";
 	if (error.status === 403) return "the airport server refused this action";
 	if (error.status === 404) return "not found on the airport server";
 	if (error.status === 409) return "the airport server reported a conflict";
-	if (error.status === 501) return "this operation is not available on the airport server";
 	if (error.status >= 400 && error.status < 500) return "the airport server refused the request";
 	return "the airport server returned an error";
 }

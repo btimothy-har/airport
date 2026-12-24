@@ -241,6 +241,7 @@ pub(crate) fn git_exec(
         RunOptions {
             cwd: None,
             env: &env,
+            env_remove: &[],
             timeout,
             stdin_file,
         },
@@ -261,6 +262,10 @@ pub fn subfolder_of(root: &Path, target: &Path) -> Option<String> {
 }
 
 pub(crate) fn start_point(ctx: &CopyContext<'_>, place: &Repo) -> Result<String, CopyError> {
+    with_repo_fetch_lock(&place.main, || start_point_locked(ctx, place))
+}
+
+fn start_point_locked(ctx: &CopyContext<'_>, place: &Repo) -> Result<String, CopyError> {
     let git = Git {
         ctx,
         dir: &place.main,
@@ -456,6 +461,12 @@ pub use remove::{PATCH_DAYS, RemoveResult, drop_fresh, remove_copy};
 #[cfg(test)]
 mod remove_tests;
 
+mod controller;
+pub use controller::{
+    ControllerCheckout, ControllerCheckoutState, check_controller_checkout,
+    controller_checkout_path, make_controller_checkout, remove_controller_checkout_on_abort,
+};
+
 mod partial;
 pub use partial::{PlaceSettings, ServerCopyOptions, make_copy};
 
@@ -468,7 +479,7 @@ mod setup_rollback_tests;
 #[cfg(test)]
 mod gap_tests;
 mod worktree_lock;
-use worktree_lock::with_repo_worktree_lock;
+use worktree_lock::{with_repo_fetch_lock, with_repo_worktree_lock};
 
 pub mod nested;
 pub use nested::{

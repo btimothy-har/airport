@@ -475,7 +475,7 @@ describe("server sign-in tokens and role auth", () => {
 		expect((await fetch(`${url}/api/v1/events`, { headers: { cookie } })).status).toBe(401);
 	});
 
-	test("scopes tower reads for controller and pilot and protects workspace 501 stubs", async () => {
+	test("scopes tower reads for controller and pilot", async () => {
 		const home = mkHome();
 		const { url, token } = await startServer(home);
 		const createdIds: string[] = [];
@@ -525,17 +525,6 @@ describe("server sign-in tokens and role auth", () => {
 		expect((await fetch(`${url}/api/v1/towers/${t2}`, { headers: bearer(ctrl1) })).status).toBe(403);
 		expect((await fetch(`${url}/api/v1/towers/${t1}`, { headers: bearer(pilot1) })).status).toBe(200);
 		expect((await fetch(`${url}/api/v1/towers/${t2}`, { headers: bearer(pilot1) })).status).toBe(403);
-
-		for (const [method, p] of [
-			["PATCH", `/api/v1/towers/${t1}/workspace/channels/1`],
-			["POST", `/api/v1/towers/${t1}/workspace/channels/1/archive`],
-			["POST", `/api/v1/towers/${t1}/workspace/messages/1/move`],
-		] as const) {
-			expect((await fetch(`${url}${p}`, { method })).status, `unauth ${method} ${p}`).toBe(401);
-			expect((await fetch(`${url}${p}`, { method, headers: bearer(pilot1) })).status, `pilot ${method} ${p}`).toBe(403);
-			expect((await fetch(`${url}${p}`, { method, headers: bearer(ctrl1) })).status, `ctrl ${method} ${p}`).toBe(501);
-			expect((await fetch(`${url}${p}`, { method, headers: bearer(token) })).status, `human ${method} ${p}`).toBe(501);
-		}
 	});
 
 	test("bootstraps 0600 human-token in 0700 XDG_CONFIG_HOME/airport without touching server home", async () => {

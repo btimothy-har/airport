@@ -15,7 +15,7 @@ async fn callsign_pick_avoids_other_tower_flights_and_open_ticket_reserved_names
                 "INSERT INTO towers (id, place_key, label, created_at) VALUES ('tw_2', '/other', '', 1000);
                  INSERT INTO tower_state (tower_id, ended_at) VALUES ('tw_2', NULL);
                  INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES ('ag_c000000000000002', 'tw_2', NULL, 'controller', 1000);
-                 INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab) VALUES ('ag_c000000000000002', 0, 1000, NULL, NULL, NULL);",
+                 INSERT INTO agent_state (agent_id, since, terminal, tab) VALUES ('ag_c000000000000002', 1000, NULL, NULL);",
             )
             .map_err(internal)?;
             let tx = c.unchecked_transaction().map_err(internal)?;
@@ -40,8 +40,8 @@ async fn callsign_pick_avoids_other_tower_flights_and_open_ticket_reserved_names
                     .map_err(internal)?;
                 let mut stmt_as = tx
                     .prepare(
-                        "INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab)
-                         VALUES (?1, 0, 1, NULL, 't', NULL)",
+                        "INSERT INTO agent_state (agent_id, since, terminal, tab)
+                         VALUES (?1, 1, 't', NULL)",
                     )
                     .map_err(internal)?;
                 let mut idx: u64 = 1;
@@ -109,8 +109,8 @@ async fn callsign_pick_avoids_other_tower_flights_and_open_ticket_reserved_names
             )
             .map_err(internal)?;
             c.execute(
-                "INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab)
-                 VALUES ('ag_000000000000ffff', 0, 1, NULL, 't', NULL)",
+                "INSERT INTO agent_state (agent_id, since, terminal, tab)
+                 VALUES ('ag_000000000000ffff', 1, 't', NULL)",
                 [],
             )
             .map_err(internal)
@@ -163,8 +163,8 @@ async fn done_ticket_with_later_controller_note_still_reserves_finishing_flight_
             )
             .map_err(internal)?;
             c.execute(
-                "INSERT INTO agent_state (agent_id, present, since, terminal)
-                 VALUES ('ag_0000000000000013', 0, 1000, 't0')",
+                "INSERT INTO agent_state (agent_id, since, terminal)
+                 VALUES ('ag_0000000000000013', 1000, 't0')",
                 [],
             )
             .map_err(internal)?;
@@ -223,7 +223,7 @@ async fn callsign_pick_prefers_bird_not_already_used_by_this_tower() {
                 "INSERT INTO towers (id, place_key, label, created_at) VALUES ('tw_2', '/other', '', 1000);
                  INSERT INTO tower_state (tower_id, ended_at) VALUES ('tw_2', NULL);
                  INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES ('ag_c000000000000002', 'tw_2', NULL, 'controller', 1000);
-                 INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab) VALUES ('ag_c000000000000002', 0, 1000, NULL, NULL, NULL);",
+                 INSERT INTO agent_state (agent_id, since, terminal, tab) VALUES ('ag_c000000000000002', 1000, NULL, NULL);",
             )
             .map_err(internal)?;
             c.execute(
@@ -245,8 +245,8 @@ async fn callsign_pick_prefers_bird_not_already_used_by_this_tower() {
             )
             .map_err(internal)?;
             c.execute(
-                "INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab)
-                 VALUES ('ag_0000000000010000', 0, 1, NULL, 't', NULL)",
+                "INSERT INTO agent_state (agent_id, since, terminal, tab)
+                 VALUES ('ag_0000000000010000', 1, 't', NULL)",
                 [],
             )
             .map_err(internal)?;
@@ -272,8 +272,8 @@ async fn callsign_pick_prefers_bird_not_already_used_by_this_tower() {
                     .map_err(internal)?;
                 let mut stmt_as = tx
                     .prepare(
-                        "INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab)
-                         VALUES (?1, 0, 1, NULL, 't', NULL)",
+                        "INSERT INTO agent_state (agent_id, since, terminal, tab)
+                         VALUES (?1, 1, 't', NULL)",
                     )
                     .map_err(internal)?;
                 let mut idx: u64 = 0x20000;
@@ -340,10 +340,10 @@ async fn excluded_callsigns_keeps_open_and_ticket_reserved_but_not_unreserved_cl
                    VALUES ('ag_0000000000000001', 'tw_1', 'fl_0000000000000001', 'pilot', 1),
                           ('ag_0000000000000002', 'tw_1', 'fl_0000000000000002', 'pilot', 1),
                           ('ag_0000000000000003', 'tw_1', 'fl_0000000000000003', 'pilot', 1);
-                 INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab)
-                   VALUES ('ag_0000000000000001', 0, 1, NULL, 't1', NULL),
-                          ('ag_0000000000000002', 0, 1, NULL, 't2', NULL),
-                          ('ag_0000000000000003', 0, 1, NULL, 't3', NULL);",
+                INSERT INTO agent_state (agent_id, since, terminal, tab)
+                  VALUES ('ag_0000000000000001', 1, 't1', NULL),
+                         ('ag_0000000000000002', 1, 't2', NULL),
+                         ('ag_0000000000000003', 1, 't3', NULL);",
             )
             .map_err(internal)
         })

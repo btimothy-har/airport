@@ -71,7 +71,7 @@ async function waitUntil(pred: () => Promise<boolean> | boolean, timeoutMs = 500
 async function waitForRecordedTerminal(ctx: FlightCtx) {
 	await waitUntil(async () => {
 		const plan = (await api<Plan>(ctx.srv, ctx.ctrl, "GET", `/api/v1/plans/by-flight/${ctx.flightId}`)).body;
-		return Boolean(plan.steps[0]?.check_state?.terminal);
+		return Boolean(plan.steps[0]?.checker_agent_id && plan.steps[0]?.check_state?.result_file);
 	});
 }
 

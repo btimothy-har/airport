@@ -239,14 +239,14 @@ impl LaunchTurn {
     /// on drop.
     pub async fn acquire(
         &self,
-        flight_id: &str,
+        flight_label: &str,
         wait_limit: Duration,
     ) -> Result<LaunchTurnGuard<'_>, String> {
         let guard = tokio::time::timeout(wait_limit, self.last_settled.lock())
             .await
             .map_err(|_| {
                 format!(
-                    "flight {flight_id} did not start: other launches held the launch turn for a minute: try again shortly"
+                    "flight {flight_label} did not start: other launches held the launch turn for a minute: try again shortly"
                 )
             })?;
         if let Some(settled) = *guard {

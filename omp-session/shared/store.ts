@@ -132,7 +132,7 @@ export interface SessionStore {
 	colourLabel(space: string, name: string, colour: LabelColour): Promise<Label>;
 	closeTicket(space: string, id: number, as: CloseReason, text?: string): Promise<Ticket>;
 	labelsInUse(space: string, repos: readonly string[]): Promise<LabelInUse[]>;
-	placesFiledBy(space: string, author: string): Promise<{ key: string; label: string }[]>;
+	placesFiledBy(space: string, author?: string): Promise<{ key: string; label: string }[]>;
 
 	// Inbox & controller state
 	inbox(space: string, opts?: { includeStatus?: boolean }): Promise<SessionInbox>;

@@ -162,7 +162,7 @@ export interface RecordedCall {
 	body: unknown;
 }
 
-/** Wraps `fetch` so tests can verify exact method, URL, query, auth header, and JSON body even when the server answers 501. */
+/** Wraps `fetch` so tests can verify exact method, URL, query, auth header, and JSON body even when the server returns an error. */
 export function recordFetch(): { calls: RecordedCall[]; fetch: FetchLike } {
 	const calls: RecordedCall[] = [];
 	const wrapped: FetchLike = async (input, init) => {

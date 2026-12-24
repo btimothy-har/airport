@@ -123,7 +123,7 @@ export function openEventStream(http: HttpClient, options: EventStreamOptions): 
 					signal: ac.signal,
 				});
 				if (!res.ok) {
-					const err = await parseErrorResponse(res, "GET", "/api/v1/events");
+					const err = await parseErrorResponse(res);
 					if (res.status === 401 || res.status === 403 || res.status === 409) {
 						rejectReady(err);
 						reportError(err);

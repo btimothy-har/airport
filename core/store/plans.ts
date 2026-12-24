@@ -13,7 +13,7 @@ export type ItemDisposition = "fixed" | "declined" | "actioned" | "ignored" | "d
 export interface ItemHistoryEntry { at: number; by: Who; event: ItemEvent; places?: string[]; text?: string; look?: number }
 export interface Item { id: string; kind: ItemKind; title: string; evidence: string; state: ItemState; history: ItemHistoryEntry[]; duplicateOf?: string }
 export interface ItemAnswer { item: string; disposition: ItemDisposition; places?: string[]; reason?: string; duplicateOf?: string }
-export interface StepCheckState { look: number; terminal?: string; resultFile?: string; attempt: number; patchId?: string; wholeChange: boolean; startedAt: number }
+export interface StepCheckState { look: number; resultFile?: string; attempt: number; patchId?: string; wholeChange: boolean; startedAt: number }
 export interface StepPatch { patchId: string; added: number; deleted: number; file?: string }
 export type EndOutcome = "completed" | "await_pilot_answers" | "held_for_pilot" | "held_for_controller";
 export interface BlockingItemView { id: string; title: string; evidence: string }
