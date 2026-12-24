@@ -472,8 +472,7 @@ mod setup_rollback_tests;
 #[cfg(test)]
 mod gap_tests;
 mod worktree_lock;
-pub use worktree_lock::with_repo_fetch_lock;
-use worktree_lock::with_repo_worktree_lock;
+use worktree_lock::{with_repo_fetch_lock, with_repo_worktree_lock};
 
 pub mod nested;
 pub use nested::{

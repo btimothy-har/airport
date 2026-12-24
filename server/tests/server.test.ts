@@ -212,7 +212,7 @@ describe("airport HTTP server", () => {
 		const stderr = await new Response(proc.stderr as ReadableStream).text();
 		expect(stdout).toBe("");
 		expect(stderr).toContain(
-			"this database was made by another build of the airport (schema version 99, this build uses 1): move it and its person token aside to start fresh",
+			"this database was made by another build of the airport (schema version 99, this build uses 2): move it and its person token aside to start fresh",
 		);
 		expect(fs.statSync(home).mode & 0o777).toBe(0o755);
 		expect(fs.statSync(dbPath).mode & 0o777).toBe(0o644);
@@ -293,19 +293,19 @@ describe("airport HTTP server", () => {
 	});
 
 	test("server ignores AIRPORT_HOME and leaves its folder and database untouched", async () => {
-		const legacyHome = mkHome();
-		const legacyDb = path.join(legacyHome, "airport.db");
-		const db = new Database(legacyDb);
+		const otherHome = mkHome();
+		const otherDb = path.join(otherHome, "airport.db");
+		const db = new Database(otherDb);
 		db.exec("PRAGMA user_version = 99");
 		db.close();
-		fs.chmodSync(legacyDb, 0o644);
-		fs.chmodSync(legacyHome, 0o755);
-		const beforeBytes = fs.readFileSync(legacyDb);
+		fs.chmodSync(otherDb, 0o644);
+		fs.chmodSync(otherHome, 0o755);
+		const beforeBytes = fs.readFileSync(otherDb);
 
 		const xdgState = mkHome();
 		const serverHome = path.join(xdgState, "airport-server");
 		const env = testServerEnv(xdgState, {
-			AIRPORT_HOME: legacyHome,
+			AIRPORT_HOME: otherHome,
 			XDG_STATE_HOME: xdgState,
 			AIRPORT_SERVER_HOME: undefined,
 			AIRPORT_ADMIN_TOKEN_FILE: path.join(serverHome, "human-token"),
@@ -323,10 +323,10 @@ describe("airport HTTP server", () => {
 		const res = await fetch(`${url}/api/v1/health`);
 		expect(res.status).toBe(200);
 
-		expect(fs.statSync(legacyHome).mode & 0o777).toBe(0o755);
-		expect(fs.statSync(legacyDb).mode & 0o777).toBe(0o644);
-		expect(fs.readFileSync(legacyDb).equals(beforeBytes)).toBe(true);
-		expect(fs.readdirSync(legacyHome)).toEqual(["airport.db"]);
+		expect(fs.statSync(otherHome).mode & 0o777).toBe(0o755);
+		expect(fs.statSync(otherDb).mode & 0o777).toBe(0o644);
+		expect(fs.readFileSync(otherDb).equals(beforeBytes)).toBe(true);
+		expect(fs.readdirSync(otherHome)).toEqual(["airport.db"]);
 	});
 
 	test("tower CRUD persists across restart and validates bad, duplicate, and missing requests", async () => {

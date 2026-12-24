@@ -1,4 +1,4 @@
-//! Append-only session run storage backed by `sessions`, `agents`, and `agent_state`.
+//! Append-only session run storage backed by `sessions` and `agents`.
 
 use crate::agents::sessions::contract::{
     AgentId, SessionEndedReason, SessionId, SessionPresence, SessionView, UpdateSessionRequest,
@@ -299,11 +299,6 @@ pub(crate) fn end_sessions_for_agents_tx(
             let sid = SessionId::new(sid_str);
             tx.execute("UPDATE sessions SET ended_at = ?2, ended_reason = ?3 WHERE id = ?1 AND ended_at IS NULL", params![sid.as_str(), now, reason_str])
                 .map_err(internal)?;
-            tx.execute(
-                "UPDATE agent_state SET present = 0, current_session_id = NULL WHERE agent_id = ?1",
-                params![agent_id.as_str()],
-            )
-            .map_err(internal)?;
             ended.push(load_session_view_conn(tx, &sid)?);
         }
     }
