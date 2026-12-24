@@ -289,7 +289,7 @@ describe("session conversation switch and set-once identity fields", () => {
 		]);
 	});
 
-	test("same-value re-register and PATCH are idempotent no-ops; overwriting set omp_session_id, worktree, or transcript_path returns 409", async () => {
+	test("same-value re-register and PATCH are idempotent no-ops; overwriting set omp_session_id returns 409 while a later different worktree leaves the row untouched", async () => {
 		const { url, token } = await startServer();
 		const jh = { ...bearer(token), "content-type": "application/json" };
 
@@ -352,47 +352,56 @@ describe("session conversation switch and set-once identity fields", () => {
 		});
 		expect(samePatch.status).toBe(200);
 
-		// Overwriting any already-set field via PATCH returns 409 Conflict.
-		for (const body of [
-			{ terminal: "t1", omp_session_id: "omp-other" },
-			{ terminal: "t1", worktree: "/wt/other" },
-			{ terminal: "t1", transcript_path: "/t/other.jsonl" },
-		]) {
-			const res = await fetch(`${url}/api/v1/towers/${tower.id}/sessions/${s1.id}`, {
-				method: "PATCH",
-				headers: jh,
-				body: JSON.stringify(body),
-			});
-			expect(res.status).toBe(409);
-		}
+		// Overwriting omp_session_id via PATCH returns 409 Conflict.
+		const ompPatchConflict = await fetch(`${url}/api/v1/towers/${tower.id}/sessions/${s1.id}`, {
+			method: "PATCH",
+			headers: jh,
+			body: JSON.stringify({ terminal: "t1", omp_session_id: "omp-other" }),
+		});
+		expect(ompPatchConflict.status).toBe(409);
 
-		// Overwriting transcript_path on same conversation + worktree via POST returns 409 Conflict.
-		const tpConflict = await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, {
+		// A later POST or PATCH naming a different worktree (or transcript_path) for an already-homed live row
+		// leaves the row untouched: no new row, no 409, and original worktree/transcript_path preserved.
+		const diffWtPost = await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, {
 			method: "POST",
 			headers: jh,
-			body: JSON.stringify({ agent_id: f1.pilot_agent_id, terminal: "t1", run_id: "r1", omp_session_id: "omp-1", transcript_path: "/t/other.jsonl" }),
+			body: JSON.stringify({
+				agent_id: f1.pilot_agent_id,
+				terminal: "t1",
+				run_id: "r1",
+				omp_session_id: "omp-1",
+				worktree: "/wt/other",
+				transcript_path: "/t/other.jsonl",
+			}),
 		});
-		expect(tpConflict.status).toBe(409);
+		expect(diffWtPost.status).toBe(201);
+		expect((await diffWtPost.json()) as SessionView).toMatchObject({
+			id: s1.id,
+			worktree: "/wt/a",
+			transcript_path: "/t/1.jsonl",
+			omp_session_id: "omp-1",
+			presence: "live",
+			ended_reason: null,
+		});
 
-		// Switching to a different working copy in the same conversation via POST opens a new row
-		// (old row ended 'switched' with /wt/a intact, new row live with /wt/b and same omp-1).
-		const wtSwitchRes = await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, {
-			method: "POST",
+		const diffWtPatch = await fetch(`${url}/api/v1/towers/${tower.id}/sessions/${s1.id}`, {
+			method: "PATCH",
 			headers: jh,
-			body: JSON.stringify({ agent_id: f1.pilot_agent_id, terminal: "t1", run_id: "r1", omp_session_id: "omp-1", worktree: "/wt/b" }),
+			body: JSON.stringify({ terminal: "t1", worktree: "/wt/other", transcript_path: "/t/other.jsonl" }),
 		});
-		expect(wtSwitchRes.status).toBe(201);
-		const s2 = (await wtSwitchRes.json()) as SessionView;
-		expect(s2.id).not.toBe(s1.id);
-		expect(s2).toMatchObject({ run_id: "r1", omp_session_id: "omp-1", worktree: "/wt/b", presence: "live", ended_reason: null });
-		const rowsAfterWt = (
+		expect(diffWtPatch.status).toBe(200);
+		expect((await diffWtPatch.json()) as SessionView).toMatchObject({
+			id: s1.id,
+			worktree: "/wt/a",
+			transcript_path: "/t/1.jsonl",
+		});
+
+		const rowsAfterDiffWt = (
 			(await (
 				await fetch(`${url}/api/v1/towers/${tower.id}/sessions?agent_id=${f1.pilot_agent_id}`, { headers: bearer(token) })
 			).json()) as SessionViewListResponse
 		).sessions;
-		expect(rowsAfterWt.map(r => [r.id, r.worktree, r.omp_session_id, r.presence, r.ended_reason])).toEqual([
-			[s1.id, "/wt/a", "omp-1", "ended", "switched"],
-			[s2.id, "/wt/b", "omp-1", "live", null],
-		]);
+		expect(rowsAfterDiffWt).toHaveLength(1);
+		expect(rowsAfterDiffWt[0]).toMatchObject({ id: s1.id, worktree: "/wt/a", omp_session_id: "omp-1", presence: "live" });
 	});
 });

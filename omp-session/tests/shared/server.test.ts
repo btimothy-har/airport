@@ -181,7 +181,7 @@ describe("omp-session against the server", () => {
 		expect(await store.sessionRow(flight.space, sessionName)).toEqual({
 			key: sessionName,
 			terminal: "t7",
-			worktree: moved,
+			worktree: flight.dir,
 			omp: "omp-2",
 		});
 	});
