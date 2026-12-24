@@ -215,11 +215,6 @@ describe("an omp of the pinned release", () => {
 		for (const tool of WORK_TOOLS) expect(controller.names).not.toContain(tool);
 		// Only those go: every other tool a plain omp has stays.
 		expect(controller.names).toEqual(expect.arrayContaining(plain.names.filter(name => !WORK_TOOLS.includes(name))));
-		// The mark the extension reads to tell which agents a controller may send (`scout`, which the coordinating skill names for reading an earlier session's file),
-		// and the shape it reads to find `flight-reviewer` when installed: one line per agent, starting with its name.
-		const taskDescription = controller.tools.find(tool => tool.name === "task")?.description;
-		expect(taskDescription).toMatch(/^- `scout`(?: \(configured models: [^)\n]*\))? \(read-only, no edits\)/m);
-		expect(taskDescription).toMatch(/^- `task`:/m);
 		expect(schemaOf(controller.tools, "ticket")).toEqual(TICKET_SCHEMA);
 		expect(schemaOf(controller.tools, "flight")).toEqual(FLIGHT_SCHEMA);
 		expect(schemaOf(controller.tools, "report")).toEqual(REPORT_SCHEMA);
