@@ -393,7 +393,7 @@ pub fn end_tower(
             "UPDATE agent_state
              SET tab = NULL,
                  since = CASE
-                     WHEN EXISTS (SELECT 1 FROM sessions s WHERE s.agent_id = agent_state.agent_id AND s.ended_at IS NULL) THEN ?2
+                    WHEN EXISTS (SELECT 1 FROM sessions s WHERE s.agent_id = agent_state.agent_id AND s.ended_at IS NULL) THEN ?2
                      ELSE since
                  END
              WHERE agent_id IN (SELECT id FROM agents WHERE tower_id = ?1)",
@@ -458,8 +458,9 @@ pub(crate) fn evaluate_flight_conditions(
                             ELSE t.updated_at
                         END)
                         FROM tickets t
+                        LEFT JOIN agents ha ON ha.id = t.holding_agent_id
                         WHERE (t.state IN ('claimed', 'blocked')
-                              AND t.holding_agent_id = pa.id)
+                              AND ha.flight_id = f.id)
                            OR (t.place_key = ?2
                                AND t.state = 'ready'
                                AND t.holder_kind IS NULL

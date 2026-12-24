@@ -176,15 +176,15 @@ describe("towers identity and state split", () => {
 			method: "POST",
 			headers: { ...bearer(token), "content-type": "application/json" },
 			body: JSON.stringify({
-				place_key: "/work/monorepo/packages/web",
+				place_key: "/work/app/web",
 				label: "web",
-				repo: { key: "/work/monorepo/.git", label: "monorepo", main: "/work/monorepo" },
+				repo: { key: "/work/app/.git", label: "app", main: "/work/app" },
 			}),
 		});
 		expect(createdRes.status).toBe(201);
 		const created = (await createdRes.json()) as Tower;
 		expect(created.label).toBe("web");
-		expect(created.repo?.label).toBe("monorepo");
+		expect(created.repo?.label).toBe("app");
 
 		const fetchedRes = await fetch(`${url}/api/v1/towers/${created.id}`, {
 			headers: bearer(token),
@@ -192,7 +192,7 @@ describe("towers identity and state split", () => {
 		expect(fetchedRes.status).toBe(200);
 		const fetched = (await fetchedRes.json()) as Tower;
 		expect(fetched.label).toBe("web");
-		expect(fetched.repo?.label).toBe("monorepo");
+		expect(fetched.repo?.label).toBe("app");
 	});
 
 	test("end_tower updates controller.since only when the controller had a live session", async () => {

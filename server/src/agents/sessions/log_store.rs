@@ -1,4 +1,4 @@
-//! Append-only session run storage backed by `sessions`, `agents`, and `agent_state`.
+//! Append-only session run storage backed by `sessions` and `agents`.
 
 use crate::agents::sessions::contract::{
     AgentId, SessionEndedReason, SessionId, SessionPresence, SessionView, UpdateSessionRequest,
