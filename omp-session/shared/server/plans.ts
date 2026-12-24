@@ -120,7 +120,7 @@ export function serverPlans(client: AirportClient): PlansDomain {
 							if (error instanceof ClientError && error.code === "network_error") {
 								throw new PlanEndInterruptedError(stepId, "lost_connection", delivery, { cause: error });
 							}
-							if (error instanceof ClientError && error.status >= 500 && error.status !== 501) {
+							if (error instanceof ClientError && error.status >= 500) {
 								throw new PlanEndInterruptedError(stepId, "server_error", delivery, { cause: error });
 							}
 						}

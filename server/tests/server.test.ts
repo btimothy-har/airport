@@ -211,8 +211,8 @@ describe("airport HTTP server", () => {
 		const stdout = await new Response(proc.stdout as ReadableStream).text();
 		const stderr = await new Response(proc.stderr as ReadableStream).text();
 		expect(stdout).toBe("");
-		expect(stderr).toContain(
-			"this database was made by another build of the airport (schema version 99, this build uses 4): move it and its person token aside to start fresh",
+		expect(stderr).toMatch(
+			/this database was made by another build of the airport \(schema version 99, this build uses \d+\): move it and its person token aside to start fresh/,
 		);
 		expect(fs.statSync(home).mode & 0o777).toBe(0o755);
 		expect(fs.statSync(dbPath).mode & 0o777).toBe(0o644);
@@ -702,24 +702,6 @@ describe("airport HTTP server", () => {
 			badStatus.stop(true);
 			badBody.stop(true);
 			silent.stop(true);
-		}
-	});
-	test("every unimplemented contract endpoint requires auth and answers 501 when authorized", async () => {
-		const home = mkHome();
-		const { url, auth } = await startServer(home);
-		const routes: [string, string][] = [
-			["PATCH", "/api/v1/towers/t1/workspace/channels/1"],
-			["POST", "/api/v1/towers/t1/workspace/channels/1/archive"],
-			["POST", "/api/v1/towers/t1/workspace/messages/1/move"],
-		];
-		for (const [method, route] of routes) {
-			expect((await fetch(`${url}${route}`, { method })).status, `unauth ${method} ${route}`).toBe(401);
-			const res = await fetch(`${url}${route}`, { method, headers: auth });
-			expect(res.status, `${method} ${route}`).toBe(501);
-			expect(await res.json(), `${method} ${route}`).toEqual({
-				error: "not_implemented",
-				message: "not implemented in this stage",
-			});
 		}
 	});
 

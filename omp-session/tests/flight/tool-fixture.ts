@@ -170,7 +170,7 @@ export function createToolFixture() {
 				if (req.method === "POST" && endMatch) {
 					const stepId = decodeURIComponent(endMatch[1]!);
 					if (handlers.onEnd) return handlers.onEnd(stepId, body!, req);
-					return json({ error: "not_implemented", message: "unhandled end" }, 501);
+					return json({ error: "internal", message: "unhandled end" }, 500);
 				}
 				const stepMatch = /^\/api\/v1\/plans\/\d+\/steps\/([^/]+)$/.exec(url.pathname);
 				if (req.method === "GET" && stepMatch) {
