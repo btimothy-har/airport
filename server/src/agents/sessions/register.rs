@@ -249,9 +249,12 @@ pub fn register_session(
                 let is_conversation_switch = live_omp.is_some()
                     && req.omp_session_id.is_some()
                     && req.omp_session_id != live_omp;
-                if is_conversation_switch {
-                    // Conversation switch in the same process: end current row with 'switched'
-                    // (preserving its omp_session_id) and open a brand-new row with unbroken presence.
+                let is_worktree_switch = live_worktree.is_some()
+                    && req.worktree.is_some()
+                    && req.worktree != live_worktree;
+                if is_conversation_switch || is_worktree_switch {
+                    // Conversation or working-copy switch in the same process: end current row with 'switched'
+                    // (preserving its omp_session_id and worktree) and open a brand-new row with unbroken presence.
                     tx.execute(
                         "UPDATE sessions SET ended_at = ?2, ended_reason = 'switched' WHERE id = ?1 AND ended_at IS NULL",
                         params![live_id.as_str(), now],
@@ -260,6 +263,12 @@ pub fn register_session(
                     let new_id = mint_session_id()?;
                     let new_terminal = effective_terminal.or(live_terminal);
                     let new_worktree = req.worktree.or(live_worktree);
+                    let new_omp = req.omp_session_id.or(live_omp);
+                    let new_transcript = if is_conversation_switch {
+                        req.transcript_path
+                    } else {
+                        req.transcript_path.or(live_transcript)
+                    };
                     tx.execute(
                         "INSERT INTO sessions (id, agent_id, run_id, terminal, worktree, omp_session_id, transcript_path, started_at, ended_at, ended_reason)
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, NULL)",
@@ -269,8 +278,8 @@ pub fn register_session(
                             live_run,
                             new_terminal,
                             new_worktree,
-                            req.omp_session_id,
-                            req.transcript_path,
+                            new_omp,
+                            new_transcript,
                             now
                         ],
                     )
@@ -284,14 +293,7 @@ pub fn register_session(
                     let evs = vec![insert_presence_event(&tx, cfg, tower_id, &view, now)?];
                     (view, None, evs)
                 } else {
-                    // Same conversation: fill-when-NULL only; refuse overwriting an already-set value.
-                    if let (Some(req_wt), Some(cur_wt)) = (req.worktree.as_deref(), live_worktree.as_deref())
-                        && req_wt != cur_wt
-                    {
-                        return Err(StoreError::Conflict(
-                            "session worktree cannot be overwritten".into(),
-                        ));
-                    }
+                    // Same conversation and working copy: fill-when-NULL only; refuse overwriting transcript_path.
                     if let (Some(req_tp), Some(cur_tp)) = (req.transcript_path.as_deref(), live_transcript.as_deref())
                         && req_tp != cur_tp
                     {

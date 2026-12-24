@@ -68,11 +68,14 @@ describe("the flight's session", () => {
 		expect(await sessionRowOf(otherFlight, otherTower, otherKey)).toMatchObject({ key: otherKey, terminal: "t7", worktree: otherFlight.dir, omp_session_id: "omp-1" });
 	});
 
-	test("a flight started in main fills its worktree once as the real path on its first turn, and does not touch other flights", async () => {
+	test("a flight started in main fills its worktree once on its first turn, and moving to a second working copy opens a new session row cleanly without touching other flights", async () => {
 		const main = fs.realpathSync(os.tmpdir());
 		const flight = await boot({ ...FLIGHT_ENV, AIRPORT_MAIN: main });
-		const first = path.join(flight.dir, "first");
-		fs.mkdirSync(first);
+		const [first, second] = ["first", "second"].map(name => {
+			const folder = path.join(flight.dir, name);
+			fs.mkdirSync(folder);
+			return folder;
+		});
 		const link = path.join(flight.dir, "link");
 		fs.symlinkSync(first, link);
 		await upsertAlphaFlight(flight, "a", "t7");
@@ -90,6 +93,13 @@ describe("the flight's session", () => {
 		// Re-running turns in the same real folder (directly or via symlink) is a no-op.
 		expect(await turn(first)).toBeUndefined();
 		expect(await turn(link)).toBeUndefined();
+		// Moving to a different working copy in the same conversation opens a new session row cleanly (no 409 / refusal).
+		const rowBeforeMove = await sessionRowOf(flight);
+		expect(await turn(second)).toBeUndefined();
+		const rowsAfterMove = (await flight.server!.admin.agents.listSessions(flight.space, sessionKeyOf(flight))).filter(r => r.key === sessionKeyOf(flight));
+		expect(rowsAfterMove).toHaveLength(2);
+		expect(rowsAfterMove[0]).toMatchObject({ id: rowBeforeMove!.id, worktree: first, omp_session_id: "omp-1", presence: "ended", ended_reason: "switched" });
+		expect(rowsAfterMove[1]).toMatchObject({ worktree: second, omp_session_id: "omp-1", presence: "live", ended_reason: null, run_id: rowBeforeMove!.run_id });
 		// The rows of another flight in another terminal, and of another flight in this one, are not touched.
 		expect((await sessionRowOf(flight, flight.space, sessionKeyOf(flight, "c", "t9")))?.worktree).toBeNull();
 		expect((await sessionRowOf(flight, flight.space, sessionKeyOf(flight, "b", "t7")))?.worktree).toBeNull();

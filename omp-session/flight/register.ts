@@ -63,7 +63,7 @@ export function registerFlight(s: AirportSession): void {
 		const transcriptPath = ctx.sessionManager.getSessionFile?.()?.trim() || undefined;
 		// Resolve to the Git worktree root so nested-folder flights align with `flight.copy.path`, `isMain` and `othersInWorktree`.
 		const folder = placeWorktree ? worktreeRoot(ctx.cwd) : undefined;
-		if (!registered || identified !== id) {
+		if (!registered || identified !== id || (folder && placed !== undefined && placed !== folder)) {
 			lastRegisterOpts = {
 				...(id ? { ompSessionId: id } : {}),
 				...(folder ? { worktree: folder } : {}),
@@ -74,7 +74,7 @@ export function registerFlight(s: AirportSession): void {
 			if (folder) placed = folder;
 			return;
 		}
-		if (folder && placed !== folder) {
+		if (folder && placed === undefined) {
 			await store.placeSession(space, self, terminal, folder);
 			placed = folder;
 		}

@@ -366,17 +366,33 @@ describe("session conversation switch and set-once identity fields", () => {
 			expect(res.status).toBe(409);
 		}
 
-		// Overwriting worktree or transcript_path via same-conversation POST returns 409 Conflict.
-		for (const body of [
-			{ agent_id: f1.pilot_agent_id, terminal: "t1", run_id: "r1", omp_session_id: "omp-1", worktree: "/wt/other" },
-			{ agent_id: f1.pilot_agent_id, terminal: "t1", run_id: "r1", omp_session_id: "omp-1", transcript_path: "/t/other.jsonl" },
-		]) {
-			const res = await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, {
-				method: "POST",
-				headers: jh,
-				body: JSON.stringify(body),
-			});
-			expect(res.status).toBe(409);
-		}
+		// Overwriting transcript_path on same conversation + worktree via POST returns 409 Conflict.
+		const tpConflict = await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, {
+			method: "POST",
+			headers: jh,
+			body: JSON.stringify({ agent_id: f1.pilot_agent_id, terminal: "t1", run_id: "r1", omp_session_id: "omp-1", transcript_path: "/t/other.jsonl" }),
+		});
+		expect(tpConflict.status).toBe(409);
+
+		// Switching to a different working copy in the same conversation via POST opens a new row
+		// (old row ended 'switched' with /wt/a intact, new row live with /wt/b and same omp-1).
+		const wtSwitchRes = await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, {
+			method: "POST",
+			headers: jh,
+			body: JSON.stringify({ agent_id: f1.pilot_agent_id, terminal: "t1", run_id: "r1", omp_session_id: "omp-1", worktree: "/wt/b" }),
+		});
+		expect(wtSwitchRes.status).toBe(201);
+		const s2 = (await wtSwitchRes.json()) as SessionView;
+		expect(s2.id).not.toBe(s1.id);
+		expect(s2).toMatchObject({ run_id: "r1", omp_session_id: "omp-1", worktree: "/wt/b", presence: "live", ended_reason: null });
+		const rowsAfterWt = (
+			(await (
+				await fetch(`${url}/api/v1/towers/${tower.id}/sessions?agent_id=${f1.pilot_agent_id}`, { headers: bearer(token) })
+			).json()) as SessionViewListResponse
+		).sessions;
+		expect(rowsAfterWt.map(r => [r.id, r.worktree, r.omp_session_id, r.presence, r.ended_reason])).toEqual([
+			[s1.id, "/wt/a", "omp-1", "ended", "switched"],
+			[s2.id, "/wt/b", "omp-1", "live", null],
+		]);
 	});
 });
