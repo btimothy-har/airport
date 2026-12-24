@@ -86,6 +86,16 @@ pub fn validate_place_key(label: &str, raw: &str) -> Result<String, String> {
     Ok(raw.to_owned())
 }
 
+/// Derives a short display label from a canonical `place_key` (its final path segment, or `"/"`).
+pub fn place_label_from_key(place_key: &str) -> String {
+    std::path::Path::new(place_key)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("/")
+        .to_string()
+}
+
 /// Mints a globally unique flight identity (`fl_` + 16 lowercase hex digits).
 pub fn mint_flight_id() -> Result<airport_protocol::FlightId, crate::store::StoreError> {
     let mut bytes = [0u8; 8];

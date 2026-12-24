@@ -354,7 +354,6 @@ export async function boot(
 				const place = opts.place;
 				const created = await admin.agents.createTower({
 					place_key: place?.key ?? ALPHA.main,
-					folder: place?.path ?? ALPHA.main,
 					label: TOWER.label,
 				});
 				effectiveSpace = created.id;

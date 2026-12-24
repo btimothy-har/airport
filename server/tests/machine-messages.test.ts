@@ -70,7 +70,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/messages", () => {
 		const pilotC = await mint("pilot", towerId, larkId, "t3");
 		const tk = await api<{ id: number }>(srv, srv.humanToken, "POST", "/api/v1/tickets", {
 			place_key: place,
-			place_label: "Repo",
 			title: "held",
 			body: "body",
 		});
@@ -87,7 +86,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/messages", () => {
 	test("authorization and validation refusals table", async () => {
 		const { srv, towerId, place, ctrl, pilotA, mint, putFlight } = await setupMessageTower();
 		await putFlight("owl-1", "t1");
-		const tw2Res = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: `${place}-other`, folder: `${place}-other` });
+		const tw2Res = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: `${place}-other` });
 		expect(tw2Res.status).toBe(201);
 		const tw2 = tw2Res.body.id;
 		const otherCtrl = await mint("controller", tw2, null);

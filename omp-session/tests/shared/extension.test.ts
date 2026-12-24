@@ -203,7 +203,7 @@ describe("roles", () => {
 
 	test("a subagent files nothing and is shown no tickets", async () => {
 		const rig = await boot(CONTROLLER_ENV);
-		await rig.server!.admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "SECRET title", body: "SECRET body" });
+		await rig.server!.admin.tickets.create({ place_key: ALPHA.main, title: "SECRET title", body: "SECRET body" });
 		const sub = rig.ctx({ agent: { kind: "sub" } });
 		const outcomes = [await rig.run("ticket", { op: "list" }, sub), await rig.run("ticket", { op: "read", ticket: 1 }, sub), await rig.run("ticket", { op: "file", title: "t", text: "b" }, sub)];
 		expect(outcomes.map(outcome => outcome.text)).toEqual(Array(3).fill("Only a tower's controller and its flights use tickets."));
@@ -273,7 +273,7 @@ describe("the environment", () => {
 	test("git is started with the process's environment as it is at the call", async () => {
 		const flight = await boot(SERVER_FLIGHT_ENV);
 		const work = makeRepo(flight.dir, "work");
-		const id = (await flight.server!.admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Fix the parser", body: "Make it accept tabs." })).id;
+		const id = (await flight.server!.admin.tickets.create({ place_key: ALPHA.main, title: "Fix the parser", body: "Make it accept tabs." })).id;
 		await flight.server!.admin.tickets.postUpdate(id, { state: "ready", text: "" });
 		await flight.run("ticket", { op: "claim", ticket: id });
 		process.env.HC_PROBE = "at the third call";
@@ -298,7 +298,7 @@ describe("what holds whatever the operation", () => {
 		const controller = await polling();
 		const admin = controller.server!.admin;
 		await admin.agents.markInboxRead(controller.space, { cursor: 0, conditions: [] });
-		const id = (await admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "SECRET title", body: "SECRET body" })).id;
+		const id = (await admin.tickets.create({ place_key: ALPHA.main, title: "SECRET title", body: "SECRET body" })).id;
 		await admin.tickets.postUpdate(id, { state: "ready", text: "" });
 		await admin.tickets.postUpdate(id, { state: "claimed", text: "" });
 		await admin.tickets.postUpdate(id, { state: "claimed", text: "SECRET note" });
@@ -317,7 +317,7 @@ describe("what holds whatever the operation", () => {
 		const controller = await polling();
 		const flight = await boot(SERVER_FLIGHT_ENV);
 		const abroad = makeRepo(controller.dir, "abroad");
-		const seed = (rig: Rig, title = "Fix the parser") => rig.server!.admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title, body: "Make it accept tabs." });
+		const seed = (rig: Rig, title = "Fix the parser") => rig.server!.admin.tickets.create({ place_key: ALPHA.main, title, body: "Make it accept tabs." });
 		const id = (await seed(controller)).id;
 		const mine = (await seed(flight)).id;
 		const open = (await seed(flight, "Second")).id;

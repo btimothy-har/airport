@@ -91,8 +91,8 @@ fn flight_keyed_store_enforces_ownership_writes_updates_and_skips_noop_events() 
     store
         .with_conn(|conn| {
             conn.execute(
-                "INSERT INTO towers (id, place_key, folder, label, created_at)
-                 VALUES ('tw_1', 'pk', '/tmp/test', 'test', 1)",
+                "INSERT INTO towers (id, place_key, label, created_at)
+                 VALUES ('tw_1', 'pk', 'test', 1)",
                 [],
             )
             .map_err(crate::store::internal)?;

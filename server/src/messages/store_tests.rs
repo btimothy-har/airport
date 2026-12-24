@@ -33,7 +33,6 @@ fn test_store(label: &str) -> TestWorld {
         .create_tower(
             CreateTowerRequest {
                 place_key: "/tmp/repo".into(),
-                folder: Some("/tmp/repo".into()),
                 label: None,
                 workspace_id: None,
                 reports_enabled: None,

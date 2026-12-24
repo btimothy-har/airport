@@ -1378,13 +1378,11 @@ export interface components {
             /** Format: int64 */
             parent?: number | null;
             place_key: string;
-            place_label: string;
             title: string;
             waits_for?: number[] | null;
         };
         CreateTowerRequest: {
             controller?: null | components["schemas"]["ControllerRecord"];
-            folder?: string | null;
             label?: string | null;
             place_key: string;
             repo?: null | components["schemas"]["PlaceRef"];
@@ -1660,9 +1658,9 @@ export interface components {
             kind: components["schemas"]["PlanStepKind"];
         };
         NewFlightRequest: {
+            callsign?: null | components["schemas"]["Callsign"];
             charter: string;
             effort?: null | components["schemas"]["FlightEffort"];
-            id?: null | components["schemas"]["Callsign"];
             repo?: string | null;
             title: string;
         };
@@ -2257,7 +2255,6 @@ export interface components {
             created_at: number;
             /** Format: int64 */
             ended_at?: number | null;
-            folder: string;
             id: string;
             label: string;
             place_key: string;

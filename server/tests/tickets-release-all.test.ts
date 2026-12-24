@@ -94,8 +94,8 @@ describe("tickets release-all and lifecycle role matrix", () => {
 			terminal_key: "p",
 		});
 
-		const ticketA = await mkTicket(s.url, ctrlA, { place_key: "/work/demo-a", place_label: "Demo A", title: "Tower a work" });
-		const ticketAB = await mkTicket(s.url, s.humanToken, { place_key: "/work/demo-ab", place_label: "Demo AB", title: "Tower ab work" });
+		const ticketA = await mkTicket(s.url, ctrlA, { place_key: "/work/demo-a", title: "Tower a work" });
+		const ticketAB = await mkTicket(s.url, s.humanToken, { place_key: "/work/demo-ab", title: "Tower ab work" });
 		await postUpdate(s.url, ctrlA, ticketA.id, { state: "ready", text: "ready" });
 		await postUpdate(s.url, s.humanToken, ticketAB.id, { state: "ready", text: "ready" });
 		await postUpdate(s.url, pilotA, ticketA.id, { state: "claimed", text: "claim a" });
@@ -163,7 +163,6 @@ describe("tickets release-all and lifecycle role matrix", () => {
 				await api(w.url, "/api/v1/tickets", "POST", bearer(w.pilot1a), {
 					id: 99,
 					place_key: "/work/repo-t1",
-					place_label: "Repo T1",
 					title: "Pilot explicit id",
 					body: "No",
 				})
@@ -176,7 +175,6 @@ describe("tickets release-all and lifecycle role matrix", () => {
 			(
 				await api(w.url, "/api/v1/tickets", "POST", bearer(w.pilot1a), {
 					place_key: "/work/repo-t1",
-					place_label: "Repo T1",
 					title: "Pilot own place",
 					body: "Allowed",
 				})
@@ -187,7 +185,6 @@ describe("tickets release-all and lifecycle role matrix", () => {
 			(
 				await api(w.url, "/api/v1/tickets", "POST", bearer(w.pilot2), {
 					place_key: "/work/repo-t1",
-					place_label: "Repo T1",
 					title: "Pilot cross-place",
 					body: "No",
 				})
@@ -197,7 +194,6 @@ describe("tickets release-all and lifecycle role matrix", () => {
 			(
 				await api(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl2), {
 					place_key: "/work/repo-t1",
-					place_label: "Repo T1",
 					title: "Controller files in another place",
 					body: "Allowed",
 				})
@@ -224,7 +220,6 @@ describe("tickets release-all and lifecycle role matrix", () => {
 			(
 				await api(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl2), {
 					place_key: "/work/repo-t2",
-					place_label: "Repo T2",
 					title: "Cross waits_for",
 					body: "Allowed",
 					waits_for: [t.id],
@@ -238,7 +233,6 @@ describe("tickets release-all and lifecycle role matrix", () => {
 		const fileTicket = async (title: string): Promise<Ticket> => {
 			const res = await api<Ticket>(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl1), {
 				place_key: "/work/repo-t1",
-				place_label: "Repo T1",
 				title,
 				body: "Body",
 			});

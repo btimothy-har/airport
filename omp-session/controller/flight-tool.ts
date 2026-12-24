@@ -70,7 +70,7 @@ export function registerFlightTool(s: AirportSession, look: Look): void {
 		if (op === "close") return store.closeFlight(space, flight);
 		if (op === "new") {
 			return store.newFlight(space, {
-				...(flight ? { id: flight } : {}),
+				...(flight ? { callsign: flight } : {}),
 				title,
 				charter,
 				...(repo ? { repo } : {}),

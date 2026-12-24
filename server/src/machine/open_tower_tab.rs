@@ -235,7 +235,7 @@ async fn open_controller(
         return Err(OpenError::Internal(err));
     }
     let server_env = controller_server_env(state, &claimed.token_file);
-    let folder = base.folder.as_str();
+    let folder = base.place_key.as_str();
     let at_home = Path::new(folder) == real(user_home);
     let argv = controller_argv(
         &state.machine.install_dir,
@@ -318,22 +318,23 @@ pub(super) async fn ensure_controller(
         if controller.is_some() && !restore && found.is_none() {
             return Ok((EnsureOutcome::Kept, existing));
         }
-        let place_key = existing
-            .as_ref()
-            .map(server_place_key)
-            .unwrap_or_else(|| folder_place_key(Path::new(&space.folder)));
+        let resolved_new = match &existing {
+            Some(_) => None,
+            None => Some(resolve_space_folder(client, user_home, space, None).await?),
+        };
+        let place_key = existing.as_ref().map(server_place_key).unwrap_or_else(|| {
+            folder_place_key(Path::new(&resolved_new.as_ref().expect("resolved").folder))
+        });
         let now = now_ms();
         let held_token =
             ensure_folder_available(state, &place_key, Some(&space.id), spaces, known, live, now)?;
         let base = match existing {
             Some(t) => t,
             None => {
-                let cf = resolve_space_folder(client, user_home, space, None).await?;
-                let folder = cf.folder.clone();
+                let cf = resolved_new.expect("resolved");
                 state.store.create_tower(
                     CreateTowerRequest {
                         place_key,
-                        folder: Some(folder),
                         label: Some(cf.label),
                         reports_enabled: None,
                         workspace_id: None,
@@ -443,7 +444,7 @@ pub(super) async fn ensure_controller(
             return Err(OpenError::Internal(err));
         }
         let server_env = controller_server_env(state, &claimed.token_file);
-        let folder = tower.folder.as_str();
+        let folder = tower.place_key.as_str();
         let at_home = Path::new(folder) == real(user_home);
         let line = shell_line(&controller_argv(
             &state.machine.install_dir,

@@ -20,7 +20,6 @@ describe("tickets creation, parents, queue ordering, and places", () => {
 		try {
 			const created = await api<Ticket>(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl1), {
 				place_key: "/work/repo-t1",
-				place_label: "Repo T1",
 				title: "  Fix parser  ",
 				body: "  Details  ",
 				labels: ["Bug", "bug", "P1"],
@@ -81,7 +80,6 @@ describe("tickets creation, parents, queue ordering, and places", () => {
 		const first = await api<Ticket>(w.url, "/api/v1/tickets", "POST", bearer(w.humanToken), {
 			id: 42,
 			place_key: "/work/repo-t1",
-			place_label: "Repo T1",
 			title: "Imported",
 			body: "From old db",
 		});
@@ -91,7 +89,6 @@ describe("tickets creation, parents, queue ordering, and places", () => {
 		const dup = await api<ErrBody>(w.url, "/api/v1/tickets", "POST", bearer(w.humanToken), {
 			id: 42,
 			place_key: "/work/repo-t1",
-			place_label: "Repo T1",
 			title: "Duplicate",
 			body: "Body",
 		});
@@ -100,7 +97,6 @@ describe("tickets creation, parents, queue ordering, and places", () => {
 		const ctrlExplicit = await api<ErrBody>(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl1), {
 			id: 43,
 			place_key: "/work/repo-t1",
-			place_label: "Repo T1",
 			title: "Forbidden id",
 			body: "Body",
 		});
@@ -109,7 +105,6 @@ describe("tickets creation, parents, queue ordering, and places", () => {
 		const zero = await api<ErrBody>(w.url, "/api/v1/tickets", "POST", bearer(w.humanToken), {
 			id: 0,
 			place_key: "/work/repo-t1",
-			place_label: "Repo T1",
 			title: "Zero",
 			body: "Body",
 		});
@@ -129,7 +124,6 @@ describe("tickets creation, parents, queue ordering, and places", () => {
 		const w = await setupWorld();
 		const r = await api<ErrBody>(w.url, "/api/v1/tickets", "POST", bearer(w.humanToken), {
 			place_key: "/work/repo-t1",
-			place_label: "Repo T1",
 			title: "Valid title",
 			body: "Valid body",
 			...patch,
@@ -147,7 +141,6 @@ describe("tickets creation, parents, queue ordering, and places", () => {
 
 		const otherPlace = await mkTicket(w.url, w.ctrl2, {
 			place_key: "/work/repo-t2",
-			place_label: "Repo T2",
 			title: "Other",
 		});
 		const closed = await mkTicket(w.url, w.ctrl1, { title: "Closed parent" });
@@ -158,7 +151,6 @@ describe("tickets creation, parents, queue ordering, and places", () => {
 		for (const badParent of [otherPlace.id, closed.id, 9999]) {
 			const r = await api<ErrBody>(w.url, "/api/v1/tickets", "POST", bearer(w.humanToken), {
 				place_key: "/work/repo-t1",
-				place_label: "Repo T1",
 				title: "Bad parent",
 				body: "Body",
 				parent: badParent,
@@ -193,15 +185,15 @@ describe("tickets creation, parents, queue ordering, and places", () => {
 		]);
 	});
 
-	test("places endpoint returns newest label overall and earliest label per filed_by", async () => {
+	test("places endpoint derives label from place_key overall and per filed_by", async () => {
 		const w = await setupWorld();
-		await mkTicket(w.url, w.humanToken, { place_key: "/work/repo-t1", place_label: "Old Label", title: "A" });
-		await mkTicket(w.url, w.humanToken, { place_key: "/work/repo-t1", place_label: "New Label", title: "B" });
-		await mkTicket(w.url, w.ctrl1, { place_key: "/work/repo-t1", place_label: "Newest", title: "C" });
+		await mkTicket(w.url, w.humanToken, { place_key: "/work/repo-t1", title: "A" });
+		await mkTicket(w.url, w.humanToken, { place_key: "/work/repo-t1", title: "B" });
+		await mkTicket(w.url, w.ctrl1, { place_key: "/work/repo-t1", title: "C" });
 
 		const all = await api<TicketPlaceListResponse>(w.url, "/api/v1/tickets/places", "GET", bearer(w.humanToken));
 		expect(all.status).toBe(200);
-		expect(all.body.places).toEqual([{ key: "/work/repo-t1", label: "Newest" }]);
+		expect(all.body.places).toEqual([{ key: "/work/repo-t1", label: "repo-t1" }]);
 
 		const byHuman = await api<TicketPlaceListResponse>(
 			w.url,
@@ -210,7 +202,7 @@ describe("tickets creation, parents, queue ordering, and places", () => {
 			bearer(w.humanToken),
 		);
 		expect(byHuman.status).toBe(200);
-		expect(byHuman.body.places).toEqual([{ key: "/work/repo-t1", label: "Old Label" }]);
+		expect(byHuman.body.places).toEqual([{ key: "/work/repo-t1", label: "repo-t1" }]);
 	});
 
 	test("update text rejects more than 8000 characters with 400", async () => {

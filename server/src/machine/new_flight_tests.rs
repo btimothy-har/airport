@@ -12,7 +12,7 @@ async fn callsign_pick_avoids_other_tower_flights_and_open_ticket_reserved_names
         .store
         .with_conn(|c| {
             c.execute_batch(
-                "INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('tw_2', '/other', '/other', '', 1000);
+                "INSERT INTO towers (id, place_key, label, created_at) VALUES ('tw_2', '/other', '', 1000);
                  INSERT INTO tower_state (tower_id, ended_at) VALUES ('tw_2', NULL);
                  INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES ('ag_c000000000000002', 'tw_2', NULL, 'controller', 1000);
                  INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab) VALUES ('ag_c000000000000002', 0, 1000, NULL, NULL, NULL);",
@@ -70,7 +70,7 @@ async fn callsign_pick_avoids_other_tower_flights_and_open_ticket_reserved_names
         h.state.clone(),
         "tw_1".into(),
         NewFlightRequest {
-            id: None,
+            callsign: None,
             title: "Auto".into(),
             charter: "Go".into(),
             repo: Some(main_s),
@@ -120,7 +120,7 @@ async fn callsign_pick_avoids_other_tower_flights_and_open_ticket_reserved_names
         h.state.clone(),
         "tw_1".into(),
         NewFlightRequest {
-            id: None,
+            callsign: None,
             title: "Auto".into(),
             charter: "Go".into(),
             repo: None,
@@ -169,8 +169,8 @@ async fn done_ticket_with_later_controller_note_still_reserves_finishing_flight_
             )
             .map_err(internal)?;
             c.execute(
-                "INSERT INTO tickets (id, place_key, place_label, title, body, state, filed_by_kind, filed_by_agent_id, created_at, updated_at)
-                 VALUES (1, ?1, 'repo-a', 'Done', 'B', 'done', 'human', NULL, 1000, 2000)",
+                "INSERT INTO tickets (id, place_key, title, body, state, filed_by_kind, filed_by_agent_id, created_at, updated_at)
+                 VALUES (1, ?1, 'Done', 'B', 'done', 'human', NULL, 1000, 2000)",
                 [&main_s],
             )
             .map_err(internal)?;
@@ -193,7 +193,7 @@ async fn done_ticket_with_later_controller_note_still_reserves_finishing_flight_
         h.state.clone(),
         "tw_1".into(),
         NewFlightRequest {
-            id: Some(airport_protocol::Callsign::new("heron-13")),
+            callsign: Some(airport_protocol::Callsign::new("heron-13")),
             title: "Reuse".into(),
             charter: "Go".into(),
             repo: None,
@@ -220,7 +220,7 @@ async fn callsign_pick_prefers_bird_not_already_used_by_this_tower() {
         .store
         .with_conn(|c| {
             c.execute_batch(
-                "INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('tw_2', '/other', '/other', '', 1000);
+                "INSERT INTO towers (id, place_key, label, created_at) VALUES ('tw_2', '/other', '', 1000);
                  INSERT INTO tower_state (tower_id, ended_at) VALUES ('tw_2', NULL);
                  INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES ('ag_c000000000000002', 'tw_2', NULL, 'controller', 1000);
                  INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab) VALUES ('ag_c000000000000002', 0, 1000, NULL, NULL, NULL);",
@@ -303,7 +303,7 @@ async fn callsign_pick_prefers_bird_not_already_used_by_this_tower() {
             h.state.clone(),
             "tw_1".into(),
             NewFlightRequest {
-                id: None,
+                callsign: None,
                 title: "Auto".into(),
                 charter: "Go".into(),
                 repo: Some(main_s.clone()),

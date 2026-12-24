@@ -59,7 +59,7 @@ describe("POST /api/v1/machine/towers/open — relaunch errors/claims, argv/env,
 
 		// Row e: another live workspace holds the folder -> relaunch refused with 409 folder_claimed and zero new terminal.send.
 		const rival = await readJson<{ id: string }>(
-			await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: "/other", folder: "/other", workspace_id: "sp-rival" }),
+			await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: "/other", workspace_id: "sp-rival" }),
 		);
 		const rivalTok = await mintTokenFile(srv, { role: "controller", tower_id: rival.id, flight_id: null });
 		expect((await fetch(`${srv.url}/api/v1/towers/${rival.id}`, {
@@ -148,15 +148,15 @@ describe("POST /api/v1/machine/towers/open — relaunch errors/claims, argv/env,
 		// Row j: reattach keeps folder and repo fixed as created (no repo re-resolution on reopen).
 		const repoRefill = initGitRepo(path.join(realHome, "repo-refill"));
 		const refillTower = await readJson<{ id: string }>(
-			await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: repoRefill, folder: repoRefill }),
+			await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: repoRefill }),
 		);
 		shim.setSpaces([{ id: "sp-refill", folder: repoRefill, machine: null, active: true, tabs: [] }]);
 		shim.setNextTerm("t-refill");
 		expect((await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {})).status).toBe(200);
-		const refilled = await readJson<{ folder?: string | null; repo?: { main: string; key: string } | null }>(
+		const refilled = await readJson<{ place_key?: string | null; repo?: { main: string; key: string } | null }>(
 			await fetch(`${srv.url}/api/v1/towers/${refillTower.id}`, { headers: auth }),
 		);
-		expect(refilled.folder).toBe(repoRefill);
+		expect(refilled.place_key).toBe(repoRefill);
 		expect(refilled.repo).toBeNull();
 		const repoFg = initGitRepo(path.join(realHome, "repo-fg"));
 		const repoCwd = initGitRepo(path.join(realHome, "repo-cwd"));

@@ -12,7 +12,7 @@ fn reconcile_snapshot_spares_newer_sessions_spans_towers_and_continues_past_faul
     deps.store
         .with_conn(|c| {
             c.execute_batch(
-                "INSERT INTO towers(id, place_key, folder, label, created_at) VALUES ('t2', '/p2', '/p2', '', 1);
+                "INSERT INTO towers(id, place_key, label, created_at) VALUES ('t2', '/p2', '', 1);
                  INSERT INTO tower_state(tower_id, ended_at) VALUES ('t2', NULL);
                  INSERT INTO agents(id, tower_id, flight_id, kind, created_at) VALUES ('ag_00000000000000c2', 't2', NULL, 'controller', 1);
                  INSERT INTO agent_state(agent_id, present, since, current_session_id, terminal, tab) VALUES ('ag_00000000000000c2', 0, 1, NULL, NULL, NULL);",

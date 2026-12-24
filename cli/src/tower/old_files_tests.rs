@@ -71,7 +71,6 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
         reports_enabled: false,
         created_at: 1_000,
         label: label.into(),
-        folder: "/r".into(),
         space_folder: Some("/r".into()),
         repo: None,
         controller: Some(ControllerRecord {

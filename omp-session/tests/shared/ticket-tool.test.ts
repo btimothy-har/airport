@@ -27,7 +27,6 @@ async function foreignTower(rig: Rig, label: string, place = ALPHA.main): Promis
 	if (existing) return existing;
 	const created = await srv.admin.agents.createTower({
 		place_key: `${ALPHA.main}/foreign-${label}`,
-		folder: place,
 		label: path.basename(place),
 	});
 	map.set(label, created.id);
@@ -86,7 +85,6 @@ async function fileTicket(rig: Rig, over: Partial<{ place: string; label: string
 	const client = await asClient(rig, over.by ?? controllerOf(rig), place);
 	const created = await client.tickets.create({
 		place_key: place,
-		place_label: over.label ?? ALPHA.label,
 		title: over.title ?? "Fix the parser",
 		body: over.body ?? "Make it accept tabs.",
 		...(over.parent !== undefined ? { parent: over.parent } : {}),
@@ -138,7 +136,7 @@ describe("ticket: a flight's operations", () => {
 		expect(await flight.run("ticket", { op: "file", title: "  Add a flag  ", text: "Why.\nHow.", repo: BRAVO.main })).toEqual({ text: "filed #1: the controller decides when it is ready" });
 		expect(await flight.run("ticket", { op: "file", title: "Second", text: "b" })).toEqual({ text: "filed #2: the controller decides when it is ready" });
 		const view = await admin.tickets.get(1);
-		expect(view.ticket).toMatchObject({ place_key: ALPHA.main, place_label: "rr", title: "Add a flag", body: "Why.\nHow.", state: "new", filed_by: sessionOf(flight), holder: null, rank: null });
+		expect(view.ticket).toMatchObject({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Add a flag", body: "Why.\nHow.", state: "new", filed_by: sessionOf(flight), holder: null, rank: null });
 		expect(view.updates.map(u => [u.state, u.author])).toEqual([["new", sessionOf(flight)]]);
 		expect(flight.gitCalls()).toEqual([]);
 		expect(await flight.run("ticket", { op: "file", title: "", text: "b" })).toEqual(refused("file needs title, text"));

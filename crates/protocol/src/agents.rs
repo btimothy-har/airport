@@ -149,7 +149,6 @@ pub struct CreateAgentRequest {
 pub struct Tower {
     pub id: String,
     pub place_key: String,
-    pub folder: String,
     pub label: String,
     pub created_at: i64,
     #[serde(default)]
@@ -231,8 +230,6 @@ pub struct FolderClaimConflictResponse {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct CreateTowerRequest {
     pub place_key: String,
-    #[serde(default)]
-    pub folder: Option<String>,
     #[serde(default)]
     pub label: Option<String>,
     #[serde(default)]

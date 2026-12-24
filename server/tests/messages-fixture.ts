@@ -124,7 +124,7 @@ async function startFakeHerdr(sockPath: string, terms: FakeTerm[]): Promise<(ter
 						: req.method === "events.subscribe"
 							? { seq, terminals: terms.map(t => ({ ...t, labels: {}, argv: [], cwd: "/w" })) }
 							: null;
-				if (result) socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result })}\n`);
+				if (result) socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result})}\n`);
 			}
 		});
 	});
@@ -133,7 +133,7 @@ async function startFakeHerdr(sockPath: string, terms: FakeTerm[]): Promise<(ter
 	await ready.promise;
 	servers.push(standIn);
 	return (terminal, labels) => {
-		active?.write(`${JSON.stringify({ jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "labels", data: { labels } } })}\n`);
+		active?.write(`${JSON.stringify({ jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "labels", data: { labels} } })}\n`);
 	};
 }
 
@@ -175,7 +175,7 @@ export async function setupMessageTower(herdr?: FakeTerm[]) {
 		}
 	}
 	const place = fs.mkdtempSync(path.join(home, "repo-"));
-	const towerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: place, folder: place });
+	const towerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: place });
 	expect(towerRes.status).toBe(201);
 	const towerId = towerRes.body.id;
 	const mint = (role: "controller" | "pilot", tower_id: string, flight_id: string | null, _terminal_key?: string) =>

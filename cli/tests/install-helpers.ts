@@ -73,7 +73,7 @@ export function makeInstallSandbox(tempDirs: string[]) {
 		path.join(herdrHome, "layouts", "main.json"),
 		JSON.stringify({ id: "root", type: "row", children: [{ id: "work", type: "column", children: [] }] }),
 	);
-	fs.writeFileSync(path.join(herdrHome, "keys.json"), `${JSON.stringify({ global: { "cmd-n": "space.new" } }, null, 2)}\n`);
+	fs.writeFileSync(path.join(herdrHome, "keys.json"), `${JSON.stringify({ global: { "cmd-n": "space.new"} }, null, 2)}\n`);
 	fs.writeFileSync(fakeServer, "#!/bin/sh\necho fake-server\n", { mode: 0o755 });
 
 	fs.writeFileSync(

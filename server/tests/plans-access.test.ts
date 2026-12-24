@@ -63,7 +63,7 @@ async function setupWorld() {
 		const res = await fetch(`${url}/api/v1/towers`, {
 			method: "POST",
 			headers: { ...bearer(human), "content-type": "application/json" },
-			body: JSON.stringify({ place_key: place, folder: place }),
+			body: JSON.stringify({ place_key: place }),
 		});
 		expect(res.status).toBe(201);
 		return ((await res.json()) as { id: string }).id;

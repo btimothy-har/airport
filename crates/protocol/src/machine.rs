@@ -41,10 +41,11 @@ pub struct OpenTowerResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct NewFlightRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub id: Option<Callsign>,
+    pub callsign: Option<Callsign>,
     pub title: String,
     pub charter: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -207,7 +208,7 @@ mod tests {
             serde_json::json!({ "folder": "/work/repo", "restore": false })
         );
         let new_flight = NewFlightRequest {
-            id: None,
+            callsign: None,
             title: "Build contract".into(),
             charter: "Add shared types".into(),
             repo: None,

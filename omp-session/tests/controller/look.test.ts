@@ -25,7 +25,7 @@ describe("the controller's pushed inbox notifier", () => {
 
 		// A pilot files a ticket; pushed custom message carries ONLY the count, zero item text.
 		const pilot = await pilotClient(controller);
-		const ticket = await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Secret ticket title XYZ", body: "Secret body" });
+		const ticket = await pilot.tickets.create({ place_key: ALPHA.main, title: "Secret ticket title XYZ", body: "Secret body" });
 		await waitFor(() => controller.messages.length === 1);
 		expect(controller.sent).toEqual([]);
 		expect(controller.messages).toEqual([customUnread(1)]);
@@ -58,8 +58,8 @@ describe("the controller's pushed inbox notifier", () => {
 
 		// Terminal agent_end enters postTurn; a push arriving before idle defers to AFTER_TURN_MS.
 		await controller.fire("agent_end", { willContinue: false });
-		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "First", body: "b" });
-		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Second", body: "b" });
+		await pilot.tickets.create({ place_key: ALPHA.main, title: "First", body: "b" });
+		await pilot.tickets.create({ place_key: ALPHA.main, title: "Second", body: "b" });
 		await Bun.sleep(150);
 		expect(controller.messages).toEqual([]);
 		const armedBusy = activeTimers(controller, AFTER_TURN_MS);
@@ -80,7 +80,7 @@ describe("the controller's pushed inbox notifier", () => {
 		controller.idle = () => false;
 		await controller.fire("before_agent_start", { systemPrompt: [] });
 		await controller.fire("agent_end", { willContinue: false });
-		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Third", body: "b" });
+		await pilot.tickets.create({ place_key: ALPHA.main, title: "Third", body: "b" });
 		await Bun.sleep(150);
 		const armed2 = activeTimers(controller, AFTER_TURN_MS).at(-1)!;
 		let clearedBeforeReturn = false;
@@ -114,13 +114,13 @@ describe("the controller's pushed inbox notifier", () => {
 
 		expect(await controller.run("flight", { op: "watch", seconds: 0 })).toEqual({ text: "pushed notices are off" });
 		const pilot = await pilotClient(controller);
-		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Muted", body: "b" });
+		await pilot.tickets.create({ place_key: ALPHA.main, title: "Muted", body: "b" });
 		await Bun.sleep(150);
 		expect(controller.messages).toEqual([]);
 		await controller.run("flight", { op: "updates" });
 		await controller.fire("agent_end", { willContinue: false });
 		expect(activeTimers(controller)).toEqual([]);
-		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Muted 2", body: "b" });
+		await pilot.tickets.create({ place_key: ALPHA.main, title: "Muted 2", body: "b" });
 		expect(await controller.run("flight", { op: "watch", seconds: 5 })).toEqual({ text: "pushed notices are on" });
 		await waitFor(() => controller.messages.length === 1);
 		expect(controller.messages[0]).toEqual(customUnread(1));
@@ -151,7 +151,7 @@ describe("the controller's pushed inbox notifier", () => {
 
 		// 6 tickets while idle: first lands immediately, remaining 5 coalesce to 6 at window end.
 		for (let i = 0; i < 6; i++) {
-			await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: `Init ${i}`, body: "b" });
+			await pilot.tickets.create({ place_key: ALPHA.main, title: `Init ${i}`, body: "b" });
 		}
 		await waitFor(() => controller.messages.length === 1);
 		await Bun.sleep(150);
@@ -164,7 +164,7 @@ describe("the controller's pushed inbox notifier", () => {
 		await controller.fire("before_agent_start", { systemPrompt: [] });
 		await controller.run("flight", { op: "updates" });
 		for (let i = 0; i < 5; i++) {
-			await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: `More ${i}`, body: "b" });
+			await pilot.tickets.create({ place_key: ALPHA.main, title: `More ${i}`, body: "b" });
 		}
 		await Bun.sleep(150);
 		await activeTimers(controller, WINDOW_MS).at(-1)!.run();
@@ -184,9 +184,9 @@ describe("the controller's pushed inbox notifier", () => {
 			if (url.includes("/api/v1/events") && !injected) {
 				injected = true;
 				const frames = [
-					`event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: controller.space, total: 6, updates: 6, messages: 0, conditions: 0 } })}\n\n`,
-					`event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: "other", total: 9, updates: 9, messages: 0, conditions: 0 } })}\n\n`,
-					`event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: controller.space, total: 6, updates: 5, messages: 1, conditions: 0 } })}\n\n`,
+					`event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: controller.space, total: 6, updates: 6, messages: 0, conditions: 0} })}\n\n`,
+					`event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: "other", total: 9, updates: 9, messages: 0, conditions: 0} })}\n\n`,
+					`event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: controller.space, total: 6, updates: 5, messages: 1, conditions: 0} })}\n\n`,
 					`event: resync\ndata: {}\n\n`,
 				].join("");
 				return new Response(frames, { status: 200, headers: { "content-type": "text/event-stream" } });
@@ -220,7 +220,7 @@ describe("the controller's pushed inbox notifier", () => {
 		await controller.fire("session_start");
 		await waitForLive(controller);
 		const pilot = await pilotClient(controller);
-		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Muted from start", body: "b" });
+		await pilot.tickets.create({ place_key: ALPHA.main, title: "Muted from start", body: "b" });
 		await Bun.sleep(150);
 		expect(controller.messages).toEqual([]);
 	});

@@ -39,7 +39,7 @@ describe("events lifecycle replay parity", () => {
 			const filed = await fetch(`${first.url}/api/v1/tickets`, {
 				method: "POST",
 				headers: { ...first.auth, "content-type": "application/json" },
-				body: JSON.stringify({ place_key: "/work/no-tower-place", place_label: "standalone", title: "Track lifecycle", body: "Replay check" }),
+				body: JSON.stringify({ place_key: "/work/no-tower-place", title: "Track lifecycle", body: "Replay check" }),
 			});
 			expect(filed.status).toBe(201);
 			live.push((await liveSse.nextEvent()).data!);

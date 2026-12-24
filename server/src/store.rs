@@ -15,7 +15,6 @@ const CORE_DDL: &str = "
 CREATE TABLE towers (
     id TEXT PRIMARY KEY,
     place_key TEXT NOT NULL,
-    folder TEXT NOT NULL,
     label TEXT NOT NULL,
     created_log_cursor INTEGER,
     created_at INTEGER NOT NULL
@@ -419,28 +418,28 @@ pub(crate) fn workspace_conflict(
     }
 }
 
-pub(crate) const TOWER_SELECT: &str = "SELECT t.id, t.place_key, t.folder, t.label, t.created_at, ts.ended_at, ts.workspace_id, ts.space_folder, ts.repo_json, ts.reports_enabled, ca.id, cs.terminal, cs.tab, cs.since, cs.launched FROM towers t JOIN tower_state ts ON ts.tower_id = t.id LEFT JOIN agents ca ON ca.tower_id = t.id AND ca.kind = 'controller' LEFT JOIN agent_state cs ON cs.agent_id = ca.id";
+pub(crate) const TOWER_SELECT: &str = "SELECT t.id, t.place_key, t.label, t.created_at, ts.ended_at, ts.workspace_id, ts.space_folder, ts.repo_json, ts.reports_enabled, ca.id, cs.terminal, cs.tab, cs.since, cs.launched FROM towers t JOIN tower_state ts ON ts.tower_id = t.id LEFT JOIN agents ca ON ca.tower_id = t.id AND ca.kind = 'controller' LEFT JOIN agent_state cs ON cs.agent_id = ca.id";
 
 pub(crate) fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
     let repo = r
-        .get::<_, Option<String>>(8)?
+        .get::<_, Option<String>>(7)?
         .map(|s| {
             serde_json::from_str(&s).map_err(|e| {
                 rusqlite::Error::FromSqlConversionFailure(
-                    8,
+                    7,
                     rusqlite::types::Type::Text,
                     Box::new(e),
                 )
             })
         })
         .transpose()?;
-    let ctrl_term: Option<String> = r.get(11)?;
-    let ctrl_launched: Option<i64> = r.get(14)?;
+    let ctrl_term: Option<String> = r.get(10)?;
+    let ctrl_launched: Option<i64> = r.get(13)?;
     let controller = r
-        .get::<_, Option<String>>(10)?
+        .get::<_, Option<String>>(9)?
         .zip(ctrl_term.as_ref())
-        .zip(r.get::<_, Option<String>>(12)?)
-        .zip(r.get::<_, Option<i64>>(13)?)
+        .zip(r.get::<_, Option<String>>(11)?)
+        .zip(r.get::<_, Option<i64>>(12)?)
         .map(
             |(((aid, terminal), tab), since)| airport_protocol::ControllerRecord {
                 agent_id: Some(airport_protocol::AgentId::new(aid)),
@@ -453,14 +452,13 @@ pub(crate) fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
     Ok(Tower {
         id: r.get(0)?,
         place_key: r.get(1)?,
-        folder: r.get(2)?,
-        label: r.get(3)?,
-        created_at: r.get(4)?,
-        ended_at: r.get(5)?,
-        workspace_id: r.get(6)?,
-        space_folder: r.get(7)?,
+        label: r.get(2)?,
+        created_at: r.get(3)?,
+        ended_at: r.get(4)?,
+        workspace_id: r.get(5)?,
+        space_folder: r.get(6)?,
         repo,
-        reports_enabled: r.get::<_, i64>(9)? != 0,
+        reports_enabled: r.get::<_, i64>(8)? != 0,
         controller,
     })
 }
@@ -554,9 +552,9 @@ mod tests {
         first
             .with_conn(|conn| {
                 conn.execute_batch(
-                    "INSERT INTO towers (id, place_key, folder, label, created_at)
-                 VALUES ('old', '/work/project', '/work/project', '', 1000),
-                        ('active', '/work/project', '/work/project', '', 2000);
+                    "INSERT INTO towers (id, place_key, label, created_at)
+                 VALUES ('old', '/work/project', '', 1000),
+                        ('active', '/work/project', '', 2000);
                  INSERT INTO tower_state (tower_id, ended_at)
                  VALUES ('old', 1000),
                         ('active', NULL);",

@@ -6,7 +6,7 @@ afterEach(cleanupTestServers);
 
 async function setupAgents(srv: RunningServer) {
 	const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-	const tower = await human.agents.createTower({ place_key: "/work/repo-t1", folder: "/tmp/t1" });
+	const tower = await human.agents.createTower({ place_key: "/work/repo-t1" });
 	const flight = await human.agents.upsertFlight(tower.id, "f1", {
 		callsign: "f1",
 		title: "Flight 1",

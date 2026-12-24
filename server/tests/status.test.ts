@@ -110,7 +110,7 @@ async function req<T>(url: string, token: string, init: RequestInit = {}): Promi
 async function createTower(baseUrl: string, humanToken: string, place_key: string, label?: string): Promise<string> {
 	const res = await req<{ id: string }>(`${baseUrl}/api/v1/towers`, humanToken, {
 		method: "POST",
-		body: JSON.stringify({ place_key, folder: place_key, ...(label ? { label } : {}) }),
+		body: JSON.stringify({ place_key, ...(label ? { label } : {}) }),
 	});
 	expect(res.status).toBe(201);
 	return res.body.id;
@@ -229,7 +229,7 @@ describe("read-only tower status endpoint", () => {
 		// Tickets: claimed by f1, ready unassigned, new (fresh), and done.
 		const tClaimed = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: "claimed one", body: "b" }),
+			body: JSON.stringify({ place_key: "/work/p1", title: "claimed one", body: "b" }),
 		});
 		await req(`${url}/api/v1/tickets/${tClaimed.body.id}/updates`, ctrl, {
 			method: "POST",
@@ -242,7 +242,7 @@ describe("read-only tower status endpoint", () => {
 
 		const tReady = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: "ready one", body: "b" }),
+			body: JSON.stringify({ place_key: "/work/p1", title: "ready one", body: "b" }),
 		});
 		await req(`${url}/api/v1/tickets/${tReady.body.id}/updates`, ctrl, {
 			method: "POST",
@@ -251,7 +251,7 @@ describe("read-only tower status endpoint", () => {
 
 		const tAssigned = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: "assigned one", body: "b" }),
+			body: JSON.stringify({ place_key: "/work/p1", title: "assigned one", body: "b" }),
 		});
 		await req(`${url}/api/v1/tickets/${tAssigned.body.id}/updates`, ctrl, {
 			method: "POST",
@@ -267,12 +267,12 @@ describe("read-only tower status endpoint", () => {
 		).toBe(200);
 		const tNew = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: "fresh one", body: "b" }),
+			body: JSON.stringify({ place_key: "/work/p1", title: "fresh one", body: "b" }),
 		});
 
 		const tDone = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: "done one", body: "b" }),
+			body: JSON.stringify({ place_key: "/work/p1", title: "done one", body: "b" }),
 		});
 		await req(`${url}/api/v1/tickets/${tDone.body.id}/updates`, ctrl, {
 			method: "POST",
@@ -436,7 +436,7 @@ describe("read-only tower status endpoint", () => {
 
 		const tkUnder = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ place_key: "/work/p_1", place_label: "P_1", title: "under ticket", body: "b" }),
+			body: JSON.stringify({ place_key: "/work/p_1", title: "under ticket", body: "b" }),
 		});
 		await req(`${url}/api/v1/tickets/${tkUnder.body.id}/updates`, ctrlUnder, {
 			method: "POST",
@@ -449,7 +449,7 @@ describe("read-only tower status endpoint", () => {
 
 		const tkX = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ place_key: "/work/px1", place_label: "PX1", title: "x ticket", body: "b" }),
+			body: JSON.stringify({ place_key: "/work/px1", title: "x ticket", body: "b" }),
 		});
 		await req(`${url}/api/v1/tickets/${tkX.body.id}/updates`, ctrlX, {
 			method: "POST",

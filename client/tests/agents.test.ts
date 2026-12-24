@@ -9,7 +9,7 @@ afterEach(cleanupTestServers);
 async function agentsAtTower() {
 	const srv = await startServer(mkHome());
 	const { agents } = createClient({ baseUrl: srv.url, token: srv.humanToken });
-	const tower = await agents.createTower({ place_key: "/tmp/t1", folder: "/tmp/t1", label: "t1" });
+	const tower = await agents.createTower({ place_key: "/tmp/t1", label: "t1" });
 	return { agents, towerId: tower.id };
 }
 
@@ -21,7 +21,6 @@ describe("agents client", () => {
 
 		const created = await client.agents.createTower({
 			place_key: "/tmp/t1",
-			folder: "/tmp/t1",
 			label: "airport",
 		});
 		expect(created.id).toMatch(/^tw_[0-9a-f]{16}$/);
@@ -41,13 +40,13 @@ describe("agents client", () => {
 		});
 
 		await expect(
-			client.agents.createTower({ place_key: "/tmp/t1", folder: "/tmp/t1" }),
+			client.agents.createTower({ place_key: "/tmp/t1" }),
 		).rejects.toMatchObject({ status: 409, code: "conflict", kind: "conflict" });
 	});
 
 	test("tower filters and explicit workspace clearing go through the client", async () => {
 		const { agents, towerId: t1 } = await agentsAtTower();
-		const t2 = (await agents.createTower({ place_key: "/tmp/t2", folder: "/tmp/t2", workspace_id: "ws-two" })).id;
+		const t2 = (await agents.createTower({ place_key: "/tmp/t2", workspace_id: "ws-two" })).id;
 		expect((await agents.listTowers({ workspace_id: "ws-two" })).map(t => t.id)).toEqual([t2]);
 		expect((await agents.listTowers({ place_key: "/tmp/t1" })).map(t => t.id)).toEqual([t1]);
 		await agents.updateTower(t2, { workspace_id: null });
@@ -135,7 +134,7 @@ describe("agents client", () => {
 	test("folder claims can be claimed, listed, conflicted with typed holder, and released via CAS", async () => {
 		const srv = await startServer(mkHome());
 		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
-		const tower = await admin.agents.createTower({ place_key: "/tmp/shared", folder: "/tmp/shared" });
+		const tower = await admin.agents.createTower({ place_key: "/tmp/shared" });
 		const m1 = await admin.http.mintToken({ role: "controller", tower_id: tower.id, flight_id: null });
 		const m2 = await admin.http.mintToken({ role: "controller", tower_id: tower.id, flight_id: null });
 		const c1 = createClient({ baseUrl: srv.url, tokenFile: m1.token_file });
@@ -164,7 +163,7 @@ describe("agents client", () => {
 	test("getControllerInbox returns unread items with optional status and markInboxRead advances cursors", async () => {
 		const srv = await startServer(mkHome());
 		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
-		const tower = await admin.agents.createTower({ place_key: "/tmp/t1", folder: "/tmp/t1" });
+		const tower = await admin.agents.createTower({ place_key: "/tmp/t1" });
 		const flight = await admin.agents.upsertFlight(tower.id, "a", {
 			callsign: "a",
 			title: "Inbox",
@@ -177,7 +176,7 @@ describe("agents client", () => {
 		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: tower.id, flight_id: flight.id });
 		const pilot = createClient({ baseUrl: srv.url, tokenFile: pilotMint.token_file });
 		await pilot.agents.registerSession(tower.id, { key: `${tower.id}/a@t7`, terminal: "t7" });
-		const ticket = await pilot.tickets.create({ place_key: "/tmp/t1", place_label: "t1", title: "inbox item", body: "b" });
+		const ticket = await pilot.tickets.create({ place_key: "/tmp/t1", title: "inbox item", body: "b" });
 		const plain = await admin.agents.getControllerInbox(tower.id);
 		expect(plain.status).toBeUndefined();
 		expect(plain.counts.total).toBe(1);
@@ -204,7 +203,7 @@ describe("agents client", () => {
 		fs.writeFileSync(sessionFile, '{"type":"session"}\n');
 		const srv = await startServer(home, { PI_CODING_AGENT_DIR: agentDir });
 		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
-		const t1 = (await admin.agents.createTower({ place_key: "/tmp/t1", folder: "/tmp/t1" })).id;
+		const t1 = (await admin.agents.createTower({ place_key: "/tmp/t1" })).id;
 		const flight = await admin.agents.upsertFlight(t1, "a", {
 			callsign: "a",
 			title: "Parser",
