@@ -1,8 +1,8 @@
 use super::*;
 use crate::copies::test_support::{
-    FixedClock, Intercept, SandboxRunner, Scratch, cmd_out, fixed_time, git_exit, place_of, run_git,
+    FixedClock, Intercept, SandboxRunner, Scratch, fixed_time, git_exit, place_of, run_git,
 };
-use crate::copies::{PlaceSettings, RandomUuid, make_full_copy};
+use crate::copies::{PlaceSettings, RandomUuid};
 use crate::host::env_of;
 use crate::run::CommandRunner;
 use std::sync::Mutex;
@@ -270,96 +270,6 @@ fn check_controller_checkout_table_and_incomplete_vs_complete_make() {
         check_controller_checkout(&ctx, &repo, &remade.path).unwrap(),
         ControllerCheckoutState::Complete
     );
-}
-
-#[test]
-fn abort_removal_table_guards_refused_paths_and_returns_leftover() {
-    let s = Scratch::new("ctrl-abort");
-    let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
-    let ctx = s.ctx(&SandboxRunner, &env, &clock, &RandomUuid);
-    let repo = s.repo("app");
-    let place = place_of(&s, Some(&s.wt_root), &[], None);
-    let opts = ServerCopyOptions {
-        tower_dir: &s.main_dir,
-        place: Some(&place),
-    };
-
-    let checkout = make_ctrl(&s, "tw_abort", &s.main_dir, Some(&place)).unwrap();
-    assert_eq!(
-        remove_controller_checkout_on_abort(&ctx, &repo, "tw_abort", opts).unwrap(),
-        ""
-    );
-    assert!(!checkout.path.exists());
-    assert_eq!(worktree_paths(&s.main_dir), vec![real(&s.main_dir)]);
-
-    let plain = s.wt_root.join("controller-tw_plain");
-    fs::create_dir_all(&plain).unwrap();
-    fs::write(plain.join("keep.txt"), "keep").unwrap();
-    let flight = make_full_copy(&ctx, &repo, &s.main_dir).unwrap();
-    fs::write(flight.path.join("work.txt"), "flight-work").unwrap();
-    let flight_name = flight
-        .path
-        .file_name()
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
-    let def_opts = ServerCopyOptions {
-        tower_dir: &s.main_dir,
-        place: None,
-    };
-
-    let mut refused: Vec<(&str, String, ServerCopyOptions<'_>, PathBuf, &str)> = vec![
-        (
-            "plain directory",
-            "tw_plain".into(),
-            opts,
-            plain.join("keep.txt"),
-            "keep",
-        ),
-        (
-            "flight copy",
-            flight_name,
-            def_opts,
-            flight.path.join("work.txt"),
-            "flight-work",
-        ),
-    ];
-    #[cfg(unix)]
-    {
-        let link = s.wt_root.join("controller-tw_sym");
-        std::os::unix::fs::symlink(&flight.path, &link).unwrap();
-        refused.push((
-            "symlink to flight copy",
-            "tw_sym".into(),
-            opts,
-            flight.path.join("work.txt"),
-            "flight-work",
-        ));
-    }
-    for (label, id, o, sentinel, expected) in refused {
-        assert!(
-            remove_controller_checkout_on_abort(&ctx, &repo, &id, o).is_err(),
-            "case: {label}"
-        );
-        assert_eq!(
-            fs::read_to_string(&sentinel).unwrap(),
-            expected,
-            "case: {label}"
-        );
-    }
-
-    let stuck = make_ctrl(&s, "tw_stuck", &s.main_dir, Some(&place)).unwrap();
-    let fail_rm = Intercept::new(|p, a, _| {
-        (p == "git" && a.contains(&"worktree") && a.contains(&"remove"))
-            .then(|| cmd_out(1, "", "fatal: busy"))
-    });
-    let fail_ctx = s.ctx(&fail_rm, &env, &clock, &RandomUuid);
-    let leftover = remove_controller_checkout_on_abort(&fail_ctx, &repo, "tw_stuck", opts).unwrap();
-    assert!(
-        leftover.contains("worktree registration"),
-        "got: {leftover:?}"
-    );
-    assert!(!stuck.path.exists());
 }
 
 #[test]

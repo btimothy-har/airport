@@ -347,6 +347,7 @@ pub fn update_tower(
 pub struct EndTowerResult {
     pub response: EndTowerResponse,
     pub revoked_tokens: Vec<(String, Option<String>)>,
+    pub ended_checkout: Option<(airport_protocol::PlaceRef, String)>,
 }
 
 pub fn end_tower(
@@ -355,7 +356,6 @@ pub fn end_tower(
     tower_id: &str,
 ) -> Result<EndTowerResult, StoreError> {
     let select_sql = format!("{TOWER_SELECT} WHERE t.id = ?1");
-    let cfg = store.cfg();
     store.with_conn(|conn| {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(internal)?;
         let Some(existing) = tx
@@ -369,6 +369,7 @@ pub fn end_tower(
             return Ok(EndTowerResult {
                 response: EndTowerResponse { tower: existing, ended: false, released_tickets: Vec::new() },
                 revoked_tokens: Vec::new(),
+                ended_checkout: None,
             });
         }
         let flight_count: i64 = tx
@@ -383,9 +384,8 @@ pub fn end_tower(
                 "tower '{tower_id}' still has {flight_count} flight(s): close them before ending the tower"
             )));
         }
-
         let now = now_ms();
-        tx.execute("UPDATE tower_state SET ended_at = ?2, workspace_id = NULL WHERE tower_id = ?1", params![tower_id, now])
+        tx.execute("UPDATE tower_state SET ended_at = ?2, workspace_id = NULL, controller_checkout_path = NULL WHERE tower_id = ?1", params![tower_id, now])
             .map_err(internal)?;
         tx.execute("DELETE FROM folder_claims WHERE tower_id = ?1", params![tower_id]).map_err(internal)?;
         let revoked_tokens = crate::auth::store::revoke_tower_tokens_tx(&tx, tower_id, now)?;
@@ -411,14 +411,13 @@ pub fn end_tower(
 
         let (mut released_tickets, events) = crate::tickets::release::release_tickets_for_tower_tx(
             &tx,
-            cfg,
+            store.cfg(),
             tower_id,
             &crate::tickets::actors::ActorRef::Human,
             "tower ended",
             now,
         )?;
         released_tickets.sort_unstable();
-
         let updated = tx.query_row(&select_sql, params![tower_id], row_to_tower).map_err(internal)?;
         tx.commit().map_err(internal)?;
         for ev in events {
@@ -427,6 +426,7 @@ pub fn end_tower(
         Ok(EndTowerResult {
             response: EndTowerResponse { tower: updated, ended: true, released_tickets },
             revoked_tokens,
+            ended_checkout: existing.repo.zip(existing.controller_checkout_path),
         })
     })
 }

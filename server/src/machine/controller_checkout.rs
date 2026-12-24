@@ -6,13 +6,13 @@ use crate::routes::AppState;
 use airport_machine::controller::shell_line;
 use airport_machine::copies::{
     ControllerCheckoutState, CopyContext, CopyError, RandomUuid, Repo, ServerCopyOptions,
-    check_controller_checkout, controller_checkout_path, make_controller_checkout,
-    remove_controller_checkout_on_abort, subfolder_of,
+    WorkingCopy, WorkingCopyKind, check_controller_checkout, checkout_kind,
+    controller_checkout_path, make_controller_checkout, remove_copy, subfolder_of,
 };
 use airport_machine::host::{ProcessEnv, SystemClock, user_shell};
 use airport_machine::launch::launch_cwd;
 use airport_machine::run::SystemRunner;
-use airport_protocol::Tower;
+use airport_protocol::{PlaceRef, Tower};
 use std::path::{Path, PathBuf};
 
 /// Environment variable naming the controller's detached checkout root when launched in a repo.
@@ -126,40 +126,48 @@ pub(super) async fn ensure_checkout_on_disk(
     .map_err(|e| OpenError::Internal(format!("controller checkout task failed: {e}")))?
 }
 
-/// Best-effort cleanup of a freshly created controller checkout when its tower was ended
-/// while `setup_command` ran.
-pub(super) async fn abort_fresh_checkout(state: &AppState, tower: &Tower) {
-    let Some(repo) = tower.repo.as_ref() else {
-        return;
-    };
+/// Saves any edits before removing a completed checkout, even if its pending launch was canceled.
+pub(crate) async fn remove_checkout(
+    state: &AppState,
+    tower_id: &str,
+    repo: PlaceRef,
+    path: PathBuf,
+) {
     let Some(user_home) = state.machine.user_home.clone() else {
         return;
     };
-    let place_settings = resolve_place(&state.store, &tower.place_key).ok().flatten();
-    let copy_repo = Repo {
-        main: PathBuf::from(&repo.main),
-        label: repo.label.clone(),
+    let _tower = state.machine.tower_lock(tower_id).lock_owned().await;
+    let tower_id = tower_id.to_string();
+    let repo = Repo {
+        main: repo.main.into(),
+        label: repo.label,
     };
-    let tower_id = tower.id.clone();
-    let place_key = tower.place_key.clone();
     let _ = tokio::task::spawn_blocking(move || {
         with_copy_ctx(user_home, |ctx| {
-            let server_opts = ServerCopyOptions {
-                tower_dir: Path::new(&place_key),
-                place: place_settings.as_ref(),
+            let kind = if path.is_dir() {
+                match checkout_kind(ctx, &path) {
+                    Ok(kind) => kind,
+                    Err(err) => {
+                        eprintln!("airport-server checkout cleanup (tower {tower_id}): {err}");
+                        return;
+                    }
+                }
+            } else {
+                WorkingCopyKind::Full
             };
-            match remove_controller_checkout_on_abort(ctx, &copy_repo, &tower_id, server_opts) {
-                Ok(leftover) if !leftover.is_empty() => {
-                    eprintln!(
-                        "airport-server controller checkout abort cleanup warning (tower {tower_id}): {leftover}"
-                    );
-                }
-                Err(err) => {
-                    eprintln!(
-                        "airport-server controller checkout abort cleanup failed (tower {tower_id}): {err}"
-                    );
-                }
-                Ok(_) => {}
+            let copy = WorkingCopy {
+                kind,
+                path,
+                branch: format!("controller-{tower_id}"),
+                base: String::new(),
+                subfolder: None,
+            };
+            let result = remove_copy(ctx, &repo, &copy);
+            if result.kept {
+                eprintln!(
+                    "airport-server checkout cleanup (tower {tower_id}): {}",
+                    result.line
+                );
             }
         });
     })

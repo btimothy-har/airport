@@ -186,7 +186,7 @@ pub async fn end_tower(
             "only human tokens can end towers",
         );
     }
-    let _guard = state.machine.open_tower_lock().lock_owned().await;
+    let guard = state.machine.open_tower_lock().lock_owned().await;
     match store::end_tower(&state.store, &state.events_tx, &tower_id) {
         Ok(res) => {
             for (token_id, token_file) in res.revoked_tokens {
@@ -194,6 +194,20 @@ pub async fn end_tower(
                 if let Some(path) = token_file {
                     let _ = std::fs::remove_file(path);
                 }
+            }
+            drop(guard);
+            if let Some((repo, path)) = res.ended_checkout {
+                // Finish saving the checkout even if the caller disconnects after the DB commit.
+                let _ = tokio::spawn(async move {
+                    crate::machine::controller_checkout::remove_checkout(
+                        &state,
+                        &tower_id,
+                        repo,
+                        path.into(),
+                    )
+                    .await;
+                })
+                .await;
             }
             (StatusCode::OK, Json(res.response)).into_response()
         }

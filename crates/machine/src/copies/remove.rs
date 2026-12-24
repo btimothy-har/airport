@@ -81,15 +81,17 @@ pub(super) fn is_linked_worktree(
         .any(|wt| real(Path::new(wt)) == target))
 }
 
-/// Removes a flight's working copy after saving uncommitted work as a binary `.patch` file,
-/// stopping `fsmonitor--daemon`, and expiring patches older than `PATCH_DAYS` days. Never deletes
-/// a branch.
+/// Saves uncommitted work as a binary `.patch` before removing the working copy under the
+/// repository worktree lock. Stops `fsmonitor--daemon` and expires patches older than
+/// `PATCH_DAYS` days. Never deletes a branch.
 pub fn remove_copy(ctx: &CopyContext<'_>, place: &Repo, copy: &WorkingCopy) -> RemoveResult {
     let patch_dir = ctx
         .user_home
         .join(".airport/wt")
         .join(folder_name(&place.label));
-    let mut done = save_and_remove(ctx, place, copy, &patch_dir);
+    let mut done = with_repo_worktree_lock(&place.main, || {
+        save_and_remove(ctx, place, copy, &patch_dir)
+    });
     let expired = expire_patches(ctx, &patch_dir);
     if expired > 0 {
         done.line.push_str(&format!(
@@ -228,13 +230,11 @@ fn save_and_remove(
         .count();
     let _ = inside.timed(&["fsmonitor--daemon", "stop"], TREE_TIMEOUT);
     let copy_s = copy.path.to_string_lossy();
-    let removed = with_repo_worktree_lock(&place.main, || {
-        Git {
-            ctx,
-            dir: &place.main,
-        }
-        .timed(&["worktree", "remove", "--force", &copy_s], TREE_TIMEOUT)
-    });
+    let removed = Git {
+        ctx,
+        dir: &place.main,
+    }
+    .timed(&["worktree", "remove", "--force", &copy_s], TREE_TIMEOUT);
     if removed.code != 0 {
         let mut res = stays(format!(
             "git worktree remove failed: {}",
