@@ -32,7 +32,7 @@ export function registerFlight(s: AirportSession): void {
 	let registered = false;
 	let ended = false;
 	let refusedReason: string | undefined;
-	let placed: string | undefined;
+	let home: string | undefined;
 	let identified: string | undefined;
 	let lastRegisterOpts: { ompSessionId?: string; worktree?: string; transcriptPath?: string } = {};
 	const registerWith = async (opts: { ompSessionId?: string; worktree?: string; transcriptPath?: string }): Promise<void> => {
@@ -44,7 +44,6 @@ export function registerFlight(s: AirportSession): void {
 			if (error instanceof AirportError && error.kind === "conflict" && error.message === "session run has ended") {
 				s.runId = newRunId();
 				identified = undefined;
-				placed = undefined;
 				agentId = await store.registerSession(space, { ...payload, runId: s.runId });
 			} else {
 				throw error;
@@ -53,36 +52,30 @@ export function registerFlight(s: AirportSession): void {
 		if (typeof agentId === "string" && agentId.length > 0) s.agentId = agentId;
 		registered = true;
 	};
-	/** Registers a session row with its omp session id and working copy at start and on conversation switch; fills worktree later only if deferred from main. */
+	/** Registers a session row with its omp session id and fixed home folder at start and on conversation switch. */
 	const record = async (
 		ctx: { cwd: string; sessionManager: { getSessionId(): string; getSessionFile?: () => string | undefined } },
-		placeWorktree = true,
 	): Promise<void> => {
 		// omp gives a new id after `/new`; a flight started again with `--continue` gets its old one.
 		const id = ctx.sessionManager.getSessionId();
+		if (registered && identified === id) return;
+		if (home === undefined) {
+			// A session's home is the folder it was opened in, resolved to its Git worktree root.
+			home = worktreeRoot(ctx.cwd);
+		}
 		const transcriptPath = ctx.sessionManager.getSessionFile?.()?.trim() || undefined;
-		// Resolve to the Git worktree root so nested-folder flights align with `flight.copy.path`, `isMain` and `othersInWorktree`.
-		const folder = placeWorktree ? worktreeRoot(ctx.cwd) : undefined;
-		if (!registered || identified !== id || (folder && placed !== undefined && placed !== folder)) {
-			lastRegisterOpts = {
-				...(id ? { ompSessionId: id } : {}),
-				...(folder ? { worktree: folder } : {}),
-				...(transcriptPath ? { transcriptPath } : {}),
-			};
-			await registerWith(lastRegisterOpts);
-			identified = id;
-			if (folder) placed = folder;
-			return;
-		}
-		if (folder && placed === undefined) {
-			await store.placeSession(space, self, terminal, folder);
-			placed = folder;
-		}
+		lastRegisterOpts = {
+			...(id ? { ompSessionId: id } : {}),
+			...(home ? { worktree: home } : {}),
+			...(transcriptPath ? { transcriptPath } : {}),
+		};
+		await registerWith(lastRegisterOpts);
+		identified = id;
 	};
-	const tryRecord = async (ctx: ExtensionContext, placeWorktree = true): Promise<void> => {
+	const tryRecord = async (ctx: ExtensionContext): Promise<void> => {
 		const hadAgentId = Boolean(s.agentId);
 		try {
-			await record(ctx, placeWorktree);
+			await record(ctx);
 			refusedReason = undefined;
 			if (!hadAgentId && s.agentId && mailbox.isOpen()) s.repairMailbox?.();
 		} catch (error) {
@@ -105,7 +98,6 @@ export function registerFlight(s: AirportSession): void {
 			void registerWith(lastRegisterOpts).then(
 				() => {
 					if (lastRegisterOpts.ompSessionId) identified = lastRegisterOpts.ompSessionId;
-					if (lastRegisterOpts.worktree) placed = lastRegisterOpts.worktree;
 					baseRepair?.();
 				},
 				() => baseRepair?.(),
@@ -120,14 +112,11 @@ export function registerFlight(s: AirportSession): void {
 			s.runId = newRunId();
 			registered = false;
 			identified = undefined;
-			placed = undefined;
+			home = undefined;
 			ended = false;
 		}
 		await activate();
-		// A session omp started again in place (`/restart`, after an install) has no first prompt to record it at. A repository flight still
-		// in its main checkout is left for its first turn to record.
-		const [here, main] = [worktreeRoot(ctx.cwd), real(value("AIRPORT_MAIN"))];
-		await tryRecord(ctx, here !== main);
+		await tryRecord(ctx);
 		if (ctx.mode !== "tui" || refusedReason !== undefined) return;
 		mailbox.open(ctx);
 	});
@@ -194,7 +183,7 @@ export function registerFlight(s: AirportSession): void {
 			s.runId = newRunId();
 			registered = false;
 			identified = undefined;
-			placed = undefined;
+			home = undefined;
 			runEnded = false;
 		}
 		await tryRecord(ctx);
