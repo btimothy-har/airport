@@ -393,7 +393,7 @@ pub fn end_tower(
             "UPDATE agent_state
              SET tab = NULL,
                  since = CASE
-                    WHEN EXISTS (SELECT 1 FROM sessions s WHERE s.agent_id = agent_state.agent_id AND s.ended_at IS NULL) THEN ?2
+                     WHEN EXISTS (SELECT 1 FROM sessions s WHERE s.agent_id = agent_state.agent_id AND s.ended_at IS NULL) THEN ?2
                      ELSE since
                  END
              WHERE agent_id IN (SELECT id FROM agents WHERE tower_id = ?1)",
