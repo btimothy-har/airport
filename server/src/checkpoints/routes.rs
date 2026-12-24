@@ -5,7 +5,7 @@ use crate::checkpoints::store::{
 };
 use crate::contract::api_error;
 use crate::routes::{AppState, map_err};
-use airport_protocol::{AgentId, FlightId, SessionId};
+use airport_protocol::{AgentId, FlightId};
 use axum::{
     Json, Router,
     extract::{
@@ -140,27 +140,6 @@ struct ListCheckpointsQuery {
     limit: Option<i64>,
 }
 
-fn parse_non_empty_param<'a>(
-    field: &str,
-    raw: Option<&'a str>,
-) -> Result<Option<&'a str>, Response> {
-    match raw {
-        Some(v) => {
-            let trimmed = v.trim();
-            if trimmed.is_empty() {
-                Err(api_error(
-                    StatusCode::BAD_REQUEST,
-                    "bad_request",
-                    format!("{field} must not be empty"),
-                ))
-            } else {
-                Ok(Some(trimmed))
-            }
-        }
-        None => Ok(None),
-    }
-}
-
 async fn create_checkpoint(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -208,21 +187,26 @@ async fn list_checkpoints(
             format!("limit must be between 1 and {MAX_LIMIT}"),
         );
     }
-    let session_id = match parse_non_empty_param("session_id", q.session_id.as_deref()) {
-        Ok(v) => v.map(|s| SessionId::new(s.to_string())),
-        Err(resp) => return resp,
+    let session_id = match q.session_id.as_deref() {
+        Some(raw) => match crate::identifiers::parse_session_id(raw) {
+            Ok(sid) => Some(sid),
+            Err(e) => return map_err(e),
+        },
+        None => None,
     };
-    let agent_id = match parse_non_empty_param("agent_id", q.agent_id.as_deref()) {
-        Ok(v) => v.map(|s| AgentId::new(s.to_string())),
-        Err(resp) => return resp,
+    let agent_id = match q.agent_id.as_deref() {
+        Some(raw) => match crate::identifiers::parse_agent_id(raw) {
+            Ok(aid) => Some(aid),
+            Err(e) => return map_err(e),
+        },
+        None => None,
     };
-    let requested_flight = match parse_non_empty_param("flight_id", q.flight_id.as_deref()) {
-        Ok(Some(raw)) => match crate::identifiers::parse_flight_id(raw) {
+    let requested_flight = match q.flight_id.as_deref() {
+        Some(raw) => match crate::identifiers::parse_flight_id(raw) {
             Ok(fid) => Some(fid),
             Err(e) => return map_err(e),
         },
-        Ok(None) => None,
-        Err(resp) => return resp,
+        None => None,
     };
     let (pilot_agent_id, pilot_flight_id) = match caller {
         ReadCaller::TowerWide => (None, None),
