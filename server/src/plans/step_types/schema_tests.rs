@@ -299,7 +299,6 @@ fn checking_plan(look: i64) -> (Plan, PlanStep) {
     step.looks = Some(look);
     step.check_state = Some(PlanStepCheckState {
         look,
-        terminal: None,
         result_file: None,
         attempt: 1,
         patch_id: None,

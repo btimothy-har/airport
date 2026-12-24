@@ -177,7 +177,7 @@ mod paths {
 
     #[utoipa::path(put, path = "/api/v1/towers/{tower_id}/flights/{flight_id}", params(("tower_id" = String, Path), ("flight_id" = String, Path), ("expected_terminal" = Option<String>, Query, description = "Compare-and-swap guard: expected current terminal key")), request_body = UpsertFlightRequest, responses((status = 200, body = FlightView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn upsert_flight() {}
-    #[utoipa::path(delete, path = "/api/v1/towers/{tower_id}/flights/{flight_id}", params(("tower_id" = String, Path), ("flight_id" = String, Path), ("expected_terminal" = Option<String>, Query, description = "Compare-and-swap guard: expected current terminal key, or 'none' when expecting no flight record")), responses((status = 204), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(delete, path = "/api/v1/towers/{tower_id}/flights/{flight_id}", params(("tower_id" = String, Path), ("flight_id" = String, Path), ("expected_terminal" = Option<String>, Query, description = "Compare-and-swap guard: expected current terminal key")), responses((status = 204), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn delete_flight() {}
 
     #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/agents", params(("tower_id" = String, Path), ("kind" = Option<AgentKind>, Query), ("flight_id" = Option<String>, Query)), responses((status = 200, body = AgentListResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
@@ -341,7 +341,7 @@ impl Modify for SecurityAddon {
         paths::machine_answer_plan,
     ),
     components(schemas(
-        ErrorResponse, HealthResponse, Tower, TowerView, CreateTowerRequest, EndTowerResponse, TowerListResponse, TowerViewListResponse,
+        ErrorResponse, HealthResponse, Tower, TowerCreatedEventData, TowerView, CreateTowerRequest, EndTowerResponse, TowerListResponse, TowerViewListResponse,
         EventType, ResyncReason, ResyncData, DeliveryCreatedData, DeliveryUpdatedData,
         WorkspaceMessageEventData, WorkspaceChannelUpdatedData, WorkspaceUnreadEventData,
         TicketCreatedEventData, TicketUpdatedEventData, TicketMetadataUpdatedEventData,

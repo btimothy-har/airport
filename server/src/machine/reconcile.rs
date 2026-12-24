@@ -178,11 +178,11 @@ fn find_orphan_holders(
     store.with_conn(|conn| {
         let mut stmt = conn
             .prepare(
-                "SELECT DISTINCT t.holding_flight_id,
-                        hf.tower_id || '/' || hf.callsign || '@' || COALESCE(hast.terminal, '')
+                "SELECT DISTINCT ha.flight_id,
+                        hf.tower_id || '/' || hf.callsign || '@' || hast.terminal
                  FROM tickets t
-                 JOIN flights hf ON hf.id = t.holding_flight_id
                  JOIN agents ha ON ha.id = t.holding_agent_id
+                 JOIN flights hf ON hf.id = ha.flight_id
                  JOIN agent_state hast ON hast.agent_id = ha.id
                  WHERE t.holder_kind = 'flight' AND t.state IN ('claimed', 'blocked')
                    AND hf.tower_id = ?1

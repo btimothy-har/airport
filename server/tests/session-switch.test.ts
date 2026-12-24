@@ -189,7 +189,7 @@ describe("session conversation switch and set-once identity fields", () => {
 			ended_reason: null,
 		});
 
-		// Verify two rows: s1 ended ('switched') with omp-1 intact, s2 live with omp-2; agent_state current -> s2, present = true.
+		// Verify two rows: s1 ended ('switched') with omp-1 intact, s2 live with omp-2; derived agent presence is live with current_session_id -> s2.
 		const rowsAfterSwitch = (
 			(await (
 				await fetch(`${url}/api/v1/towers/${tower.id}/sessions?agent_id=${f1.pilot_agent_id}`, { headers: bearer(token) })

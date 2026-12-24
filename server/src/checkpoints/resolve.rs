@@ -51,27 +51,13 @@ fn resolve_session_for_agent(
     tower_id: &str,
     agent_id: &AgentId,
 ) -> Result<ResolvedSession, StoreError> {
-    let current: Option<String> = tx
-        .query_row(
-            "SELECT current_session_id FROM agent_state WHERE agent_id = ?1",
-            params![agent_id.as_str()],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(internal)?
-        .flatten();
-    if let Some(sid) = current
-        && let Some(resolved) = fetch_session_by_id(tx, tower_id, &SessionId::new(sid))?
-    {
-        return Ok(resolved);
-    }
     tx.query_row(
         "SELECT s.id, a.id, a.kind, f.id, f.callsign, s.terminal, s.omp_session_id
          FROM sessions s
          JOIN agents a ON a.id = s.agent_id
          LEFT JOIN flights f ON f.id = a.flight_id
          WHERE s.agent_id = ?1 AND a.tower_id = ?2
-         ORDER BY s.started_at DESC, s.rowid DESC
+         ORDER BY (s.ended_at IS NULL) DESC, s.started_at DESC, s.rowid DESC
          LIMIT 1",
         params![agent_id.as_str(), tower_id],
         row_to_resolved_session,

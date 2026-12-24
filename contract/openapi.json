@@ -4396,7 +4396,7 @@
           {
             "name": "expected_terminal",
             "in": "query",
-            "description": "Compare-and-swap guard: expected current terminal key, or 'none' when expecting no flight record",
+            "description": "Compare-and-swap guard: expected current terminal key",
             "required": false,
             "schema": {
               "type": "string"
@@ -9560,12 +9560,6 @@
             "type": "integer",
             "format": "int64"
           },
-          "terminal": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "tree": {
             "type": [
               "string",
@@ -10099,7 +10093,7 @@
       "ServerEventData": {
         "oneOf": [
           {
-            "$ref": "#/components/schemas/Tower"
+            "$ref": "#/components/schemas/TowerCreatedEventData"
           },
           {
             "$ref": "#/components/schemas/DeliveryCreatedData"
@@ -10588,12 +10582,6 @@
           "ticket_id"
         ],
         "properties": {
-          "assigned_to": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "callsign": {
             "oneOf": [
               {
@@ -11145,6 +11133,64 @@
           },
           "id": {
             "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "place_key": {
+            "type": "string"
+          },
+          "repo": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PlaceRef"
+              }
+            ]
+          },
+          "reports_enabled": {
+            "type": "boolean"
+          },
+          "space_folder": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspace_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "TowerCreatedEventData": {
+        "type": "object",
+        "required": [
+          "place_key",
+          "label",
+          "reports_enabled"
+        ],
+        "properties": {
+          "controller": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ControllerRecord"
+              }
+            ]
+          },
+          "ended_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           },
           "label": {
             "type": "string"

@@ -37,7 +37,7 @@ fn str_to_status(s: &str) -> rusqlite::Result<FlightStatus> {
     }
 }
 
-const FLIGHT_SELECT: &str = "SELECT f.id, f.callsign, pa.id, fs.status, fs.closed_at, f.title, f.charter, f.repo_json, f.effort, COALESCE(past.terminal, ''), fs.launched, fs.copy_json FROM flights f JOIN flight_state fs ON fs.flight_id = f.id JOIN agents pa ON pa.flight_id = f.id AND pa.kind = 'pilot' JOIN agent_state past ON past.agent_id = pa.id";
+const FLIGHT_SELECT: &str = "SELECT f.id, f.callsign, pa.id, fs.status, fs.closed_at, f.title, f.charter, f.repo_json, f.effort, past.terminal, fs.launched, fs.copy_json FROM flights f JOIN flight_state fs ON fs.flight_id = f.id JOIN agents pa ON pa.flight_id = f.id AND pa.kind = 'pilot' JOIN agent_state past ON past.agent_id = pa.id";
 
 fn row_to_flight(r: &rusqlite::Row<'_>) -> rusqlite::Result<FlightRecord> {
     let status_s: String = r.get(3)?;
@@ -136,36 +136,24 @@ pub fn resolve_flight(
     })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum ExpectedTerminal<'a> {
-    Any,
-    None,
-    Terminal(&'a str),
-}
-
-pub(super) fn parse_expected_terminal(
-    raw: Option<&str>,
-) -> Result<ExpectedTerminal<'_>, StoreError> {
+pub(super) fn parse_expected_terminal(raw: Option<&str>) -> Result<Option<&str>, StoreError> {
     match raw {
-        None => Ok(ExpectedTerminal::Any),
+        None => Ok(None),
         Some(s) => {
             let trimmed = s.trim();
             if trimmed.is_empty() {
                 return Err(StoreError::BadRequest(
-                    "expected_terminal must be non-empty or 'none'".into(),
+                    "expected_terminal must be non-empty".into(),
                 ));
             }
-            if trimmed == "none" {
-                Ok(ExpectedTerminal::None)
-            } else {
-                Ok(ExpectedTerminal::Terminal(trimmed))
-            }
+            Ok(Some(trimmed))
         }
     }
 }
 
-/// Deletes the flight, revokes its pilot tokens, and ends its open plan.
-pub fn delete_flight(
+/// Marks the flight closed, ends its sessions, revokes its pilot tokens, and ends its open plan;
+/// does not end the terminal or release its tickets.
+pub fn close_flight(
     store: &Store,
     events_tx: &broadcast::Sender<ServerEvent>,
     tower_id: &str,
@@ -191,20 +179,13 @@ pub fn delete_flight(
             )));
         }
         let cur = existing.terminal.as_str();
-        match expected {
-            ExpectedTerminal::None => {
-                return Err(StoreError::Conflict(format!(
-                    "flight '{}' exists on terminal '{cur}'",
-                    existing.id
-                )));
-            }
-            ExpectedTerminal::Terminal(exp) if cur != exp => {
-                return Err(StoreError::Conflict(format!(
-                    "flight '{}' is on terminal '{cur}', expected '{exp}'",
-                    existing.id
-                )));
-            }
-            _ => {}
+        if let Some(exp) = expected
+            && cur != exp
+        {
+            return Err(StoreError::Conflict(format!(
+                "flight '{}' is on terminal '{cur}', expected '{exp}'",
+                existing.id
+            )));
         }
         let mut agent_stmt = tx
             .prepare("SELECT id FROM agents WHERE flight_id = ?1")
