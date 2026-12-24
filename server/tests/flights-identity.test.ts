@@ -263,7 +263,7 @@ describe("flights identity, retention, and resolution", () => {
 			await fetch(`${url}/api/v1/tickets`, {
 				method: "POST",
 				headers: { ...bearer(token), "content-type": "application/json" },
-				body: JSON.stringify({ place_key: "/repo/conc", place_label: "conc", title: "Assign check", body: "b" }),
+				body: JSON.stringify({ place_key: "/repo/conc", title: "Assign check", body: "b" }),
 			})
 		).json()) as { id: number };
 		await fetch(`${url}/api/v1/tickets/${filed.id}/updates`, {

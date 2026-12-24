@@ -108,7 +108,6 @@ async function openBuild() {
 	const admin = createClient({ baseUrl: running.url, token: running.humanToken });
 	const towerId = (await admin.agents.createTower({
 		place_key: repo.main,
-		folder: repo.main,
 		label: repo.label,
 	})).id;
 	const flight = await admin.agents.createFlight(towerId, {

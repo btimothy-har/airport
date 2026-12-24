@@ -64,7 +64,7 @@ describe("server Herdr live feed attachment", () => {
 					const req = JSON.parse(line) as { id: number; method: string };
 					if (req.method === "hello") {
 						socket.write(
-							`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { generation: 1, core: { id: "c1", name: "standin" } } })}\n`,
+							`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { generation: 1, core: { id: "c1", name: "standin"} } })}\n`,
 						);
 					} else if (req.method === "events.subscribe") {
 						const terminals =
@@ -72,7 +72,7 @@ describe("server Herdr live feed attachment", () => {
 								? [{ address: "t1", state: "live", labels: { "airport.tower": "tw_1" }, argv: [], cwd: "/w" }]
 								: [];
 						socket.write(
-							`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { seq: attempt, terminals } })}\n`,
+							`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { seq: attempt, terminals} })}\n`,
 						);
 					}
 				}

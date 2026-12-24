@@ -20,7 +20,7 @@ pub use crate::tickets::metadata::{
 use crate::tickets::text::{
     ALL_COLOURS, MAX_BODY_LEN, close_to_str, colour_to_str, kind_to_str, normalize_labels,
     state_to_str, str_to_close, str_to_colour, str_to_kind, str_to_state, validate_body,
-    validate_non_empty, validate_title,
+    validate_title,
 };
 pub use crate::tickets::updates::{post_ticket_update, release_all_tickets};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, params};
@@ -31,7 +31,6 @@ pub const TICKETS_DDL: &str = "
 CREATE TABLE IF NOT EXISTS tickets (
     id INTEGER PRIMARY KEY,
     place_key TEXT NOT NULL,
-    place_label TEXT NOT NULL,
     title TEXT NOT NULL,
     body TEXT NOT NULL,
     state TEXT NOT NULL DEFAULT 'new' CHECK (state IN ('new', 'ready', 'claimed', 'blocked', 'done', 'closed')),
@@ -482,7 +481,6 @@ pub fn create_ticket(
     }
     let place_key = crate::identifiers::validate_place_key("place_key", &req.place_key)
         .map_err(StoreError::BadRequest)?;
-    let place_label = validate_non_empty(&req.place_label, "place_label")?;
     check_place_access(caller, &place_key)?;
     let title = validate_title(&req.title)?;
     let body = validate_body(
@@ -528,14 +526,14 @@ pub fn create_ticket(
         let actor_ref = ActorRef::from_caller(caller);
         let insert_res = match req.id {
             Some(explicit_id) => tx.execute(
-                "INSERT INTO tickets (id, place_key, place_label, title, body, state, filed_by_kind, filed_by_agent_id, parent, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'new', ?6, ?7, ?8, ?9, ?10)",
-                params![explicit_id, place_key, place_label, title, body, actor_ref.kind_str(), actor_ref.agent_id(), new_parent, now, now],
+                "INSERT INTO tickets (id, place_key, title, body, state, filed_by_kind, filed_by_agent_id, parent, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, 'new', ?5, ?6, ?7, ?8, ?9)",
+                params![explicit_id, place_key, title, body, actor_ref.kind_str(), actor_ref.agent_id(), new_parent, now, now],
             ),
             None => tx.execute(
-                "INSERT INTO tickets (place_key, place_label, title, body, state, filed_by_kind, filed_by_agent_id, parent, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, 'new', ?5, ?6, ?7, ?8, ?9)",
-                params![place_key, place_label, title, body, actor_ref.kind_str(), actor_ref.agent_id(), new_parent, now, now],
+                "INSERT INTO tickets (place_key, title, body, state, filed_by_kind, filed_by_agent_id, parent, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8)",
+                params![place_key, title, body, actor_ref.kind_str(), actor_ref.agent_id(), new_parent, now, now],
             ),
         };
         if let Err(err) = insert_res {
@@ -766,7 +764,8 @@ pub fn list_ticket_places(
     store.with_conn(|conn| {
         let mut places = if let Some(author) = filed_by {
             conn.prepare(concat!(
-                "SELECT t.place_key, t.place_label
+                "SELECT t.place_key,
+                        (SELECT tw.label FROM towers tw WHERE tw.place_key = t.place_key ORDER BY tw.created_at DESC, tw.rowid DESC LIMIT 1)
                  FROM tickets t
                  WHERE t.id IN (
                      SELECT MIN(t2.id) FROM tickets t2
@@ -782,30 +781,33 @@ pub fn list_ticket_places(
             ))
             .map_err(internal)?
             .query_map(params![author], |r| {
-                Ok(TicketPlace {
-                    key: r.get(0)?,
-                    label: r.get(1)?,
-                })
+                let key: String = r.get(0)?;
+                let tower_label: Option<String> = r.get(1)?;
+                let label = crate::identifiers::derive_place_label(&key, tower_label.as_deref());
+                Ok(TicketPlace { key, label })
             })
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?
         } else {
-            conn.prepare(
-                "SELECT place_key, place_label FROM tickets
-                 WHERE id IN (SELECT MAX(id) FROM tickets GROUP BY place_key)
-                 ORDER BY place_label ASC, place_key ASC",
-            )
-            .map_err(internal)?
-            .query_map([], |r| {
-                Ok(TicketPlace {
-                    key: r.get(0)?,
-                    label: r.get(1)?,
+            let mut list = conn
+                .prepare(
+                    "SELECT p.place_key,
+                            (SELECT tw.label FROM towers tw WHERE tw.place_key = p.place_key ORDER BY tw.created_at DESC, tw.rowid DESC LIMIT 1)
+                     FROM (SELECT DISTINCT place_key FROM tickets) p",
+                )
+                .map_err(internal)?
+                .query_map([], |r| {
+                    let key: String = r.get(0)?;
+                    let tower_label: Option<String> = r.get(1)?;
+                    let label = crate::identifiers::derive_place_label(&key, tower_label.as_deref());
+                    Ok(TicketPlace { key, label })
                 })
-            })
-            .map_err(internal)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(internal)?
+                .map_err(internal)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(internal)?;
+            list.sort_by(|a, b| a.label.cmp(&b.label).then_with(|| a.key.cmp(&b.key)));
+            list
         };
         match caller.role {
             TokenRole::Pilot => {

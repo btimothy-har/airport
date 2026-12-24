@@ -273,8 +273,8 @@ mod tests {
         store
             .with_conn(|conn| {
                 conn.execute(
-                    "INSERT INTO towers (id, place_key, folder, label, created_at)
-                     VALUES (?1, 'pk', '/tmp/test', 'test', 1)",
+                    "INSERT INTO towers (id, place_key, label, created_at)
+                     VALUES (?1, 'pk', 'test', 1)",
                     params![tower_id],
                 )
                 .map_err(internal)?;

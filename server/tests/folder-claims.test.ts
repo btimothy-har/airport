@@ -23,7 +23,7 @@ async function createTower(url: string, humanToken: string, placeKey: string): P
 	const res = await fetch(`${url}/api/v1/towers`, {
 		method: "POST",
 		headers: { ...bearer(humanToken), "content-type": "application/json" },
-		body: JSON.stringify({ place_key: placeKey, folder: placeKey }),
+		body: JSON.stringify({ place_key: placeKey }),
 	});
 	expect(res.status).toBe(201);
 	const { id } = (await res.json()) as { id: string };
@@ -260,7 +260,7 @@ describe("server folder claims", () => {
 			const res = await fetch(`${srv.url}/api/v1/towers`, {
 				method: "POST",
 				headers: { ...bearer(tok), "content-type": "application/json" },
-				body: JSON.stringify({ place_key: "/work/repo", folder: "/work/repo" }),
+				body: JSON.stringify({ place_key: "/work/repo" }),
 			});
 			expect(res.status).toBe(403);
 		}

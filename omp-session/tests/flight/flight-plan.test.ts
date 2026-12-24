@@ -128,7 +128,7 @@ async function rig(withChecker = false) {
 	const admin = createClient({ baseUrl: server.url, tokenFile: server.humanTokenFile });
 
 	const place = { key: repo, label: "alpha", main: repo };
-	const towerId = (await admin.agents.createTower({ place_key: place.key, folder: repo, label: "alpha" })).id;
+	const towerId = (await admin.agents.createTower({ place_key: place.key, label: "alpha" })).id;
 	const session = `${towerId}/a@t1`;
 	const flight = await admin.agents.createFlight(towerId, {
 		callsign: "a",

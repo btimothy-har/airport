@@ -9,7 +9,7 @@ describe("scratchpad client", () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		const tower = await human.agents.createTower({ place_key: "/work/repo-t1", folder: "/tmp/t1" });
+		const tower = await human.agents.createTower({ place_key: "/work/repo-t1" });
 		const ctrl1 = await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null });
 		const c1 = createClient({ baseUrl: srv.url, tokenFile: ctrl1.tokenFile });
 
@@ -50,7 +50,7 @@ describe("scratchpad client", () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		const tower = await human.agents.createTower({ place_key: "/work/repo-t1", folder: "/tmp/t1" });
+		const tower = await human.agents.createTower({ place_key: "/work/repo-t1" });
 
 		const flight = await human.agents.createFlight(tower.id, {
 			callsign: "f1",

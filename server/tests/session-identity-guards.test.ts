@@ -16,7 +16,7 @@ async function setupTower(url: string, human: string): Promise<string> {
 	const res = await fetch(`${url}/api/v1/towers`, {
 		method: "POST",
 		headers: { ...bearer(human), "content-type": "application/json" },
-		body: JSON.stringify({ place_key: "/work/repo", folder: "/work/repo", label: "repo" }),
+		body: JSON.stringify({ place_key: "/work/repo", label: "repo" }),
 	});
 	expect(res.status).toBe(201);
 	return ((await res.json()) as { id: string }).id;

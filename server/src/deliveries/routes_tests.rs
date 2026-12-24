@@ -19,7 +19,6 @@ async fn post_ack_hook_fires_once_on_delivered_modes_and_not_on_failed_or_409() 
         .create_tower(
             CreateTowerRequest {
                 place_key: "/tmp/repo".into(),
-                folder: Some("/tmp/repo".into()),
                 label: None,
                 workspace_id: None,
                 reports_enabled: None,

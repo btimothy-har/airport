@@ -9,7 +9,7 @@ describe("plans client", () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 		const humanClient = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		const tower = await humanClient.agents.createTower({ place_key: "/work/r-t1", folder: "/work/r-t1" });
+		const tower = await humanClient.agents.createTower({ place_key: "/work/r-t1" });
 		const ctrl = await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null });
 		const ctrlClient = createClient({ baseUrl: srv.url, tokenFile: ctrl.tokenFile });
 		const flight = await ctrlClient.agents.createFlight(tower.id, {
@@ -23,7 +23,6 @@ describe("plans client", () => {
 		expect(await pilotClient.plans.getByFlight(flight.id)).toBeUndefined();
 		const ticket = await ctrlClient.tickets.create({
 			place_key: "/work/r-t1",
-			place_label: "repo",
 			title: "Ship plans client",
 			body: "Track plans client work",
 		});

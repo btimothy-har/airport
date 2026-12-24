@@ -99,7 +99,6 @@ async function mintToken(url: string, adminTok: string, body: Record<string, unk
 async function mkTower(url: string, tok: string, placeKey = "/work/repo-t1"): Promise<string> {
 	const r = await api<{ id: string }>(url, "/api/v1/towers", "POST", bearer(tok), {
 		place_key: placeKey,
-		folder: placeKey,
 	});
 	expect(r.status).toBe(201);
 	return r.body.id;
@@ -108,7 +107,6 @@ async function mkTower(url: string, tok: string, placeKey = "/work/repo-t1"): Pr
 async function mkTicket(url: string, tok: string, overrides: Record<string, unknown> = {}): Promise<Ticket> {
 	const r = await api<Ticket>(url, "/api/v1/tickets", "POST", bearer(tok), {
 		place_key: "/work/repo-t1",
-		place_label: "Repo T1",
 		title: "Work item",
 		body: "Details",
 		...overrides,
@@ -312,7 +310,6 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		const t3 = await mkTicket(w.url, w.ctrl1, { title: "Standalone" });
 		const other = await mkTicket(w.url, w.ctrl2, {
 			place_key: "/work/repo-t2",
-			place_label: "Repo T2",
 			title: "Other place",
 		});
 		const closedParent = await mkTicket(w.url, w.ctrl1, { title: "Closed" });
@@ -415,7 +412,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		}
 
 		// Towerless place: wait=true -> 400, non-wait records with delivery_id null
-		const tNoTower = await mkTicket(w.url, w.humanToken, { place_key: "/work/repo-none", place_label: "None", title: "NT" });
+		const tNoTower = await mkTicket(w.url, w.humanToken, { place_key: "/work/repo-none", title: "NT" });
 		await postUpdate(w.url, w.humanToken, tNoTower.id, { state: "ready", text: "ready" });
 		expect(
 			(
@@ -570,7 +567,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 	test("metadata, assignment, and labels role matrix enforces 401/403 and scopes places/labels to caller tower", async () => {
 		const w = await setupWorld();
 		const t1 = await mkTicket(w.url, w.ctrl1, { title: "T1", labels: ["only-t1"] });
-		const t2 = await mkTicket(w.url, w.ctrl2, { place_key: "/work/repo-t2", place_label: "Repo T2", title: "T2" });
+		const t2 = await mkTicket(w.url, w.ctrl2, { place_key: "/work/repo-t2", title: "T2" });
 
 		for (const [method, route] of [
 			["PATCH", `/api/v1/tickets/${t1.id}/metadata`],
@@ -594,7 +591,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		const ctrl2Labels = await api<LabelListResponse>(w.url, "/api/v1/labels", "GET", bearer(w.ctrl2));
 		expect(ctrl2Labels.body.labels).toEqual([]);
 		const ctrl2Places = await api<TicketPlaceListResponse>(w.url, "/api/v1/tickets/places", "GET", bearer(w.ctrl2));
-		expect(ctrl2Places.body.places).toEqual([{ key: "/work/repo-t2", label: "Repo T2" }]);
+		expect(ctrl2Places.body.places).toEqual([{ key: "/work/repo-t2", label: "repo-t2" }]);
 
 		// Pilot A forbidden: parent/clear_parent/waits_for, assign/withdraw, recolour
 		expect((await api(w.url, `/api/v1/tickets/${t1.id}/metadata`, "PATCH", bearer(w.pilot1a), { parent: t1.id })).status).toBe(403);
@@ -634,8 +631,8 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		const tReady = await mkTicket(w.url, w.ctrl1, { title: "Ready" });
 		const tClaimed = await mkTicket(w.url, w.ctrl1, { title: "Claimed" });
 		const tClosed = await mkTicket(w.url, w.ctrl1, { title: "Closed" });
-		const tOther = await mkTicket(w.url, w.ctrl2, { place_key: "/work/repo-t2", place_label: "Repo T2", title: "T2" });
-		const tThird = await mkTicket(w.url, w.humanToken, { place_key: "/work/repo-t3", place_label: "Repo T3", title: "T3" });
+		const tOther = await mkTicket(w.url, w.ctrl2, { place_key: "/work/repo-t2", title: "T2" });
+		const tThird = await mkTicket(w.url, w.humanToken, { place_key: "/work/repo-t3", title: "T3" });
 		await postUpdate(w.url, w.ctrl1, tReady.id, { state: "ready", text: "ready" });
 		await api(w.url, `/api/v1/tickets/${tReady.id}/assignment`, "PUT", bearer(w.ctrl1), { flight_id: w.f2Id });
 		await postUpdate(w.url, w.ctrl1, tClaimed.id, { state: "ready", text: "ready" });

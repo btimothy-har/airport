@@ -52,7 +52,7 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 		fs.mkdirSync(repo, { recursive: true });
 		const srv = await startServer(home);
 		const client = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		const tower = await client.agents.createTower({ place_key: repo, folder: repo, label: "repo-a" });
+		const tower = await client.agents.createTower({ place_key: repo, label: "repo-a" });
 
 		expect(await client.machine.listSessions(tower.id)).toEqual({ sessions: [], more: 0, text: "no earlier sessions" });
 		const byId = await listSessionsHttp(srv.url, srv.humanToken, tower.id, { flight_id: "fl_0000000000000000" });
@@ -74,7 +74,7 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 		const srv = await startServer(home, { AIRPORT_HOME: airportHome, PI_CODING_AGENT_DIR: ompDir });
 		const client = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 
-		const oldTower = await client.agents.createTower({ place_key: repoA, folder: repoA, label: "repo-a" });
+		const oldTower = await client.agents.createTower({ place_key: repoA, label: "repo-a" });
 		const f0 = await createFlight(srv.url, srv.humanToken, oldTower.id, makeFlight("f0", "Old", "t0", repoA));
 		await client.agents.registerSession(oldTower.id, { key: `${oldTower.id}/f0@t0`, terminal: "t0", omp_session_id: "omp-closed", worktree: `${repoA}-wt-f0` });
 		await client.agents.deleteFlight(oldTower.id, f0.id);
@@ -82,11 +82,10 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 
 		const newTower = await client.agents.createTower({
 			place_key: repoA,
-			folder: repoA,
 			label: "repo-a",
 			workspace_id: "sp_attached",
 		});
-		const otherTower = await client.agents.createTower({ place_key: repoB, folder: repoB, label: "repo-b" });
+		const otherTower = await client.agents.createTower({ place_key: repoB, label: "repo-b" });
 		const f1 = await createFlight(srv.url, srv.humanToken, newTower.id, makeFlight("f1", "Active task", "t2", repoA));
 		await client.agents.registerSession(newTower.id, { key: `${newTower.id}/f1@t1`, terminal: "t1", run_id: "r1", omp_session_id: "omp-earlier" });
 		await client.agents.registerSession(newTower.id, { key: `${newTower.id}/f1@t2`, terminal: "t2", run_id: "r2", omp_session_id: "omp-listed", worktree: `${repoA}-wt-f1` });
@@ -100,10 +99,10 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 
 		const pilotF1 = await mintTokenFile(srv, { role: "pilot", tower_id: newTower.id, flight_id: f1.id });
 		const pilotClient = createClient({ baseUrl: srv.url, tokenFile: pilotF1.tokenFile });
-		const tkClaimed = await client.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Claimed", body: "b" });
+		const tkClaimed = await client.tickets.create({ place_key: repoA, title: "Claimed", body: "b" });
 		await client.tickets.postUpdate(tkClaimed.id, { state: "ready", text: "ready" });
 		await pilotClient.tickets.postUpdate(tkClaimed.id, { state: "claimed", text: "taking" });
-		const tkBlocked = await client.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Blocked", body: "b" });
+		const tkBlocked = await client.tickets.create({ place_key: repoA, title: "Blocked", body: "b" });
 		await client.tickets.postUpdate(tkBlocked.id, { state: "ready", text: "ready" });
 		await pilotClient.tickets.postUpdate(tkBlocked.id, { state: "claimed", text: "taking" });
 		await pilotClient.tickets.postUpdate(tkBlocked.id, { state: "blocked", text: "waiting" });
@@ -159,7 +158,7 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 		fs.mkdirSync(repo, { recursive: true });
 		const srv = await startServer(home);
 		const client = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		const tower = await client.agents.createTower({ place_key: repo, folder: repo, label: "repo-a" });
+		const tower = await client.agents.createTower({ place_key: repo, label: "repo-a" });
 
 		for (const bad of ["0", "51", "-1", "abc"]) {
 			const r = await fetch(`${srv.url}/api/v1/machine/towers/${tower.id}/sessions?limit=${bad}`, {
@@ -170,7 +169,7 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 		}
 		expect((await fetch(`${srv.url}/api/v1/machine/towers/tw_missing/sessions`, { headers: { authorization: `Bearer ${srv.humanToken}` } })).status).toBe(404);
 
-		const otherTower = await client.agents.createTower({ place_key: `${repo}-other`, folder: `${repo}-other`, label: "other" });
+		const otherTower = await client.agents.createTower({ place_key: `${repo}-other`, label: "other" });
 		const f1 = await createFlight(srv.url, srv.humanToken, tower.id, makeFlight("f1", "Task", "t1", repo));
 		const ownCtrl = (await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null })).token;
 		const otherCtrl = (await mintTokenFile(srv, { role: "controller", tower_id: otherTower.id, flight_id: null })).token;

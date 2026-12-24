@@ -67,7 +67,6 @@ impl Checking {
             .create_tower(
                 CreateTowerRequest {
                     place_key: place.clone(),
-                    folder: Some(place),
                     label: None,
                     reports_enabled: None,
                     workspace_id: None,

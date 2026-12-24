@@ -37,7 +37,6 @@ async function setupTower() {
 	const srv = await startServer(home);
 	const created = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", {
 		place_key: repo,
-		folder: repo,
 		label: "Repo",
 	});
 	expect(created.status).toBe(201);
@@ -220,7 +219,6 @@ describe("deliveries and messages bound to agent IDs", () => {
 		fs.mkdirSync(otherRepo, { recursive: true });
 		const t2 = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", {
 			place_key: otherRepo,
-			folder: otherRepo,
 			label: "Repo2",
 		});
 		expect(t2.status).toBe(201);
@@ -246,7 +244,6 @@ describe("deliveries and messages bound to agent IDs", () => {
 		const owlTok = (await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: owl.id })).token;
 		const created = await api<{ id: number }>(srv, srv.humanToken, "POST", "/api/v1/tickets", {
 			place_key: repo,
-			place_label: "Repo",
 			title: "Assign check",
 			body: "body",
 		});

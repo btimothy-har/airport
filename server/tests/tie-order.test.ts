@@ -135,7 +135,6 @@ describe("same-millisecond tie-breaking by insertion rowid", () => {
 				const ev = await readFirstSseEvent(ctx.url, ctx.humanToken, async () => {
 					const res = await api(ctx.url, "/api/v1/tickets", "POST", bearer(ctx.humanToken), {
 						place_key: placeKey,
-						place_label: "tie",
 						title: "Tie ticket",
 						body: "body",
 					});

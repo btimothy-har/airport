@@ -51,15 +51,21 @@ export function registerController(s: AirportSession): void {
 	let stream: EventStream | undefined;
 	let streamHealthy = false;
 	let generation = 0;
-	const tryRecord = async (ctx: { sessionManager: { getSessionId(): string } }): Promise<void> => {
+	const tryRecord = async (ctx: {
+		sessionManager: { getSessionId(): string; getSessionFile?: () => string | undefined };
+	}): Promise<void> => {
 		try {
-			if (!registered) {
-				await store.registerSession(space, { key: self, terminal: ctrlTerminal, runId: s.runId });
-				registered = true;
-			}
 			const id = ctx.sessionManager.getSessionId();
-			if (identified !== id) {
-				await store.identifySession(space, self, ctrlTerminal, id);
+			if (!registered || identified !== id) {
+				const transcriptPath = ctx.sessionManager.getSessionFile?.()?.trim() || undefined;
+				await store.registerSession(space, {
+					key: self,
+					terminal: ctrlTerminal,
+					runId: s.runId,
+					...(id ? { ompSessionId: id } : {}),
+					...(transcriptPath ? { transcriptPath } : {}),
+				});
+				registered = true;
 				identified = id;
 			}
 		} catch {

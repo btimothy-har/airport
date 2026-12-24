@@ -90,7 +90,6 @@ async function setupContractWorld() {
 
 	const towerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", {
 		place_key: repo,
-		folder: repo,
 	});
 	expect(towerRes.status).toBe(201);
 	const towerId = towerRes.body.id;
@@ -138,7 +137,6 @@ async function setupContractWorld() {
 
 	const tkRes = await api<{ id: number }>(srv, ctrl, "POST", "/api/v1/tickets", {
 		place_key: repo,
-		place_label: "repo",
 		title: "Assign target",
 		body: "details",
 	});

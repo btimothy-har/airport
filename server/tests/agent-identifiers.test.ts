@@ -91,7 +91,6 @@ async function mintRawToken(url: string, auth: Record<string, string>, body: Rec
 async function createTower(url: string, auth: Record<string, string>, slug: string): Promise<string> {
 	const res = await jsonReq("POST", `${url}/api/v1/towers`, auth, {
 		place_key: `/work/repo-${slug}`,
-		folder: `/tmp/${slug}`,
 	});
 	expect(res.status).toBe(201);
 	return ((await res.json()) as { id: string }).id;
@@ -152,7 +151,6 @@ describe("tower registration identifiers", () => {
 		const res = await jsonReq("POST", `${url}/api/v1/towers`, bearer(pilotTok), {
 			id: "x@y",
 			place_key: "/work/repo-a",
-			folder: "/tmp/a",
 		});
 		await expectError(res, 403, "forbidden");
 	});

@@ -38,7 +38,7 @@ pub fn server_place_key(tower: &Tower) -> String {
     if !tower.place_key.is_empty() {
         return tower.place_key.clone();
     }
-    let fallback = tower.space_folder.as_deref().unwrap_or(&tower.folder);
+    let fallback = tower.space_folder.as_deref().unwrap_or("");
     folder_place_key(Path::new(fallback))
 }
 
@@ -120,7 +120,6 @@ mod tests {
         Tower {
             id: id.into(),
             place_key: "/repos/alpha".into(),
-            folder: "/repos/alpha".into(),
             label: "alpha".into(),
             ended_at: None,
             workspace_id: ws.map(String::from),

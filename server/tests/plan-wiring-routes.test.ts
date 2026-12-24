@@ -255,7 +255,7 @@ describe("flight-keyed plan filing, routes, and step kinds", () => {
 		});
 		expect(unauth.status).toBe(401);
 		const otherTower = (await api<{ id: string }>(ctx.srv, ctx.srv.humanToken, "POST", "/api/v1/towers", {
-			place_key: `${ctx.repo}-other`, folder: `${ctx.repo}-other`,
+			place_key: `${ctx.repo}-other`,
 		})).body.id;
 		const otherFl = await api<{ id: string }>(ctx.srv, ctx.srv.humanToken, "POST", `/api/v1/towers/${otherTower}/flights`, {
 			callsign: "owl-1", title: "owl-1", charter: "work",
@@ -340,7 +340,7 @@ describe("flight-keyed plan filing, routes, and step kinds", () => {
 		});
 		expect(jayFl.status).toBe(201);
 		const otherTower = (await api<{ id: string }>(ctx.srv, ctx.srv.humanToken, "POST", "/api/v1/towers", {
-			place_key: `${ctx.repo}-other`, folder: `${ctx.repo}-other`,
+			place_key: `${ctx.repo}-other`,
 		})).body.id;
 		const otherPilot = (await mintTokenFile(ctx.srv, {
 			role: "pilot", tower_id: ctx.towerId, flight_id: jayFl.body.id,

@@ -213,8 +213,8 @@ describe("a flight plan when its flight is closed or started again", () => {
 		expect(directRes.status).toBe(201);
 		const directId = directRes.body.delivery.id;
 		const db = new Database(path.join(ctx.home, "airport.db"));
-		db.query(`INSERT INTO deliveries (tower_id, recipient_agent_id, kind, sender_kind, sender_agent_id, nonce, payload_json, state, created_at, expires_at)
-			VALUES (?, ?, 'plan_check', 'program', NULL, 'aaaaaaaaaaaa', '{}', 'delivered', ?, ?)`).run(ctx.towerId, ctx.pilotAgentId, Date.now(), Date.now() + 60_000);
+		db.query(`INSERT INTO deliveries (recipient_agent_id, kind, sender_kind, sender_agent_id, nonce, payload_json, state, created_at, expires_at)
+			VALUES (?, 'plan_check', 'program', NULL, 'aaaaaaaaaaaa', '{}', 'delivered', ?, ?)`).run(ctx.pilotAgentId, Date.now(), Date.now() + 60_000);
 		db.close();
 		releaseChecker();
 		const result = await waitPendingDelivery(ctx.srv, ctx.pilot, ctx.pilotAgentId, "plan_check");

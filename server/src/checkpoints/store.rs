@@ -7,7 +7,7 @@ use crate::checkpoints::contract::{
 use crate::checkpoints::resolve::resolve_checkpoint_session;
 use crate::store::{Store, StoreError, internal, now_ms};
 use airport_protocol::{AgentId, AgentKind, Callsign, FlightId, SessionId};
-use rusqlite::{OptionalExtension, params, params_from_iter, types::ToSql};
+use rusqlite::{OptionalExtension, TransactionBehavior, params, params_from_iter, types::ToSql};
 
 pub const MAX_ID_CHARS: usize = 128;
 pub const MAX_SHORT_SUMMARY_CHARS: usize = 2_000;
@@ -19,7 +19,6 @@ const PREVIEW_MAX_CHARS: usize = 120;
 pub const CHECKPOINTS_DDL: &str = "
 CREATE TABLE IF NOT EXISTS checkpoints (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE RESTRICT,
     seq INTEGER NOT NULL,
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE RESTRICT,
     omp_session_id TEXT,
@@ -31,13 +30,13 @@ CREATE TABLE IF NOT EXISTS checkpoints (
     tokens_after INTEGER CHECK (tokens_after IS NULL OR tokens_after >= 0),
     short_summary TEXT,
     summary TEXT NOT NULL,
-    summary_truncated INTEGER NOT NULL DEFAULT 0,
-    UNIQUE (tower_id, seq)
+    summary_truncated INTEGER NOT NULL DEFAULT 0
 );
-CREATE INDEX IF NOT EXISTS idx_checkpoints_session ON checkpoints (session_id, at, id);";
+CREATE INDEX IF NOT EXISTS idx_checkpoints_session ON checkpoints (session_id, at, id);
+CREATE INDEX IF NOT EXISTS idx_checkpoints_session_seq ON checkpoints (session_id, seq);";
 
 const SELECT_COLS: &str = "
-    c.tower_id, c.seq, c.session_id, a.id, a.kind, f.id, f.callsign, s.terminal,
+    a.tower_id, c.seq, c.session_id, a.id, a.kind, f.id, f.callsign, s.terminal,
     c.at, c.omp_session_id, c.compaction_entry_id, c.first_kept_entry_id,
     c.reason, c.tokens_before, c.tokens_after, c.short_summary, c.summary, c.summary_truncated
 ";
@@ -318,13 +317,19 @@ pub fn create_checkpoint(
 ) -> Result<CompactionCheckpoint, StoreError> {
     let at = now_ms();
     store.with_conn(|conn| {
-        let tx = conn.transaction().map_err(internal)?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(internal)?;
         require_active_tower(&tx, tower_id)?;
         let resolved = resolve_checkpoint_session(&tx, tower_id, caller, &req)?;
 
         let seq: i64 = tx
             .query_row(
-                "SELECT COALESCE(MAX(seq), 0) + 1 FROM checkpoints WHERE tower_id = ?1",
+                "SELECT COALESCE(MAX(c.seq), 0) + 1
+                 FROM checkpoints c
+                 JOIN sessions s ON s.id = c.session_id
+                 JOIN agents a ON a.id = s.agent_id
+                 WHERE a.tower_id = ?1",
                 params![tower_id],
                 |r| r.get(0),
             )
@@ -334,12 +339,11 @@ pub fn create_checkpoint(
 
         tx.execute(
             "INSERT INTO checkpoints (
-                tower_id, seq, session_id, omp_session_id, at,
+                seq, session_id, omp_session_id, at,
                 compaction_entry_id, first_kept_entry_id, reason,
                 tokens_before, tokens_after, short_summary, summary, summary_truncated
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
-                tower_id,
                 seq,
                 resolved.session_id.as_str(),
                 omp_session_id.as_deref(),
@@ -399,7 +403,7 @@ pub fn list_checkpoints(
     }
     store.with_conn(|conn| {
         require_tower(conn, tower_id)?;
-        let mut conditions = vec!["c.tower_id = ?".to_string()];
+        let mut conditions = vec!["a.tower_id = ?".to_string()];
         let mut bind_values: Vec<String> = vec![tower_id.to_string()];
 
         if let Some(own_agent) = filter.pilot_agent_id {
@@ -473,7 +477,7 @@ pub fn get_checkpoint(
     store.with_conn(|conn| {
         require_tower(conn, tower_id)?;
         conn.query_row(
-            &format!("SELECT {SELECT_COLS} {FROM_JOIN} WHERE c.tower_id = ?1 AND c.seq = ?2"),
+            &format!("SELECT {SELECT_COLS} {FROM_JOIN} WHERE a.tower_id = ?1 AND c.seq = ?2"),
             params![tower_id, seq],
             row_to_checkpoint,
         )

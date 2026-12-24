@@ -170,7 +170,6 @@ export async function setupFlight(
 
 	const tower = (await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", {
 		place_key: repo,
-		folder: repo,
 	})).body;
 	const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null })).token;
 	const putFl = await api<{ id: string; pilot_agent_id: string }>(srv, ctrl, "POST", `/api/v1/towers/${tower.id}/flights`, {

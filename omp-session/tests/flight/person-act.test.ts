@@ -43,7 +43,7 @@ describe("person /flightplan resume and stop against a real airport-server", () 
 		const home = mkHome();
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
-		const tower = await human.agents.createTower({ place_key: "/work/repo", folder: "/work/repo", label: "repo" });
+		const tower = await human.agents.createTower({ place_key: "/work/repo", label: "repo" });
 		const flight = await human.agents.createFlight(tower.id, {
 			callsign: "owl-1",
 			title: "Plan ops",

@@ -76,11 +76,11 @@ async function startServer(home: string) {
 	throw new Error(`server failed to start (exit=${proc.exitCode}): ${stderr}`);
 }
 
-async function createTower(url: string, auth: Record<string, string>, placeKey = "/work/repo-t1", placePath = "/tmp/t1") {
+async function createTower(url: string, auth: Record<string, string>, placeKey = "/work/repo-t1", _placePath = "/tmp/t1") {
 	const res = await fetch(`${url}/api/v1/towers`, {
 		method: "POST",
 		headers: { ...auth, "content-type": "application/json" },
-		body: JSON.stringify({ place_key: placeKey, folder: placePath }),
+		body: JSON.stringify({ place_key: placeKey }),
 	});
 	expect(res.status).toBe(201);
 	return (await res.json()) as Tower;
@@ -720,7 +720,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			});
 
 		const ctrlRec = { terminal: "t1m0", tab: "tab-1", since: 1000, launched: 1001 };
-		const repoRef = { key: "/tmp/repo-main/.git", label: "repo-main", main: "/tmp/repo-main", folder: null };
+		const repoRef = { key: "/work/repo-t1/.git", label: "repo-main", main: "/work/repo-t1", folder: null };
 		const [rReports, rCtrl, rSpace, rRepo, rFlight] = await Promise.all([
 			patch({ reports_enabled: true }),
 			patch({ controller: ctrlRec }),
@@ -763,9 +763,8 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		expect(tower.controller).toMatchObject({ terminal: "t1m0", tab: "tab-1", since: 1000, launched: 1001 });
 		expect(tower.space_folder).toBe("/tmp/space-t1");
 		expect(tower.repo).toEqual(repoRef);
-		// place_key and folder stay immutable from creation.
+		// place_key stays immutable from creation.
 		expect(tower.place_key).toBe("/work/repo-t1");
-		expect(tower.folder).toBe("/tmp/repo-main");
 		const flightsAfter = await fetch(`${second.url}/api/v1/towers/${towerId}/flights`, { headers: second.auth });
 		expect(((await flightsAfter.json()) as FlightListResponse).flights.map((f) => f.callsign)).toEqual(["falcon-10"]);
 	});
@@ -825,10 +824,10 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 
 		// Create two tickets and a pilot direct message so cursors are within the clamped range.
 		expect(
-			(await postJson("/api/v1/tickets", { place_key: "/work/repo-t1", place_label: "Repo T1", title: "T1", body: "b" })).status,
+			(await postJson("/api/v1/tickets", { place_key: "/work/repo-t1", title: "T1", body: "b" })).status,
 		).toBe(201);
 		expect(
-			(await postJson("/api/v1/tickets", { place_key: "/work/repo-t1", place_label: "Repo T1", title: "T2", body: "b" })).status,
+			(await postJson("/api/v1/tickets", { place_key: "/work/repo-t1", title: "T2", body: "b" })).status,
 		).toBe(201);
 		const f1Id = await putTestFlight(url, auth, towerId, "f1", { terminal: "t1" });
 		const pilotTokRes = await postJson("/api/v1/tokens", {
@@ -951,7 +950,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			body: JSON.stringify({
 				reports_enabled: true,
 				space_folder: "/tmp/space-t1",
-				repo: { key: "/tmp/repo-a/.git", label: "repo-a", main: "/tmp/folder-t1", folder: null },
+				repo: { key: "/tmp/repo-a/.git", label: "repo-a", main: "/work/repo-t1", folder: null },
 			}),
 		});
 		await fetch(`${url}/api/v1/towers/${towerId}/flights`, {
@@ -989,7 +988,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		expect(res.status).toBe(200);
 		expect((await res.json()) as ScrubContextResponse).toEqual({
 			reports_enabled: true,
-			place_paths: ["/work/repo-t1", "/tmp/folder-t1", "/tmp/space-t1", "/tmp/repo-b"],
+			place_paths: ["/work/repo-t1", "/tmp/space-t1", "/tmp/repo-b"],
 			worktrees: ["/tmp/wt/falcon-10", "/tmp/wt/heron-20", "/tmp/wt/extra"],
 			flight_titles: ["Secret Flight Title", "Second Flight"],
 			ticket_titles: [],

@@ -8,7 +8,7 @@ import { fixedServerErrorMessage, sessionAirportError } from "./index.ts";
 
 type TowersDomain = Pick<
 	SessionStore,
-	"loadTower" | "needTower" | "reportsOff" | "registerSession" | "placeSession" | "identifySession" | "sessionRow" | "claimFolder" | "towerStatus"
+	"loadTower" | "needTower" | "reportsOff" | "registerSession" | "placeSession" | "sessionRow" | "claimFolder" | "towerStatus"
 >;
 
 export function serverTowers(client: AirportClient): TowersDomain {
@@ -45,6 +45,9 @@ export function serverTowers(client: AirportClient): TowersDomain {
 					key: row.key,
 					terminal: row.terminal,
 					...(row.runId !== undefined ? { run_id: row.runId } : {}),
+					...(row.ompSessionId !== undefined ? { omp_session_id: row.ompSessionId } : {}),
+					...(row.worktree !== undefined ? { worktree: row.worktree } : {}),
+					...(row.transcriptPath !== undefined ? { transcript_path: row.transcriptPath } : {}),
 				});
 				return view.agent_id;
 			} catch (error) {
@@ -57,16 +60,6 @@ export function serverTowers(client: AirportClient): TowersDomain {
 		async placeSession(space, key, terminal, worktree) {
 			try {
 				await client.agents.updateSession(space, key, { terminal, worktree });
-			} catch (error) {
-				if (error instanceof ClientError && error.status === 409) {
-					throw new AirportError(error.message.trim() || fixedServerErrorMessage(error), "conflict");
-				}
-				sessionAirportError(error);
-			}
-		},
-		async identifySession(space, key, terminal, omp) {
-			try {
-				await client.agents.updateSession(space, key, { terminal, omp_session_id: omp });
 			} catch (error) {
 				if (error instanceof ClientError && error.status === 409) {
 					throw new AirportError(error.message.trim() || fixedServerErrorMessage(error), "conflict");

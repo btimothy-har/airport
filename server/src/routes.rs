@@ -673,7 +673,6 @@ mod tests {
                 .create_tower(
                     CreateTowerRequest {
                         place_key: format!("/tmp/repo-{i}"),
-                        folder: Some(format!("/tmp/repo-{i}")),
                         label: None,
                         reports_enabled: None,
                         workspace_id: None,

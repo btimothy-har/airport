@@ -20,7 +20,7 @@ async function createTowerAndFlight(
 	const tRes = await fetch(`${srv.url}/api/v1/towers`, {
 		method: "POST",
 		headers: { ...bearer(srv.humanToken), "content-type": "application/json" },
-		body: JSON.stringify({ place_key: place, folder: place, label: place }),
+		body: JSON.stringify({ place_key: place, label: place }),
 	});
 	expect(tRes.status).toBe(201);
 	const towerId = ((await tRes.json()) as { id: string }).id;

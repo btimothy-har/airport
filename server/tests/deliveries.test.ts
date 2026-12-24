@@ -85,7 +85,7 @@ async function createTower(url: string, human: string, place: string): Promise<s
 	const res = await fetch(`${url}/api/v1/towers`, {
 		method: "POST",
 		headers: { ...bearer(human), "content-type": "application/json" },
-		body: JSON.stringify({ place_key: place, folder: place }),
+		body: JSON.stringify({ place_key: place }),
 	});
 	expect(res.status).toBe(201);
 	const body: { id: string } = await res.json();

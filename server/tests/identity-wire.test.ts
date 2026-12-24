@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 import { afterEach, describe, expect, test } from "bun:test";
 import type { components } from "../../client/schema.d.ts";
 import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../testing/server.ts";
@@ -24,7 +25,7 @@ describe("identity fields on the wire", () => {
 		const tRes = await fetch(`${url}/api/v1/towers`, {
 			method: "POST",
 			headers: { ...bearer(human), "content-type": "application/json" },
-			body: JSON.stringify({ place_key: "/work/repo", folder: "/work/repo", label: "repo" }),
+			body: JSON.stringify({ place_key: "/work/repo", label: "repo" }),
 		});
 		expect(tRes.status).toBe(201);
 		const towerId = ((await tRes.json()) as { id: string }).id;
@@ -124,14 +125,22 @@ describe("identity fields on the wire", () => {
 		expect(cpList.checkpoints[0]!.flight_id).toBe(flightId);
 		expect(cpList.checkpoints[0]!.callsign).toBe("hawk-3");
 
-		// Ticket assignment rejects terminal_key with 400, accepts flight_id, and returns callsign + flight ids.
+		// Ticket creation rejects removed place_label with 400; ticket read derives place_label from place_key.
+		const badTk = await fetch(`${url}/api/v1/tickets`, {
+			method: "POST",
+			headers: { ...bearer(ctrl), "content-type": "application/json" },
+			body: JSON.stringify({ place_key: "/work/repo", place_label: "repo", title: "Bad", body: "b" }),
+		});
+		expect(badTk.status).toBe(400);
 		const tkRes = await fetch(`${url}/api/v1/tickets`, {
 			method: "POST",
 			headers: { ...bearer(ctrl), "content-type": "application/json" },
-			body: JSON.stringify({ place_key: "/work/repo", place_label: "repo", title: "Wire check", body: "b" }),
+			body: JSON.stringify({ place_key: "/work/repo", title: "Wire check", body: "b" }),
 		});
 		expect(tkRes.status).toBe(201);
-		const tkId = ((await tkRes.json()) as { id: number }).id;
+		const tkBody = (await tkRes.json()) as { id: number; place_label: string };
+		expect(tkBody.place_label).toBe("repo");
+		const tkId = tkBody.id;
 		expect((await fetch(`${url}/api/v1/tickets/${tkId}/updates`, {
 			method: "POST",
 			headers: { ...bearer(ctrl), "content-type": "application/json" },
@@ -164,5 +173,64 @@ describe("identity fields on the wire", () => {
 		expect(claimRes.status).toBe(201);
 		const view = (await (await fetch(`${url}/api/v1/tickets/${tkId}`, { headers: bearer(ctrl) })).json()) as TicketView;
 		expect(view.ticket.holding_flight_id).toBe(flightId);
+
+		// Tower creation rejects removed folder field with 400, and Tower JSON omits folder.
+		const badTower = await fetch(`${url}/api/v1/towers`, {
+			method: "POST",
+			headers: { ...bearer(human), "content-type": "application/json" },
+			body: JSON.stringify({ place_key: "/work/dup", folder: "/work/dup" }),
+		});
+		expect(badTower.status).toBe(400);
+		const gotTower = (await (await fetch(`${url}/api/v1/towers/${towerId}`, { headers: bearer(human) })).json()) as Record<string, unknown>;
+		expect(gotTower.place_key).toBe("/work/repo");
+		expect("folder" in gotTower).toBe(false);
+	});
+
+	test("ticket place_label derives from newest tower label (active or ended), ~ for user home, else last path segment", async () => {
+		const home = mkHome();
+		const userHome = fs.realpathSync(home);
+		const srv = await startServer(home, { HOME: userHome });
+		const { url, humanToken: human } = srv;
+
+		const customTower = (await (await fetch(`${url}/api/v1/towers`, {
+			method: "POST",
+			headers: { ...bearer(human), "content-type": "application/json" },
+			body: JSON.stringify({ place_key: "/work/custom-dir", label: "Custom Label" }),
+		})).json()) as { id: string };
+		const customTk = (await (await fetch(`${url}/api/v1/tickets`, {
+			method: "POST",
+			headers: { ...bearer(human), "content-type": "application/json" },
+			body: JSON.stringify({ place_key: "/work/custom-dir", title: "Custom", body: "b" }),
+		})).json()) as { id: number; place_label: string };
+		expect(customTk.place_label).toBe("Custom Label");
+		expect((await fetch(`${url}/api/v1/towers/${customTower.id}/end`, { method: "POST", headers: bearer(human) })).status).toBe(200);
+		const afterEnd = (await (await fetch(`${url}/api/v1/tickets/${customTk.id}`, { headers: bearer(human) })).json()) as TicketView;
+		expect(afterEnd.ticket.place_label).toBe("Custom Label");
+
+		await fetch(`${url}/api/v1/towers`, {
+			method: "POST",
+			headers: { ...bearer(human), "content-type": "application/json" },
+			body: JSON.stringify({ place_key: "/work/mono/packages/app", label: "mono" }),
+		});
+		const subTk = (await (await fetch(`${url}/api/v1/tickets`, {
+			method: "POST",
+			headers: { ...bearer(human), "content-type": "application/json" },
+			body: JSON.stringify({ place_key: "/work/mono/packages/app", title: "Sub", body: "b" }),
+		})).json()) as { place_label: string };
+		expect(subTk.place_label).toBe("mono");
+
+		const homeTk = (await (await fetch(`${url}/api/v1/tickets`, {
+			method: "POST",
+			headers: { ...bearer(human), "content-type": "application/json" },
+			body: JSON.stringify({ place_key: userHome, title: "Home", body: "b" }),
+		})).json()) as { place_label: string };
+		expect(homeTk.place_label).toBe("~");
+
+		const places = (await (await fetch(`${url}/api/v1/tickets/places`, { headers: bearer(human) })).json()) as {
+			places: Array<{ key: string; label: string }>;
+		};
+		expect(places.places).toContainEqual({ key: "/work/custom-dir", label: "Custom Label" });
+		expect(places.places).toContainEqual({ key: "/work/mono/packages/app", label: "mono" });
+		expect(places.places).toContainEqual({ key: userHome, label: "~" });
 	});
 });

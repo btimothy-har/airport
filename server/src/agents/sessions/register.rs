@@ -173,11 +173,16 @@ pub fn register_session(
         if agent.flight_status.as_deref() == Some("closed") {
             return Err(StoreError::Conflict("target flight is closed".into()));
         }
-        // Transition 1: ended run_id reuse -> 409 Conflict.
+        // Transition 1: ended run_id reuse -> 409 Conflict (ignore 'switched' rows while the same run_id is still live).
         if let Some(r) = &req_run_id {
             let ended: bool = tx
                 .query_row(
-                    "SELECT 1 FROM sessions WHERE agent_id = ?1 AND run_id = ?2 AND ended_at IS NOT NULL LIMIT 1",
+                    "SELECT 1 FROM sessions
+                     WHERE agent_id = ?1 AND run_id = ?2 AND ended_at IS NOT NULL
+                       AND (ended_reason != 'switched' OR NOT EXISTS (
+                           SELECT 1 FROM sessions WHERE agent_id = ?1 AND run_id = ?2 AND ended_at IS NULL
+                       ))
+                     LIMIT 1",
                     params![agent.id.as_str(), r],
                     |_| Ok(()),
                 )
@@ -196,20 +201,43 @@ pub fn register_session(
             req.omp_session_id.as_deref(),
         )?;
 
-        let live: Option<(SessionId, String, Option<String>)> = tx
+        struct LiveSessionRow {
+            id: SessionId,
+            run_id: String,
+            terminal: Option<String>,
+            worktree: Option<String>,
+            omp_session_id: Option<String>,
+            transcript_path: Option<String>,
+        }
+        let live: Option<LiveSessionRow> = tx
             .query_row(
-                "SELECT id, run_id, terminal FROM sessions WHERE agent_id = ?1 AND ended_at IS NULL",
+                "SELECT id, run_id, terminal, worktree, omp_session_id, transcript_path
+                 FROM sessions WHERE agent_id = ?1 AND ended_at IS NULL",
                 params![agent.id.as_str()],
-                |r| Ok((SessionId::new(r.get::<_, String>(0)?), r.get(1)?, r.get(2)?)),
+                |r| {
+                    Ok(LiveSessionRow {
+                        id: SessionId::new(r.get::<_, String>(0)?),
+                        run_id: r.get(1)?,
+                        terminal: r.get(2)?,
+                        worktree: r.get(3)?,
+                        omp_session_id: r.get(4)?,
+                        transcript_path: r.get(5)?,
+                    })
+                },
             )
             .optional()
             .map_err(internal)?;
 
         let (view, replaced_run, evs) = match live {
-            // Transition 2: live session & (req.run_id is None OR matches live.run_id) -> update in place.
-            Some((live_id, live_run, live_terminal))
-                if req_run_id.is_none() || req_run_id.as_deref() == Some(live_run.as_str()) =>
-            {
+            // Transition 2: live session & (req.run_id is None OR matches live.run_id).
+            Some(LiveSessionRow {
+                id: live_id,
+                run_id: live_run,
+                terminal: live_terminal,
+                worktree: live_worktree,
+                omp_session_id: live_omp,
+                transcript_path: live_transcript,
+            }) if req_run_id.is_none() || req_run_id.as_deref() == Some(live_run.as_str()) => {
                 if let Some(req_term) = effective_terminal.as_deref()
                     && live_terminal.as_deref() != Some(req_term)
                 {
@@ -218,23 +246,80 @@ pub fn register_session(
                         live_id.as_str()
                     )));
                 }
-                tx.execute(
-                    "UPDATE sessions SET worktree = COALESCE(?2, worktree),
-                     omp_session_id = COALESCE(?3, omp_session_id), transcript_path = COALESCE(?4, transcript_path)
-                     WHERE id = ?1",
-                    params![
-                        live_id.as_str(),
-                        req.worktree,
-                        req.omp_session_id,
+                let is_conversation_switch = live_omp.is_some()
+                    && req.omp_session_id.is_some()
+                    && req.omp_session_id != live_omp;
+                let is_worktree_switch = live_worktree.is_some()
+                    && req.worktree.is_some()
+                    && req.worktree != live_worktree;
+                if is_conversation_switch || is_worktree_switch {
+                    // Conversation or working-copy switch in the same process: end current row with 'switched'
+                    // (preserving its omp_session_id and worktree) and open a brand-new row with unbroken presence.
+                    tx.execute(
+                        "UPDATE sessions SET ended_at = ?2, ended_reason = 'switched' WHERE id = ?1 AND ended_at IS NULL",
+                        params![live_id.as_str(), now],
+                    )
+                    .map_err(internal)?;
+                    let new_id = mint_session_id()?;
+                    let new_terminal = effective_terminal.or(live_terminal);
+                    let new_worktree = req.worktree.or(live_worktree);
+                    let new_omp = req.omp_session_id.or(live_omp);
+                    let new_transcript = if is_conversation_switch {
                         req.transcript_path
-                    ],
-                )
-                .map_err(map_session_write_err)?;
-                (load_session_view_conn(&tx, &live_id)?, None, Vec::new())
+                    } else {
+                        req.transcript_path.or(live_transcript)
+                    };
+                    tx.execute(
+                        "INSERT INTO sessions (id, agent_id, run_id, terminal, worktree, omp_session_id, transcript_path, started_at, ended_at, ended_reason)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, NULL)",
+                        params![
+                            new_id.as_str(),
+                            agent.id.as_str(),
+                            live_run,
+                            new_terminal,
+                            new_worktree,
+                            new_omp,
+                            new_transcript,
+                            now
+                        ],
+                    )
+                    .map_err(map_session_write_err)?;
+                    tx.execute(
+                        "UPDATE agent_state SET present = 1, current_session_id = ?2 WHERE agent_id = ?1",
+                        params![agent.id.as_str(), new_id.as_str()],
+                    )
+                    .map_err(internal)?;
+                    let view = load_session_view_conn(&tx, &new_id)?;
+                    let evs = vec![insert_presence_event(&tx, cfg, tower_id, &view, now)?];
+                    (view, None, evs)
+                } else {
+                    // Same conversation and working copy: fill-when-NULL only; refuse overwriting transcript_path.
+                    if let (Some(req_tp), Some(cur_tp)) = (req.transcript_path.as_deref(), live_transcript.as_deref())
+                        && req_tp != cur_tp
+                    {
+                        return Err(StoreError::Conflict(
+                            "session transcript_path cannot be overwritten".into(),
+                        ));
+                    }
+                    tx.execute(
+                        "UPDATE sessions SET worktree = COALESCE(worktree, ?2),
+                         omp_session_id = COALESCE(omp_session_id, ?3),
+                         transcript_path = COALESCE(transcript_path, ?4)
+                         WHERE id = ?1",
+                        params![
+                            live_id.as_str(),
+                            req.worktree,
+                            req.omp_session_id,
+                            req.transcript_path
+                        ],
+                    )
+                    .map_err(map_session_write_err)?;
+                    (load_session_view_conn(&tx, &live_id)?, None, Vec::new())
+                }
             }
             // Transition 3 & 4: replace live session (if any) and insert a fresh session row.
             live_opt => {
-                let replaced = if let Some((live_id, live_run, _)) = live_opt {
+                let replaced = if let Some(LiveSessionRow { id: live_id, run_id: live_run, .. }) = live_opt {
                     tx.execute(
                         "UPDATE sessions SET ended_at = ?2, ended_reason = 'replaced' WHERE id = ?1 AND ended_at IS NULL",
                         params![live_id.as_str(), now],

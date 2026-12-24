@@ -96,7 +96,7 @@ async function mkTower(url: string, tok: string, place = "t1") {
 	const res = await fetch(`${url}/api/v1/towers`, {
 		method: "POST",
 		headers: jsonBearer(tok),
-		body: JSON.stringify({ place_key: `/work/r-${place}`, folder: `/work/p-${place}` }),
+		body: JSON.stringify({ place_key: `/work/r-${place}` }),
 	});
 	expect(res.status).toBe(201);
 	return (await res.json()) as { id: string };

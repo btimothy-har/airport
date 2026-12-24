@@ -121,11 +121,11 @@ describe("the controller's pushed inbox notifier ordering faults", () => {
 		await waitForLive(controller);
 		const pilot = await pilotClient(controller);
 
-		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "First", body: "b" });
+		await pilot.tickets.create({ place_key: ALPHA.main, title: "First", body: "b" });
 		await waitFor(() => controller.messages.length === 1);
 		const firstWindow = activeTimers(controller, WINDOW_MS)[0];
 
-		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Second", body: "b" });
+		await pilot.tickets.create({ place_key: ALPHA.main, title: "Second", body: "b" });
 		await Bun.sleep(150);
 		let failuresLeft = 2;
 		const origPush = controller.messages.push.bind(controller.messages);

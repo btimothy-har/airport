@@ -280,7 +280,6 @@ describe("flight server mailbox", () => {
 		// Real server ticket-assign path (`PUT /api/v1/tickets/{id}/assignment`) emits sender `controller`.
 		const ticket = await ctrl.tickets.create({
 			place_key: ALPHA.main,
-			place_label: ALPHA.label,
 			title: "Deliver assignments",
 			body: "Wire assignment delivery",
 		});
@@ -536,7 +535,6 @@ describe("flight server mailbox", () => {
 		const admin = createClient({ baseUrl: running.url, token: running.humanToken });
 		const towerId = (await admin.agents.createTower({
 			place_key: ALPHA.main,
-			folder: ALPHA.main,
 			label: ALPHA.label,
 		})).id;
 		const rig = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId, [SERVER_URL_FILE_ENV]: urlFile }, { server: { running } });

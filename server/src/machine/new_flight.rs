@@ -124,7 +124,7 @@ pub async fn handle_new_flight(
             Err(err) => return map_err(err),
         };
 
-    let explicit_id = req.id;
+    let explicit_id = req.callsign;
     let who = match &explicit_id {
         Some(id) => format!("flight {id}"),
         None => "new flight".to_string(),

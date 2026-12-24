@@ -85,7 +85,7 @@ async function createTower(url: string, auth: Record<string, string>, slug: stri
 	const res = await fetch(`${url}/api/v1/towers`, {
 		method: "POST",
 		headers: { ...auth, "content-type": "application/json" },
-		body: JSON.stringify({ place_key: `/work/repo-${slug}`, folder: `/tmp/${slug}` }),
+		body: JSON.stringify({ place_key: `/work/repo-${slug}` }),
 	});
 	expect(res.status).toBe(201);
 	return (await res.json()) as Tower;
@@ -341,8 +341,8 @@ describe("airport HTTP server", () => {
 		expect(await got.json()).toEqual(created);
 
 		for (const [body, contentType] of [
-			[JSON.stringify({ place_key: "   ", folder: "/tmp/a" }), "application/json"],
-			[JSON.stringify({ folder: "/tmp/a" }), "application/json"],
+			[JSON.stringify({ place_key: "   " }), "application/json"],
+			[JSON.stringify({}), "application/json"],
 			["not json", "text/plain"],
 		]) {
 			const bad = await fetch(`${first.url}/api/v1/towers`, {

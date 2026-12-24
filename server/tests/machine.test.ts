@@ -41,7 +41,7 @@ describe("machine routes authorization and 501 stubs", () => {
 			const r = await fetch(`${srv.url}/api/v1/towers`, {
 				method: "POST",
 				headers: { authorization: `Bearer ${srv.humanToken}`, "content-type": "application/json" },
-				body: JSON.stringify({ place_key: `/work/${slug}`, folder: `/work/${slug}` }),
+				body: JSON.stringify({ place_key: `/work/${slug}` }),
 			});
 			expect(r.status).toBe(201);
 			return ((await r.json()) as { id: string }).id;

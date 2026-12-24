@@ -150,7 +150,7 @@ pub(crate) fn tower_label(tower: &Tower) -> &str {
     if !tower.label.is_empty() {
         &tower.label
     } else {
-        &tower.folder
+        &tower.place_key
     }
 }
 

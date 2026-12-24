@@ -71,7 +71,7 @@ function sampleUpsert(callsign: string, terminal: string, launched = 100): Upser
 }
 
 describe("towers identity and state split", () => {
-	test("defaults folder and label, refuses immutable PATCH fields and mismatched repo.main, and enforces scratchpad tower FK", async () => {
+	test("defaults label, refuses immutable PATCH fields and mismatched repo.main, and enforces scratchpad tower FK", async () => {
 		const { url, token } = await startServer();
 
 		const createdRes = await fetch(`${url}/api/v1/towers`, {
@@ -81,7 +81,7 @@ describe("towers identity and state split", () => {
 		});
 		expect(createdRes.status).toBe(201);
 		const tower = (await createdRes.json()) as Tower;
-		expect(tower.folder).toBe("/work/repo-alpha");
+		expect(tower.place_key).toBe("/work/repo-alpha");
 		expect(tower.label).toBe("repo-alpha");
 		expect(tower.ended_at).toBeNull();
 
@@ -99,7 +99,7 @@ describe("towers identity and state split", () => {
 		const patched = (await patchedRes.json()) as Tower;
 		expect(patched.space_folder).toBe("/space/alpha");
 		expect(patched.reports_enabled).toBe(true);
-		expect(patched.folder).toBe("/work/repo-alpha");
+		expect(patched.place_key).toBe("/work/repo-alpha");
 		expect(patched.label).toBe("repo-alpha");
 
 		// PATCH carrying immutable label or folder is refused with 400 (not silently dropped).
@@ -138,7 +138,7 @@ describe("towers identity and state split", () => {
 			await fetch(`${url}/api/v1/towers`, {
 				method: "POST",
 				headers: { ...bearer(token), "content-type": "application/json" },
-				body: JSON.stringify({ place_key: "/repo/one", folder: "/repo/one", label: "one" }),
+				body: JSON.stringify({ place_key: "/repo/one", label: "one" }),
 			})
 		).json()) as Tower;
 

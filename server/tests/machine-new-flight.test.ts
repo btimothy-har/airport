@@ -77,18 +77,18 @@ async function startHerdr(
 				const req = JSON.parse(line) as { id: number; method: string; params?: Record<string, unknown> };
 				void (async () => {
 					if (req.method === "hello") {
-						socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { generation: 1, core: { id: "c1", name: "standin" } } })}\n`);
+						socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { generation: 1, core: { id: "c1", name: "standin"} } })}\n`);
 						return;
 					}
 					if (req.method === "events.subscribe") {
 						active = socket;
-						socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { seq: evSeq, terminals: wire } })}\n`);
+						socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { seq: evSeq, terminals: wire} })}\n`);
 						connected.resolve();
 						return;
 					}
 					const res = await handler(req.method, req.params ?? {}, socket);
 					if (res !== null) {
-						socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, ...res })}\n`);
+						socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, ...res})}\n`);
 					}
 				})();
 			}
@@ -102,7 +102,7 @@ async function startHerdr(
 	return {
 		waitConnected: () => connected.promise,
 		sendLabels: (terminal: string, labels: Record<string, string>) => {
-			active?.write(`${JSON.stringify({ jsonrpc: "2.0", method: "event", params: { seq: ++evSeq, terminal, type: "labels", data: { labels } } })}\n`);
+			active?.write(`${JSON.stringify({ jsonrpc: "2.0", method: "event", params: { seq: ++evSeq, terminal, type: "labels", data: { labels} } })}\n`);
 		},
 	};
 }
@@ -120,6 +120,9 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		const repoA = initRepo(path.join(home, "repo-a"));
 		const repoASub = path.join(repoA, "sub");
 		fs.mkdirSync(repoASub, { recursive: true });
+		fs.writeFileSync(path.join(repoASub, "keep.txt"), "ok\n");
+		git(repoA, "add", ".");
+		git(repoA, "commit", "-m", "add sub");
 		const repoB = initRepo(path.join(home, "repo-b"));
 		const repoEmpty = initRepo(path.join(home, "repo-empty"), false);
 		const plainDir = path.join(home, "plain-dir");
@@ -185,22 +188,22 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		});
 		await herdr.waitConnected();
 		const human = createClient({ baseUrl: srv.url, token: srv.humanToken });
-		const tower = await human.agents.createTower({ place_key: repoA, folder: repoA, label: "repo-a" });
+		const tower = await human.agents.createTower({ place_key: repoA, label: "repo-a" });
 		await human.agents.updateTower(tower.id, {
 			repo: { key: repoA, label: "repo-a", main: repoA },
 			controller: { terminal: "t_ctrl_live", tab: "tab_1", since: 1000, launched: 1000 },
 		});
 		herdr.sendLabels("t_ctrl_live", { "airport.tower": tower.id, "airport.role": "controller" });
-		const endedTower = await human.agents.createTower({ place_key: repoB, folder: repoB, label: "repo-b" });
+		const endedTower = await human.agents.createTower({ place_key: repoB, label: "repo-b" });
 		await human.agents.endTower(endedTower.id);
-		const finishedCtrlTower = await human.agents.createTower({ place_key: repoB, folder: repoB, label: "repo-b" });
+		const finishedCtrlTower = await human.agents.createTower({ place_key: repoB, label: "repo-b" });
 		await human.agents.updateTower(finishedCtrlTower.id, {
 			repo: { key: repoB, label: "repo-b", main: repoB },
 			controller: { terminal: "t_ctrl_done", tab: "tab_2", since: 1000, launched: 1000 },
 		});
-		const emptyTower = await human.agents.createTower({ place_key: repoEmpty, folder: repoEmpty, label: "repo-empty" });
+		const emptyTower = await human.agents.createTower({ place_key: repoEmpty, label: "repo-empty" });
 		await human.agents.updateTower(emptyTower.id, { repo: { key: repoEmpty, label: "repo-empty", main: repoEmpty } });
-		const plainTower = await human.agents.createTower({ place_key: plainReal, folder: plainReal });
+		const plainTower = await human.agents.createTower({ place_key: plainReal });
 
 		const postNew = (tid: string, body: Record<string, unknown>, token = srv.humanToken) =>
 			fetch(`${srv.url}/api/v1/machine/towers/${tid}/flights`, {
@@ -214,7 +217,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		};
 
 		// Happy path: explicit id, live controller parent, worktree cwd, stored charter/effort/repo.
-		const createdRes = await postNew(tower.id, { id: "falcon-10", title: "  Fix\nbug  ", charter: "Do it", effort: "lo" });
+		const createdRes = await postNew(tower.id, { callsign: "falcon-10", title: "  Fix\nbug  ", charter: "Do it", effort: "lo" });
 		expect(createdRes.status).toBe(201);
 		const created: NewFlightResponse = await createdRes.json();
 		expect(created.flight.id).toMatch(/^fl_[0-9a-f]{16}$/);
@@ -236,22 +239,33 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(fs.existsSync(path.join(fakeUserHome, ".local/state/airport-launch-settled"))).toBe(false);
 
 		// Finished controller terminal is NOT passed as parent.
-		const finRes = await postNew(finishedCtrlTower.id, { id: "finch-11", title: "No parent", charter: "Go" });
+		const finRes = await postNew(finishedCtrlTower.id, { callsign: "finch-11", title: "No parent", charter: "Go" });
 		expect(finRes.status).toBe(201);
 		expect(runParams[1].parent).toBeUndefined();
 
 		// Own-tower controller is permitted (201) and cannot redirect new flights by patching tower.repo.
 		const ownCtrl = await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null });
-		const ctrlRes = await postNew(tower.id, { id: "ctrl-1", title: "Ctrl", charter: "From ctrl" }, ownCtrl.token);
+		const ctrlRes = await postNew(tower.id, { callsign: "ctrl-1", title: "Ctrl", charter: "From ctrl" }, ownCtrl.token);
 		expect(ctrlRes.status).toBe(201);
 
 		const repoC = initRepo(path.join(home, "repo-c"));
-		const patchedTower = await human.agents.createTower({ place_key: repoC, folder: repoC, label: "repo-c" });
+		const patchedTower = await human.agents.createTower({ place_key: repoC, label: "repo-c" });
 		const patchedCtrl = await mintTokenFile(srv, { role: "controller", tower_id: patchedTower.id, flight_id: null });
 		const patchedCtrlClient = createClient({ baseUrl: srv.url, token: patchedCtrl.token });
-		await expect(
-			patchedCtrlClient.agents.updateTower(patchedTower.id, { repo: { key: repoB, label: "repo-b", main: repoB } }),
-		).rejects.toThrow("tower repo.main must match tower folder");
+		await patchedCtrlClient.agents.updateTower(patchedTower.id, { repo: { key: repoB, label: "repo-b", main: repoB } });
+		const patchedNewRes = await postNew(patchedTower.id, { callsign: "escape-1", title: "Escape", charter: "Go" }, patchedCtrl.token);
+		expect(patchedNewRes.status).toBe(400);
+		expect(((await patchedNewRes.json()) as ErrorBody).message).toContain("a tower works in its own folder");
+
+		const subTower = await human.agents.createTower({
+			place_key: repoASub,
+			label: "repo-a",
+			repo: { key: repoA, label: "repo-a", main: repoA },
+		});
+		const subFlRes = await postNew(subTower.id, { callsign: "sub-1", title: "Subfolder", charter: "Go" });
+		expect(subFlRes.status).toBe(201);
+		const subFl: NewFlightResponse = await subFlRes.json();
+		expect(subFl.flight.copy.subfolder).toBe("sub");
 
 		// Client newFlight smoke (auto callsign pick).
 		const auto = await human.machine.newFlight(tower.id, { title: "Auto", charter: "Go" });
@@ -277,7 +291,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		const oldHeron = (await oldHeronRes.json()) as { id: string };
 		const pilotHeron = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: oldHeron.id });
 		const pilotHeronClient = createClient({ baseUrl: srv.url, token: pilotHeron.token });
-		const tk = await human.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Held", body: "b" });
+		const tk = await human.tickets.create({ place_key: repoA, title: "Held", body: "b" });
 		await human.tickets.postUpdate(tk.id, { state: "ready", text: "r" });
 		await pilotHeronClient.tickets.postUpdate(tk.id, { state: "claimed", text: "c" });
 		await human.agents.deleteFlight(tower.id, oldHeron.id);
@@ -285,11 +299,12 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		const flightsBeforeErrors = (await human.agents.listFlights(tower.id)).map(f => f.id);
 		const wtsBeforeErrors = listWts();
 		for (const [tid, body, substr] of [
-			[tower.id, { id: "", title: "T", charter: "C" }, "must match"],
-			[tower.id, { id: "BAD_ID", title: "T", charter: "C" }, "must match"],
-			[tower.id, { id: "9lives", title: "T", charter: "C" }, "must match"],
-			[tower.id, { id: "a".repeat(25), title: "T", charter: "C" }, "must match"],
-			[tower.id, { id: "tower", title: "T", charter: "C" }, "is a word of the airport"],
+			[tower.id, { id: "old-field", title: "T", charter: "C" }, "unknown field"],
+			[tower.id, { callsign: "", title: "T", charter: "C" }, "must match"],
+			[tower.id, { callsign: "BAD_ID", title: "T", charter: "C" }, "must match"],
+			[tower.id, { callsign: "9lives", title: "T", charter: "C" }, "must match"],
+			[tower.id, { callsign: "a".repeat(25), title: "T", charter: "C" }, "must match"],
+			[tower.id, { callsign: "tower", title: "T", charter: "C" }, "is a word of the airport"],
 			[tower.id, { title: "   ", charter: "C" }, "title must be one line of 1-80 characters"],
 			[tower.id, { title: "a".repeat(81), charter: "C" }, "title must be one line of 1-80 characters"],
 			[tower.id, { title: "T", charter: "   " }, "charter must be 1-8000 characters"],
@@ -299,8 +314,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 			[tower.id, { title: "T", charter: "C", repo: path.join(home, "missing") }, "names no folder, or a bare repository"],
 			[tower.id, { title: "T", charter: "C", repo: repoB }, "a tower works in its own folder"],
 			[tower.id, { title: "T", charter: "C", repo: repoASub }, "a tower works in its own folder"],
-			[emptyTower.id, { id: "wren-2", title: "T", charter: "C" }, "has no commit to start from"],
-			[plainTower.id, { id: "wren-3", title: "T", charter: "C" }, "is plain omp, not an airport"],
+			[emptyTower.id, { callsign: "wren-2", title: "T", charter: "C" }, "has no commit to start from"],
+			[plainTower.id, { callsign: "wren-3", title: "T", charter: "C" }, "is plain omp, not an airport"],
 		] as const) {
 			const r = await postNew(tid, body);
 			expect(r.status).toBe(400);
@@ -309,9 +324,9 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 			expect(errBody.message).toContain(substr);
 		}
 		for (const [tid, body, substr] of [
-			[tower.id, { id: "falcon-10", title: "T", charter: "C" }, "flight falcon-10 exists already"],
-			[tower.id, { id: "heron-13", title: "T", charter: "C" }, "a closed flight of this tower had that name and still holds open tickets"],
-			[endedTower.id, { id: "wren-1", title: "T", charter: "C" }, "has ended"],
+			[tower.id, { callsign: "falcon-10", title: "T", charter: "C" }, "flight falcon-10 exists already"],
+			[tower.id, { callsign: "heron-13", title: "T", charter: "C" }, "a closed flight of this tower had that name and still holds open tickets"],
+			[endedTower.id, { callsign: "wren-1", title: "T", charter: "C" }, "has ended"],
 		] as const) {
 			const r = await postNew(tid, body);
 			expect(r.status).toBe(409);
@@ -340,14 +355,14 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		const oldJay = (await oldJayRes.json()) as { id: string };
 		const pilotJay = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: oldJay.id });
 		const pilotJayClient = createClient({ baseUrl: srv.url, token: pilotJay.token });
-		const tkJay = await human.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Jay work", body: "b" });
+		const tkJay = await human.tickets.create({ place_key: repoA, title: "Jay work", body: "b" });
 		await human.tickets.postUpdate(tkJay.id, { state: "ready", text: "r" });
 		await pilotJayClient.tickets.postUpdate(tkJay.id, { state: "claimed", text: "c" });
 		await pilotJayClient.tickets.postUpdate(tkJay.id, { state: "done", text: "finished" });
 		await human.agents.deleteFlight(tower.id, oldJay.id);
-		expect((await postNew(tower.id, { id: "jay-19", title: "Blocked", charter: "While done ticket open" })).status).toBe(409);
+		expect((await postNew(tower.id, { callsign: "jay-19", title: "Blocked", charter: "While done ticket open" })).status).toBe(409);
 		await human.tickets.postUpdate(tkJay.id, { state: "closed", closed_as: "completed", text: "merged" });
-		const reusedJayRes = await postNew(tower.id, { id: "jay-19", title: "Reused", charter: "After close" });
+		const reusedJayRes = await postNew(tower.id, { callsign: "jay-19", title: "Reused", charter: "After close" });
 		expect(reusedJayRes.status).toBe(201);
 		const reusedJay = (await reusedJayRes.json()) as { flight: { id: string; callsign: string; status: string } };
 		expect(reusedJay.flight.callsign).toBe("jay-19");
@@ -364,8 +379,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		mode = "slow";
 		const seqBeforeConc = seq;
 		const [c1, c2] = await Promise.all([
-			postNew(tower.id, { id: "conc-1", title: "Concurrent", charter: "Go" }),
-			postNew(tower.id, { id: "conc-1", title: "Concurrent", charter: "Go" }),
+			postNew(tower.id, { callsign: "conc-1", title: "Concurrent", charter: "Go" }),
+			postNew(tower.id, { callsign: "conc-1", title: "Concurrent", charter: "Go" }),
 		]);
 		expect([c1.status, c2.status].sort()).toEqual([201, 409]);
 		expect(sawRunOverlap).toBe(false);
@@ -388,7 +403,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 			});
 			racePutStatus = putRes.status;
 		};
-		const rRace = await postNew(tower.id, { id: "race-1", title: "Race", charter: "Go" });
+		const rRace = await postNew(tower.id, { callsign: "race-1", title: "Race", charter: "Go" });
 		expect(racePutStatus).toBe(409);
 		expect(rRace.status).toBe(201);
 		expect(listWts().length).toBeGreaterThan(wtsBeforeRace.length);
@@ -396,7 +411,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		// Launch exit returns 502 launch_failed, removes fresh worktree, leaves no flight row.
 		mode = "exit";
 		const beforeWts = listWts();
-		const rExit = await postNew(tower.id, { id: "falcon-99", title: "Boom", charter: "Go" });
+		const rExit = await postNew(tower.id, { callsign: "falcon-99", title: "Boom", charter: "Go" });
 		expect(rExit.status).toBe(502);
 		const exitBody: ErrorBody = await rExit.json();
 		expect(exitBody.error).toBe("launch_failed");
@@ -410,7 +425,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 
 		// Kill failure (still_running): 502, worktree and flight row kept, held tickets stay claimed.
 		mode = "still";
-		const rStill = await postNew(tower.id, { id: "falcon-98", title: "Still", charter: "Go" });
+		const rStill = await postNew(tower.id, { callsign: "falcon-98", title: "Still", charter: "Go" });
 		expect(rStill.status).toBe(502);
 		expect(((await rStill.json()) as ErrorBody).message).toContain("may still run");
 		expect((await human.agents.listFlights(tower.id)).map(f => f.callsign)).toContain("falcon-98");
@@ -420,7 +435,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		// Dropped terminal.run connection: treated as still_running (worktree kept, no flight row).
 		const wtsBeforeDrop = listWts();
 		mode = "drop_run";
-		const rDrop = await postNew(tower.id, { id: "falcon-97", title: "Drop", charter: "Go" });
+		const rDrop = await postNew(tower.id, { callsign: "falcon-97", title: "Drop", charter: "Go" });
 		expect(rDrop.status).toBe(502);
 		expect(((await rDrop.json()) as ErrorBody).message).toContain("may still run");
 		expect((await human.agents.listFlights(tower.id)).map(f => f.callsign)).not.toContain("falcon-97");
@@ -429,7 +444,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		// Missing role template (LaunchErrorKind::Internal): returns 500 internal_error and drops worktree.
 		const wtsBeforeInternal = listWts();
 		fs.rmSync(path.join(installDir, "prompts/templates/FLIGHT_TEMPLATE.md"));
-		const rInternal = await postNew(tower.id, { id: "falcon-96", title: "NoTpl", charter: "Go" });
+		const rInternal = await postNew(tower.id, { callsign: "falcon-96", title: "NoTpl", charter: "Go" });
 		expect(rInternal.status).toBe(500);
 		expect(((await rInternal.json()) as ErrorBody).error).toBe("internal_error");
 		expect(listWts()).toEqual(wtsBeforeInternal);

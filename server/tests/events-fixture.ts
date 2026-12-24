@@ -116,7 +116,7 @@ export async function createTower(url: string, auth: Record<string, string>, slu
 	const res = await fetch(`${url}/api/v1/towers`, {
 		method: "POST",
 		headers: { ...auth, "content-type": "application/json" },
-		body: JSON.stringify({ place_key: `/work/repo-${slug}`, folder: `/tmp/${slug}` }),
+		body: JSON.stringify({ place_key: `/work/repo-${slug}` }),
 	});
 	expect(res.status).toBe(201);
 	return (await res.json()) as Tower;

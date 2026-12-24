@@ -11,7 +11,6 @@ use tokio::sync::broadcast;
 pub const MESSAGES_DDL: &str = "
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE RESTRICT,
     sender_kind TEXT NOT NULL CHECK (sender_kind IN ('controller', 'pilot', 'program')),
     sender_agent_id TEXT REFERENCES agents(id) ON DELETE RESTRICT,
     recipient_agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE RESTRICT,
@@ -22,7 +21,6 @@ CREATE TABLE IF NOT EXISTS messages (
         OR (sender_kind IN ('controller', 'pilot') AND sender_agent_id IS NOT NULL)
     )
 );
-CREATE INDEX IF NOT EXISTS idx_messages_tower ON messages (tower_id, id);
 CREATE INDEX IF NOT EXISTS idx_messages_recipient ON messages (recipient_agent_id, id);
 ";
 
@@ -149,10 +147,9 @@ pub(crate) fn insert_message_tx(
         None => None,
     };
     tx.execute(
-        "INSERT INTO messages (tower_id, sender_kind, sender_agent_id, recipient_agent_id, text, at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO messages (sender_kind, sender_agent_id, recipient_agent_id, text, at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
         params![
-            msg.tower_id,
             sender_kind_to_str(msg.sender_kind),
             msg.sender_agent_id.map(AgentId::as_str),
             msg.recipient_agent_id.as_str(),
@@ -228,12 +225,13 @@ pub(crate) fn unread_controller_messages(
 ) -> Result<Vec<DirectMessage>, StoreError> {
     let mut stmt = conn
         .prepare(
-            "SELECT m.id, m.tower_id, m.sender_kind, m.sender_agent_id, f.callsign,
+            "SELECT m.id, ra.tower_id, m.sender_kind, m.sender_agent_id, f.callsign,
                     m.recipient_agent_id, m.text, m.at
              FROM messages m
+             JOIN agents ra ON ra.id = m.recipient_agent_id
              LEFT JOIN agents sa ON sa.id = m.sender_agent_id
              LEFT JOIN flights f ON f.id = sa.flight_id
-             WHERE m.tower_id = ?1
+             WHERE ra.tower_id = ?1
                AND m.recipient_agent_id = ?2
                AND m.sender_kind IN ('pilot', 'program')
                AND m.id > ?3
@@ -251,7 +249,10 @@ pub(crate) fn unread_controller_messages(
 
 pub(crate) fn newest_message_id(conn: &Connection, tower_id: &str) -> Result<i64, StoreError> {
     conn.query_row(
-        "SELECT COALESCE(MAX(id), 0) FROM messages WHERE tower_id = ?1",
+        "SELECT COALESCE(MAX(m.id), 0)
+         FROM messages m
+         JOIN agents ra ON ra.id = m.recipient_agent_id
+         WHERE ra.tower_id = ?1",
         params![tower_id],
         |r| r.get(0),
     )

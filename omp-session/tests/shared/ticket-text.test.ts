@@ -27,7 +27,6 @@ async function foreignTower(rig: Rig, label: string, place = ALPHA.main): Promis
 	if (existing) return existing;
 	const created = await srv.admin.agents.createTower({
 		place_key: `${ALPHA.main}/foreign-${label}`,
-		folder: place,
 		label: path.basename(place),
 	});
 	map.set(label, created.id);
@@ -86,7 +85,6 @@ async function fileTicket(rig: Rig, over: Partial<{ place: string; label: string
 	const client = await asClient(rig, over.by ?? controllerOf(rig), place);
 	const created = await client.tickets.create({
 		place_key: place,
-		place_label: over.label ?? ALPHA.label,
 		title: over.title ?? "Fix the parser",
 		body: over.body ?? "Make it accept tabs.",
 		...(over.parent !== undefined ? { parent: over.parent } : {}),
@@ -241,8 +239,8 @@ describe("ticket: reading", () => {
 		const first = await fileTicket(controller, { title: "kept" });
 		const second = await fileTicket(controller, { title: "shut" });
 		await ctrl.tickets.postUpdate(second, { state: "closed", closed_as: "merged", text: "" });
-		expect(await controller.run("ticket", { op: "list" })).toEqual({ text: [LISTING, "r:", `#${first} [new] kept`].join("\n") });
-		expect(await controller.run("ticket", { op: "list", state: "closed" })).toEqual({ text: [LISTING, "r:", `#${second} [closed] shut · last: closed`].join("\n") });
+		expect(await controller.run("ticket", { op: "list" })).toEqual({ text: [LISTING, "alpha:", `#${first} [new] kept`].join("\n") });
+		expect(await controller.run("ticket", { op: "list", state: "closed" })).toEqual({ text: [LISTING, "alpha:", `#${second} [closed] shut · last: closed`].join("\n") });
 	});
 
 	test("the controller lists its tower's place under its label, filtering by state and leaving out other places", async () => {
@@ -256,10 +254,10 @@ describe("ticket: reading", () => {
 		await ctrl.tickets.postUpdate(ready, { state: "ready", text: "" });
 		const held = await claimTicket(controller, sessionOf(controller), { title: "alpha two" });
 
-		const all = [LISTING, "r:", `#${ready} [ready] alpha ready · last: promoted`, "#1 [new] alpha one", `#${held} [claimed] alpha two · held by ${sessionOf(controller)} · last: claimed`];
+		const all = [LISTING, "alpha:", `#${ready} [ready] alpha ready · last: promoted`, "#1 [new] alpha one", `#${held} [claimed] alpha two · held by ${sessionOf(controller)} · last: claimed`];
 		expect(await controller.run("ticket", { op: "list" })).toEqual({ text: all.join("\n") });
-		expect(await controller.run("ticket", { op: "list", state: "ready" })).toEqual({ text: [LISTING, "r:", `#${ready} [ready] alpha ready · last: promoted`].join("\n") });
-		expect(await controller.run("ticket", { op: "list", state: "new" })).toEqual({ text: [LISTING, "r:", "#1 [new] alpha one"].join("\n") });
+		expect(await controller.run("ticket", { op: "list", state: "ready" })).toEqual({ text: [LISTING, "alpha:", `#${ready} [ready] alpha ready · last: promoted`].join("\n") });
+		expect(await controller.run("ticket", { op: "list", state: "new" })).toEqual({ text: [LISTING, "alpha:", "#1 [new] alpha one"].join("\n") });
 		expect(await controller.run("ticket", { op: "list", state: "closed" })).toEqual({ text: "No tickets." });
 	});
 
@@ -331,13 +329,13 @@ describe("ticket: reading", () => {
 					`closed as merged by ${ctrlName}`,
 				].join("\n"),
 			);
-			expect((await rig.run("ticket", { op: "read", ticket: bare })).text).toBe([`Ticket #2 [new] in r, filed by ${ctrlName}`, AGENT_TEXT_MARK, "Title: Fix the parser", "| Make it accept tabs.", `filed by ${ctrlName}`].join("\n"));
-			expect((await rig.run("ticket", { op: "read", ticket: dropped })).text).toStartWith(`Ticket #3 [closed] in r, filed by ${ctrlName} · closed as dropped\n`);
-			expect((await rig.run("ticket", { op: "read", ticket: held })).text).toStartWith(`Ticket #4 [claimed] in r, filed by ${ctrlName} · held by ${selfName}${you(selfName)}\n`);
-			expect((await rig.run("ticket", { op: "read", ticket: pulled })).text).toStartWith(`Ticket #5 [done] in r, filed by ${ctrlName}\n${AGENT_TEXT_MARK}\nTitle: Fix the parser\nBranch: feature/p\nPull request: ${PULL}\n| Make it accept tabs.\n`);
-			expect((await rig.run("ticket", { op: "read", ticket: other })).text).toStartWith(`Ticket #${other} [claimed] in r, filed by ${ctrlName} · held by ${otherName}${you(otherName)}\n`);
-			expect((await rig.run("ticket", { op: "read", ticket: lookalike })).text).toStartWith(`Ticket #${lookalike} [claimed] in r, filed by ${ctrlName} · held by ${selfName}${you(selfName)}\n`);
-			expect((await rig.run("ticket", { op: "read", ticket: longer })).text).toStartWith(`Ticket #${longer} [claimed] in r, filed by ${ctrlName} · held by ${longerName}\n`);
+			expect((await rig.run("ticket", { op: "read", ticket: bare })).text).toBe([`Ticket #2 [new] in alpha, filed by ${ctrlName}`, AGENT_TEXT_MARK, "Title: Fix the parser", "| Make it accept tabs.", `filed by ${ctrlName}`].join("\n"));
+			expect((await rig.run("ticket", { op: "read", ticket: dropped })).text).toStartWith(`Ticket #3 [closed] in alpha, filed by ${ctrlName} · closed as dropped\n`);
+			expect((await rig.run("ticket", { op: "read", ticket: held })).text).toStartWith(`Ticket #4 [claimed] in alpha, filed by ${ctrlName} · held by ${selfName}${you(selfName)}\n`);
+			expect((await rig.run("ticket", { op: "read", ticket: pulled })).text).toStartWith(`Ticket #5 [done] in alpha, filed by ${ctrlName}\n${AGENT_TEXT_MARK}\nTitle: Fix the parser\nBranch: feature/p\nPull request: ${PULL}\n| Make it accept tabs.\n`);
+			expect((await rig.run("ticket", { op: "read", ticket: other })).text).toStartWith(`Ticket #${other} [claimed] in alpha, filed by ${ctrlName} · held by ${otherName}${you(otherName)}\n`);
+			expect((await rig.run("ticket", { op: "read", ticket: lookalike })).text).toStartWith(`Ticket #${lookalike} [claimed] in alpha, filed by ${ctrlName} · held by ${selfName}${you(selfName)}\n`);
+			expect((await rig.run("ticket", { op: "read", ticket: longer })).text).toStartWith(`Ticket #${longer} [claimed] in alpha, filed by ${ctrlName} · held by ${longerName}\n`);
 			expect(await rig.run("ticket", { op: "read", ticket: 99 })).toEqual(refused("not found on the airport server"));
 		}
 	});
@@ -373,7 +371,7 @@ describe("ticket: reading", () => {
 	});
 
 	test("a list shows a ticket below its parent, indented, in the listing's order among its siblings, and the parent says how many of all its tickets are closed, listed or not", async () => {
-		for (const [env, heading] of [[CONTROLLER_ENV, ["r:"]], [SERVER_FLIGHT_ENV, []]] as const) {
+		for (const [env, heading] of [[CONTROLLER_ENV, ["alpha:"]], [SERVER_FLIGHT_ENV, []]] as const) {
 			const rig = await boot(env);
 			const ctrl = await asClient(rig, controllerOf(rig));
 			const parent = await fileTicket(rig, { title: "parent" });
@@ -413,10 +411,10 @@ describe("ticket: reading", () => {
 			await ctrl.tickets.postUpdate(other, { state: "closed", closed_as: "dropped", text: "" });
 			await ctrl.tickets.postUpdate(parent, { state: "new", text: "keep it" });
 			expect((await rig.run("ticket", { op: "read", ticket: parent })).text).toBe(
-				[`Ticket #${parent} [new] in r, filed by ${ctrlName}`, AGENT_TEXT_MARK, "Title: parent", "| Whole.", "Under it:", `#${child} [new] child`, `#${other} [closed] other`, `filed by ${ctrlName}`, `note by ${ctrlName}:`, "| keep it"].join("\n"),
+				[`Ticket #${parent} [new] in alpha, filed by ${ctrlName}`, AGENT_TEXT_MARK, "Title: parent", "| Whole.", "Under it:", `#${child} [new] child`, `#${other} [closed] other`, `filed by ${ctrlName}`, `note by ${ctrlName}:`, "| keep it"].join("\n"),
 			);
 			expect((await rig.run("ticket", { op: "read", ticket: child })).text).toBe(
-				[`Ticket #${child} [new] in r, filed by ${ctrlName}`, AGENT_TEXT_MARK, "Title: child", `under #${parent}: parent`, "| Make it accept tabs.", `filed by ${ctrlName}`].join("\n"),
+				[`Ticket #${child} [new] in alpha, filed by ${ctrlName}`, AGENT_TEXT_MARK, "Title: child", `under #${parent}: parent`, "| Make it accept tabs.", `filed by ${ctrlName}`].join("\n"),
 			);
 		}
 	});

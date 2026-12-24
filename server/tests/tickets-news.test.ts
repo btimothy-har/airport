@@ -61,14 +61,14 @@ async function setupNewsHistory() {
 		const agP2 = ag("SELECT a.id FROM agents a JOIN flights f ON f.id = a.flight_id WHERE a.tower_id = ?1 AND f.callsign = 'f9'", w.t2);
 		const agPb = ag("SELECT a.id FROM agents a JOIN flights f ON f.id = a.flight_id WHERE a.tower_id = ?1 AND f.callsign = 'fb'", t1b);
 		db.exec(`
-			INSERT INTO tickets (id, place_key, place_label, title, body, state, filed_by_kind, filed_by_agent_id, created_at, updated_at) VALUES
-				(1, '/work/repo-t1', '/work/repo-t1', 'Pilot filing', 'Details', 'claimed', 'agent', '${agPb}', 0, 0),
-				(2, '/work/repo-t1', '/work/repo-t1', 'Other pilot reports', 'Details', 'ready', 'human', NULL, 0, 0),
-				(3, '/work/repo-t1', '/work/repo-t1', 'Same-state done', 'Details', 'done', 'human', NULL, 0, 0),
-				(4, '/work/repo-t1', '/work/repo-t1', 'Ordinary promotion', 'Details', 'ready', 'human', NULL, 0, 0),
-				(5, '/work/repo-t2', '/work/repo-t2', 'Done away', 'Details', 'done', 'agent', '${agC1}', 0, 0),
-				(7, '/work/repo-t1', '/work/repo-t1', 'Human filing', 'Details', 'new', 'human', NULL, 0, 0),
-				(8, '/work/repo-t1', '/work/repo-t1', 'Closed after done', 'Details', 'closed', 'human', NULL, 0, 0);
+			INSERT INTO tickets (id, place_key, title, body, state, filed_by_kind, filed_by_agent_id, created_at, updated_at) VALUES
+				(1, '/work/repo-t1', 'Pilot filing', 'Details', 'claimed', 'agent', '${agPb}', 0, 0),
+				(2, '/work/repo-t1', 'Other pilot reports', 'Details', 'ready', 'human', NULL, 0, 0),
+				(3, '/work/repo-t1', 'Same-state done', 'Details', 'done', 'human', NULL, 0, 0),
+				(4, '/work/repo-t1', 'Ordinary promotion', 'Details', 'ready', 'human', NULL, 0, 0),
+				(5, '/work/repo-t2', 'Done away', 'Details', 'done', 'agent', '${agC1}', 0, 0),
+				(7, '/work/repo-t1', 'Human filing', 'Details', 'new', 'human', NULL, 0, 0),
+				(8, '/work/repo-t1', 'Closed after done', 'Details', 'closed', 'human', NULL, 0, 0);
 			INSERT INTO ticket_updates (id, ticket_id, state, kind, author_kind, author_agent_id, text, at) VALUES
 				(1, 2, 'new', 'filed', 'human', NULL, '', 0), (2, 2, 'claimed', 'claim', 'agent', '${agPb}', '', 0),
 				(3, 3, 'new', 'filed', 'human', NULL, '', 0), (4, 4, 'new', 'filed', 'human', NULL, '', 0),
@@ -108,7 +108,7 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 			const controller = await mintToken(url, humanToken, { role: "controller", tower_id: tower, terminal_key: "c" });
 			await mkFlight(url, controller, tower, "f1", "p", place);
 			const pilot = await mintToken(url, humanToken, { role: "pilot", tower_id: tower, flight_id: "f1", terminal_key: "p" });
-			const ticket = await mkTicket(url, controller, { place_key: place, place_label: place });
+			const ticket = await mkTicket(url, controller, { place_key: place });
 			expect((await postUpdate(url, controller, ticket.id, { state: "ready", text: "Ready" })).status).toBe(201);
 			expect((await postUpdate(url, pilot, ticket.id, { state: "claimed", text: "Claimed" })).status).toBe(201);
 			holders.push({ tower, controller, pilot, ticketId: ticket.id });
@@ -141,7 +141,7 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 	test("a flight repository and controller filing history do not bring in away pilot filings", async () => {
 		const w = await setupNewsHistory();
 		expect((await markRead(w.url, w.ctrl1, { cursor: 23 }, w.t1)).status).toBe(200);
-		await mkTicket(w.url, w.pilot2, { place_key: "/work/repo-t2", place_label: "Repo T2", title: "Away filing" });
+		await mkTicket(w.url, w.pilot2, { place_key: "/work/repo-t2", title: "Away filing" });
 		const news = await getInbox(w.url, w.ctrl1, w.t1);
 		expect(news.status).toBe(200);
 		expect(news.body.updates).toEqual([]);
@@ -230,8 +230,8 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 	] as const)("scrub lists only open home titles in ticket-ID order with %s", async (_label, expected) => {
 		const w = await setupWorld();
 		await putFlight(w.url, w.ctrl1, w.t1, "falcon-1", "/work/repo-flight");
-		await mkTicket(w.url, w.humanToken, { place_key: "/work/repo-flight", place_label: "Flight", title: "Flight repository ticket" });
-		await mkTicket(w.url, w.ctrl1, { place_key: "/work/repo-t2", place_label: "Repo T2", title: "Historical controller filing" });
+		await mkTicket(w.url, w.humanToken, { place_key: "/work/repo-flight", title: "Flight repository ticket" });
+		await mkTicket(w.url, w.ctrl1, { place_key: "/work/repo-t2", title: "Historical controller filing" });
 		const closed = await mkTicket(w.url, w.ctrl1, { title: "Closed in home place" });
 		expect((await postUpdate(w.url, w.ctrl1, closed.id, { state: "closed", text: "done", closed_as: "dropped" })).status).toBe(201);
 		for (const title of expected) await mkTicket(w.url, w.ctrl1, { title });
@@ -278,7 +278,7 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 		const tCtrlRel = await mkTicket(w.url, w.ctrl1, { title: "Controller release-all" });
 		const tHumanRel = await mkTicket(w.url, w.ctrl1, { title: "Human release-all" });
 		const tSelf = await mkTicket(w.url, w.ctrl1, { title: "Controller self-claim and done return" });
-		const tOtherTower = await mkTicket(w.url, ctrl1b, { place_key: "/work/repo-t1b", place_label: "Repo T1B", title: "Other tower pilot" });
+		const tOtherTower = await mkTicket(w.url, ctrl1b, { place_key: "/work/repo-t1b", title: "Other tower pilot" });
 		for (const t of [tCtrlRel, tHumanRel, tSelf, tOtherTower]) {
 			expect((await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "promote" })).status).toBe(201);
 		}

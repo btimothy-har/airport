@@ -149,7 +149,6 @@ pub struct CreateAgentRequest {
 pub struct Tower {
     pub id: String,
     pub place_key: String,
-    pub folder: String,
     pub label: String,
     pub created_at: i64,
     #[serde(default)]
@@ -232,8 +231,6 @@ pub struct FolderClaimConflictResponse {
 pub struct CreateTowerRequest {
     pub place_key: String,
     #[serde(default)]
-    pub folder: Option<String>,
-    #[serde(default)]
     pub label: Option<String>,
     #[serde(default)]
     pub reports_enabled: Option<bool>,
@@ -309,6 +306,7 @@ pub enum SessionEndedReason {
     Replaced,
     Closed,
     TowerEnded,
+    Switched,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

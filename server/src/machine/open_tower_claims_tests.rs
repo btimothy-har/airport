@@ -33,7 +33,6 @@ fn stale_claim_release_uses_cas_on_token_and_preserves_newer_claim() {
         .create_tower(
             CreateTowerRequest {
                 place_key: place.into(),
-                folder: Some(place.into()),
                 label: Some("alpha".into()),
                 reports_enabled: None,
                 workspace_id: None,
@@ -119,7 +118,6 @@ fn claim_before_open_handles_lost_race_to_other_tower_and_own_earlier_token_recl
         .create_tower(
             CreateTowerRequest {
                 place_key: place.into(),
-                folder: Some(place.into()),
                 label: Some("alpha".into()),
                 reports_enabled: None,
                 workspace_id: Some("sp-a".into()),
@@ -152,7 +150,6 @@ fn claim_before_open_handles_lost_race_to_other_tower_and_own_earlier_token_recl
         .create_tower(
             CreateTowerRequest {
                 place_key: "/repos/race-other".into(),
-                folder: Some("/repos/race-other".into()),
                 label: Some("other".into()),
                 reports_enabled: None,
                 workspace_id: Some("sp-b".into()),

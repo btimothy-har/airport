@@ -104,7 +104,7 @@ describe("server place settings", () => {
 
 	test("authorization enforces human-only writes/list, controller own-folder resolve only, and pilot 403", async () => {
 		const srv = await startServer(mkHome());
-		const towerRes = await api(srv.url, srv.humanToken, "POST", "/api/v1/towers", { place_key: "/repos/alpha/areas/team-a", folder: "/repos/alpha/areas/team-a" });
+		const towerRes = await api(srv.url, srv.humanToken, "POST", "/api/v1/towers", { place_key: "/repos/alpha/areas/team-a" });
 		expect(towerRes.status).toBe(201);
 		const { id: sp1 } = (await towerRes.json()) as { id: string };
 		const ctrl = await mintToken(srv.url, srv.humanToken, "controller", sp1, `controller:${sp1}`);
@@ -230,7 +230,7 @@ describe("server place settings", () => {
 	test("WorkingCopyRecord round-trips kind and subfolder and rejects invalid subfolder", async () => {
 		const home = mkHome();
 		const srv = await startServer(home);
-		const towerRes = await api(srv.url, srv.humanToken, "POST", "/api/v1/towers", { place_key: "/repos/alpha/areas/team-a", folder: "/repos/alpha/areas/team-a" });
+		const towerRes = await api(srv.url, srv.humanToken, "POST", "/api/v1/towers", { place_key: "/repos/alpha/areas/team-a" });
 		expect(towerRes.status).toBe(201);
 		const { id: sp1 } = (await towerRes.json()) as { id: string };
 

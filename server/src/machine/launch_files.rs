@@ -262,7 +262,7 @@ mod tests {
         store
             .with_conn(|c| {
                 c.execute_batch(
-                    "INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('tw_1', '/repo', '/repo', '', 1000);
+                    "INSERT INTO towers (id, place_key, label, created_at) VALUES ('tw_1', '/repo', '', 1000);
                      INSERT INTO tower_state (tower_id, ended_at) VALUES ('tw_1', NULL);
                      INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, created_at)
                        VALUES ('fl_0000000000000010', 'tw_1', 'falcon-10', 'Build launch', 'Ship it', '{\"key\":\"/repo\",\"label\":\"repo-a\",\"main\":\"/repo\"}', 1000);

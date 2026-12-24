@@ -134,7 +134,6 @@ async function startWorld(): Promise<TestWorld> {
 	const human = createClient({ baseUrl: readUrlFile(server.urlFile), tokenFile: server.humanTokenFile });
 	const createdTower = await human.agents.createTower({
 		place_key: placeKey,
-		folder: repo,
 		label: TOWER_LABEL,
 	});
 	const towerId = createdTower.id;
@@ -249,7 +248,7 @@ async function waitForPilotRegistered(world: TestWorld): Promise<void> {
 describe("a real omp against the real Rust server", () => {
 	test("an idle pilot receives an assignment made through the server, its model sees the envelope, and the delivery is acked as idle_started", async () => {
 		const world = await startWorld();
-		const ticket = await world.controller.tickets.create({ place_key: world.placeKey, place_label: TOWER_LABEL, title: "Fix cache", body: "Details." });
+		const ticket = await world.controller.tickets.create({ place_key: world.placeKey, title: "Fix cache", body: "Details." });
 		await world.controller.tickets.postUpdate(ticket.id, { state: "ready", text: "ready" });
 
 		const provider = standInProvider(["text"]);
@@ -344,7 +343,7 @@ describe("a real omp against the real Rust server", () => {
 		});
 
 		const beforeState = await world.human.agents.getControllerState(world.towerId);
-		const filed = await world.pilot.tickets.create({ place_key: world.placeKey, place_label: TOWER_LABEL, title: "Follow-up work", body: "Spotted during build." });
+		const filed = await world.pilot.tickets.create({ place_key: world.placeKey, title: "Follow-up work", body: "Spotted during build." });
 		await until("controller pushed count triggered flight updates and completed turn", () => toolTurns(provider.requests).length >= 2);
 		const afterState = await world.human.agents.getControllerState(world.towerId);
 		const turnsAfterRead = toolTurns(provider.requests).length;
