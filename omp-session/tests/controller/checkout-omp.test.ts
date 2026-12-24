@@ -123,6 +123,7 @@ describe("real pinned omp controller flight reset", () => {
 		// Tiny test-only driver extension: cancels the running task after the first reset refusal,
 		// verifies the synchronous cancelled-without-endTime snapshot, and wakes the final reset turn once settled.
 		const cancelSnapPath = path.join(dir, "cancel-snap.json");
+		const settledPath = path.join(dir, "cancel-settled.json");
 		const driverExt = path.join(dir, "driver.ts");
 		fs.writeFileSync(
 			driverExt,
@@ -131,13 +132,20 @@ export default function (pi: { on: (ev: string, fn: (e: Record<string, unknown>,
 	let cancelled = false;
 	pi.on("tool_result", (e, ctx) => {
 		if ((ctx.agent as { kind: string }).kind !== "main" || e.toolName !== "flight" || !e.isError || cancelled) return;
-		const snap = (ctx.getAsyncJobSnapshot as () => { running: { id: string; type: string }[] } | null)();
-		const job = snap?.running.find(j => j.type === "task");
+		const getSnap = ctx.getAsyncJobSnapshot as () => { running: { id: string; type: string }[]; recent: { id: string; endTime?: number }[] } | null;
+		const job = getSnap()?.running.find(j => j.type === "task");
 		if (!job) return;
 		cancelled = true;
 		(ctx.cancelAsyncJob as (id: string) => boolean)(job.id);
-		const rightAfter = (ctx.getAsyncJobSnapshot as () => unknown)();
-		fs.writeFileSync(${JSON.stringify(cancelSnapPath)}, JSON.stringify(rightAfter));
+		fs.writeFileSync(${JSON.stringify(cancelSnapPath)}, JSON.stringify(getSnap()));
+		const poll = setInterval(() => {
+			const settled = getSnap()?.recent.find(j => j.id === job.id);
+			if (settled && settled.endTime !== undefined) {
+				clearInterval(poll);
+				fs.writeFileSync(${JSON.stringify(settledPath)}, JSON.stringify(settled));
+			}
+		}, 20);
+		poll.unref?.();
 	});
 }
 `,
@@ -172,9 +180,7 @@ export default function (pi: { on: (ev: string, fn: (e: Record<string, unknown>,
 				}
 				if (step === 2) return toolReply("flight", { op: "reset" }, "call_reset_refused");
 				if (step === 3) {
-					await until("cancelled task settled", () => fs.existsSync(cancelSnapPath));
-					// Give omp's teardown a brief tick to stamp endTime before the final reset attempt.
-					await Bun.sleep(150);
+					await until("cancelled task settled", () => fs.existsSync(settledPath));
 					return toolReply("flight", { op: "reset" }, "call_reset_ok");
 				}
 				return textReply("done");
