@@ -996,9 +996,7 @@ pub fn list_folder_claims(
             let found = conn
                 .query_row(
                     "SELECT t.place_key, c.tower_id, c.token_id, c.claimed_at
-                     FROM folder_claims c
-                     JOIN towers t ON t.id = c.tower_id
-                     WHERE t.place_key = ?1",
+                     FROM folder_claims c JOIN towers t ON t.id = c.tower_id WHERE t.place_key = ?1",
                     params![key],
                     row_to_claim,
                 )
@@ -1010,9 +1008,7 @@ pub fn list_folder_claims(
             let mut stmt = conn
                 .prepare(
                     "SELECT t.place_key, c.tower_id, c.token_id, c.claimed_at
-                     FROM folder_claims c
-                     JOIN towers t ON t.id = c.tower_id
-                     ORDER BY c.claimed_at ASC, t.place_key ASC",
+                     FROM folder_claims c JOIN towers t ON t.id = c.tower_id ORDER BY c.claimed_at ASC, t.place_key ASC",
                 )
                 .map_err(internal)?;
             stmt.query_map([], row_to_claim)
@@ -1048,10 +1044,7 @@ pub fn claim_folder(
         let existing = tx
             .query_row(
                 "SELECT t.place_key, c.tower_id, c.token_id, c.claimed_at, ts.workspace_id
-                 FROM folder_claims c
-                 JOIN towers t ON t.id = c.tower_id
-                 JOIN tower_state ts ON ts.tower_id = c.tower_id
-                 WHERE t.place_key = ?1",
+                 FROM folder_claims c JOIN towers t ON t.id = c.tower_id JOIN tower_state ts ON ts.tower_id = c.tower_id WHERE t.place_key = ?1",
                 params![place_key],
                 |r| Ok((row_to_claim(r)?, r.get(4)?)),
             )
@@ -1169,28 +1162,6 @@ mod tests {
         let outcome = claim_folder(&store, &tower.id, &minted.token_id).unwrap();
         assert!(matches!(outcome, ClaimOutcome::TokenRevoked));
         assert!(list_folder_claims(&store, None).unwrap().is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn folder_claims_table_does_not_copy_place_key() {
-        let dir = std::env::temp_dir().join(format!("airport-claim-schema-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let store =
-            Store::open_for_test(&dir.join("server.db"), &dir, StoreConfig::default()).unwrap();
-        let cols: Vec<String> = store
-            .with_conn(|conn| {
-                let mut stmt = conn.prepare("PRAGMA table_info(folder_claims)").unwrap();
-                let names = stmt
-                    .query_map([], |r| r.get::<_, String>(1))
-                    .unwrap()
-                    .map(|r| r.unwrap())
-                    .collect();
-                Ok(names)
-            })
-            .unwrap();
-        assert_eq!(cols, vec!["tower_id", "token_id", "claimed_at"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

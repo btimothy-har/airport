@@ -274,15 +274,7 @@ impl PlanCheckCoordinator {
             .find(|s| s.id == key.step_id)
             .expect("checked above");
         let cs = step.check_state.clone().expect("checked above");
-        let has_terminal = step
-            .checker_agent_id
-            .as_ref()
-            .and_then(|aid| {
-                crate::agents::identities::store::agent_terminal(&self.store, aid)
-                    .ok()
-                    .flatten()
-            })
-            .is_some();
+        let has_checker = step.checker_agent_id.is_some();
         let report = cs
             .result_file
             .map(PathBuf::from)
@@ -294,7 +286,7 @@ impl PlanCheckCoordinator {
                     .await;
             }
             _ => {
-                let kind = if has_terminal {
+                let kind = if has_checker {
                     CheckFailureKind::TimedOut
                 } else {
                     CheckFailureKind::StartFailed

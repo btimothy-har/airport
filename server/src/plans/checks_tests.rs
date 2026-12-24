@@ -171,10 +171,16 @@ fn design_first_look_estimates_are_kept_when_design_passes_on_later_look() {
 }
 
 #[test]
-fn a_recorded_terminal_leaves_the_time_the_check_began() {
+fn a_recorded_checker_start_leaves_the_time_the_check_began() {
     let plan = start_check(&single_build_plan(None), "build", 120);
 
-    let plan = record_check_started(&plan, "build", "/tmp/res.json".into(), None).unwrap();
+    let plan = record_check_started(
+        &plan,
+        "build",
+        "/tmp/res.json".into(),
+        airport_protocol::AgentId::new("ag_0000000000000001"),
+    )
+    .unwrap();
 
     assert_eq!(plan.steps[0].check_state.as_ref().unwrap().started_at, 120);
 }
@@ -187,7 +193,7 @@ fn mixed_check_failure_retries_once_then_holds_with_truthful_text() {
         &plan,
         "build",
         "/tmp/res.json".into(),
-        Some(airport_protocol::AgentId::new("ag_0000000000000001")),
+        airport_protocol::AgentId::new("ag_0000000000000001"),
     )
     .unwrap();
     assert_eq!(

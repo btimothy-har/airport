@@ -143,11 +143,23 @@ impl PlanCheckCoordinator {
             .find(|s| s.id == key.step_id)
             .expect("checked above");
         let cs = step.check_state.as_ref().expect("checked above");
-        let recorded_terminal = step.checker_agent_id.as_ref().and_then(|aid| {
-            crate::agents::identities::store::agent_terminal(&self.store, aid)
-                .ok()
-                .flatten()
-        });
+        let recorded_terminal = match step.checker_agent_id.as_ref() {
+            Some(aid) => match crate::agents::identities::store::agent_terminal(&self.store, aid) {
+                Ok(term) => term,
+                Err(e) => {
+                    self.record_failure(
+                        key,
+                        CheckFailureKind::StartFailed,
+                        e.message().to_string(),
+                        Some(&run_dir),
+                        false,
+                    )
+                    .await;
+                    return;
+                }
+            },
+            None => None,
+        };
 
         let handle = if let (Some(term), Some(rf)) =
             (recorded_terminal.as_deref(), cs.result_file.as_deref())
@@ -172,7 +184,7 @@ impl PlanCheckCoordinator {
                 .join(format!("check-{check_id}"))
                 .join("result.json");
             let checker_agent_id = match self.create_checker_agent(key.plan_id, &term) {
-                Ok(id) => Some(id),
+                Ok(id) => id,
                 Err(reason) => {
                     self.record_failure(
                         key,

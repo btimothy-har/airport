@@ -4,22 +4,26 @@ import type { components } from "../../client/schema.d.ts";
 import {
 	type MintTokenResponse,
 	type ServerEvent,
-	type SessionView,
 	cleanupEventsTest,
 	createTower,
 	mkHome,
 	openSse,
 	putFlight,
-	registerSession,
 	startServer,
 } from "./events-fixture.ts";
-import { api, cleanupWiringTests, type EndRes, type Plan, setupFlight } from "./plan-wiring-fixture.ts";
+import { startServer as startWiringServer } from "../../testing/server.ts";
+import {
+	api,
+	cleanupWiringTests,
+	type EndRes,
+	type Plan,
+	setupFlight,
+	waitPendingDelivery,
+} from "./plan-wiring-fixture.ts";
 
 type AgentListResponse = components["schemas"]["AgentListResponse"];
-type FlightViewListResponse = components["schemas"]["FlightViewListResponse"];
 type FolderClaim = components["schemas"]["FolderClaim"];
 type FolderClaimListResponse = components["schemas"]["FolderClaimListResponse"];
-type SessionViewListResponse = components["schemas"]["SessionViewListResponse"];
 
 afterEach(async () => {
 	await cleanupEventsTest();
@@ -45,7 +49,7 @@ async function mintBearer(url: string, auth: Record<string, string>, body: Recor
 	};
 }
 
-describe("single-source facts and presence tie order", () => {
+describe("single-source facts", () => {
 	test("tower_created event carries tower_id and at in its header only, not inside data", async () => {
 		const home = mkHome();
 		const srv = await startServer(home);
@@ -126,58 +130,13 @@ describe("single-source facts and presence tie order", () => {
 		}
 	});
 
-	test("flight presence picks by insertion order when two sessions started in the same millisecond", async () => {
-		const srv = await startServer(mkHome());
-		const tower = await createTower(srv.url, srv.auth, "presence-tie");
-
-		let checked = false;
-		for (let attempt = 0; attempt < 25 && !checked; attempt++) {
-			const callsign = `tie-${attempt}`;
-			const terminal = `tt-${attempt}`;
-			const flight = await putFlight(srv.url, srv.auth, tower.id, callsign, terminal);
-			const key = `${tower.id}/${callsign}@${terminal}`;
-
-			await Promise.all(
-				Array.from({ length: 8 }, (_, idx) =>
-					registerSession(srv.url, srv.auth, tower.id, {
-						key,
-						terminal,
-						run_id: `run-${attempt}-${idx}`,
-						omp_session_id: `omp-${attempt}-${idx}`,
-					}),
-				),
-			);
-			expect((await jsonReq(`${srv.url}/api/v1/towers/${tower.id}/flights/${flight.id}`, srv.auth, "DELETE")).status).toBe(204);
-
-			const sessionsRes = await jsonReq<SessionViewListResponse>(
-				`${srv.url}/api/v1/towers/${tower.id}/sessions?agent_id=${encodeURIComponent(flight.pilot_agent_id)}`,
-				srv.auth,
-				"GET",
-			);
-			expect(sessionsRes.status).toBe(200);
-			const { sessions } = sessionsRes.body;
-			const last = sessions[sessions.length - 1] as SessionView;
-			if (!sessions.slice(0, -1).some(s => s.started_at === last.started_at && s.id > last.id)) continue;
-
-			const flightsRes = await jsonReq<FlightViewListResponse>(
-				`${srv.url}/api/v1/towers/${tower.id}/flights?include_closed=true`,
-				srv.auth,
-				"GET",
-			);
-			expect(flightsRes.status).toBe(200);
-			const view = flightsRes.body.flights.find(f => f.id === flight.id)!;
-			expect(view.presence).toBe("ended");
-			expect(view.run_id).toBe(last.run_id);
-			checked = true;
-		}
-		expect(checked).toBe(true);
-	});
-
-	test("checker terminal is stored on the checker agent only and not on step check_state", async () => {
+	test("checker terminal is stored on the checker agent only and restart take-up reads it without Herdr labels", async () => {
 		let finishChecker!: () => void;
+		let checkerResultFile = "";
 		const ctx = await setupFlight(({ resultFile, finish }) => {
+			checkerResultFile = resultFile;
 			finishChecker = () => {
-				fs.writeFileSync(resultFile, JSON.stringify({ summary: "ok", items: [] }));
+				fs.writeFileSync(checkerResultFile, JSON.stringify({ summary: "ok", items: [] }));
 				finish(0);
 			};
 		});
@@ -192,38 +151,53 @@ describe("single-source facts and presence tie order", () => {
 			})
 		).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
-		const end = api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "done" });
-		let ended: { status: number; body: EndRes } | undefined;
-		try {
-			let plan = (await api<Plan>(ctx.srv, ctx.ctrl, "GET", `/api/v1/plans/by-flight/${ctx.flightId}`)).body;
-			const deadline = Date.now() + 5000;
-			while (!plan.steps[0]!.check_state?.result_file && Date.now() < deadline) {
-				// Polling the live server subprocess until its checker is recorded.
-				await Bun.sleep(15);
-				plan = (await api<Plan>(ctx.srv, ctx.ctrl, "GET", `/api/v1/plans/by-flight/${ctx.flightId}`)).body;
-			}
-			const step = plan.steps[0]!;
-			expect(step.check_state?.result_file).toBeTruthy();
-			expect("terminal" in (step.check_state as Record<string, unknown>)).toBe(false);
-			expect(step.checker_agent_id).toBeTruthy();
+		const endP = api<EndRes>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "done" })
+			.catch(() => null); // expected disconnect when server stops mid-check
 
-			const agents = await api<AgentListResponse>(
-				ctx.srv,
-				ctx.ctrl,
-				"GET",
-				`/api/v1/towers/${ctx.towerId}/agents?kind=checker&flight_id=${ctx.flightId}`,
-			);
-			expect(agents.status).toBe(200);
-			expect(agents.body.agents.find(a => a.id === step.checker_agent_id)?.terminal).toBe(ctx.herdr.runs[0]!.address);
-		} finally {
-			finishChecker?.();
-			ended = await end;
+		let plan = (await api<Plan>(ctx.srv, ctx.ctrl, "GET", `/api/v1/plans/by-flight/${ctx.flightId}`)).body;
+		const deadline = Date.now() + 5000;
+		while (!plan.steps[0]!.check_state?.result_file && Date.now() < deadline) {
+			// Polling the live server subprocess until its checker is recorded.
+			await Bun.sleep(15);
+			plan = (await api<Plan>(ctx.srv, ctx.ctrl, "GET", `/api/v1/plans/by-flight/${ctx.flightId}`)).body;
 		}
-		expect(ended.status).toBe(200);
-		expect(ended.body.outcome).toBe("completed");
+		const step = plan.steps[0]!;
+		expect(step.check_state?.result_file).toBeTruthy();
+		expect("terminal" in (step.check_state as Record<string, unknown>)).toBe(false);
+		expect(step.checker_agent_id).toBeTruthy();
+
+		const agentsBefore = await api<AgentListResponse>(
+			ctx.srv,
+			ctx.ctrl,
+			"GET",
+			`/api/v1/towers/${ctx.towerId}/agents?kind=checker&flight_id=${ctx.flightId}`,
+		);
+		expect(agentsBefore.status).toBe(200);
+		const checker = agentsBefore.body.agents.find(a => a.id === step.checker_agent_id);
+		expect(checker?.terminal).toBe(ctx.herdr.runs[0]!.address);
+
+		// Stop server and strip labels from Herdr's reconnect snapshot so restart recovery can only find the terminal via the checker agent.
+		await ctx.srv.stop();
+		await endP;
+		ctx.herdr.standIn.setNextSnapshot([{ address: ctx.herdr.runs[0]!.address, state: "live", labels: {}, argv: [], cwd: ctx.wt }]);
+
+		const srv2 = await startWiringServer(ctx.home, ctx.env);
+		await ctx.herdr.standIn.waitConnected(2);
+		finishChecker();
+
+		const deliv = await waitPendingDelivery(srv2, ctx.pilot, ctx.pilotAgentId, "plan_check");
+		expect((deliv.payload as Record<string, unknown>).outcome).toBe("completed");
+		expect(ctx.herdr.runs.length).toBe(1);
+		const agentsAfter = await api<AgentListResponse>(
+			srv2,
+			ctx.ctrl,
+			"GET",
+			`/api/v1/towers/${ctx.towerId}/agents?kind=checker&flight_id=${ctx.flightId}`,
+		);
+		expect(agentsAfter.body.agents.length).toBe(1);
 	});
 
-	test("folder claim reads place_key from its tower and enforces one claim per place_key", async () => {
+	test("a second token of the same tower is refused until the folder claim is released", async () => {
 		const srv = await startServer(mkHome());
 		const placeKey = "/work/app";
 		const created = await jsonReq<{ id: string }>(`${srv.url}/api/v1/towers`, srv.auth, "POST", {

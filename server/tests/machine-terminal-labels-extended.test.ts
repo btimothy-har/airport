@@ -284,17 +284,16 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		});
 		await standIn.waitConnected();
 		const backdated = Date.now() - 120_000;
-		const rival = await createTower(srv, srv.humanToken, { place_key: "/other", workspace_id: "sp-gone" });
+		const rival = await createTower(srv, srv.humanToken, { place_key: repo, workspace_id: "sp-gone" });
 		const rivalTok = await mintTokenFile(srv, { role: "controller", tower_id: rival, flight_id: null });
 		expect((await fetch(`${srv.url}/api/v1/towers/${rival}`, {
 			method: "PATCH",
 			headers: hdrs(srv.humanToken),
 			body: JSON.stringify({ controller: { terminal: "t-rival", tab: "tb-r", since: backdated, launched: backdated } }),
 		})).status).toBe(200);
+		expect((await fetch(`${srv.url}/api/v1/towers/${rival}/claim`, { method: "POST", headers: hdrs(rivalTok.token) })).status).toBe(200);
 		const db = new Database(path.join(home, "airport.db"));
-		db.run("UPDATE towers SET place_key = ? WHERE id = ?", [repo, rival]);
-		db.run("INSERT INTO folder_claims (tower_id, token_id, claimed_at) VALUES (?, ?, ?)", [rival, rivalTok.tokenId, backdated]);
-		db.close();
+		try { db.run("UPDATE folder_claims SET claimed_at = ? WHERE tower_id = ?", [backdated, rival]); } finally { db.close(); }
 
 		await standIn.syncSnapshot([{ address: "t-rival", state: "live", labels: { "airport.tower": "someone-else", "airport.role": "controller" } }], 2);
 		const res = await post(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});

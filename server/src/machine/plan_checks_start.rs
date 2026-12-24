@@ -222,10 +222,9 @@ impl PlanCheckCoordinator {
 
         let h_term = handle.terminal.clone();
         let h_file = handle.result_file.to_string_lossy().into_owned();
-        let checker_agent_id = Some(
-            self.create_checker_agent(plan.id, &h_term)
-                .map_err(StartError::Failed)?,
-        );
+        let checker_agent_id = self
+            .create_checker_agent(plan.id, &h_term)
+            .map_err(StartError::Failed)?;
         let _ = update_flight_plan(
             &self.store,
             &self.events_tx,

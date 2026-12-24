@@ -124,13 +124,11 @@ pub fn record_check_started(
     plan: &Plan,
     step_id: &str,
     result_file: String,
-    checker_agent_id: Option<airport_protocol::AgentId>,
+    checker_agent_id: airport_protocol::AgentId,
 ) -> Result<Plan, StoreError> {
     let idx = checking_step_index(plan, step_id)?;
     let mut next = plan.clone();
-    if let Some(aid) = checker_agent_id {
-        next.steps[idx].checker_agent_id = Some(aid);
-    }
+    next.steps[idx].checker_agent_id = Some(checker_agent_id);
     let cs = next.steps[idx].check_state.as_mut().expect("checked");
     cs.result_file = Some(result_file);
     // cs.started_at stays: taking up a running checker again never extends its limit.
