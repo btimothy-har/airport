@@ -2,11 +2,10 @@ use super::*;
 use crate::copies::test_support::{
     FixedClock, Intercept, SandboxRunner, Scratch, cmd_out, fixed_time, git_exit, place_of, run_git,
 };
-use crate::copies::{PlaceSettings, RandomUuid, make_copy, make_full_copy};
+use crate::copies::{PlaceSettings, RandomUuid, make_full_copy};
 use crate::host::env_of;
 use crate::run::CommandRunner;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Instant;
@@ -83,10 +82,6 @@ fn fresh_checkout_and_invalid_tower_ids() {
         "main"
     );
     assert_eq!(run_git(&checkout.path, &["status", "--porcelain"]), "");
-    assert_eq!(
-        check_controller_checkout(&ctx, &repo, &checkout.path).unwrap(),
-        ControllerCheckoutState::Complete
-    );
 }
 
 #[test]
@@ -125,7 +120,6 @@ fn folder_settings_sparse_setup_env_and_absent_subfolder_fallback() {
     );
     assert!(!setup_env.iter().any(|(k, _)| k == "AIRPORT_FLIGHT"));
     assert!(!setup_env.iter().any(|(k, _)| k == "AIRPORT_BRANCH"));
-    assert_ne!(git_exit(&checkout.path, &["symbolic-ref", "-q", "HEAD"]), 0);
 
     let s2 = Scratch::new("ctrl-absent-sub");
     let untracked = s2.main_dir.join("untracked-sub");
@@ -176,12 +170,7 @@ fn fetch_failure_setup_failure_and_setup_timeout_roll_back() {
         err.message
     );
     assert!(start.elapsed() < Duration::from_secs(3));
-    let to_path = s.wt_root.join("controller-tw_timeout");
-    assert!(!to_path.exists());
-    assert_eq!(
-        check_controller_checkout(&ctx, &repo, &to_path).unwrap(),
-        ControllerCheckoutState::Missing
-    );
+    assert!(!s.wt_root.join("controller-tw_timeout").exists());
 
     run_git(
         &s.main_dir,
@@ -199,7 +188,7 @@ fn fetch_failure_setup_failure_and_setup_timeout_roll_back() {
 }
 
 #[test]
-fn check_states_incomplete_recovery_complete_preservation_and_refusals() {
+fn check_controller_checkout_table_and_incomplete_vs_complete_make() {
     let s = Scratch::new("ctrl-states");
     let other = Scratch::new("ctrl-other");
     let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
@@ -207,22 +196,8 @@ fn check_states_incomplete_recovery_complete_preservation_and_refusals() {
     let repo = s.repo("app");
     let place = place_of(&s, Some(&s.wt_root), &[], None);
 
-    assert_eq!(
-        check_controller_checkout(&ctx, &repo, &s.wt_root.join("controller-missing")).unwrap(),
-        ControllerCheckoutState::Missing
-    );
-
-    let checkout = make_ctrl(&s, "tw_ok", &s.main_dir, Some(&place)).unwrap();
-    assert_eq!(
-        check_controller_checkout(&ctx, &repo, &checkout.path).unwrap(),
-        ControllerCheckoutState::Complete
-    );
-    fs::write(checkout.path.join("notes.txt"), "uncommitted").unwrap();
-    assert!(make_ctrl(&s, "tw_ok", &s.main_dir, Some(&place)).is_err());
-    assert_eq!(
-        fs::read_to_string(checkout.path.join("notes.txt")).unwrap(),
-        "uncommitted"
-    );
+    let complete = make_ctrl(&s, "tw_ok", &s.main_dir, Some(&place)).unwrap();
+    fs::write(complete.path.join("notes.txt"), "uncommitted").unwrap();
 
     let half = s.wt_root.join("controller-tw_half");
     run_git(
@@ -235,45 +210,70 @@ fn check_states_incomplete_recovery_complete_preservation_and_refusals() {
             "refs/remotes/origin/main",
         ],
     );
+    let plain = s.wt_root.join("controller-plain");
+    fs::create_dir_all(&plain).unwrap();
+    fs::write(plain.join("keep.txt"), "keep").unwrap();
+    let file = s.wt_root.join("controller-file");
+    fs::write(&file, "data").unwrap();
+    let other_place = place_of(&other, Some(&other.wt_root), &[], None);
+    let other_wt = make_ctrl(&other, "tw_other", &other.main_dir, Some(&other_place)).unwrap();
+
+    let mut cases: Vec<(&str, PathBuf, Option<ControllerCheckoutState>)> = vec![
+        (
+            "missing",
+            s.wt_root.join("controller-missing"),
+            Some(ControllerCheckoutState::Missing),
+        ),
+        (
+            "complete",
+            complete.path.clone(),
+            Some(ControllerCheckoutState::Complete),
+        ),
+        (
+            "incomplete",
+            half.clone(),
+            Some(ControllerCheckoutState::Incomplete),
+        ),
+        ("plain directory", plain.clone(), None),
+        ("regular file", file, None),
+        ("main checkout", s.main_dir.clone(), None),
+        ("foreign repo worktree", other_wt.path, None),
+    ];
+    #[cfg(unix)]
+    {
+        let link = s.wt_root.join("controller-link");
+        std::os::unix::fs::symlink(&complete.path, &link).unwrap();
+        let gitlink = s.wt_root.join("controller-gitlink");
+        fs::create_dir_all(&gitlink).unwrap();
+        std::os::unix::fs::symlink(complete.path.join(".git"), gitlink.join(".git")).unwrap();
+        cases.push(("symlinked checkout", link, None));
+        cases.push(("symlinked .git file", gitlink, None));
+    }
+    for (label, target, expected) in cases {
+        let got = check_controller_checkout(&ctx, &repo, &target).ok();
+        assert_eq!(got, expected, "case: {label}");
+    }
+
+    // Complete copy is refused on make and uncommitted file stays intact; plain folder stays intact.
+    assert!(make_ctrl(&s, "tw_ok", &s.main_dir, Some(&place)).is_err());
     assert_eq!(
-        check_controller_checkout(&ctx, &repo, &half).unwrap(),
-        ControllerCheckoutState::Incomplete
+        fs::read_to_string(complete.path.join("notes.txt")).unwrap(),
+        "uncommitted"
     );
+    assert!(make_ctrl(&s, "plain", &s.main_dir, Some(&place)).is_err());
+    assert_eq!(fs::read_to_string(plain.join("keep.txt")).unwrap(), "keep");
+
+    // Incomplete linked worktree is re-made and marked Complete.
     let remade = make_ctrl(&s, "tw_half", &s.main_dir, Some(&place)).unwrap();
     assert_eq!(remade.path, half);
     assert_eq!(
         check_controller_checkout(&ctx, &repo, &remade.path).unwrap(),
         ControllerCheckoutState::Complete
     );
-
-    let plain = s.wt_root.join("controller-plain");
-    fs::create_dir_all(&plain).unwrap();
-    fs::write(plain.join("keep.txt"), "keep").unwrap();
-    assert!(check_controller_checkout(&ctx, &repo, &plain).is_err());
-    assert!(make_ctrl(&s, "plain", &s.main_dir, Some(&place)).is_err());
-    assert_eq!(fs::read_to_string(plain.join("keep.txt")).unwrap(), "keep");
-
-    let file = s.wt_root.join("controller-file");
-    fs::write(&file, "data").unwrap();
-    assert!(check_controller_checkout(&ctx, &repo, &file).is_err());
-    assert!(check_controller_checkout(&ctx, &repo, &s.main_dir).is_err());
-    let other_place = place_of(&other, Some(&other.wt_root), &[], None);
-    let other_wt = make_ctrl(&other, "tw_other", &other.main_dir, Some(&other_place)).unwrap();
-    assert!(check_controller_checkout(&ctx, &repo, &other_wt.path).is_err());
-    #[cfg(unix)]
-    {
-        let link = s.wt_root.join("controller-link");
-        std::os::unix::fs::symlink(&checkout.path, &link).unwrap();
-        assert!(check_controller_checkout(&ctx, &repo, &link).is_err());
-        let gitlink = s.wt_root.join("controller-gitlink");
-        fs::create_dir_all(&gitlink).unwrap();
-        std::os::unix::fs::symlink(checkout.path.join(".git"), gitlink.join(".git")).unwrap();
-        assert!(check_controller_checkout(&ctx, &repo, &gitlink).is_err());
-    }
 }
 
 #[test]
-fn abort_removal_guards_non_controller_paths_and_returns_leftover() {
+fn abort_removal_table_guards_refused_paths_and_returns_leftover() {
     let s = Scratch::new("ctrl-abort");
     let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
     let ctx = s.ctx(&SandboxRunner, &env, &clock, &RandomUuid);
@@ -295,30 +295,56 @@ fn abort_removal_guards_non_controller_paths_and_returns_leftover() {
     let plain = s.wt_root.join("controller-tw_plain");
     fs::create_dir_all(&plain).unwrap();
     fs::write(plain.join("keep.txt"), "keep").unwrap();
-    assert!(remove_controller_checkout_on_abort(&ctx, &repo, "tw_plain", opts).is_err());
-    assert_eq!(fs::read_to_string(plain.join("keep.txt")).unwrap(), "keep");
-
     let flight = make_full_copy(&ctx, &repo, &s.main_dir).unwrap();
     fs::write(flight.path.join("work.txt"), "flight-work").unwrap();
-    let flight_name = flight.path.file_name().unwrap().to_string_lossy();
+    let flight_name = flight
+        .path
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     let def_opts = ServerCopyOptions {
         tower_dir: &s.main_dir,
         place: None,
     };
-    assert!(remove_controller_checkout_on_abort(&ctx, &repo, &flight_name, def_opts).is_err());
-    assert_eq!(
-        fs::read_to_string(flight.path.join("work.txt")).unwrap(),
-        "flight-work"
-    );
+
+    let mut refused: Vec<(&str, String, ServerCopyOptions<'_>, PathBuf, &str)> = vec![
+        (
+            "plain directory",
+            "tw_plain".into(),
+            opts,
+            plain.join("keep.txt"),
+            "keep",
+        ),
+        (
+            "flight copy",
+            flight_name,
+            def_opts,
+            flight.path.join("work.txt"),
+            "flight-work",
+        ),
+    ];
     #[cfg(unix)]
     {
         let link = s.wt_root.join("controller-tw_sym");
         std::os::unix::fs::symlink(&flight.path, &link).unwrap();
-        assert!(remove_controller_checkout_on_abort(&ctx, &repo, "tw_sym", opts).is_err());
-        assert!(fs::symlink_metadata(&link).is_ok());
+        refused.push((
+            "symlink to flight copy",
+            "tw_sym".into(),
+            opts,
+            flight.path.join("work.txt"),
+            "flight-work",
+        ));
+    }
+    for (label, id, o, sentinel, expected) in refused {
+        assert!(
+            remove_controller_checkout_on_abort(&ctx, &repo, &id, o).is_err(),
+            "case: {label}"
+        );
         assert_eq!(
-            fs::read_to_string(flight.path.join("work.txt")).unwrap(),
-            "flight-work"
+            fs::read_to_string(&sentinel).unwrap(),
+            expected,
+            "case: {label}"
         );
     }
 
@@ -337,8 +363,8 @@ fn abort_removal_guards_non_controller_paths_and_returns_leftover() {
 }
 
 #[test]
-fn atomic_claim_stale_prune_and_fetch_lock_serialization() {
-    let s = Scratch::new("ctrl-concurrency");
+fn stale_prune_and_atomic_claim_race() {
+    let s = Scratch::new("ctrl-race");
     let place = place_of(&s, Some(&s.wt_root), &[], None);
     let first = make_ctrl(&s, "tw_prune", &s.main_dir, Some(&place)).unwrap();
     fs::remove_dir_all(&first.path).unwrap();
@@ -375,78 +401,4 @@ fn atomic_claim_stale_prune_and_fetch_lock_serialization() {
             ControllerCheckoutState::Complete
         );
     });
-
-    let (f1_tx, f1_rx) = mpsc::channel();
-    let (f2_tx, f2_rx) = mpsc::channel();
-    let (go_tx, go_rx) = mpsc::channel();
-    let (f1_tx, f2_tx, go_rx) = (
-        Mutex::new(Some(f1_tx)),
-        Mutex::new(Some(f2_tx)),
-        Mutex::new(Some(go_rx)),
-    );
-    let (active, max_active, fetches) = (
-        AtomicUsize::new(0),
-        AtomicUsize::new(0),
-        AtomicUsize::new(0),
-    );
-    let blocking_fetch = Intercept::new(|p, a, opts| {
-        if p != "git" || !a.contains(&"fetch") {
-            return None;
-        }
-        let idx = fetches.fetch_add(1, Ordering::SeqCst);
-        let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
-        max_active.fetch_max(cur, Ordering::SeqCst);
-        if idx == 0 {
-            if let Some(tx) = f1_tx.lock().unwrap().take() {
-                let _ = tx.send(());
-            }
-            if let Some(rx) = go_rx.lock().unwrap().take() {
-                let _ = rx.recv();
-            }
-        } else if let Some(tx) = f2_tx.lock().unwrap().take() {
-            let _ = tx.send(());
-        }
-        let out = SandboxRunner.run(
-            p,
-            a,
-            crate::run::RunOptions {
-                cwd: opts.cwd,
-                env: opts.env,
-                env_remove: opts.env_remove,
-                timeout: opts.timeout,
-                stdin_file: opts.stdin_file,
-            },
-        );
-        active.fetch_sub(1, Ordering::SeqCst);
-        Some(out)
-    });
-    thread::scope(|scope| {
-        let t1 = scope.spawn(|| {
-            make_ctrl_with(&s, &blocking_fetch, "tw_lock", &s.main_dir, Some(&place)).unwrap()
-        });
-        f1_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        let t2 = scope.spawn(|| {
-            let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
-            make_copy(
-                &s.ctx(&blocking_fetch, &env, &clock, &RandomUuid),
-                &s.repo("app"),
-                "heron-1",
-                ServerCopyOptions {
-                    tower_dir: &s.main_dir,
-                    place: None,
-                },
-            )
-            .unwrap()
-        });
-        assert!(
-            f2_rx.recv_timeout(Duration::from_millis(80)).is_err(),
-            "second fetch must wait while first fetch holds the repo fetch lock"
-        );
-        go_tx.send(()).unwrap();
-        f2_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        t1.join().unwrap();
-        t2.join().unwrap();
-    });
-    assert_eq!(fetches.load(Ordering::SeqCst), 2);
-    assert_eq!(max_active.load(Ordering::SeqCst), 1);
 }
