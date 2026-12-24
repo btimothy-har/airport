@@ -331,15 +331,12 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 		).toBe(200);
 		const otherRelId = (await api<TicketView>(w.url, `/api/v1/tickets/${tOtherTower.id}`, "GET", bearer(ctrl1b))).body.updates.at(-1)!.id;
 		// 6. Controller self-claims tSelf, assigns to f1 (pilot takes over claimed -> claimed), then release-all -> news for t1.
-		expect((await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "claimed", text: "self claim 3" })).status).toBe(201);
-		expect(
-			(
-				await api(w.url, `/api/v1/tickets/${tSelf.id}/assignment`, "PUT", bearer(w.ctrl1), {
-					flight_id: f1Id,
-					seen_holder: `controller:${w.t1}`,
-				})
-			).status,
-		).toBe(200);
+		const selfClaim3 = await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "claimed", text: "self claim 3" });
+		expect(selfClaim3.status).toBe(201);
+		const ctrlAssign = await api(w.url, `/api/v1/tickets/${tSelf.id}/assignment`, "PUT", bearer(w.ctrl1), {
+			flight_id: f1Id, seen_holder_kind: "controller", seen_holding_agent_id: selfClaim3.body.ticket.holding_agent_id,
+		});
+		expect(ctrlAssign.status).toBe(200);
 		expect((await postUpdate(w.url, w.pilot1a, tSelf.id, { state: "claimed", text: "takeover" })).status).toBe(201);
 		expect(
 			(

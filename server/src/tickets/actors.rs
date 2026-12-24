@@ -1,38 +1,55 @@
 use crate::agents::identities::store::{agent_by_token_id_conn, controller_agent_id_conn};
 use crate::auth::{AuthIdentity, TokenRole};
 use crate::store::{Store, StoreError, internal};
-use crate::tickets::contract::{Ticket, TicketState};
+use crate::tickets::contract::{AssignTicketRequest, Ticket, TicketState};
 use crate::tickets::store::tower_place;
 use crate::tickets::text::{str_to_close, str_to_state};
+pub use airport_protocol::HolderKind;
 use airport_protocol::{AgentId, Callsign, FlightId};
 use rusqlite::{Connection, OptionalExtension, params};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HolderKind {
-    Flight,
-    Controller,
-    Human,
+fn parse_holder_kind_sql(raw: &str) -> rusqlite::Result<HolderKind> {
+    HolderKind::parse(raw).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            0,
+            rusqlite::types::Type::Text,
+            format!("unknown ticket holder_kind {raw:?}").into(),
+        )
+    })
 }
 
-impl HolderKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Flight => "flight",
-            Self::Controller => "controller",
-            Self::Human => "human",
-        }
+pub(crate) fn validate_seen_holder(req: &AssignTicketRequest) -> Result<(), StoreError> {
+    if let Some(fid) = &req.seen_holding_flight_id {
+        crate::identifiers::parse_flight_id(fid.as_str())?;
     }
+    if let Some(aid) = &req.seen_holding_agent_id {
+        crate::identifiers::parse_agent_id(aid.as_str())?;
+    }
+    Ok(())
+}
 
-    pub fn parse(raw: &str) -> rusqlite::Result<Self> {
-        match raw {
-            "flight" => Ok(Self::Flight),
-            "controller" => Ok(Self::Controller),
-            "human" => Ok(Self::Human),
-            other => Err(rusqlite::Error::FromSqlConversionFailure(
-                0,
-                rusqlite::types::Type::Text,
-                format!("unknown ticket holder_kind {other:?}").into(),
-            )),
+pub(crate) fn seen_holder_matches(stored: &StoredTicket, req: &AssignTicketRequest) -> bool {
+    let (kind, fid, aid) = (
+        req.seen_holder_kind,
+        req.seen_holding_flight_id.as_ref(),
+        req.seen_holding_agent_id.as_ref(),
+    );
+    match stored.holder_kind {
+        None => true,
+        Some(HolderKind::Flight) => {
+            kind.is_none_or(|k| k == HolderKind::Flight)
+                && fid.is_some()
+                && fid == stored.holding_flight_id.as_ref()
+                && aid.is_none_or(|a| Some(a) == stored.holding_agent_id.as_ref())
+        }
+        Some(HolderKind::Controller) => {
+            kind.is_none_or(|k| k == HolderKind::Controller)
+                && fid.is_none()
+                && aid.is_some()
+                && aid == stored.holding_agent_id.as_ref()
+        }
+        Some(HolderKind::Human) => {
+            kind == Some(HolderKind::Human) && fid.is_none() && aid.is_none()
         }
     }
 }
@@ -156,7 +173,7 @@ pub(crate) const TICKET_FROM: &str = "
 pub(crate) const UPDATE_SELECT: &str = concat!(
     "u.id, u.ticket_id, u.state, u.kind, ",
     actor_display_sql!("u.author_kind", "ua", "uf", "uast"),
-    ", ua.flight_id, ua.tower_id, u.text, u.closed_as, u.at"
+    ", ua.flight_id, u.author_agent_id, ua.tower_id, u.text, u.closed_as, u.at"
 );
 
 pub(crate) const UPDATE_FROM: &str = "
@@ -167,13 +184,14 @@ pub(crate) const UPDATE_FROM: &str = "
 pub(crate) fn row_to_stored_ticket(r: &rusqlite::Row<'_>) -> rusqlite::Result<StoredTicket> {
     let holder_kind = r
         .get::<_, Option<String>>(8)?
-        .map(|s| HolderKind::parse(&s))
+        .map(|s| parse_holder_kind_sql(&s))
         .transpose()?;
     let closed_as = r
         .get::<_, Option<String>>(17)?
         .map(|s| str_to_close(&s))
         .transpose()?;
     let holding_flight_id = r.get::<_, Option<String>>(9)?.map(FlightId::new);
+    let holding_agent_id = r.get::<_, Option<String>>(10)?.map(AgentId::new);
     let assigned_flight_id = r.get::<_, Option<String>>(13)?.map(FlightId::new);
     let place_key: String = r.get(1)?;
     let tower_label: Option<String> = r.get(21)?;
@@ -189,7 +207,9 @@ pub(crate) fn row_to_stored_ticket(r: &rusqlite::Row<'_>) -> rusqlite::Result<St
             rank: r.get(5)?,
             filed_by: r.get(6)?,
             holder: r.get(7)?,
+            holder_kind,
             holding_flight_id: holding_flight_id.clone(),
+            holding_agent_id: holding_agent_id.clone(),
             assigned_to: r.get(12)?,
             assigned_flight_id: assigned_flight_id.clone(),
             claimed_at: r.get(14)?,
@@ -202,7 +222,7 @@ pub(crate) fn row_to_stored_ticket(r: &rusqlite::Row<'_>) -> rusqlite::Result<St
         },
         holder_kind,
         holding_flight_id,
-        holding_agent_id: r.get::<_, Option<String>>(10)?.map(AgentId::new),
+        holding_agent_id,
         holder_tower_id: r.get(11)?,
         assigned_flight_id,
     })

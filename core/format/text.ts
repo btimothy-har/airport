@@ -1,5 +1,4 @@
 import { linesOf } from "../store/tickets/entries.ts";
-import { flightOfSession, sessionPrefix, terminalOfSession } from "../store/tickets/names.ts";
 import type { Label } from "../store/tickets/types.ts";
 import type { Entry } from "../store/scratchpad.ts";
 import { type Condition, type Effort, FLIGHT_ID, type Flight } from "../store/store.ts";
@@ -216,13 +215,12 @@ export function labelsText(labels: Label[]): string {
 	return [`labels ${labels.slice(0, SHOWN).map(label => label.name).join(", ")}`, moreText(labels.length - SHOWN)].filter(Boolean).join(" ");
 }
 
-/** The flights of a tower that title a holder: `id`, `terminal` (a session of an earlier terminal is not the listed flight) and `title`. */
-export type TitledFlight = Pick<Flight, "id" | "terminal" | "title">;
+/** The flights of a tower that title a holder: `id` (callsign), `flightId` and `title`. */
+export type TitledFlight = Pick<Flight, "id" | "flightId" | "title">;
 
-/** The listed flight a session name belongs to (same workspace, flight id and terminal), if any. */
-export const flightOfHolder = (name: string, space: string | undefined, flights: readonly TitledFlight[]): TitledFlight | undefined =>
-	space !== undefined && name.startsWith(sessionPrefix(space)) ? flights.find(found => found.id === flightOfSession(name) && found.terminal === terminalOfSession(name)) : undefined;
-
+/** The listed flight holding a ticket (matched by server flight id), if any. */
+export const flightOfHolder = (holdingFlightId: string | undefined, flights: readonly TitledFlight[]): TitledFlight | undefined =>
+	holdingFlightId ? flights.find(found => found.flightId === holdingFlightId) : undefined;
 export const stamp = (at: number): string => {
 	const date = new Date(at);
 	const two = (value: number): string => String(value).padStart(2, "0");

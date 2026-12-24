@@ -349,12 +349,7 @@ async fn excluded_callsigns_keeps_open_and_ticket_reserved_but_not_unreserved_cl
         })
         .unwrap();
     h.seed_claimed_ticket(1, "tw_1/heron-13@t2");
-    let reserved: std::collections::HashSet<String> =
-        open_ticket_actors_with_prefix(&h.state.store, &tower_session_prefix("tw_1"))
-            .unwrap()
-            .iter()
-            .map(|a| flight_of_session(a).to_string())
-            .collect();
+    let reserved = reserved_callsigns_in_tower(&h.state.store, "tw_1").unwrap();
     let taken = excluded_callsigns(&h.state.store, &reserved).unwrap();
     assert!(taken.contains("falcon-10"));
     assert!(taken.contains("heron-13"));

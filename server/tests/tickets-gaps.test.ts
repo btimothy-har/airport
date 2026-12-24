@@ -501,7 +501,7 @@ describe("releasing, claiming, and closing", () => {
 		const t = await mkTicket(w.url, w.ctrl1);
 		await mustUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "r" });
 		await mustUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "c" });
-		const assigned = await assignTicket(w.url, w.ctrl1, t.id, { flight_id: w.f2Id, seen_holder: `${w.t1}/f1@term1` });
+		const assigned = await assignTicket(w.url, w.ctrl1, t.id, { flight_id: w.f2Id, seen_holding_flight_id: w.f1Id });
 		expect(assigned.body.ticket.assigned_to).toBe("f2");
 		expect(assigned.body.ticket.assigned_flight_id).toBe(w.f2Id);
 
@@ -630,7 +630,7 @@ describe("validation, notes, assignments, and concurrency", () => {
 		expect((await mustUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "note", pull: exact300 })).ticket.pull).toBe(exact300);
 	});
 
-	test("controller note preserves assignment, assigning a missing ticket returns 404, and stale seen_holder after release and reclaim is refused", async () => {
+	test("controller note preserves assignment, assigning a missing ticket returns 404, and stale seen_holding_flight_id after release and reclaim is refused", async () => {
 		const w = await setupWorld();
 		const missing = await assignTicket(w.url, w.ctrl1, 99999, { flight_id: w.f1Id });
 		expect(missing.status).toBe(404);
@@ -645,12 +645,12 @@ describe("validation, notes, assignments, and concurrency", () => {
 		await mustUpdate(w.url, w.pilot1a, t.id, { state: "ready", text: "rel" });
 		await mustUpdate(w.url, w.pilot1b, t.id, { state: "claimed", text: "c2" });
 
-		const stale = await assignTicket(w.url, w.ctrl1, t.id, { flight_id: w.f1Id, seen_holder: `${w.t1}/f1@term1` });
+		const stale = await assignTicket(w.url, w.ctrl1, t.id, { flight_id: w.f1Id, seen_holding_flight_id: w.f1Id });
 		expect(stale.status).toBe(200);
 		expect(stale.body.recorded).toBe(false);
 		expect(stale.body.ticket).toMatchObject({ holder: `${w.t1}/f2@term2`, assigned_to: null });
 
-		const fresh = await assignTicket(w.url, w.ctrl1, t.id, { flight_id: w.f1Id, seen_holder: `${w.t1}/f2@term2` });
+		const fresh = await assignTicket(w.url, w.ctrl1, t.id, { flight_id: w.f1Id, seen_holding_flight_id: w.f2Id });
 		expect(fresh.body.recorded).toBe(true);
 		expect(fresh.body.ticket.assigned_to).toBe("f1");
 		expect(fresh.body.ticket.assigned_flight_id).toBe(w.f1Id);

@@ -312,7 +312,9 @@ pub async fn assign_flight(
     let assign_req = AssignTicketRequest {
         flight_id: flight.id.clone(),
         text: (!text.is_empty()).then_some(text),
-        seen_holder: view.ticket.holder,
+        seen_holder_kind: view.ticket.holder_kind,
+        seen_holding_flight_id: view.ticket.holding_flight_id,
+        seen_holding_agent_id: view.ticket.holding_agent_id,
     };
     let res = match assign_ticket_op(&state, &auth, req.ticket, assign_req, true).await {
         Ok(r) => r,
