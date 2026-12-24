@@ -7,7 +7,17 @@ import {
 	type StandInTerminal,
 } from "./herdr-standin.ts";
 
-export { initGitRepo } from "./cli-spec.ts";
+import { initGitRepo as initEmptyRepo } from "./cli-spec.ts";
+import { cleanHostEnv } from "./server.ts";
+
+export function initGitRepo(folder: string): string {
+	const repo = initEmptyRepo(folder);
+	const result = Bun.spawnSync(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "init"], {
+		cwd: repo, env: cleanHostEnv({ GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }),
+	});
+	if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+	return repo;
+}
 export type { StandInTerminal as StandInTerm } from "./herdr-standin.ts";
 
 export type AppSpaceFixture = {
