@@ -29,7 +29,7 @@ describe("server session presence", () => {
 		const ctrl = await mint(url, humanToken, { role: "controller", tower_id: towerId, terminal_key: `controller:${towerId}` });
 		const pilot = await mint(url, humanToken, { role: "pilot", tower_id: towerId, flight_id: "f1", terminal_key: "p1" });
 		const key = `${towerId}/f1@p1`;
-		const query = `?tower_id=${towerId}&session_key=${encodeURIComponent(key)}`;
+		const query = `?tower_id=${towerId}`;
 		const register = (run_id?: string) => registerSession(url, pilot.raw, towerId, { key, terminal: "p1", run_id });
 		const stream = (run: string) => openSse(url, pilot.raw, `${query}&run_id=${run}`);
 
@@ -52,7 +52,6 @@ describe("server session presence", () => {
 		await waitForSseClose(home);
 		expect(await getSession(url, ctrl.raw, towerId, key)).toEqual(before);
 
-		expect((await openSse(url, ctrl.raw, query)).res.status).toBe(403);
 		const old = await stream("r1");
 		expect(old.res.status).toBe(200);
 		const r2 = await register("r2");

@@ -1,12 +1,13 @@
 use crate::auth::AuthIdentity;
 use crate::store::now_ms;
-use airport_protocol::ConnectionRecord;
+use airport_protocol::{AgentId, ConnectionRecord};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 
 struct ConnEntry {
     record: ConnectionRecord,
+    agent_id: Option<AgentId>,
     run_id: Option<String>,
     close_tx: watch::Sender<bool>,
 }
@@ -16,7 +17,7 @@ struct RegistryInner {
     next_id: u64,
     entries: HashMap<u64, ConnEntry>,
     by_token: HashMap<String, HashSet<u64>>,
-    by_session: HashMap<(String, String), HashSet<u64>>,
+    by_agent: HashMap<(String, AgentId), HashSet<u64>>,
 }
 
 #[derive(Default)]
@@ -64,13 +65,15 @@ impl ConnectionRegistry {
             tower_id: identity.tower_id.clone(),
             flight_id: identity.flight_id.clone(),
             terminal_key: identity.terminal_key.clone(),
-            session_key: session_key.clone(),
+            session_key,
             connected_at: now_ms(),
         };
+        let agent_id = identity.agent_id.clone();
         inner.entries.insert(
             connection_id,
             ConnEntry {
                 record,
+                agent_id: agent_id.clone(),
                 run_id,
                 close_tx,
             },
@@ -80,10 +83,10 @@ impl ConnectionRegistry {
             .entry(token_id.to_string())
             .or_default()
             .insert(connection_id);
-        if let (Some(tower_id), Some(sk)) = (identity.tower_id.clone(), session_key) {
+        if let (Some(tower_id), Some(aid)) = (identity.tower_id.clone(), agent_id) {
             inner
-                .by_session
-                .entry((tower_id, sk))
+                .by_agent
+                .entry((tower_id, aid))
                 .or_default()
                 .insert(connection_id);
         }
@@ -115,12 +118,12 @@ impl ConnectionRegistry {
                 inner.by_token.remove(&entry.record.token_id);
             }
         }
-        if let (Some(tower_id), Some(sk)) = (entry.record.tower_id, entry.record.session_key) {
-            let key = (tower_id, sk);
-            if let Some(ids) = inner.by_session.get_mut(&key) {
+        if let (Some(tower_id), Some(aid)) = (entry.record.tower_id, entry.agent_id) {
+            let key = (tower_id, aid);
+            if let Some(ids) = inner.by_agent.get_mut(&key) {
                 ids.remove(&connection_id);
                 if ids.is_empty() {
-                    inner.by_session.remove(&key);
+                    inner.by_agent.remove(&key);
                 }
             }
         }
@@ -141,28 +144,12 @@ impl ConnectionRegistry {
         closed
     }
 
-    pub fn close_session(&self, tower_id: &str, session_key: &str) -> usize {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let key = (tower_id.to_string(), session_key.to_string());
-        let Some(ids) = inner.by_session.get(&key) else {
-            return 0;
-        };
-        let mut closed = 0;
-        for id in ids {
-            if let Some(entry) = inner.entries.get(id) {
-                let _ = entry.close_tx.send(true);
-                closed += 1;
-            }
-        }
-        closed
-    }
-
-    /// Close connections for `(tower_id, session_key)` belonging to `run_id` (or unbound to a run),
+    /// Close connections for `(tower_id, agent_id)` belonging to `run_id` (or unbound to a run),
     /// leaving streams already registered under a newer run untouched.
-    pub fn close_session_run(&self, tower_id: &str, session_key: &str, run_id: &str) -> usize {
+    pub fn close_session_run(&self, tower_id: &str, agent_id: &AgentId, run_id: &str) -> usize {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let key = (tower_id.to_string(), session_key.to_string());
-        let Some(ids) = inner.by_session.get(&key) else {
+        let key = (tower_id.to_string(), agent_id.clone());
+        let Some(ids) = inner.by_agent.get(&key) else {
             return 0;
         };
         let mut closed = 0;
@@ -198,18 +185,24 @@ mod tests {
     #[test]
     fn close_session_run_closes_only_matching_run_and_keeps_newer_run_open() {
         let reg = ConnectionRegistry::new();
+        let agent_id = AgentId::new("ag_0000000000000001");
         let id = AuthIdentity {
             role: TokenRole::Pilot,
-            agent_id: Some(airport_protocol::AgentId::new("ag_0000000000000001")),
+            agent_id: Some(agent_id.clone()),
             tower_id: Some("t1".into()),
             flight_id: Some(airport_protocol::FlightId::new("fl_0000000000000001")),
             flight_callsign: Some(airport_protocol::Callsign::new("f1")),
             terminal_key: Some("p1".into()),
         };
-        let (_g1, rx1) = reg.register("tok1", &id, Some("t1/f1@p1".into()), Some("r1".into()));
-        let (_g2, rx2) = reg.register("tok1", &id, Some("t1/f1@p1".into()), Some("r2".into()));
-        assert_eq!(reg.close_session_run("t1", "t1/f1@p1", "r1"), 1);
-        assert!(*rx1.borrow());
-        assert!(!*rx2.borrow());
+        let (_old_a, old_a) = reg.register("tok1", &id, None, Some("r1".into()));
+        let (_old_b, old_b) = reg.register("tok1", &id, None, Some("r1".into()));
+        let (_unbound, unbound) = reg.register("tok1", &id, None, None);
+        let (_newer, newer) = reg.register("tok1", &id, None, Some("r2".into()));
+
+        assert_eq!(reg.close_session_run("t1", &agent_id, "r1"), 3);
+        assert!(*old_a.borrow());
+        assert!(*old_b.borrow());
+        assert!(*unbound.borrow());
+        assert!(!*newer.borrow());
     }
 }

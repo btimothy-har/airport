@@ -346,14 +346,6 @@
             }
           },
           {
-            "name": "session_key",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
             "name": "run_id",
             "in": "query",
             "required": false,

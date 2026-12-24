@@ -240,11 +240,11 @@ pub async fn start_flight(
                 &flight.terminal,
             )
             .map_err(StartFailure::Store)?;
-            for (sess_key, run_id) in settled.ended_sessions {
+            for (agent_id, run_id) in settled.ended_sessions {
                 if !run_id.is_empty() {
                     state_owned
                         .connections
-                        .close_session_run(&tower.id, &sess_key, &run_id);
+                        .close_session_run(&tower.id, &agent_id, &run_id);
                 }
             }
             for ev in settled.events {

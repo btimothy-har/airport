@@ -162,8 +162,10 @@ pub(super) fn close_failed_new_flight(
                     let _ = fs::remove_file(path);
                 }
             }
-            for (sk, rid) in settlement.ended_sessions {
-                state.connections.close_session_run(tower_id, &sk, &rid);
+            for (agent_id, rid) in settlement.ended_sessions {
+                state
+                    .connections
+                    .close_session_run(tower_id, &agent_id, &rid);
             }
             for ev in settlement.events {
                 let _ = state.events_tx.send(ev);
