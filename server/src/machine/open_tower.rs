@@ -390,9 +390,11 @@ async fn run_open_tower_phases(
     if let Some((checkout_path, _)) = ensured {
         let path_str = checkout_path.to_string_lossy().into_owned();
         if tower.controller_checkout_path.as_deref() != Some(path_str.as_str()) {
-            tower = state
-                .store
-                .set_controller_checkout_path(&tower.id, Some(&path_str))?;
+            tower = crate::agents::towers::checkout_store::set_controller_checkout_path(
+                &state.store,
+                &tower.id,
+                Some(&path_str),
+            )?;
         }
     }
     let live = read_live_terminals(state).map_err(|_| OpenError::HerdrUnavailable(None))?;

@@ -344,45 +344,6 @@ pub fn update_tower(
     })
 }
 
-pub fn set_controller_checkout_path(
-    store: &Store,
-    tower_id: &str,
-    path: Option<&str>,
-) -> Result<Tower, StoreError> {
-    let select_sql = format!("{TOWER_SELECT} WHERE t.id = ?1");
-    store.with_conn(|conn| {
-        let tx = conn.transaction().map_err(internal)?;
-        let updated_rows = tx
-            .execute(
-                "UPDATE tower_state
-                 SET controller_checkout_path = ?2
-                 WHERE tower_id = ?1 AND ended_at IS NULL",
-                params![tower_id, path],
-            )
-            .map_err(internal)?;
-        if updated_rows == 0 {
-            return Err(StoreError::NotFound(format!(
-                "active tower '{tower_id}' not found"
-            )));
-        }
-        let updated = tx
-            .query_row(&select_sql, params![tower_id], row_to_tower)
-            .map_err(internal)?;
-        tx.commit().map_err(internal)?;
-        Ok(updated)
-    })
-}
-
-impl Store {
-    pub fn set_controller_checkout_path(
-        &self,
-        tower_id: &str,
-        path: Option<&str>,
-    ) -> Result<Tower, StoreError> {
-        set_controller_checkout_path(self, tower_id, path)
-    }
-}
-
 pub struct EndTowerResult {
     pub response: EndTowerResponse,
     pub revoked_tokens: Vec<(String, Option<String>)>,

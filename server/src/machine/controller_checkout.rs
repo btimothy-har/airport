@@ -41,11 +41,7 @@ pub(super) fn controller_launch_dir(tower: &Tower) -> PathBuf {
             sub.as_deref(),
         );
     }
-    tower
-        .repo
-        .as_ref()
-        .map(|r| PathBuf::from(&r.main))
-        .unwrap_or_else(|| PathBuf::from(&tower.place_key))
+    PathBuf::from(&tower.place_key)
 }
 
 /// Ensures a repository tower's detached controller checkout exists on disk.

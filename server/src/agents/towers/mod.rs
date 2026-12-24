@@ -1,3 +1,4 @@
+pub mod checkout_store;
 pub mod contract;
 pub mod inbox_store;
 pub mod notifier;

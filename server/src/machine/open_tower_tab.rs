@@ -11,9 +11,9 @@ use crate::store::now_ms;
 use airport_machine::claims::server_place_key;
 use airport_machine::controller::{
     CONTROLLER_STARTING_MS, ControllerFolder, SpacePaths, controller_argv, is_own_shell,
-    relaunch_shell_line, resolve_controller_folder, write_role,
+    resolve_controller_folder, write_role,
 };
-use airport_machine::copies::real;
+use airport_machine::copies::{real, relaunch_shell_line, with_controller_checkout_env};
 use airport_machine::herdr_app::{
     AppSpace, AppTab, close_tab, list_spaces, move_tab, new_tab, split_pane,
 };
@@ -239,15 +239,17 @@ async fn open_controller(
     let launch_dir = controller_launch_dir(base);
     let checkout_path = base.controller_checkout_path.as_deref().map(Path::new);
     let at_home = real(&launch_dir) == real(user_home);
-    let argv = controller_argv(
+    let mut argv = controller_argv(
         &state.machine.install_dir,
         &state.machine.airport_home,
         &base.id,
         p,
         at_home,
         Some(&server_env),
-        checkout_path,
     );
+    if let Some(checkout) = checkout_path {
+        argv = with_controller_checkout_env(argv, checkout);
+    }
     let ws = workspace_id.to_string();
     let folder_s = launch_dir.to_string_lossy().into_owned();
     let made = match run_blocking_app(state, move |env| {
@@ -422,15 +424,17 @@ pub(super) async fn ensure_controller(
         let launch_dir = controller_launch_dir(&tower);
         let checkout_path = tower.controller_checkout_path.as_deref().map(Path::new);
         let at_home = real(&launch_dir) == real(user_home);
-        let argv = controller_argv(
+        let mut argv = controller_argv(
             &state.machine.install_dir,
             &state.machine.airport_home,
             &tower.id,
             &p,
             at_home,
             Some(&server_env),
-            checkout_path,
         );
+        if let Some(checkout) = checkout_path {
+            argv = with_controller_checkout_env(argv, checkout);
+        }
         let line = relaunch_shell_line(&launch_dir, &argv);
         if let Err(err) = stamp_controller_labels(client, &current.terminal, &tower.id).await {
             rollback_claim(state, &p, &tower.id, &claimed, true);
