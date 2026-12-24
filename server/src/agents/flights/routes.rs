@@ -128,7 +128,7 @@ pub async fn delete_flight(
         Ok(id) => id,
         Err(e) => return map_err(e),
     };
-    match store::delete_flight(
+    match store::close_flight(
         &state.store,
         &state.events_tx,
         &tower_id,

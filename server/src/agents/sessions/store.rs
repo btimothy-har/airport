@@ -303,7 +303,7 @@ pub fn attach_single_tower_presence(store: &Store, tower: Tower) -> Result<Tower
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::flights::store::{delete_flight, list_flights_with_closed};
+    use crate::agents::flights::store::{close_flight, list_flights_with_closed};
     use crate::agents::flights::upsert::create_flight;
     use crate::agents::sessions::contract::RegisterSessionRequest;
     use crate::agents::sessions::register::register_session_at;
@@ -393,7 +393,7 @@ mod tests {
                 max_earlier_id = view.id.as_str().to_string();
             }
         }
-        delete_flight(&store, &tx, &tower.id, &flight.id, None).unwrap();
+        close_flight(&store, &tx, &tower.id, &flight.id, None).unwrap();
         let flights = list_flights_with_closed(&store, &tower.id, true).unwrap();
         let views = attach_flight_presence(&store, &tower.id, flights).unwrap();
         assert_eq!(views[0].presence, Some(SessionPresence::Ended));

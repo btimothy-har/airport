@@ -442,12 +442,12 @@ pub(crate) fn evaluate_flight_conditions(
 ) -> Result<Vec<InboxConditionEntry>, StoreError> {
     let mut stmt = conn
         .prepare(
-            "SELECT f.id, f.callsign, COALESCE(past.terminal, ''), fs.launched,
+            "SELECT f.id, f.callsign, past.terminal, fs.launched,
                     CASE
                         WHEN EXISTS (SELECT 1 FROM sessions s WHERE s.agent_id = pa.id AND s.ended_at IS NULL) THEN 'live'
                         WHEN EXISTS (
                             SELECT 1 FROM sessions s
-                            WHERE s.agent_id = pa.id AND s.terminal IS past.terminal
+                            WHERE s.agent_id = pa.id AND s.terminal = past.terminal
                         ) THEN 'ended'
                         ELSE NULL
                     END AS presence,

@@ -438,7 +438,7 @@ describe("single-place towers, cross-place controller access, and between-tower 
 	test.each([
 		["a .git segment", "/work/repo/.git"],
 		["a nested .git segment", "/work/repo/.git/modules/sub"],
-		["a legacy folder: prefix", "folder:/work/notes"],
+		["a folder: prefix", "folder:/work/notes"],
 		["a bare non-path name", "repo-a"],
 		["a trailing slash", "/work/repo/"],
 		["the filesystem root", "/"],
