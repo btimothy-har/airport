@@ -1,10 +1,10 @@
 //! Per-repository in-process locks for worktree mutations and fetches.
 //!
-//! - `with_repo_worktree_lock` serializes worktree add, prune, removal (including patch saving in
-//!   `remove_copy`), and `reset_controller_checkout`'s detached checkout/clean per canonical
-//!   repository path so concurrent calls do not race git's `.git/worktrees/*` enumeration
-//!   (`failed to read .git/worktrees/<other>/commondir`) or tower-end removal of the controller
-//!   checkout.
+//! - `with_repo_worktree_lock` serializes `git worktree add`, `git worktree prune`,
+//!   `git worktree remove`, and `reset_controller_checkout`'s detached checkout/clean per
+//!   canonical repository path so concurrent calls do not race git's `.git/worktrees/*`
+//!   enumeration (`failed to read .git/worktrees/<other>/commondir`) or tower-end removal of
+//!   the controller checkout.
 //! - `with_repo_fetch_lock` serializes remote default-branch resolution and `git fetch` per
 //!   canonical repository path so concurrent fetches do not collide on ref updates.
 //!
@@ -29,8 +29,8 @@ fn lock_for(table: &LazyLock<RepoLockMap>, repo_main: &Path) -> Arc<Mutex<()>> {
     Arc::clone(guard.entry(key).or_insert_with(|| Arc::new(Mutex::new(()))))
 }
 
-/// Runs `f` under the per-repository worktree mutex. Hold it for worktree mutations and the
-/// patch save preceding removal, never across setup commands.
+/// Runs `f` while holding the per-repository worktree mutex. Hold only around `git worktree add`
+/// and its rollback `git worktree remove`, never across setup commands.
 pub(super) fn with_repo_worktree_lock<T>(repo_main: &Path, f: impl FnOnce() -> T) -> T {
     let lock = lock_for(&LOCKS, repo_main);
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
