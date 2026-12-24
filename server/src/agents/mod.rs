@@ -1,4 +1,5 @@
 pub mod flights;
+pub mod identities;
 pub mod sessions;
 pub mod towers;
 
@@ -22,40 +23,64 @@ CREATE TABLE IF NOT EXISTS flight_state (
     flight_id TEXT PRIMARY KEY REFERENCES flights(id) ON DELETE RESTRICT,
     status TEXT NOT NULL CHECK (status IN ('open', 'closed')),
     copy_json TEXT NOT NULL,
-    terminal TEXT NOT NULL,
     launched INTEGER NOT NULL,
     closed_at INTEGER
 );
-CREATE INDEX IF NOT EXISTS idx_flight_state_terminal_status ON flight_state (terminal, status);
+CREATE TABLE IF NOT EXISTS agents (
+    id TEXT PRIMARY KEY,
+    tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE RESTRICT,
+    flight_id TEXT REFERENCES flights(id) ON DELETE RESTRICT,
+    kind TEXT NOT NULL CHECK (kind IN ('controller', 'pilot', 'checker')),
+    created_at INTEGER NOT NULL,
+    CHECK (
+        (kind = 'controller' AND flight_id IS NULL)
+        OR (kind IN ('pilot', 'checker') AND flight_id IS NOT NULL)
+    )
+);
+CREATE INDEX IF NOT EXISTS idx_agents_tower ON agents (tower_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_tower_controller ON agents (tower_id) WHERE kind = 'controller';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_flight_pilot ON agents (flight_id) WHERE kind = 'pilot';
+CREATE INDEX IF NOT EXISTS idx_agents_flight_kind ON agents (flight_id, kind) WHERE flight_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS sessions (
-    tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE CASCADE,
-    key TEXT NOT NULL,
-    terminal TEXT NOT NULL,
+    id TEXT PRIMARY KEY,
+    agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE RESTRICT,
+    run_id TEXT NOT NULL,
+    terminal TEXT,
     worktree TEXT,
     omp_session_id TEXT,
-    run_id TEXT NOT NULL DEFAULT '',
-    presence TEXT NOT NULL DEFAULT 'live' CHECK (presence IN ('live', 'ended')),
-    presence_changed_at INTEGER,
-    ended_reason TEXT CHECK (ended_reason IS NULL OR ended_reason IN ('process_gone')),
-    PRIMARY KEY (tower_id, key)
+    transcript_path TEXT,
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER,
+    ended_reason TEXT CHECK (ended_reason IS NULL OR ended_reason IN ('process_gone', 'replaced', 'closed', 'tower_ended', 'switched'))
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_omp_session_id
-    ON sessions (omp_session_id)
-    WHERE omp_session_id IS NOT NULL;
-CREATE TABLE IF NOT EXISTS controller_state (
-    tower_id TEXT PRIMARY KEY REFERENCES towers(id) ON DELETE CASCADE,
+CREATE INDEX IF NOT EXISTS idx_sessions_agent_started ON sessions (agent_id, started_at, id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_live_agent ON sessions (agent_id) WHERE ended_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_live_omp_id
+    ON sessions (omp_session_id) WHERE omp_session_id IS NOT NULL AND ended_at IS NULL;
+CREATE TABLE IF NOT EXISTS agent_state (
+    agent_id TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE RESTRICT,
+    present INTEGER NOT NULL DEFAULT 0 CHECK (present IN (0, 1)),
+    since INTEGER NOT NULL,
+    launched INTEGER,
+    current_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+    terminal TEXT,
+    tab TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_agent_state_terminal ON agent_state (terminal) WHERE terminal IS NOT NULL;
+CREATE TABLE IF NOT EXISTS controller_inbox (
+    agent_id TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE RESTRICT,
     watch_seconds INTEGER,
-    log_cursor INTEGER,
-    message_cursor INTEGER
+    ticket_update_cursor INTEGER NOT NULL DEFAULT 0,
+    message_cursor INTEGER NOT NULL DEFAULT 0
 );
-CREATE TABLE IF NOT EXISTS flight_conditions (
-    tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE CASCADE,
-    flight_terminal TEXT NOT NULL,
+CREATE TABLE IF NOT EXISTS controller_condition_acks (
+    agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE RESTRICT,
+    flight_id TEXT NOT NULL REFERENCES flights(id) ON DELETE RESTRICT,
     condition TEXT NOT NULL CHECK (condition IN (
-        'ended', 'blocked', 'error', 'unplaced', 'shared', 'unregistered', 'held', 'idle'
+        'ended', 'blocked', 'error', 'unregistered', 'held', 'idle'
     )),
     hold_number INTEGER,
-    PRIMARY KEY (tower_id, flight_terminal, condition)
+    PRIMARY KEY (agent_id, flight_id, condition)
 );
 CREATE TABLE IF NOT EXISTS folder_claims (
     place_key TEXT PRIMARY KEY,
@@ -126,7 +151,7 @@ pub(crate) fn require_pilot_session(
             "pilots can only update their own terminal session",
         ));
     }
-    if !pilot_session_key_matches(tower_id, auth.identity.flight_id.as_deref(), own_term, key) {
+    if !pilot_session_key_matches(tower_id, auth.identity.callsign(), own_term, key) {
         return Err(api_error(
             StatusCode::FORBIDDEN,
             "forbidden",

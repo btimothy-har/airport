@@ -4,7 +4,7 @@ use crate::test_support::FakeHttp;
 use airport_machine::controller::{CONTROLLER_TEMPLATE, SpacePaths};
 use airport_machine::run::{CommandOutput, CommandRunner, RunOptions};
 use airport_protocol::{
-    Callsign, ControllerRecord, FlightId, FlightRecord, FlightStatus, PlaceRef, Tower,
+    AgentId, Callsign, ControllerRecord, FlightId, FlightRecord, FlightStatus, PlaceRef, Tower,
     WorkingCopyKind, WorkingCopyRecord,
 };
 use std::fs;
@@ -66,16 +66,15 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
     let mk_tower = |id: &str, label: &str, term: &str| Tower {
         id: id.into(),
         place_key: "/r".into(),
-        controller_terminal_key: Some(format!("controller:{id}")),
         ended_at: None,
         workspace_id: None,
         reports_enabled: false,
         created_at: 1_000,
         label: label.into(),
-        folder: "/r".into(),
         space_folder: Some("/r".into()),
         repo: None,
         controller: Some(ControllerRecord {
+            agent_id: None,
             terminal: term.into(),
             tab: "tb1".into(),
             since: 1_000,
@@ -84,6 +83,12 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
     };
     let mk_fl = |id: &str, callsign: &str, term: &str| FlightRecord {
         id: FlightId::new(id),
+        pilot_agent_id: AgentId::new(format!(
+            "ag_{:016x}",
+            id.bytes().fold(1u64, |acc, byte| acc
+                .wrapping_mul(31)
+                .wrapping_add(u64::from(byte)))
+        )),
         callsign: Callsign::new(callsign),
         status: FlightStatus::Open,
         closed_at: None,

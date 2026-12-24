@@ -27,12 +27,12 @@ async function api<T>(srv: RunningServer, token: string | null, method: string, 
 async function ackNext(
 	srv: RunningServer,
 	token: string,
-	term: string,
+	recipientAgentId: string,
 	mode: "idle_started" | "failed",
 ): Promise<{ id: number; sender: string; payload: unknown }> {
 	const deadline = Date.now() + 4000;
 	while (Date.now() < deadline) {
-		const rows = (await api<Deliveries>(srv, token, "GET", `/api/v1/deliveries?terminal_key=${term}&state=pending`)).body.deliveries ?? [];
+		const rows = (await api<Deliveries>(srv, token, "GET", `/api/v1/deliveries?recipient_agent_id=${recipientAgentId}&state=pending`)).body.deliveries ?? [];
 		if (rows.length > 0) {
 			const row = rows[0]!;
 			await api(srv, token, "POST", `/api/v1/deliveries/${row.id}/claim`);
@@ -48,27 +48,27 @@ async function setupWithHeldPlan(holdKind: "request" | "failed") {
 	const home = mkHome();
 	const srv = await startServer(home); // Herdr intentionally disconnected
 	const place = fs.mkdtempSync(path.join(home, "repo-"));
-	const towerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: place, folder: place });
+	const towerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: place });
 	expect(towerRes.status).toBe(201);
 	const towerId = towerRes.body.id;
-	const mint = (role: "controller" | "pilot", tower_id: string, flight_id: string | null, terminal_key: string) =>
-		mintTokenFile(srv, { role, tower_id, flight_id, terminal_key }).then(r => r.token);
-	const [ctrl, pilot] = await Promise.all([
-		mint("controller", towerId, null, `controller:${towerId}`),
-		mint("pilot", towerId, "owl-1", "t1"),
-	]);
+	const mint = (role: "controller" | "pilot", tower_id: string, flight_id: string | null) =>
+		mintTokenFile(srv, { role, tower_id, flight_id }).then(r => r.token);
+	const ctrl = await mint("controller", towerId, null);
 	const wt = path.join(place, "wt-owl-1");
 	fs.mkdirSync(wt, { recursive: true });
-	expect((await api(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/owl-1`, {
+	const putFl = await api<{ id: string; pilot_agent_id: string }>(srv, ctrl, "POST", `/api/v1/towers/${towerId}/flights`, {
 		callsign: "owl-1", title: "owl-1", charter: "work", repo: { key: place, label: "repo", main: place, folder: null },
 		effort: "med", terminal: "t1", launched: Date.now(),
 		copy: { kind: "full", path: wt, branch: "wt/owl-1", base: "origin/main" },
-	})).status).toBe(200);
+	});
+	expect(putFl.status).toBe(201);
+	const pilotAgentId = putFl.body.pilot_agent_id;
+	const pilot = await mint("pilot", towerId, putFl.body.id);
 	expect((await api(srv, pilot, "POST", `/api/v1/towers/${towerId}/sessions`, {
 		key: `${towerId}/owl-1@t1`, terminal: "t1", worktree: wt, omp_session_id: "omp-owl-1",
 	})).status).toBe(201);
 	const created = await api<Plan>(srv, pilot, "POST", "/api/v1/plans/flight", {
-		flight_id: "owl-1",
+		flight_id: putFl.body.id,
 		base: "main",
 		objectives: ["Ship feature"],
 		tickets: [],
@@ -96,13 +96,13 @@ async function setupWithHeldPlan(holdKind: "request" | "failed") {
 			db.close();
 		}
 	}
-	return { srv, towerId, place, ctrl, pilot, mint, planId };
+	return { srv, towerId, place, ctrl, pilot, pilotAgentId, mint, planId, flightId: putFl.body.id };
 }
 
 describe("POST /api/v1/machine/towers/{tower_id}/plans/{plan_id}/answer", () => {
 	test("approve, refuse, and continue work while Herdr is disconnected and handle failed delivery as 200 delivered:false", async () => {
-		const { srv, towerId, ctrl, pilot, planId } = await setupWithHeldPlan("request");
-		const p1 = ackNext(srv, pilot, "t1", "idle_started");
+		const { srv, towerId, ctrl, pilot, pilotAgentId, planId } = await setupWithHeldPlan("request");
+		const p1 = ackNext(srv, pilot, pilotAgentId, "idle_started");
 		const r1 = await api<AnswerRes>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/plans/${planId}/answer`, {
 			action: "approve",
 			hold: 1,
@@ -118,7 +118,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/plans/{plan_id}/answer", () => 
 
 		// Human token answering refuse (PlanActor::Person) delivers as "human" / "The person …"
 		const refused = await setupWithHeldPlan("request");
-		const pRef = ackNext(refused.srv, refused.pilot, "t1", "idle_started");
+		const pRef = ackNext(refused.srv, refused.pilot, refused.pilotAgentId, "idle_started");
 		const rRef = await api<AnswerRes>(refused.srv, refused.srv.humanToken, "POST", `/api/v1/machine/towers/${refused.towerId}/plans/${refused.planId}/answer`, {
 			action: "refuse",
 			hold: 1,
@@ -134,7 +134,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/plans/{plan_id}/answer", () => 
 
 		// Failed delivery on continue still returns 200 with delivered:false and continue guidance
 		const failed = await setupWithHeldPlan("failed");
-		const p2 = ackNext(failed.srv, failed.pilot, "t1", "failed");
+		const p2 = ackNext(failed.srv, failed.pilot, failed.pilotAgentId, "failed");
 		const r2 = await api<AnswerRes>(failed.srv, failed.ctrl, "POST", `/api/v1/machine/towers/${failed.towerId}/plans/${failed.planId}/answer`, {
 			action: "continue",
 			hold: 1,
@@ -144,34 +144,32 @@ describe("POST /api/v1/machine/towers/{tower_id}/plans/{plan_id}/answer", () => 
 		expect(r2.status).toBe(200);
 		expect(r2.body.delivered).toBe(false);
 		expect(r2.body.outcome).toBe("failed");
-		expect(r2.body.text).toContain("answered, but flight owl-1 did not take the message: tell it with flight send");
+		expect(r2.body.text).toContain(`answered, but flight owl-1 (${failed.flightId}) did not take the message: tell it with flight send`);
 		expect(r2.body.text).toContain("Step build has now been continued 1 time.");
 		expect(d2.sender).toBe("controller");
 		expect(String(d2.payload)).toStartWith("The controller let the held step of your flight plan continue: fix the parser directly\nNext: ");
 	});
 
 	test("authorization, validation, cross-tower 404, stale hold, removed route, and closed-plan rules", async () => {
-		const { srv, towerId, place, ctrl, pilot, mint, planId } = await setupWithHeldPlan("request");
+		const { srv, towerId, place, ctrl, pilot, mint, planId, flightId } = await setupWithHeldPlan("request");
 		const otherPlace = fs.mkdtempSync(path.join(path.dirname(place), "other-repo-"));
 		const otherTowerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", {
 			place_key: otherPlace,
-			folder: otherPlace,
 		});
 		expect(otherTowerRes.status).toBe(201);
 		const otherTowerId = otherTowerRes.body.id;
-		const [otherCtrl, otherPilot] = await Promise.all([
-			mint("controller", otherTowerId, null, `controller:${otherTowerId}`),
-			mint("pilot", otherTowerId, "jay-2", "t2"),
-		]);
+		const otherCtrl = await mint("controller", otherTowerId, null);
 		const otherWt = path.join(otherPlace, "wt-jay-2");
 		fs.mkdirSync(otherWt, { recursive: true });
-		expect((await api(srv, otherCtrl, "PUT", `/api/v1/towers/${otherTowerId}/flights/jay-2`, {
+		const otherFl = await api<{ id: string }>(srv, otherCtrl, "POST", `/api/v1/towers/${otherTowerId}/flights`, {
 			callsign: "jay-2", title: "jay-2", charter: "work", repo: { key: otherPlace, label: "repo", main: otherPlace, folder: null },
 			effort: "med", terminal: "t2", launched: Date.now(),
 			copy: { kind: "full", path: otherWt, branch: "wt/jay-2", base: "origin/main" },
-		})).status).toBe(200);
+		});
+		expect(otherFl.status).toBe(201);
+		const otherPilot = await mint("pilot", otherTowerId, otherFl.body.id);
 		const otherPlanRes = await api<Plan>(srv, otherPilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "jay-2",
+			flight_id: otherFl.body.id,
 			base: "main",
 			objectives: ["Other tower"],
 			tickets: [],
@@ -210,7 +208,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/plans/{plan_id}/answer", () => 
 			by: "person",
 			act: { op: "stop", reason: "stopping" },
 		})).status).toBe(200);
-		const delFlight = await fetch(`${srv.url}/api/v1/towers/${towerId}/flights/owl-1`, {
+		const delFlight = await fetch(`${srv.url}/api/v1/towers/${towerId}/flights/${flightId}`, {
 			method: "DELETE",
 			headers: { authorization: `Bearer ${ctrl}` },
 		});

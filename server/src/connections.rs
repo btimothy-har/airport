@@ -200,8 +200,10 @@ mod tests {
         let reg = ConnectionRegistry::new();
         let id = AuthIdentity {
             role: TokenRole::Pilot,
+            agent_id: Some(airport_protocol::AgentId::new("ag_0000000000000001")),
             tower_id: Some("t1".into()),
-            flight_id: Some("f1".into()),
+            flight_id: Some(airport_protocol::FlightId::new("fl_0000000000000001")),
+            flight_callsign: Some(airport_protocol::Callsign::new("f1")),
             terminal_key: Some("p1".into()),
         };
         let (_g1, rx1) = reg.register("tok1", &id, Some("t1/f1@p1".into()), Some("r1".into()));

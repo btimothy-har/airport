@@ -64,7 +64,10 @@ export function registerLifecycle(s: AirportSession): void {
 			if (!(error instanceof AirportError)) throw error;
 		}
 		const id = value("AIRPORT_FLIGHT");
-		const title = tower?.flights.find(found => found.id === id)?.title ?? (value("AIRPORT_FLIGHT_TITLE") || undefined);
+		const flightId = value("AIRPORT_FLIGHT_ID");
+		const title =
+			tower?.flights.find(found => (flightId ? found.flightId === flightId : found.id === id))?.title ??
+			(value("AIRPORT_FLIGHT_TITLE") || undefined);
 		const name = controller ? tower && SESSION_TITLES.controller(tower) : title !== undefined && SESSION_TITLES.flight({ id, title });
 		const current = pi.getSessionName();
 		if (!name || name === current) return;
@@ -112,8 +115,13 @@ export function registerLifecycle(s: AirportSession): void {
 				ctx.ui.notify("park is a flight's command: a tower's terminal is a tab", "warning");
 				return;
 			}
+			const flightId = value("AIRPORT_FLIGHT_ID");
+			if (!flightId) {
+				ctx.ui.notify("this session has no flight id (AIRPORT_FLIGHT_ID is not set): start the flight again", "warning");
+				return;
+			}
 			try {
-				const text = await store.parkFlight(space, value("AIRPORT_FLIGHT"));
+				const text = await store.parkFlight(space, flightId);
 				ctx.ui.notify(text, "info");
 			} catch (error) {
 				if (error instanceof AirportError) {

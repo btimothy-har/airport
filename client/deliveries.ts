@@ -13,7 +13,7 @@ export type DeliveryListResponse = components["schemas"]["DeliveryListResponse"]
 export type AckDeliveryRequest = components["schemas"]["AckDeliveryRequest"];
 
 export interface DeliveriesClient {
-	list(terminalKey: string, state?: DeliveryState): Promise<Delivery[]>;
+	list(recipientAgentId: string, state?: DeliveryState): Promise<Delivery[]>;
 	create(req: CreateDeliveryRequest, opts?: { wait?: boolean; signal?: AbortSignal }): Promise<CreateDeliveryResponse>;
 	get(deliveryId: number): Promise<Delivery>;
 	claim(deliveryId: number): Promise<Delivery>;
@@ -23,11 +23,11 @@ export interface DeliveriesClient {
 
 export function createDeliveriesClient(http: HttpClient): DeliveriesClient {
 	return {
-		async list(terminalKey, state) {
+		async list(recipientAgentId, state) {
 			const res = await http.request<DeliveryListResponse>({
 				method: "GET",
 				path: "/api/v1/deliveries",
-				query: { terminal_key: terminalKey, state },
+				query: { recipient_agent_id: recipientAgentId, state },
 				errorClass: DeliveryError,
 			});
 			return res.deliveries;

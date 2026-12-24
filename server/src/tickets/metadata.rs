@@ -1,6 +1,8 @@
 use crate::auth::TokenRole;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
-use crate::store::{Store, StoreError, insert_event_tx, internal, now_ms};
+use crate::events::insert_event_tx;
+use crate::store::{Store, StoreError, internal, now_ms};
+use crate::tickets::actors::resolve_open_flight_by_id;
 use crate::tickets::contract::{
     AssignTicketRequest, LabelColour, LabelInUse, LabelName, Ticket, TicketAssignedEventData,
     TicketLabel, TicketMetadataUpdateRequest, TicketMetadataUpdatedEventData, TicketState,
@@ -13,14 +15,15 @@ use crate::tickets::store::{
 };
 use crate::tickets::text::{
     MAX_ASSIGN_TEXT_LEN, colour_to_str, normalize_label_single, normalize_labels, str_to_colour,
-    validate_non_empty,
 };
+use airport_protocol::FlightId;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use tokio::sync::broadcast;
 
 pub struct AssignmentRollback {
-    pub terminal_key: String,
+    pub flight_id: FlightId,
     pub recorded_at: i64,
+    pub prev_assigned_flight_id: Option<FlightId>,
     pub prev_assigned_to: Option<String>,
     pub cleared_withdrawal_at: Option<i64>,
 }
@@ -29,56 +32,23 @@ pub struct RecordAssignmentOutcome {
     pub recorded: bool,
     pub ticket: Ticket,
     pub delivery_tower_id: Option<String>,
-    pub terminal_key: String,
     pub sent_back: bool,
     pub text: Option<String>,
     pub rollback: Option<AssignmentRollback>,
-}
-
-fn holder_matches_terminal(holder: &str, terminal_key: &str) -> bool {
-    holder
-        .rsplit_once('@')
-        .is_some_and(|(_, tk)| tk == terminal_key)
-}
-
-fn terminal_belongs_to_tower(
-    conn: &rusqlite::Connection,
-    tower_id: &str,
-    terminal_key: &str,
-) -> Result<bool, StoreError> {
-    let found: Option<i64> = conn
-        .query_row(
-            "SELECT 1 FROM tokens WHERE tower_id = ?1 AND terminal_key = ?2 AND revoked_at IS NULL
-             UNION ALL
-             SELECT 1 FROM sessions WHERE tower_id = ?1 AND terminal = ?2
-             UNION ALL
-             SELECT 1 FROM flights f JOIN flight_state fs ON fs.flight_id = f.id WHERE f.tower_id = ?1 AND fs.terminal = ?2 AND fs.status = 'open'
-             LIMIT 1",
-            params![tower_id, terminal_key],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(internal)?;
-    Ok(found.is_some())
 }
 
 fn derive_sent_back(
     tx: &rusqlite::Connection,
     caller: &CallerScope,
     ticket: &Ticket,
-    terminal_key: &str,
+    target_flight_id: &FlightId,
 ) -> Result<bool, StoreError> {
     if ticket.state != TicketState::Done {
         return Ok(false);
     }
-    let done_author = crate::tickets::reserved::latest_done_author(tx, ticket.id)?;
-    let Some(author) = done_author else {
-        return Ok(false);
-    };
-    let Some((flight_part, done_term)) = author.rsplit_once('@') else {
-        return Ok(false);
-    };
-    let Some((done_tower, done_flight)) = flight_part.split_once('/') else {
+    let Some((done_tower, done_flight_id)) =
+        crate::tickets::reserved::latest_done_flight_id(tx, ticket.id)?
+    else {
         return Ok(false);
     };
     if caller
@@ -88,35 +58,7 @@ fn derive_sent_back(
     {
         return Ok(false);
     }
-    let same_flight: Option<i64> = tx
-        .query_row(
-            "SELECT 1 FROM flights f JOIN flight_state fs ON fs.flight_id = f.id WHERE f.tower_id = ?1 AND f.callsign = ?2 AND fs.terminal = ?3 AND fs.status = 'open'
-             UNION ALL
-             SELECT 1 FROM tokens WHERE tower_id = ?1 AND flight_id = ?2 AND terminal_key = ?3 AND revoked_at IS NULL
-             LIMIT 1",
-            params![done_tower, done_flight, terminal_key],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(internal)?;
-    if same_flight.is_some() {
-        return Ok(true);
-    }
-    let other_owner: Option<i64> = tx
-        .query_row(
-            "SELECT 1 FROM flights f JOIN flight_state fs ON fs.flight_id = f.id WHERE fs.terminal = ?1 AND fs.status = 'open'
-             UNION ALL
-             SELECT 1 FROM tokens WHERE flight_id IS NOT NULL AND terminal_key = ?1 AND revoked_at IS NULL
-             LIMIT 1",
-            params![terminal_key],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(internal)?;
-    if other_owner.is_some() {
-        return Ok(false);
-    }
-    Ok(done_term == terminal_key)
+    Ok(&done_flight_id == target_flight_id)
 }
 
 pub fn update_ticket_metadata(
@@ -274,7 +216,7 @@ pub fn record_assignment(
     if caller.role == TokenRole::Pilot {
         return Err(StoreError::Forbidden("pilots cannot assign tickets".into()));
     }
-    let terminal_key = validate_non_empty(&req.terminal_key, "terminal_key")?;
+    let flight_id_req = req.flight_id.clone();
     let text = match req.text.as_deref() {
         Some(raw) => {
             let s = raw.trim();
@@ -302,14 +244,13 @@ pub fn record_assignment(
                 "ticket #{ticket_id} is closed"
             )));
         }
-        if caller.role == TokenRole::Controller
-            && let Some(tid) = &caller.tower_id
-            && !terminal_belongs_to_tower(&tx, tid, &terminal_key)?
-        {
-            return Err(StoreError::Forbidden(
-                "cannot assign a ticket to a terminal outside your tower".into(),
-            ));
-        }
+        let (target_flight_id, target_callsign) = resolve_open_flight_by_id(
+            &tx,
+            (caller.role == TokenRole::Controller)
+                .then_some(caller.tower_id.as_deref())
+                .flatten(),
+            &flight_id_req,
+        )?;
         if holder_belongs_to_other_tower(caller, &stored) {
             return Err(StoreError::Forbidden(format!(
                 "ticket #{ticket_id} is held by another tower's flight"
@@ -322,13 +263,12 @@ pub fn record_assignment(
         }
         if let Some(holder) = &stored.ticket.holder
             && req.seen_holder.as_deref() != Some(holder.as_str())
-            && !holder_matches_terminal(holder, &terminal_key)
+            && stored.holding_flight_id.as_ref() != Some(&target_flight_id)
         {
             return Ok(RecordAssignmentOutcome {
                 recorded: false,
                 ticket: stored.ticket,
                 delivery_tower_id: None,
-                terminal_key,
                 sent_back: false,
                 text,
                 rollback: None,
@@ -340,24 +280,25 @@ pub fn record_assignment(
                 "cannot wait for assignment delivery: no tower exists for this place".into(),
             ));
         }
-        let sent_back = derive_sent_back(&tx, caller, &stored.ticket, &terminal_key)?;
+        let sent_back = derive_sent_back(&tx, caller, &stored.ticket, &target_flight_id)?;
+        let prev_assigned_flight_id = stored.assigned_flight_id.clone();
         let prev_assigned_to = stored.ticket.assigned_to.clone();
         let cleared_withdrawal_at: Option<i64> = tx
             .query_row(
-                "SELECT withdrawn_at FROM ticket_withdrawals WHERE ticket_id = ?1 AND terminal_key = ?2",
-                params![ticket_id, terminal_key],
+                "SELECT withdrawn_at FROM ticket_withdrawals WHERE ticket_id = ?1 AND flight_id = ?2",
+                params![ticket_id, target_flight_id.as_str()],
                 |r| r.get(0),
             )
             .optional()
             .map_err(internal)?;
         tx.execute(
-            "DELETE FROM ticket_withdrawals WHERE ticket_id = ?1 AND terminal_key = ?2",
-            params![ticket_id, terminal_key],
+            "DELETE FROM ticket_withdrawals WHERE ticket_id = ?1 AND flight_id = ?2",
+            params![ticket_id, target_flight_id.as_str()],
         )
         .map_err(internal)?;
         tx.execute(
-            "UPDATE tickets SET assigned_to = ?1, updated_at = ?2 WHERE id = ?3",
-            params![terminal_key, now, ticket_id],
+            "UPDATE tickets SET assigned_flight_id = ?1, updated_at = ?2 WHERE id = ?3",
+            params![target_flight_id.as_str(), now, ticket_id],
         )
         .map_err(internal)?;
 
@@ -370,7 +311,9 @@ pub fn record_assignment(
             now,
             ServerEventData::TicketAssigned(TicketAssignedEventData {
                 ticket_id,
-                assigned_to: Some(terminal_key.clone()),
+                assigned_to: Some(target_callsign.as_str().to_string()),
+                flight_id: Some(target_flight_id.clone()),
+                callsign: Some(target_callsign.clone()),
             }),
         )?;
         tx.commit().map_err(internal)?;
@@ -380,12 +323,12 @@ pub fn record_assignment(
             ticket: updated,
             delivery_tower_id,
             rollback: Some(AssignmentRollback {
-                terminal_key: terminal_key.clone(),
+                flight_id: target_flight_id,
                 recorded_at: now,
+                prev_assigned_flight_id,
                 prev_assigned_to,
                 cleared_withdrawal_at,
             }),
-            terminal_key,
             sent_back,
             text,
         })
@@ -407,23 +350,31 @@ pub fn rollback_assignment(
             .map_err(internal)?;
         let stored = require_ticket(&tx, ticket_id)?;
         let mut event = None;
-        if stored.ticket.assigned_to.as_deref() == Some(rb.terminal_key.as_str())
+        if stored.assigned_flight_id.as_ref() == Some(&rb.flight_id)
             && stored.ticket.updated_at == rb.recorded_at
         {
             tx.execute(
-                "UPDATE tickets SET assigned_to = ?1, updated_at = ?2 WHERE id = ?3",
-                params![rb.prev_assigned_to, now, ticket_id],
+                "UPDATE tickets SET assigned_flight_id = ?1, updated_at = ?2 WHERE id = ?3",
+                params![
+                    rb.prev_assigned_flight_id.as_ref().map(FlightId::as_str),
+                    now,
+                    ticket_id
+                ],
             )
             .map_err(internal)?;
             if let Some(withdrawn_at) = rb.cleared_withdrawal_at {
                 tx.execute(
-                    "INSERT OR REPLACE INTO ticket_withdrawals (ticket_id, terminal_key, withdrawn_at)
+                    "INSERT OR REPLACE INTO ticket_withdrawals (ticket_id, flight_id, withdrawn_at)
                      VALUES (?1, ?2, ?3)",
-                    params![ticket_id, rb.terminal_key, withdrawn_at],
+                    params![ticket_id, rb.flight_id.as_str(), withdrawn_at],
                 )
                 .map_err(internal)?;
             }
             let ev_tower = event_tower_for_place(&tx, caller, &stored.ticket.place_key)?;
+            let prev_callsign = match &rb.prev_assigned_flight_id {
+                Some(fid) => crate::tickets::actors::flight_callsign_conn(&tx, fid)?,
+                None => None,
+            };
             event = Some(insert_event_tx(
                 &tx,
                 cfg,
@@ -433,6 +384,8 @@ pub fn rollback_assignment(
                 ServerEventData::TicketAssigned(TicketAssignedEventData {
                     ticket_id,
                     assigned_to: rb.prev_assigned_to.clone(),
+                    flight_id: rb.prev_assigned_flight_id.clone(),
+                    callsign: prev_callsign,
                 }),
             )?);
         }
@@ -471,15 +424,15 @@ pub fn withdraw_assignment(
         }
 
         let mut event = None;
-        if let Some(prev_tk) = stored.ticket.assigned_to.as_deref() {
+        if let Some(prev_fid) = stored.assigned_flight_id.as_ref() {
             tx.execute(
-                "INSERT OR REPLACE INTO ticket_withdrawals (ticket_id, terminal_key, withdrawn_at)
+                "INSERT OR REPLACE INTO ticket_withdrawals (ticket_id, flight_id, withdrawn_at)
                  VALUES (?1, ?2, ?3)",
-                params![ticket_id, prev_tk, now],
+                params![ticket_id, prev_fid.as_str(), now],
             )
             .map_err(internal)?;
             tx.execute(
-                "UPDATE tickets SET assigned_to = NULL, updated_at = ?1 WHERE id = ?2",
+                "UPDATE tickets SET assigned_flight_id = NULL, updated_at = ?1 WHERE id = ?2",
                 params![now, ticket_id],
             )
             .map_err(internal)?;
@@ -493,6 +446,8 @@ pub fn withdraw_assignment(
                 ServerEventData::TicketAssigned(TicketAssignedEventData {
                     ticket_id,
                     assigned_to: None,
+                    flight_id: None,
+                    callsign: None,
                 }),
             )?);
         }

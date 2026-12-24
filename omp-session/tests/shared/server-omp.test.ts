@@ -79,6 +79,9 @@ const toolTurns = (requests: ProviderRequest[]): ProviderRequest[] =>
 
 interface TestWorld {
 	towerId: string;
+	flightId: string;
+	controllerAgentId: string;
+	pilotAgentId?: string;
 	repo: string;
 	placeKey: string;
 	worktree: string;
@@ -113,7 +116,7 @@ function isolatedOmpEnv(root: string, roleTag: string, providerUrl: string): Rec
 }
 
 /** Starts a fresh Rust server with one git-repo tower, one flight, and minted controller + pilot tokens. */
-async function startWorld(opts: { withFlight?: boolean } = {}): Promise<TestWorld> {
+async function startWorld(): Promise<TestWorld> {
 	const dir = scratch();
 	const repo = path.join(dir, "repo");
 	const worktree = path.join(dir, "wt-a");
@@ -131,31 +134,38 @@ async function startWorld(opts: { withFlight?: boolean } = {}): Promise<TestWorl
 	const human = createClient({ baseUrl: readUrlFile(server.urlFile), tokenFile: server.humanTokenFile });
 	const createdTower = await human.agents.createTower({
 		place_key: placeKey,
-		folder: repo,
 		label: TOWER_LABEL,
 	});
 	const towerId = createdTower.id;
 	await human.agents.updateTower(towerId, {
 		repo: { key: placeKey, label: TOWER_LABEL, main: repo },
 	});
-	if (opts.withFlight ?? true) {
-		await human.agents.upsertFlight(towerId, FLIGHT_ID, {
-			callsign: FLIGHT_ID,
-			title: "Test flight",
-			charter: "Live omp test",
-			repo: { key: placeKey, label: TOWER_LABEL, main: repo },
-			terminal: TERMINAL,
-			launched: Date.now(),
-			copy: { path: worktree, branch: "wt/a", base: "main" },
-		});
-	}
-	const controllerMint = await mintTokenFile(server, { role: "controller", tower_id: towerId, terminal_key: `controller:${towerId}` });
-	const pilotMint = await mintTokenFile(server, { role: "pilot", tower_id: towerId, flight_id: FLIGHT_ID, terminal_key: TERMINAL });
+	const ctrlAgentsRes = await fetch(`${server.url}/api/v1/towers/${encodeURIComponent(towerId)}/agents?kind=controller`, {
+		headers: { authorization: `Bearer ${server.humanToken}` },
+	});
+	if (!ctrlAgentsRes.ok) throw new Error(`list controller agent failed: ${ctrlAgentsRes.status}`);
+	const { agents: ctrlAgents } = (await ctrlAgentsRes.json()) as { agents: Array<{ id: string }> };
+	const controllerAgentId = ctrlAgents[0]!.id;
+	const flight = await human.agents.createFlight(towerId, {
+		callsign: FLIGHT_ID,
+		title: "Test flight",
+		charter: "Live omp test",
+		repo: { key: placeKey, label: TOWER_LABEL, main: repo },
+		terminal: TERMINAL,
+		launched: Date.now(),
+		copy: { kind: "full", path: worktree, branch: "wt/a", base: "main" },
+	});
+	const pilotAgentId = flight.pilot_agent_id;
+	const controllerMint = await mintTokenFile(server, { role: "controller", tower_id: towerId });
+	const pilotMint = await mintTokenFile(server, { role: "pilot", tower_id: towerId, flight_id: flight.id });
 	const controller = createClient({ baseUrl: readUrlFile(server.urlFile), tokenFile: controllerMint.tokenFile });
 	const pilot = createClient({ baseUrl: readUrlFile(server.urlFile), tokenFile: pilotMint.tokenFile });
 
 	return {
 		towerId,
+		flightId: flight.id,
+		controllerAgentId,
+		pilotAgentId,
 		repo,
 		placeKey,
 		worktree,
@@ -179,6 +189,7 @@ async function startWorld(opts: { withFlight?: boolean } = {}): Promise<TestWorl
 			AIRPORT_SPACE: towerId,
 			HC_TERMINAL_ID: TERMINAL,
 			AIRPORT_FLIGHT: FLIGHT_ID,
+			AIRPORT_FLIGHT_ID: flight.id,
 			AIRPORT_REPO: placeKey,
 			AIRPORT_REPO_LABEL: TOWER_LABEL,
 			AIRPORT_MAIN: repo,
@@ -237,7 +248,7 @@ async function waitForPilotRegistered(world: TestWorld): Promise<void> {
 describe("a real omp against the real Rust server", () => {
 	test("an idle pilot receives an assignment made through the server, its model sees the envelope, and the delivery is acked as idle_started", async () => {
 		const world = await startWorld();
-		const ticket = await world.controller.tickets.create({ place_key: world.placeKey, place_label: TOWER_LABEL, title: "Fix cache", body: "Details." });
+		const ticket = await world.controller.tickets.create({ place_key: world.placeKey, title: "Fix cache", body: "Details." });
 		await world.controller.tickets.postUpdate(ticket.id, { state: "ready", text: "ready" });
 
 		const provider = standInProvider(["text"]);
@@ -246,7 +257,7 @@ describe("a real omp against the real Rust server", () => {
 		await waitForPilotRegistered(world);
 
 		const assigned = await world.controller.tickets.assign(ticket.id, {
-			terminal_key: TERMINAL,
+			flight_id: world.flightId,
 			text: "Please start on this.",
 		});
 		expect(assigned.delivery_id).toBeNumber();
@@ -281,9 +292,10 @@ describe("a real omp against the real Rust server", () => {
 				// Pilot is mid-turn while waiting for this provider reply; send a direct delivery now.
 				const created = await world.controller.deliveries.create({
 					tower_id: world.towerId,
-					terminal_key: TERMINAL,
+					recipient_agent_id: world.pilotAgentId!,
 					kind: "direct",
-					sender: "controller",
+					sender_kind: "controller",
+					sender_agent_id: world.controllerAgentId,
 					payload: "Mid-turn steering note.",
 				});
 				deliveryId = created.delivery.id;
@@ -300,9 +312,10 @@ describe("a real omp against the real Rust server", () => {
 
 		await world.controller.deliveries.create({
 			tower_id: world.towerId,
-			terminal_key: TERMINAL,
+			recipient_agent_id: world.pilotAgentId!,
 			kind: "direct",
-			sender: "controller",
+			sender_kind: "controller",
+			sender_agent_id: world.controllerAgentId,
 			payload: "Begin work.",
 		});
 		await until("second provider turn with aside", () => toolTurns(provider.requests).length >= 2);
@@ -317,7 +330,7 @@ describe("a real omp against the real Rust server", () => {
 	}, 120_000);
 
 	test("the controller's SSE stream receives pushed unread counts from the server and flight updates shows them and moves the cursors", async () => {
-		const world = await startWorld({ withFlight: false });
+		const world = await startWorld();
 		const provider = standInProvider([
 			{ tool: "flight", input: { op: "updates" } },
 			"text",
@@ -330,7 +343,7 @@ describe("a real omp against the real Rust server", () => {
 		});
 
 		const beforeState = await world.human.agents.getControllerState(world.towerId);
-		const filed = await world.pilot.tickets.create({ place_key: world.placeKey, place_label: TOWER_LABEL, title: "Follow-up work", body: "Spotted during build." });
+		const filed = await world.pilot.tickets.create({ place_key: world.placeKey, title: "Follow-up work", body: "Spotted during build." });
 		await until("controller pushed count triggered flight updates and completed turn", () => toolTurns(provider.requests).length >= 2);
 		const afterState = await world.human.agents.getControllerState(world.towerId);
 		const turnsAfterRead = toolTurns(provider.requests).length;
@@ -446,9 +459,10 @@ describe("a real omp against the real Rust server", () => {
 		expect(world.server.url).not.toBe(beforeUrl);
 		const afterRestart = await world.controller.deliveries.create({
 			tower_id: world.towerId,
-			terminal_key: TERMINAL,
+			recipient_agent_id: world.pilotAgentId!,
 			kind: "direct",
-			sender: "controller",
+			sender_kind: "controller",
+			sender_agent_id: world.controllerAgentId,
 			payload: "Back online after restart.",
 		});
 		await until("post-restart delivery delivered", async () => (await world.human.deliveries.get(afterRestart.delivery.id)).state === "delivered");

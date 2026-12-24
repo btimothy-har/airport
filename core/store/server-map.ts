@@ -6,18 +6,17 @@ import type {
 	SessionRecord,
 	Ticket as ServerTicket,
 	TicketUpdate as ServerTicketUpdate,
-	TicketUpdateKind as ServerTicketUpdateKind,
 	TicketView as ServerTicketView,
 	Tower as ServerTower,
 } from "../../client/index.ts";
-import { SERVER_OLDER_MESSAGE } from "../format/text.ts";
 import type { Entry as ScratchpadEntry } from "./scratchpad.ts";
-import { AirportError, type Flight, type Tower } from "./store.ts";
+import type { Flight, Tower } from "./store.ts";
 import type { ListedTicket, LogEntry, LogKind, Note, SessionRow, Ticket, TicketDetail, TicketLink } from "./tickets/types.ts";
 
 export function toFlight(rec: FlightRecord): Flight {
 	return {
 		id: rec.callsign,
+		flightId: rec.id,
 		title: rec.title,
 		charter: rec.charter,
 		repo: rec.repo.folder ? { key: rec.repo.key, label: rec.repo.label, main: rec.repo.main, folder: true } : { key: rec.repo.key, label: rec.repo.label, main: rec.repo.main },
@@ -25,7 +24,7 @@ export function toFlight(rec: FlightRecord): Flight {
 		terminal: rec.terminal,
 		launched: rec.launched,
 		copy: {
-			...(rec.copy.kind ? { kind: rec.copy.kind } : {}),
+			kind: rec.copy.kind,
 			path: rec.copy.path,
 			branch: rec.copy.branch,
 			base: rec.copy.base,
@@ -38,7 +37,7 @@ export function toTower(t: ServerTower, flights: FlightRecord[]): Tower {
 	return {
 		space: t.id,
 		label: t.label,
-		folder: t.folder,
+		folder: t.repo?.main ?? t.place_key,
 		placeKey: t.place_key,
 		...(t.repo ? { repo: t.repo.folder ? { key: t.repo.key, label: t.repo.label, main: t.repo.main, folder: true } : { key: t.repo.key, label: t.repo.label, main: t.repo.main } } : {}),
 		...(t.controller ? { controller: { terminal: t.controller.terminal, tab: t.controller.tab, since: t.controller.since, launched: t.controller.launched } } : {}),
@@ -82,13 +81,8 @@ type MappedUpdate = {
 	latest: ListedTicket["latest"];
 };
 
-export function requireUpdateKind(u: ServerTicketUpdate): ServerTicketUpdateKind {
-	if (!u.kind) throw new AirportError(SERVER_OLDER_MESSAGE, "server_older");
-	return u.kind;
-}
-
 function mapTicketUpdate(u: ServerTicketUpdate, fallbackClosedAs: string | null | undefined): MappedUpdate {
-	const kind = requireUpdateKind(u);
+	const kind = u.kind;
 	const hasText = u.text.trim() !== "";
 	const note: Note | undefined = hasText
 		? { type: "note", id: u.id, ticket: u.ticket_id, author: u.author, body: u.text, at: u.at }
@@ -210,7 +204,7 @@ export function toScratchpadEntry(entry: ServerScratchpadEntry): ScratchpadEntry
 
 /** Maps a server controller-news ticket update to a local `LogEntry` with its id. */
 export function toNewsEntry(u: ServerTicketUpdate): LogEntry<LogKind> & { id: number } {
-	const updateKind = requireUpdateKind(u);
+	const updateKind = u.kind;
 	const kind: LogKind =
 		updateKind === "done"
 			? "done"

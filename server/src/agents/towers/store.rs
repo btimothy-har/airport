@@ -1,23 +1,23 @@
-use crate::agents::flights::{
-    ConditionEntry, FlightCondition, InboxCondition, InboxConditionEntry, store::list_flights_conn,
-};
+use crate::agents::flights::{InboxCondition, InboxConditionEntry, store::list_flights_conn};
+use crate::agents::identities::store::ensure_controller_agent_tx;
 use crate::agents::sessions::{SessionActivity, SessionPresence};
 use crate::agents::towers::contract::{
-    ControllerInboxResponse, ControllerState, EndTowerResponse, FolderClaim, FolderClaimHolder,
-    InboxUnreadCounts, MarkInboxReadRequest, ScrubContextResponse, Tower, TowerStatusFlight,
-    TowerStatusPlanSummary, TowerStatusQueue, TowerStatusResponse, TowerStatusTicketRef,
-    UpdateControllerStateRequest, UpdateTowerRequest,
+    ControllerInboxResponse, EndTowerResponse, FolderClaim, FolderClaimHolder,
+    ScrubContextResponse, Tower, TowerStatusFlight, TowerStatusPlanSummary, TowerStatusQueue,
+    TowerStatusResponse, TowerStatusTicketRef, UpdateTowerRequest,
 };
 use crate::contract::{EventType, ServerEvent, ServerEventData};
-use crate::messages::store::{newest_message_id, unread_controller_messages};
+use crate::events::insert_event_tx;
 use crate::store::{
-    Store, StoreError, TOWER_SELECT, insert_event_tx, internal, now_ms, row_to_tower,
-    validate_workspace_id, workspace_conflict,
+    Store, StoreError, TOWER_SELECT, internal, now_ms, row_to_tower, validate_workspace_id,
+    workspace_conflict,
 };
-use crate::tickets::news::{controller_news, newest_update_id, open_ticket_titles};
+use crate::tickets::news::open_ticket_titles;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::collections::HashSet;
 use tokio::sync::broadcast;
+
+use super::inbox_store::read_inbox_conn;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ClockConfig {
@@ -60,8 +60,6 @@ impl ClockConfig {
         cfg
     }
 }
-const DEFAULT_WATCH_SECONDS: i64 = 30;
-const MAX_WATCH_SECONDS: i64 = 86_400;
 
 pub(crate) fn require_tower(conn: &Connection, tower_id: &str) -> Result<(), StoreError> {
     conn.query_row("SELECT 1 FROM towers WHERE id = ?1", [tower_id], |r| {
@@ -115,146 +113,6 @@ fn tower_place_key(conn: &Connection, tower_id: &str) -> Result<String, StoreErr
     .ok_or_else(|| StoreError::NotFound(format!("tower '{tower_id}' not found")))
 }
 
-fn str_to_condition(s: &str) -> rusqlite::Result<FlightCondition> {
-    match s {
-        "ended" => Ok(FlightCondition::Ended),
-        "blocked" => Ok(FlightCondition::Blocked),
-        "error" => Ok(FlightCondition::Error),
-        "unplaced" => Ok(FlightCondition::Unplaced),
-        "shared" => Ok(FlightCondition::Shared),
-        "unregistered" => Ok(FlightCondition::Unregistered),
-        "held" => Ok(FlightCondition::Held),
-        "idle" => Ok(FlightCondition::Idle),
-        _ => Err(rusqlite::Error::InvalidColumnType(
-            0,
-            "condition".into(),
-            rusqlite::types::Type::Text,
-        )),
-    }
-}
-
-fn read_conditions(
-    conn: &rusqlite::Connection,
-    tower_id: &str,
-) -> Result<Vec<ConditionEntry>, StoreError> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT flight_terminal, condition, hold_number FROM flight_conditions
-             WHERE tower_id = ?1 ORDER BY flight_terminal ASC",
-        )
-        .map_err(internal)?;
-    stmt.query_map(params![tower_id], |r| {
-        Ok(ConditionEntry {
-            flight_terminal: r.get(0)?,
-            condition: str_to_condition(&r.get::<_, String>(1)?)?,
-            hold_number: r.get(2)?,
-        })
-    })
-    .map_err(internal)?
-    .collect::<Result<Vec<_>, _>>()
-    .map_err(internal)
-}
-
-fn inbox_condition_to_str(c: InboxCondition) -> &'static str {
-    match c {
-        InboxCondition::Ended => "ended",
-        InboxCondition::Blocked => "blocked",
-        InboxCondition::Error => "error",
-        InboxCondition::Unregistered => "unregistered",
-        InboxCondition::Held => "held",
-        InboxCondition::Idle => "idle",
-    }
-}
-
-fn str_to_inbox_condition(s: &str) -> Option<InboxCondition> {
-    match s {
-        "ended" => Some(InboxCondition::Ended),
-        "blocked" => Some(InboxCondition::Blocked),
-        "error" => Some(InboxCondition::Error),
-        "unregistered" => Some(InboxCondition::Unregistered),
-        "held" => Some(InboxCondition::Held),
-        "idle" => Some(InboxCondition::Idle),
-        _ => None,
-    }
-}
-
-fn validate_inbox_condition_entry(entry: &InboxConditionEntry) -> Result<(), StoreError> {
-    if entry.flight_terminal.trim().is_empty() {
-        return Err(StoreError::BadRequest(
-            "flight_terminal must be non-empty".into(),
-        ));
-    }
-    if let Some(n) = entry.hold_number {
-        if entry.condition != InboxCondition::Held {
-            return Err(StoreError::BadRequest(
-                "hold_number is only allowed when condition is 'held'".into(),
-            ));
-        }
-        if n < 1 {
-            return Err(StoreError::BadRequest(
-                "hold_number must be 1 or greater".into(),
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn read_acked_inbox_conditions(
-    conn: &rusqlite::Connection,
-    tower_id: &str,
-) -> Result<Vec<InboxConditionEntry>, StoreError> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT flight_terminal, condition, hold_number FROM flight_conditions
-             WHERE tower_id = ?1 ORDER BY flight_terminal ASC",
-        )
-        .map_err(internal)?;
-    let rows = stmt
-        .query_map(params![tower_id], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, Option<i64>>(2)?,
-            ))
-        })
-        .map_err(internal)?;
-    let mut out = Vec::new();
-    for row in rows {
-        let (flight_terminal, cond_str, hold_number) = row.map_err(internal)?;
-        if let Some(condition) = str_to_inbox_condition(&cond_str) {
-            out.push(InboxConditionEntry {
-                flight_terminal,
-                condition,
-                hold_number,
-            });
-        }
-    }
-    Ok(out)
-}
-
-fn read_controller_state(
-    conn: &rusqlite::Connection,
-    tower_id: &str,
-) -> Result<ControllerState, StoreError> {
-    let row: Option<(Option<i64>, Option<i64>, Option<i64>)> = conn
-        .query_row(
-            "SELECT watch_seconds, log_cursor, message_cursor FROM controller_state WHERE tower_id = ?1",
-            params![tower_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()
-        .map_err(internal)?;
-    let (watch, cursor, message_cursor) = row.unwrap_or((None, None, None));
-    let conditions = read_conditions(conn, tower_id)?;
-    Ok(ControllerState {
-        tower_id: tower_id.to_string(),
-        watch_seconds: watch.unwrap_or(DEFAULT_WATCH_SECONDS),
-        log_cursor: cursor.unwrap_or(0),
-        message_cursor: message_cursor.unwrap_or(0),
-        conditions,
-    })
-}
-
 pub fn create_tower(
     store: &Store,
     req: crate::agents::towers::CreateTowerRequest,
@@ -263,16 +121,6 @@ pub fn create_tower(
     let id = crate::store::mint_tower_id()?;
     let place_key = crate::identifiers::validate_place_key("place_key", &req.place_key)
         .map_err(StoreError::BadRequest)?;
-    let folder = match req.folder {
-        Some(raw) => {
-            let t = raw.trim().to_string();
-            if t.is_empty() {
-                return Err(StoreError::BadRequest("folder must be non-empty".into()));
-            }
-            t
-        }
-        None => place_key.clone(),
-    };
     let label = match req.label {
         Some(raw) => {
             let t = raw.trim().to_string();
@@ -281,50 +129,33 @@ pub fn create_tower(
             }
             t
         }
-        None => std::path::Path::new(&place_key)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .filter(|s| !s.is_empty())
-            .unwrap_or("/")
-            .to_string(),
+        None => crate::identifiers::place_label_from_key(&place_key),
     };
-    let controller_terminal_key = req
-        .controller_terminal_key
-        .or_else(|| Some(format!("controller:{id}")));
     let workspace_id = req
         .workspace_id
         .as_deref()
         .map(validate_workspace_id)
-        .transpose()?;
+        .transpose()?
+        .map(str::to_owned);
     let repo_json = req
         .repo
         .as_ref()
         .map(serde_json::to_string)
         .transpose()
         .map_err(internal)?;
-    let controller_json = req
-        .controller
-        .as_ref()
-        .map(serde_json::to_string)
-        .transpose()
-        .map_err(internal)?;
     let reports_enabled = req.reports_enabled.unwrap_or(false);
     let at = now_ms();
-    let cfg = store.cfg();
-    let tower = Tower {
-        id,
-        place_key,
-        folder,
-        label,
-        created_at: at,
-        ended_at: None,
-        workspace_id: workspace_id.map(str::to_owned),
-        space_folder: req.space_folder,
-        repo: req.repo,
-        reports_enabled,
-        controller_terminal_key,
-        controller: req.controller,
+    let (ctrl_term, ctrl_tab, ctrl_since, ctrl_launched) = match &req.controller {
+        Some(ctrl) => (
+            Some(ctrl.terminal.clone()),
+            Some(ctrl.tab.clone()),
+            ctrl.since,
+            Some(ctrl.launched),
+        ),
+        None => (None, None, at, None),
     };
+    let cfg = store.cfg();
+    let select_sql = format!("{TOWER_SELECT} WHERE t.id = ?1");
     store.with_conn(|conn| {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -336,48 +167,55 @@ pub fn create_tower(
                      JOIN tower_state ts ON ts.tower_id = t.id
                      WHERE t.place_key = ?1 AND ts.ended_at IS NULL
                  )",
-                params![tower.place_key],
+                params![&place_key],
                 |r| r.get(0),
             )
             .map_err(internal)?;
         if active_exists {
             return Err(StoreError::Conflict(format!(
-                "an active tower already exists for place '{}'",
-                tower.place_key
+                "an active tower already exists for place '{place_key}'"
             )));
         }
         let newest = crate::tickets::news::newest_update_id(&tx)?;
         tx.execute(
-            "INSERT INTO towers (id, place_key, folder, label, created_log_cursor, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                tower.id,
-                tower.place_key,
-                tower.folder,
-                tower.label,
-                newest,
-                tower.created_at,
-            ],
+            "INSERT INTO towers (id, place_key, label, created_log_cursor, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![&id, &place_key, &label, newest, at],
         )
         .map_err(internal)?;
         if let Err(err) = tx.execute(
-            "INSERT INTO tower_state (tower_id, workspace_id, space_folder, repo_json, reports_enabled, controller_terminal_key, controller_json, ended_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL)",
+            "INSERT INTO tower_state (tower_id, workspace_id, space_folder, repo_json, reports_enabled, ended_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, NULL)",
             params![
-                tower.id,
-                tower.workspace_id,
-                tower.space_folder,
-                repo_json,
-                i64::from(tower.reports_enabled),
-                tower.controller_terminal_key,
-                controller_json,
+                &id,
+                &workspace_id,
+                &req.space_folder,
+                &repo_json,
+                i64::from(reports_enabled),
             ],
         ) {
-            if let Some(conflict) = workspace_conflict(&err, tower.workspace_id.as_deref()) {
+            if let Some(conflict) = workspace_conflict(&err, workspace_id.as_deref()) {
                 return Err(conflict);
             }
             return Err(internal(err));
         }
+        let ctrl_agent_id = ensure_controller_agent_tx(
+            &tx,
+            &id,
+            ctrl_term.as_deref(),
+            ctrl_tab.as_deref(),
+            ctrl_since,
+        )?;
+        if let Some(launched) = ctrl_launched {
+            tx.execute(
+                "UPDATE agent_state SET launched = ?2 WHERE agent_id = ?1",
+                params![ctrl_agent_id.as_str(), launched],
+            )
+            .map_err(internal)?;
+        }
+        let tower = tx
+            .query_row(&select_sql, params![&id], row_to_tower)
+            .map_err(internal)?;
         let event = insert_event_tx(
             &tx,
             cfg,
@@ -397,7 +235,7 @@ pub fn update_tower(
     tower_id: &str,
     req: UpdateTowerRequest,
 ) -> Result<Tower, StoreError> {
-    // Tower folder and label are immutable identity fields on `towers`.
+    // Tower place_key and label are immutable identity fields on `towers`.
     if req
         .space_folder
         .as_deref()
@@ -438,12 +276,6 @@ pub fn update_tower(
         .map(serde_json::to_string)
         .transpose()
         .map_err(internal)?;
-    let controller_json = req
-        .controller
-        .as_ref()
-        .map(serde_json::to_string)
-        .transpose()
-        .map_err(internal)?;
 
     let select_sql = format!("{TOWER_SELECT} WHERE t.id = ?1");
     store.with_conn(|conn| {
@@ -463,13 +295,6 @@ pub fn update_tower(
             )));
         }
 
-        if let Some(next) = &req.repo
-            && next.main != existing.folder
-        {
-            return Err(StoreError::BadRequest(
-                "tower repo.main must match tower folder".into(),
-            ));
-        }
         if let (Some(prev), Some(next)) = (&existing.repo, &req.repo)
             && prev.key != next.key
         {
@@ -478,35 +303,39 @@ pub fn update_tower(
             ));
         }
 
-        let next_ctrl_term = req
-            .controller
-            .as_ref()
-            .map(|c| c.terminal.clone())
-            .or(existing.controller_terminal_key);
         let next_reports = req.reports_enabled.unwrap_or(existing.reports_enabled);
         let next_workspace = workspace_id.unwrap_or(existing.workspace_id.as_deref());
 
         tx.execute(
             "UPDATE tower_state
-             SET controller_terminal_key = ?2,
-                 reports_enabled = ?3,
-                 space_folder = COALESCE(?4, space_folder),
-                 repo_json = COALESCE(?5, repo_json),
-                 controller_json = COALESCE(?6, controller_json),
-                 workspace_id = ?7
+             SET reports_enabled = ?2,
+                 space_folder = COALESCE(?3, space_folder),
+                 repo_json = COALESCE(?4, repo_json),
+                 workspace_id = ?5
              WHERE tower_id = ?1",
             params![
                 tower_id,
-                next_ctrl_term,
                 i64::from(next_reports),
                 req.space_folder,
                 repo_json,
-                controller_json,
                 next_workspace,
             ],
         )
         .map_err(|err| workspace_conflict(&err, next_workspace).unwrap_or_else(|| internal(err)))?;
-
+        if let Some(ctrl) = &req.controller {
+            let ctrl_agent_id = ensure_controller_agent_tx(
+                &tx,
+                tower_id,
+                Some(&ctrl.terminal),
+                Some(&ctrl.tab),
+                ctrl.since,
+            )?;
+            tx.execute(
+                "UPDATE agent_state SET launched = ?2 WHERE agent_id = ?1",
+                params![ctrl_agent_id.as_str(), ctrl.launched],
+            )
+            .map_err(internal)?;
+        }
         let updated = tx
             .query_row(&select_sql, params![tower_id], row_to_tower)
             .map_err(internal)?;
@@ -556,48 +385,35 @@ pub fn end_tower(
         }
 
         let now = now_ms();
-        tx.execute("UPDATE tower_state SET ended_at = ?2, workspace_id = NULL, controller_json = NULL WHERE tower_id = ?1", params![tower_id, now])
+        tx.execute("UPDATE tower_state SET ended_at = ?2, workspace_id = NULL WHERE tower_id = ?1", params![tower_id, now])
             .map_err(internal)?;
         tx.execute("DELETE FROM folder_claims WHERE tower_id = ?1", params![tower_id]).map_err(internal)?;
-        let revoked_tokens: Vec<(String, Option<String>)> = tx
-            .prepare("UPDATE tokens SET revoked_at = ?2 WHERE tower_id = ?1 AND revoked_at IS NULL RETURNING token_id, token_file")
-            .map_err(internal)?
-            .query_map(params![tower_id, now], |r| Ok((r.get(0)?, r.get(1)?)))
-            .map_err(internal)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(internal)?;
+        let revoked_tokens = crate::auth::store::revoke_tower_tokens_tx(&tx, tower_id, now)?;
         tx.execute(
-            "UPDATE sessions SET presence = 'ended', presence_changed_at = ?2, ended_reason = 'process_gone' WHERE tower_id = ?1 AND presence <> 'ended'",
+            "UPDATE sessions
+             SET ended_at = ?2, ended_reason = 'tower_ended'
+             WHERE ended_at IS NULL
+               AND agent_id IN (SELECT id FROM agents WHERE tower_id = ?1)",
+            params![tower_id, now],
+        )
+        .map_err(internal)?;
+        tx.execute(
+            "UPDATE agent_state
+             SET present = 0, current_session_id = NULL, tab = NULL,
+                 since = CASE WHEN present = 1 THEN ?2 ELSE since END
+             WHERE agent_id IN (SELECT id FROM agents WHERE tower_id = ?1)",
             params![tower_id, now],
         )
         .map_err(internal)?;
 
-        let (holder_prefix, ctrl_holder) =
-            (format!("{tower_id}/"), format!("controller:{tower_id}"));
-        let holders: Vec<String> = tx
-            .prepare("SELECT DISTINCT holder FROM tickets WHERE state IN ('claimed', 'blocked') AND holder IS NOT NULL ORDER BY holder ASC")
-            .map_err(internal)?
-            .query_map([], |r| r.get(0))
-            .map_err(internal)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(internal)?;
-        let (mut released_tickets, mut events) = (Vec::new(), Vec::new());
-        for holder in holders
-            .into_iter()
-            .filter(|h| h.starts_with(&holder_prefix) || h == &ctrl_holder)
-        {
-            let (tickets, evs) = crate::tickets::updates::release_tickets_for_holder_tx(
-                &tx,
-                cfg,
-                &holder,
-                "human",
-                "tower ended",
-                Some(tower_id),
-                now,
-            )?;
-            released_tickets.extend(tickets.into_iter().map(|t| t.id));
-            events.extend(evs);
-        }
+        let (mut released_tickets, events) = crate::tickets::release::release_tickets_for_tower_tx(
+            &tx,
+            cfg,
+            tower_id,
+            &crate::tickets::actors::ActorRef::Human,
+            "tower ended",
+            now,
+        )?;
         released_tickets.sort_unstable();
 
         let updated = tx.query_row(&select_sql, params![tower_id], row_to_tower).map_err(internal)?;
@@ -612,44 +428,7 @@ pub fn end_tower(
     })
 }
 
-pub fn get_controller_state(store: &Store, tower_id: &str) -> Result<ControllerState, StoreError> {
-    store.with_conn(|conn| {
-        require_tower(conn, tower_id)?;
-        read_controller_state(conn, tower_id)
-    })
-}
-
-pub fn update_controller_state(
-    store: &Store,
-    tower_id: &str,
-    req: UpdateControllerStateRequest,
-) -> Result<ControllerState, StoreError> {
-    if let Some(secs) = req.watch_seconds
-        && !(0..=MAX_WATCH_SECONDS).contains(&secs)
-    {
-        return Err(StoreError::BadRequest(format!(
-            "watch_seconds must be between 0 and {MAX_WATCH_SECONDS}"
-        )));
-    }
-    store.with_conn(|conn| {
-        let tx = conn.transaction().map_err(internal)?;
-        require_tower(&tx, tower_id)?;
-        if let Some(secs) = req.watch_seconds {
-            tx.execute(
-                "INSERT INTO controller_state (tower_id, watch_seconds) VALUES (?1, ?2)
-                 ON CONFLICT (tower_id) DO UPDATE SET watch_seconds = excluded.watch_seconds",
-                params![tower_id, secs],
-            )
-            .map_err(internal)?;
-        }
-        let state = read_controller_state(&tx, tower_id)?;
-        tx.commit().map_err(internal)?;
-        Ok(state)
-    })
-}
-
 /// Evaluate server-owned flight conditions for a tower from current SQLite state (pure read).
-/// Machine-only conditions (`unplaced`, `shared`) are never produced here.
 pub(crate) fn evaluate_flight_conditions(
     conn: &Connection,
     tower_id: &str,
@@ -660,8 +439,15 @@ pub(crate) fn evaluate_flight_conditions(
 ) -> Result<Vec<InboxConditionEntry>, StoreError> {
     let mut stmt = conn
         .prepare(
-            "SELECT f.callsign, fs.terminal, fs.launched,
-                    s.presence,
+            "SELECT f.id, f.callsign, COALESCE(past.terminal, ''), fs.launched,
+                    CASE
+                        WHEN past.present = 1 THEN 'live'
+                        WHEN EXISTS (
+                            SELECT 1 FROM sessions s
+                            WHERE s.agent_id = pa.id AND s.terminal IS past.terminal
+                        ) THEN 'ended'
+                        ELSE NULL
+                    END AS presence,
                     fp.state, fp.holds,
                     (
                         SELECT MIN(CASE
@@ -670,26 +456,25 @@ pub(crate) fn evaluate_flight_conditions(
                         END)
                         FROM tickets t
                         WHERE (t.state IN ('claimed', 'blocked')
-                               AND t.holder = (f.tower_id || '/' || f.callsign || '@' || fs.terminal))
+                               AND t.holding_flight_id = f.id)
                            OR (t.place_key = ?2
                                AND t.state = 'ready'
-                               AND t.holder IS NULL
-                               AND t.assigned_to IN (fs.terminal, f.callsign, f.tower_id || '/' || f.callsign || '@' || fs.terminal))
+                               AND t.holder_kind IS NULL
+                               AND t.assigned_flight_id = f.id)
                     ) AS work_since
              FROM flights f
              JOIN flight_state fs ON fs.flight_id = f.id AND fs.status = 'open'
-            LEFT JOIN sessions s
-              ON s.tower_id = f.tower_id AND s.key = (f.tower_id || '/' || f.callsign || '@' || fs.terminal)
-           LEFT JOIN plans fp
-             ON fp.id = (
-                 SELECT fp2.id FROM plans fp2
-                 WHERE fp2.state = 'held'
-                   AND fp2.tower_id = f.tower_id
-                   AND fp2.flight_id = f.callsign
-                 ORDER BY fp2.id DESC LIMIT 1
-             )
+             JOIN agents pa ON pa.flight_id = f.id AND pa.kind = 'pilot'
+             JOIN agent_state past ON past.agent_id = pa.id
+             LEFT JOIN plans fp
+               ON fp.id = (
+                  SELECT fp2.id FROM plans fp2
+                  WHERE fp2.state = 'held'
+                    AND fp2.flight_id = f.id
+                  ORDER BY fp2.id DESC LIMIT 1
+              )
              WHERE f.tower_id = ?1
-             ORDER BY f.callsign ASC, fs.terminal ASC",
+             ORDER BY f.callsign ASC, past.terminal ASC",
         )
         .map_err(internal)?;
     let rows = stmt
@@ -697,174 +482,106 @@ pub(crate) fn evaluate_flight_conditions(
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, Option<String>>(3)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
                 r.get::<_, Option<String>>(4)?,
-                r.get::<_, Option<i64>>(5)?,
+                r.get::<_, Option<String>>(5)?,
                 r.get::<_, Option<i64>>(6)?,
+                r.get::<_, Option<i64>>(7)?,
             ))
         })
         .map_err(internal)?;
 
     let mut out = Vec::new();
     for row in rows {
-        let (flight_id, terminal, launched, presence, plan_state, plan_holds, work_since) =
+        let (flight_id, callsign, terminal, launched, presence, plan_state, plan_holds, work_since) =
             row.map_err(internal)?;
         let (activity, activity_changed_at) = herdr.flight_terminal_activity(
             tower_id,
-            &airport_protocol::Callsign::new(&flight_id),
+            &airport_protocol::Callsign::new(&callsign),
             &terminal,
         );
-        let flight_terminal = format!("{flight_id}@{terminal}");
+        let flight_terminal = format!("{callsign}@{terminal}");
         let entry = match presence.as_deref() {
-            Some("ended") => Some(InboxConditionEntry {
-                flight_terminal,
-                condition: InboxCondition::Ended,
-                hold_number: None,
-            }),
+            Some("ended") => Some((InboxCondition::Ended, None)),
             None if now.saturating_sub(launched) >= clock.unregistered_ms => {
-                Some(InboxConditionEntry {
-                    flight_terminal,
-                    condition: InboxCondition::Unregistered,
-                    hold_number: None,
-                })
+                Some((InboxCondition::Unregistered, None))
             }
             Some("live") if activity == Some(SessionActivity::Blocked) => {
-                Some(InboxConditionEntry {
-                    flight_terminal,
-                    condition: InboxCondition::Blocked,
-                    hold_number: None,
-                })
+                Some((InboxCondition::Blocked, None))
             }
-            Some("live") if activity == Some(SessionActivity::Error) => Some(InboxConditionEntry {
-                flight_terminal,
-                condition: InboxCondition::Error,
-                hold_number: None,
-            }),
-            Some("live") if plan_state.as_deref() == Some("held") => Some(InboxConditionEntry {
-                flight_terminal,
-                condition: InboxCondition::Held,
-                hold_number: plan_holds.filter(|&h| h >= 1),
-            }),
+            Some("live") if activity == Some(SessionActivity::Error) => {
+                Some((InboxCondition::Error, None))
+            }
+            Some("live") if plan_state.as_deref() == Some("held") => {
+                Some((InboxCondition::Held, plan_holds.filter(|&h| h >= 1)))
+            }
             Some("live")
                 if activity == Some(SessionActivity::Idle)
                     && let Some(ws) = work_since
                     && activity_changed_at
                         .is_some_and(|t| now.saturating_sub(t.max(ws)) >= clock.idle_ms) =>
             {
-                Some(InboxConditionEntry {
-                    flight_terminal,
-                    condition: InboxCondition::Idle,
-                    hold_number: None,
-                })
+                Some((InboxCondition::Idle, None))
             }
             _ => None,
         };
-        if let Some(entry) = entry {
-            out.push(entry);
+        if let Some((condition, hold_number)) = entry {
+            out.push(InboxConditionEntry {
+                flight_id: airport_protocol::FlightId::new(flight_id),
+                flight_terminal,
+                condition,
+                hold_number,
+            });
         }
     }
     Ok(out)
 }
 
-/// Compute the controller inbox from a connection without writing anything to SQLite.
-pub(crate) fn read_inbox_conn(
-    conn: &Connection,
-    tower_id: &str,
-    clock: ClockConfig,
-    herdr: &crate::machine::HerdrFeed,
-) -> Result<ControllerInboxResponse, StoreError> {
-    let (tower_place, created_log_cursor): (String, Option<i64>) = conn
-        .query_row(
-            "SELECT place_key, created_log_cursor FROM towers WHERE id = ?1",
-            params![tower_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()
-        .map_err(internal)?
-        .ok_or_else(|| StoreError::NotFound(format!("tower '{tower_id}' not found")))?;
-    let existing: Option<(Option<i64>, Option<i64>)> = conn
-        .query_row(
-            "SELECT log_cursor, message_cursor FROM controller_state WHERE tower_id = ?1",
-            params![tower_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()
-        .map_err(internal)?;
-    let (existing_cursor, existing_message_cursor) = existing.unwrap_or((None, None));
-    let newest = newest_update_id(conn)?;
-    let effective_cursor = existing_cursor.or(created_log_cursor);
-    let (updates, cursor) = match effective_cursor {
-        None => (Vec::new(), newest),
-        Some(after) => {
-            let updates = controller_news(conn, tower_id, &tower_place, after)?;
-            (updates, after.max(newest))
+/// Clears `idle`/`blocked`/`error` ack marks for active-tower flights on `terminals` and returns
+/// the affected active tower IDs.
+pub(crate) fn clear_terminal_activity_marks(
+    store: &Store,
+    terminals: &[String],
+) -> Result<Vec<String>, StoreError> {
+    store.with_conn(|conn| {
+        let tx = conn.transaction().map_err(internal)?;
+        let mut towers = Vec::new();
+        let mut seen = HashSet::new();
+        for terminal in terminals {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT f.tower_id, f.id
+                     FROM flights f
+                     JOIN flight_state fs ON fs.flight_id = f.id
+                     JOIN tower_state ts ON ts.tower_id = f.tower_id
+                     JOIN agents pa ON pa.flight_id = f.id AND pa.kind = 'pilot'
+                     JOIN agent_state ast ON ast.agent_id = pa.id
+                     WHERE ts.ended_at IS NULL AND fs.status = 'open' AND ast.terminal = ?1",
+                )
+                .map_err(internal)?;
+            let flights: Vec<(String, String)> = stmt
+                .query_map(params![terminal], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(internal)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(internal)?;
+            drop(stmt);
+            for (tower_id, flight_id) in flights {
+                tx.execute(
+                    "DELETE FROM controller_condition_acks
+                     WHERE flight_id = ?1
+                       AND condition IN ('idle', 'blocked', 'error')",
+                    params![flight_id],
+                )
+                .map_err(internal)?;
+                if seen.insert(tower_id.clone()) {
+                    towers.push(tower_id);
+                }
+            }
         }
-    };
-    let after_message = existing_message_cursor.unwrap_or(0);
-    let messages = unread_controller_messages(conn, tower_id, after_message)?;
-    let message_cursor = after_message.max(messages.last().map(|m| m.id).unwrap_or(0));
-
-    let conditions = unread_conditions_conn(conn, tower_id, &tower_place, clock, herdr)?;
-
-    let counts = InboxUnreadCounts {
-        total: updates.len() + messages.len() + conditions.len(),
-        updates: updates.len(),
-        messages: messages.len(),
-        conditions: conditions.len(),
-    };
-    Ok(ControllerInboxResponse {
-        counts,
-        updates,
-        messages,
-        conditions,
-        cursor,
-        message_cursor,
-        status: None,
+        tx.commit().map_err(internal)?;
+        Ok(towers)
     })
-}
-
-/// Compute unread server-owned flight conditions for one tower without touching tickets or messages.
-pub(crate) fn unread_conditions_conn(
-    conn: &Connection,
-    tower_id: &str,
-    place_key: &str,
-    clock: ClockConfig,
-    herdr: &crate::machine::HerdrFeed,
-) -> Result<Vec<InboxConditionEntry>, StoreError> {
-    let acked = read_acked_inbox_conditions(conn, tower_id)?;
-    Ok(
-        evaluate_flight_conditions(conn, tower_id, place_key, clock, herdr, now_ms())?
-            .into_iter()
-            .filter(|c| {
-                !acked.iter().any(|a| {
-                    a.flight_terminal == c.flight_terminal
-                        && a.condition == c.condition
-                        && a.hold_number == c.hold_number
-                })
-            })
-            .collect(),
-    )
-}
-
-fn parse_status_presence(s: &str) -> Option<SessionPresence> {
-    match s {
-        "live" => Some(SessionPresence::Live),
-        "ended" => Some(SessionPresence::Ended),
-        _ => None,
-    }
-}
-
-fn parse_ticket_state(s: &str) -> Option<crate::tickets::TicketState> {
-    match s {
-        "new" => Some(crate::tickets::TicketState::New),
-        "ready" => Some(crate::tickets::TicketState::Ready),
-        "claimed" => Some(crate::tickets::TicketState::Claimed),
-        "blocked" => Some(crate::tickets::TicketState::Blocked),
-        "done" => Some(crate::tickets::TicketState::Done),
-        "closed" => Some(crate::tickets::TicketState::Closed),
-        _ => None,
-    }
 }
 
 fn parse_plan_state(s: &str) -> Option<crate::plans::PlanState> {
@@ -884,7 +601,7 @@ pub(crate) fn read_tower_status_conn(
     clock: ClockConfig,
     herdr: &crate::machine::HerdrFeed,
     include_place: bool,
-    pilot_flight_id: Option<&str>,
+    pilot_flight_id: Option<&airport_protocol::FlightId>,
 ) -> Result<TowerStatusResponse, StoreError> {
     let tower: Tower = conn
         .query_row(
@@ -896,32 +613,35 @@ pub(crate) fn read_tower_status_conn(
         .map_err(internal)?
         .ok_or_else(|| StoreError::NotFound(format!("tower '{tower_id}' not found")))?;
 
-    let ctrl_key = format!("controller:{tower_id}");
     let controller_presence = conn
         .query_row(
-            "SELECT presence FROM sessions WHERE tower_id = ?1 AND key = ?2",
-            params![tower_id, ctrl_key],
-            |r| r.get::<_, String>(0),
+            "SELECT ast.present,
+                    EXISTS(SELECT 1 FROM sessions s WHERE s.agent_id = ca.id)
+             FROM agents ca
+             JOIN agent_state ast ON ast.agent_id = ca.id
+             WHERE ca.tower_id = ?1 AND ca.kind = 'controller'",
+            params![tower_id],
+            |r| Ok((r.get::<_, i64>(0)? != 0, r.get::<_, i64>(1)? != 0)),
         )
         .optional()
         .map_err(internal)?
-        .and_then(|s| parse_status_presence(&s))
-        .or_else(|| {
-            tower.controller_terminal_key.as_deref().and_then(|k| {
-                conn.query_row(
-                    "SELECT presence FROM sessions WHERE tower_id = ?1 AND key = ?2",
-                    params![tower_id, k],
-                    |r| r.get::<_, String>(0),
-                )
-                .optional()
-                .ok()
-                .flatten()
-                .and_then(|s| parse_status_presence(&s))
-            })
+        .and_then(|(present, has_session)| {
+            if present {
+                Some(SessionPresence::Live)
+            } else if has_session {
+                Some(SessionPresence::Ended)
+            } else {
+                None
+            }
         });
 
+    let repo_folder = tower
+        .repo
+        .as_ref()
+        .map(|r| r.main.as_str())
+        .unwrap_or(tower.place_key.as_str());
     let place = if include_place {
-        crate::places::store::resolve_place_conn(conn, &tower.folder)
+        crate::places::store::resolve_place_conn(conn, repo_folder)
             .ok()
             .flatten()
     } else {
@@ -935,70 +655,36 @@ pub(crate) fn read_tower_status_conn(
         cond_map.insert(c.flight_terminal, (c.condition, c.hold_number));
     }
 
-    struct StatusTicketRow {
-        id: i64,
-        title: String,
-        state: String,
-        holder: Option<String>,
-        assigned_to: Option<String>,
-        place_key: String,
-        done_by: Option<String>,
-    }
     struct StatusSessionRow {
         run_id: String,
         worktree: Option<String>,
-        presence: String,
-        presence_changed_at: Option<i64>,
+        started_at: i64,
+        ended_at: Option<i64>,
         omp_session_id: Option<String>,
     }
 
-    let mut ticket_stmt = conn
-        .prepare(
-            "SELECT t.id, t.title, t.state, t.holder, t.assigned_to, t.place_key
-             FROM tickets t
-             WHERE t.state != 'closed'
-              AND (t.place_key = ?1 OR substr(t.holder, 1, length(?2) + 1) = (?2 || '/'))
-             ORDER BY t.id ASC",
-        )
-        .map_err(internal)?;
-    let mut ticket_rows: Vec<StatusTicketRow> = ticket_stmt
-        .query_map(params![tower.place_key, tower_id], |r| {
-            Ok(StatusTicketRow {
-                id: r.get(0)?,
-                title: r.get(1)?,
-                state: r.get(2)?,
-                holder: r.get(3)?,
-                assigned_to: r.get(4)?,
-                place_key: r.get(5)?,
-                done_by: None,
-            })
-        })
-        .map_err(internal)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(internal)?;
-    drop(ticket_stmt);
-    for row in &mut ticket_rows {
-        if row.state == "done" {
-            row.done_by = crate::tickets::reserved::latest_done_author(conn, row.id)?;
-        }
-    }
+    let ticket_rows =
+        crate::tickets::actors::load_tower_status_tickets(conn, &tower.place_key, tower_id)?;
 
     let flight_records = list_flights_conn(conn, tower_id)?;
     let mut flights = Vec::with_capacity(flight_records.len());
     for fr in flight_records {
-        let sk = format!("{tower_id}/{}@{}", fr.callsign, fr.terminal);
         let ft = format!("{}@{}", fr.callsign, fr.terminal);
         let sess: Option<StatusSessionRow> = conn
             .query_row(
-                "SELECT run_id, worktree, presence, presence_changed_at, omp_session_id
-                 FROM sessions WHERE tower_id = ?1 AND key = ?2",
-                params![tower_id, sk],
+                "SELECT s.run_id, s.worktree, s.started_at, s.ended_at, s.omp_session_id
+                 FROM sessions s
+                 WHERE s.agent_id = ?1
+                   AND (s.ended_at IS NULL OR s.terminal = ?2)
+                 ORDER BY (s.ended_at IS NULL) DESC, s.started_at DESC, s.rowid DESC
+                 LIMIT 1",
+                params![fr.pilot_agent_id.as_str(), fr.terminal.as_str()],
                 |r| {
                     Ok(StatusSessionRow {
                         run_id: r.get(0)?,
                         worktree: r.get(1)?,
-                        presence: r.get(2)?,
-                        presence_changed_at: r.get(3)?,
+                        started_at: r.get(2)?,
+                        ended_at: r.get(3)?,
                         omp_session_id: r.get(4)?,
                     })
                 },
@@ -1015,7 +701,12 @@ pub(crate) fn read_tower_status_conn(
             omp_id,
         ) = match sess {
             Some(s) => {
-                let parsed_presence = parse_status_presence(&s.presence);
+                let parsed_presence = if s.ended_at.is_none() {
+                    Some(SessionPresence::Live)
+                } else {
+                    Some(SessionPresence::Ended)
+                };
+                let presence_changed_at = s.ended_at.or(Some(s.started_at));
                 let (act, act_at) = if parsed_presence == Some(SessionPresence::Ended) {
                     (None, None)
                 } else {
@@ -1025,7 +716,7 @@ pub(crate) fn read_tower_status_conn(
                     Some(s.run_id),
                     s.worktree,
                     parsed_presence,
-                    s.presence_changed_at,
+                    presence_changed_at,
                     act,
                     act_at,
                     s.omp_session_id,
@@ -1033,7 +724,7 @@ pub(crate) fn read_tower_status_conn(
             }
             None => (None, None, None, None, None, None, None),
         };
-        let can_see_plan = pilot_flight_id.is_none_or(|pfid| pfid == fr.callsign.as_str());
+        let can_see_plan = pilot_flight_id.is_none_or(|pfid| *pfid == fr.id);
         let plan = if can_see_plan {
             let row = conn
                 .query_row(
@@ -1043,12 +734,11 @@ pub(crate) fn read_tower_status_conn(
                                AND s.state NOT IN ('completed', 'dropped')
                              ORDER BY s.position ASC
                              LIMIT 1)
-                     FROM plans p
-                     WHERE p.tower_id = ?1
-                       AND p.flight_id = ?2
-                     ORDER BY p.state IN ('active', 'held') DESC, p.id DESC
-                     LIMIT 1",
-                    params![tower_id, fr.callsign.as_str()],
+                    FROM plans p
+                    WHERE p.flight_id = ?1
+                    ORDER BY p.state IN ('active', 'held') DESC, p.id DESC
+                    LIMIT 1",
+                    params![fr.id.as_str()],
                     |r| {
                         Ok((
                             r.get::<_, i64>(0)?,
@@ -1077,20 +767,14 @@ pub(crate) fn read_tower_status_conn(
             .map(|&(c, h)| (Some(c), h))
             .unwrap_or((None, None));
 
-        let flight_holder_prefix = format!("{tower_id}/{}@", fr.callsign);
         let mut holds = Vec::new();
         let mut assigned = Vec::new();
         for row in &ticket_rows {
-            let Some(st) = parse_ticket_state(&row.state) else {
-                continue;
-            };
+            let st = row.state;
             if matches!(
                 st,
                 crate::tickets::TicketState::Claimed | crate::tickets::TicketState::Blocked
-            ) && row
-                .holder
-                .as_deref()
-                .is_some_and(|h| h.starts_with(&flight_holder_prefix))
+            ) && row.holding_flight_id.as_ref() == Some(&fr.id)
             {
                 holds.push(TowerStatusTicketRef {
                     id: row.id,
@@ -1100,11 +784,7 @@ pub(crate) fn read_tower_status_conn(
                     done_by: row.done_by.clone(),
                 });
             }
-            if row.place_key == tower.place_key
-                && row.assigned_to.as_deref().is_some_and(|a| {
-                    a == fr.terminal.as_str() || a == fr.callsign.as_str() || a == sk.as_str()
-                })
-            {
+            if row.place_key == tower.place_key && row.assigned_flight_id.as_ref() == Some(&fr.id) {
                 assigned.push(TowerStatusTicketRef {
                     id: row.id,
                     title: row.title.clone(),
@@ -1147,9 +827,7 @@ pub(crate) fn read_tower_status_conn(
         if row.place_key != tower.place_key {
             continue;
         }
-        let Some(st) = parse_ticket_state(&row.state) else {
-            continue;
-        };
+        let st = row.state;
         let item = TowerStatusTicketRef {
             id: row.id,
             title: row.title,
@@ -1158,7 +836,7 @@ pub(crate) fn read_tower_status_conn(
             done_by: row.done_by,
         };
         match st {
-            crate::tickets::TicketState::Ready if row.holder.is_none() => ready.push(item),
+            crate::tickets::TicketState::Ready if !row.has_holder => ready.push(item),
             crate::tickets::TicketState::New => fresh.push(item),
             crate::tickets::TicketState::Done => done.push(item),
             _ => {}
@@ -1168,8 +846,12 @@ pub(crate) fn read_tower_status_conn(
     Ok(TowerStatusResponse {
         tower_id: tower.id,
         label: Some(tower.label),
-        place_key: tower.place_key,
-        place_path: tower.folder,
+        place_key: tower.place_key.clone(),
+        place_path: tower
+            .repo
+            .as_ref()
+            .map(|r| r.main.clone())
+            .unwrap_or(tower.place_key),
         server_commit: env!("AIRPORT_SERVER_COMMIT").to_string(),
         controller_presence,
         place,
@@ -1184,7 +866,7 @@ pub fn get_tower_status(
     clock: ClockConfig,
     herdr: &crate::machine::HerdrFeed,
     include_place: bool,
-    pilot_flight_id: Option<&str>,
+    pilot_flight_id: Option<&airport_protocol::FlightId>,
 ) -> Result<TowerStatusResponse, StoreError> {
     store.with_conn(|conn| {
         read_tower_status_conn(conn, tower_id, clock, herdr, include_place, pilot_flight_id)
@@ -1206,161 +888,6 @@ pub fn get_controller_inbox(
             )?);
         }
         Ok(inbox)
-    })
-}
-
-pub fn mark_inbox_read(
-    store: &Store,
-    tower_id: &str,
-    clock: ClockConfig,
-    herdr: &crate::machine::HerdrFeed,
-    req: MarkInboxReadRequest,
-) -> Result<InboxUnreadCounts, StoreError> {
-    if let Some(c) = req.cursor
-        && c < 0
-    {
-        return Err(StoreError::BadRequest("cursor must be 0 or greater".into()));
-    }
-    if let Some(mc) = req.message_cursor
-        && mc < 0
-    {
-        return Err(StoreError::BadRequest(
-            "message_cursor must be 0 or greater".into(),
-        ));
-    }
-    for entry in req.conditions.iter().chain(req.cleared_conditions.iter()) {
-        validate_inbox_condition_entry(entry)?;
-    }
-    store.with_conn(|conn| {
-        let tx = conn.transaction().map_err(internal)?;
-        let (tower_place, created_log_cursor): (String, Option<i64>) = tx
-            .query_row(
-                "SELECT place_key, created_log_cursor FROM towers WHERE id = ?1",
-                params![tower_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()
-            .map_err(internal)?
-            .ok_or_else(|| StoreError::NotFound(format!("tower '{tower_id}' not found")))?;
-        let newest_update = newest_update_id(&tx)?;
-        let clamped_cursor = req.cursor.map(|c| c.min(newest_update));
-        let newest_message = newest_message_id(&tx, tower_id)?;
-        let clamped_message_cursor = req.message_cursor.map(|mc| mc.min(newest_message));
-        if clamped_cursor.is_some() || clamped_message_cursor.is_some() {
-            let init_log_cursor = match (clamped_cursor, created_log_cursor) {
-                (Some(c), Some(created)) => Some(c.max(created)),
-                (Some(c), None) => Some(c),
-                (None, Some(created)) => Some(created),
-                (None, None) => None,
-            };
-            tx.execute(
-                "INSERT INTO controller_state (tower_id, log_cursor, message_cursor) VALUES (?1, ?2, ?3)
-                 ON CONFLICT (tower_id) DO UPDATE SET
-                     log_cursor = CASE
-                         WHEN ?4 IS NULL THEN log_cursor
-                         ELSE MAX(COALESCE(log_cursor, ?5, 0), ?4)
-                     END,
-                     message_cursor = CASE
-                         WHEN excluded.message_cursor IS NULL THEN message_cursor
-                         ELSE MAX(COALESCE(message_cursor, 0), excluded.message_cursor)
-                     END",
-                params![
-                    tower_id,
-                    init_log_cursor,
-                    clamped_message_cursor,
-                    clamped_cursor,
-                    created_log_cursor,
-                ],
-            )
-            .map_err(internal)?;
-        }
-        if !req.conditions.is_empty() {
-            let current = evaluate_flight_conditions(&tx, tower_id, &tower_place, clock, herdr, now_ms())?;
-            for entry in &req.conditions {
-                let still_active = current.iter().any(|c| {
-                    c.flight_terminal == entry.flight_terminal
-                        && c.condition == entry.condition
-                        && c.hold_number == entry.hold_number
-                });
-                if !still_active {
-                    continue;
-                }
-                tx.execute(
-                    "INSERT OR REPLACE INTO flight_conditions (tower_id, flight_terminal, condition, hold_number)
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![
-                        tower_id,
-                        entry.flight_terminal,
-                        inbox_condition_to_str(entry.condition),
-                        entry.hold_number,
-                    ],
-                )
-                .map_err(internal)?;
-            }
-        }
-        for entry in &req.cleared_conditions {
-            tx.execute(
-                "DELETE FROM flight_conditions
-                 WHERE tower_id = ?1
-                   AND flight_terminal = ?2
-                   AND condition = ?3
-                   AND hold_number IS ?4",
-                params![
-                    tower_id,
-                    entry.flight_terminal,
-                    inbox_condition_to_str(entry.condition),
-                    entry.hold_number,
-                ],
-            )
-            .map_err(internal)?;
-        }
-        let counts = read_inbox_conn(&tx, tower_id, clock, herdr)?.counts;
-        tx.commit().map_err(internal)?;
-        Ok(counts)
-    })
-}
-
-/// Clears `idle`/`blocked`/`error` ack marks for active-tower flights on `terminals` and returns
-/// the affected active tower IDs.
-pub(crate) fn clear_terminal_activity_marks(
-    store: &Store,
-    terminals: &[String],
-) -> Result<Vec<String>, StoreError> {
-    store.with_conn(|conn| {
-        let tx = conn.transaction().map_err(internal)?;
-        let mut towers = Vec::new();
-        let mut seen = HashSet::new();
-        for terminal in terminals {
-            let mut stmt = tx
-                .prepare(
-                    "SELECT f.tower_id, f.callsign FROM flights f
-                     JOIN flight_state fs ON fs.flight_id = f.id
-                     JOIN tower_state ts ON ts.tower_id = f.tower_id
-                     WHERE ts.ended_at IS NULL AND fs.status = 'open' AND fs.terminal = ?1",
-                )
-                .map_err(internal)?;
-            let flights: Vec<(String, String)> = stmt
-                .query_map(params![terminal], |r| Ok((r.get(0)?, r.get(1)?)))
-                .map_err(internal)?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(internal)?;
-            drop(stmt);
-            for (tower_id, flight_id) in flights {
-                let ft = format!("{flight_id}@{terminal}");
-                tx.execute(
-                    "DELETE FROM flight_conditions
-                     WHERE tower_id = ?1 AND flight_terminal = ?2
-                       AND condition IN ('idle', 'blocked', 'error')",
-                    params![tower_id, ft],
-                )
-                .map_err(internal)?;
-                if seen.insert(tower_id.clone()) {
-                    towers.push(tower_id);
-                }
-            }
-        }
-        tx.commit().map_err(internal)?;
-        Ok(towers)
     })
 }
 
@@ -1396,7 +923,6 @@ pub fn get_scrub_context(
             &mut seen_paths,
             Some(tower.place_key.clone()),
         );
-        push_unique(&mut place_paths, &mut seen_paths, Some(tower.folder));
         push_unique(&mut place_paths, &mut seen_paths, tower.space_folder);
         if let Some(repo) = &tower.repo {
             push_unique(&mut place_paths, &mut seen_paths, Some(repo.main.clone()));
@@ -1414,8 +940,10 @@ pub fn get_scrub_context(
 
         let mut stmt = conn
             .prepare(
-                "SELECT worktree FROM sessions
-                 WHERE tower_id = ?1 AND worktree IS NOT NULL ORDER BY rowid DESC",
+                "SELECT s.worktree FROM sessions s
+                 JOIN agents a ON a.id = s.agent_id
+                 WHERE a.tower_id = ?1 AND s.worktree IS NOT NULL
+                 ORDER BY s.started_at DESC, s.rowid DESC",
             )
             .map_err(internal)?;
         let mut rows = stmt.query(params![tower_id]).map_err(internal)?;
@@ -1607,13 +1135,11 @@ mod tests {
             .create_tower(
                 CreateTowerRequest {
                     place_key: "/work/repo".into(),
-                    folder: None,
                     label: None,
                     reports_enabled: None,
                     workspace_id: None,
                     space_folder: None,
                     repo: None,
-                    controller_terminal_key: None,
                     controller: None,
                 },
                 &tx,
@@ -1623,16 +1149,18 @@ mod tests {
             &store,
             MintTokenRequest {
                 role: TokenRole::Controller,
+                agent_id: None,
                 tower_id: Some(tower.id.clone()),
                 flight_id: None,
-                terminal_key: Some(format!("controller:{}", tower.id)),
             },
         )
         .unwrap();
         let human = crate::auth::AuthIdentity {
             role: TokenRole::Human,
+            agent_id: None,
             tower_id: None,
             flight_id: None,
+            flight_callsign: None,
             terminal_key: None,
         };
         revoke_token(&store, &minted.token_id, &human).unwrap();

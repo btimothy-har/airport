@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Database } from "bun:sqlite";
 import { cleanupTestServers, mkHome, startServer } from "../../testing/server.ts";
 
 afterEach(cleanupTestServers);
@@ -25,7 +24,18 @@ const api = (url: string, token: string | null, method: string, route: string, b
 	});
 
 async function mintToken(url: string, human: string, role: "controller" | "pilot", towerId: string, terminalKey: string, flightId?: string): Promise<string> {
-	const res = await api(url, human, "POST", "/api/v1/tokens", { role, tower_id: towerId, flight_id: flightId ?? null, terminal_key: terminalKey });
+	let resolvedFlightId: string | null = flightId ?? null;
+	if (role === "pilot" && flightId) {
+		const fl = await api(url, human, "POST", `/api/v1/towers/${towerId}/flights`, {
+			callsign: flightId, title: flightId, charter: "c", terminal: terminalKey, launched: 1000,
+			repo: { key: `/work/${towerId}`, label: "repo", main: `/work/${towerId}` },
+			copy: { kind: "full", path: `/work/${towerId}/wt-${flightId}`, branch: `wt/${flightId}`, base: "main" },
+		});
+		expect(fl.status).toBe(201);
+		const flBody = (await fl.json()) as { id: string };
+		resolvedFlightId = flBody.id;
+	}
+	const res = await api(url, human, "POST", "/api/v1/tokens", { role, tower_id: towerId, flight_id: resolvedFlightId });
 	expect(res.status).toBe(201);
 	const body = (await res.json()) as { token_file: string };
 	return fs.readFileSync(body.token_file, "utf8").trim();
@@ -94,7 +104,7 @@ describe("server place settings", () => {
 
 	test("authorization enforces human-only writes/list, controller own-folder resolve only, and pilot 403", async () => {
 		const srv = await startServer(mkHome());
-		const towerRes = await api(srv.url, srv.humanToken, "POST", "/api/v1/towers", { place_key: "/repos/alpha/areas/team-a", folder: "/repos/alpha/areas/team-a" });
+		const towerRes = await api(srv.url, srv.humanToken, "POST", "/api/v1/towers", { place_key: "/repos/alpha/areas/team-a" });
 		expect(towerRes.status).toBe(201);
 		const { id: sp1 } = (await towerRes.json()) as { id: string };
 		const ctrl = await mintToken(srv.url, srv.humanToken, "controller", sp1, `controller:${sp1}`);
@@ -217,10 +227,10 @@ describe("server place settings", () => {
 		}
 	});
 
-	test("WorkingCopyRecord round-trips kind and subfolder and reads legacy rows without kind as full", async () => {
+	test("WorkingCopyRecord round-trips kind and subfolder and rejects invalid subfolder", async () => {
 		const home = mkHome();
 		const srv = await startServer(home);
-		const towerRes = await api(srv.url, srv.humanToken, "POST", "/api/v1/towers", { place_key: "/repos/alpha/areas/team-a", folder: "/repos/alpha/areas/team-a" });
+		const towerRes = await api(srv.url, srv.humanToken, "POST", "/api/v1/towers", { place_key: "/repos/alpha/areas/team-a" });
 		expect(towerRes.status).toBe(201);
 		const { id: sp1 } = (await towerRes.json()) as { id: string };
 
@@ -230,16 +240,16 @@ describe("server place settings", () => {
 			repo: { key: "/repos/alpha/.git", label: "alpha", main: "/repos/alpha" },
 			launched: 1000,
 		};
-		const put = await api(srv.url, srv.humanToken, "PUT", `/api/v1/towers/${sp1}/flights/heron-10`, {
+		const put = await api(srv.url, srv.humanToken, "POST", `/api/v1/towers/${sp1}/flights`, {
 			...baseFlight,
 			callsign: "heron-10",
 			terminal: "t1",
 			copy: { kind: "partial", path: "/wt/alpha/stamp-1", branch: "wt/stamp-1", base: "refs/remotes/origin/main", subfolder: "areas/team-a" },
 		});
-		expect(put.status).toBe(200);
+		expect(put.status).toBe(201);
 		expect(await put.json()).toMatchObject({ copy: { kind: "partial", subfolder: "areas/team-a" } });
 
-		const badSub = await api(srv.url, srv.humanToken, "PUT", `/api/v1/towers/${sp1}/flights/heron-11`, {
+		const badSub = await api(srv.url, srv.humanToken, "POST", `/api/v1/towers/${sp1}/flights`, {
 			...baseFlight,
 			callsign: "heron-11",
 			terminal: "t2",
@@ -247,22 +257,9 @@ describe("server place settings", () => {
 		});
 		expect(badSub.status).toBe(400);
 
-		const db = new Database(path.join(home, "airport.db"));
-		db.run(
-			"INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, effort, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)",
-			["fl_0000000000000012", sp1, "heron-12", "Second", "Second", JSON.stringify(baseFlight.repo), 1002],
-		);
-		db.run(
-			"INSERT INTO flight_state (flight_id, status, copy_json, terminal, launched, closed_at) VALUES (?, 'open', ?, ?, ?, NULL)",
-			["fl_0000000000000012", JSON.stringify({ path: "/wt/second", branch: "wt/second", base: "refs/heads/main" }), "t3", 1002],
-		);
-		db.close();
-
 		const list = await api(srv.url, srv.humanToken, "GET", `/api/v1/towers/${sp1}/flights`);
 		expect(list.status).toBe(200);
 		const flights = ((await list.json()) as { flights: { id: string; callsign: string; copy: { kind: string; subfolder?: string } }[] }).flights;
 		expect(flights.find(f => f.callsign === "heron-10")?.copy).toMatchObject({ kind: "partial", subfolder: "areas/team-a" });
-		expect(flights.find(f => f.callsign === "heron-12")?.copy).toMatchObject({ kind: "full" });
-		expect(flights.find(f => f.callsign === "heron-12")?.copy.subfolder).toBeUndefined();
 	});
 });

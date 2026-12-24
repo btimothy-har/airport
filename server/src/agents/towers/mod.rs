@@ -1,4 +1,5 @@
 pub mod contract;
+pub mod inbox_store;
 pub mod notifier;
 pub mod routes;
 pub mod store;

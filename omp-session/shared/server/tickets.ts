@@ -1,6 +1,6 @@
 /** Server implementation of the `tickets` domain over `client.tickets`. */
 import { type AirportClient, ClientError } from "../../../client/index.ts";
-import { requireUpdateKind, toListedTicket, toTicket, toTicketView } from "../../../core/store/server-map.ts";
+import { toListedTicket, toTicket, toTicketView } from "../../../core/store/server-map.ts";
 import { type LabelInUse, TicketError } from "../../../core/store/tickets/types.ts";
 import type { SessionStore } from "../store.ts";
 import { ruleRefusalMessage } from "./index.ts";
@@ -72,7 +72,6 @@ export function serverTickets(client: AirportClient): TicketsDomain {
 			try {
 				const created = await client.tickets.create({
 					place_key: input.repo,
-					place_label: input.repoLabel,
 					title: input.title,
 					body: input.body,
 					...(input.parent !== undefined ? { parent: input.parent } : {}),
@@ -114,10 +113,7 @@ export function serverTickets(client: AirportClient): TicketsDomain {
 			if (!text.trim()) throw new TicketError("a note needs a text");
 			try {
 				const current = await client.tickets.get(id);
-				const lastClaimIdx = current.updates.findLastIndex(u => {
-					const kind = requireUpdateKind(u);
-					return kind === "claim" || kind === "takeover";
-				});
+				const lastClaimIdx = current.updates.findLastIndex(u => u.kind === "claim" || u.kind === "takeover");
 				const firstNoteAfterClaim =
 					lastClaimIdx >= 0 &&
 					current.updates[lastClaimIdx].author === by &&

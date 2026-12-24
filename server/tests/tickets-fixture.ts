@@ -9,6 +9,7 @@ type ErrBody = components["schemas"]["ErrorResponse"];
 type MintResp = components["schemas"]["MintTokenResponse"];
 type Ticket = components["schemas"]["Ticket"];
 type PostTicketUpdateResponse = components["schemas"]["PostTicketUpdateResponse"];
+type ServerEvent = components["schemas"]["ServerEvent"];
 
 const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../../target/debug/airport-server");
 
@@ -29,8 +30,40 @@ export async function api<T>(
 	return { status: res.status, body: (res.status === 204 ? undefined : await res.json()) as T };
 }
 
+export async function setFlightTerminal(
+	url: string,
+	adminTok: string,
+	towerId: string,
+	flightId: string,
+	terminal: string,
+): Promise<string> {
+	const body = {
+		callsign: flightId,
+		title: flightId,
+		charter: "c",
+		terminal,
+		launched: Date.now(),
+		repo: { key: `/work/repo-${towerId}`, label: "repo", main: `/work/repo-${towerId}` },
+		copy: { kind: "full", path: `/tmp/wt-${flightId}`, branch: `wt/${flightId}`, base: "main" },
+	};
+	const existing = (await api<{ flights: Array<{ id: string; callsign: string; status: string }> }>(
+		url, `/api/v1/towers/${towerId}/flights`, "GET", bearer(adminTok),
+	)).body.flights?.find((f) => f.callsign === flightId && f.status === "open");
+	const fl = existing
+		? await api<{ id: string }>(url, `/api/v1/towers/${towerId}/flights/${existing.id}`, "PUT", bearer(adminTok), body)
+		: await api<{ id: string }>(url, `/api/v1/towers/${towerId}/flights`, "POST", bearer(adminTok), body);
+	expect(fl.status).toBe(existing ? 200 : 201);
+	return fl.body.id;
+}
+
 export async function mintToken(url: string, adminTok: string, body: Record<string, unknown>): Promise<string> {
-	const r = await api<MintResp>(url, "/api/v1/tokens", "POST", bearer(adminTok), body);
+	const { terminal_key, ...reqBody } = body;
+	if (reqBody.role === "pilot" && typeof reqBody.tower_id === "string" && typeof reqBody.flight_id === "string" && !reqBody.flight_id.startsWith("fl_")) {
+		const list = await api<{ flights: Array<{ id: string; callsign: string; status: string }> }>(url, `/api/v1/towers/${reqBody.tower_id}/flights`, "GET", bearer(adminTok));
+		const existing = list.status === 200 ? list.body.flights.find(f => f.callsign === reqBody.flight_id && f.status === "open") : undefined;
+		reqBody.flight_id = existing ? existing.id : await setFlightTerminal(url, adminTok, reqBody.tower_id, reqBody.flight_id, typeof terminal_key === "string" ? terminal_key : "p1");
+	}
+	const r = await api<MintResp>(url, "/api/v1/tokens", "POST", bearer(adminTok), reqBody);
 	expect(r.status).toBe(201);
 	return fs.readFileSync(r.body.token_file, "utf8").trim();
 }
@@ -39,16 +72,42 @@ export async function mkTower(url: string, tok: string, placeKeyOrSlug = "/work/
 	const placeKey = placeKeyOrSlug.startsWith("/") ? placeKeyOrSlug : `/work/repo-${placeKeyOrSlug}`;
 	const r = await api<{ id: string }>(url, "/api/v1/towers", "POST", bearer(tok), {
 		place_key: placeKey,
-		folder: placeKey,
 	});
 	expect(r.status).toBe(201);
 	return r.body.id;
 }
 
+export async function mkFlight(
+	url: string,
+	tok: string,
+	towerId: string,
+	callsign: string,
+	terminal: string,
+	repoKey = "/work/repo-t1",
+): Promise<{ id: string; callsign: string; pilot_agent_id: string }> {
+	const r = await api<{ id: string; callsign: string; pilot_agent_id: string }>(
+		url,
+		`/api/v1/towers/${towerId}/flights`,
+		"POST",
+		bearer(tok),
+		{
+			callsign,
+			title: callsign,
+			charter: "work",
+			repo: { key: repoKey, label: "Repo", main: repoKey, folder: null },
+			effort: "med",
+			terminal,
+			launched: Date.now(),
+			copy: { kind: "full", path: "/tmp/wt", branch: "wt/a", base: "main" },
+		},
+	);
+	expect(r.status).toBe(201);
+	return r.body;
+}
+
 export async function mkTicket(url: string, tok: string, overrides: Record<string, unknown> = {}): Promise<Ticket> {
 	const r = await api<Ticket>(url, "/api/v1/tickets", "POST", bearer(tok), {
 		place_key: "/work/repo-t1",
-		place_label: "Repo T1",
 		title: "Work item",
 		body: "Details",
 		...overrides,
@@ -147,6 +206,7 @@ export function createTicketHarness(prefix: string) {
 			tower_id: t2,
 			terminal_key: "ctrl2",
 		});
+		await mkFlight(s.url, ctrl2, t2, "f9", "term9", "/work/repo-t2");
 		const pilot2 = await mintToken(s.url, s.humanToken, {
 			role: "pilot",
 			tower_id: t2,
@@ -157,4 +217,62 @@ export function createTicketHarness(prefix: string) {
 	}
 
 	return { startServer, setupWorld, cleanup };
+}
+
+export async function flightId(url: string, tok: string, towerId: string, callsign: string): Promise<string> {
+	const r = await api<{ flights: Array<{ id: string; callsign: string; status: string }> }>(
+		url,
+		`/api/v1/towers/${towerId}/flights`,
+		"GET",
+		bearer(tok),
+	);
+	expect(r.status).toBe(200);
+	return r.body.flights.find(f => f.callsign === callsign && f.status === "open")!.id;
+}
+
+export async function openSse(url: string, tok: string, scope?: string) {
+	const ac = new AbortController();
+	const qs = scope ? `?scope=${encodeURIComponent(scope)}` : "";
+	const res = await fetch(`${url}/api/v1/events${qs}`, {
+		headers: { authorization: `Bearer ${tok}` },
+		signal: ac.signal,
+	});
+	expect(res.status).toBe(200);
+	const reader = res.body!.getReader();
+	const dec = new TextDecoder();
+	let buf = "";
+
+	async function nextEvent(timeoutMs = 3000): Promise<ServerEvent> {
+		const timer = setTimeout(() => ac.abort(), timeoutMs);
+		try {
+			while (true) {
+				const sep = buf.indexOf("\n\n");
+				if (sep !== -1) {
+					const raw = buf.slice(0, sep);
+					buf = buf.slice(sep + 2);
+					if (!raw.trim() || raw.startsWith(":")) continue;
+					for (const line of raw.split("\n")) {
+						if (!line.startsWith("data:")) continue;
+						const ev = JSON.parse(line.slice(5).trim()) as ServerEvent;
+						if (ev.type !== "inbox_unread_updated") return ev;
+					}
+				}
+				const { value, done } = await reader.read();
+				if (done) throw new Error("SSE stream closed before expected event");
+				buf += dec.decode(value, { stream: true });
+			}
+		} finally {
+			clearTimeout(timer);
+		}
+	}
+
+	return {
+		nextEvent,
+		close: () => {
+			ac.abort();
+			reader.cancel().catch(() => {
+				// Best-effort cleanup: stream may already be aborted.
+			});
+		},
+	};
 }

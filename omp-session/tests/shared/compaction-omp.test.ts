@@ -153,9 +153,9 @@ describe("live pinned omp automatic compaction checkpoint capture", () => {
 
 		const server = await startServer(mkHome());
 		const human = createClient({ baseUrl: readUrlFile(server.urlFile), tokenFile: server.humanTokenFile });
-		const tower = await human.agents.createTower({ place_key: placeKey, folder: repo, label: "team" });
+		const tower = await human.agents.createTower({ place_key: placeKey, label: "team" });
 		await human.agents.updateTower(tower.id, { repo: { key: placeKey, label: "team", main: repo } });
-		const controllerMint = await mintTokenFile(server, { role: "controller", tower_id: tower.id, terminal_key: `controller:${tower.id}` });
+		const controllerMint = await mintTokenFile(server, { role: "controller", tower_id: tower.id });
 
 		fs.writeFileSync(
 			path.join(agentDir, "config.yml"),
@@ -225,7 +225,9 @@ describe("live pinned omp automatic compaction checkpoint capture", () => {
 		expect(listed.checkpoints).toHaveLength(1);
 		expect(listed.more).toBe(0);
 		const summary = listed.checkpoints[0]!;
-		expect(summary).toMatchObject({ seq: 1, reason: "threshold", session_key: `controller:${tower.id}`, flight_id: null });
+		expect(summary).toMatchObject({ seq: 1, reason: "threshold", session_key: `controller:${tower.id}` });
+		expect(summary.flight_id ?? null).toBeNull();
+		expect(summary.callsign ?? null).toBeNull();
 		expect(summary.compaction_entry_id.length).toBeGreaterThan(0);
 		expect((summary.omp_session_id ?? "").length).toBeGreaterThan(0);
 

@@ -7,6 +7,7 @@ import {
 	bearer,
 	createTicketHarness,
 	mintToken,
+	mkFlight,
 	mkTicket,
 	mkTower,
 	postUpdate,
@@ -21,8 +22,8 @@ type ScrubContextResponse = components["schemas"]["ScrubContextResponse"];
 const { startServer, setupWorld, cleanup } = createTicketHarness("airport-tickets-news-");
 afterEach(cleanup);
 
-async function putFlight(url: string, tok: string, towerId: string, flightId: string, repoKey: string) {
-	const r = await api(url, `/api/v1/towers/${towerId}/flights/${flightId}`, "PUT", bearer(tok), {
+async function putFlight(url: string, tok: string, towerId: string, flightId: string, repoKey: string): Promise<string> {
+	const r = await api<{ id: string }>(url, `/api/v1/towers/${towerId}/flights`, "POST", bearer(tok), {
 		callsign: flightId,
 		title: `Work ${flightId}`,
 		charter: `Charter ${flightId}`,
@@ -30,59 +31,61 @@ async function putFlight(url: string, tok: string, towerId: string, flightId: st
 		effort: "med",
 		terminal: `term-${flightId}`,
 		launched: 1700000000000,
-		copy: { path: `/tmp/wt/${flightId}`, branch: `wt/${flightId}`, base: "refs/remotes/origin/main" },
+		copy: { kind: "full", path: `/tmp/wt/${flightId}`, branch: `wt/${flightId}`, base: "refs/remotes/origin/main" },
 	});
-	expect(r.status).toBe(200);
+	expect(r.status).toBe(201);
+	return r.body.id;
 }
 
+async function flightId(url: string, tok: string, towerId: string, callsign: string): Promise<string> {
+	const r = await api<{ flights: Array<{ id: string; callsign: string; status: string }> }>(
+		url,
+		`/api/v1/towers/${towerId}/flights`,
+		"GET",
+		bearer(tok),
+	);
+	expect(r.status).toBe(200);
+	return r.body.flights.find(f => f.callsign === callsign && f.status === "open")!.id;
+}
 async function setupNewsHistory() {
 	const w = await setupWorld();
 	const t1b = await mkTower(w.url, w.humanToken, "/work/repo-t1b");
-	await putFlight(w.url, w.ctrl1, w.t1, "falcon-1", "/work/repo-t2");
-	// Legacy history includes away tickets written by this tower and an update on a since-closed ticket.
+	const ctrl1b = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: t1b, terminal_key: "ctrl-t1b" });
+	await mkFlight(w.url, ctrl1b, t1b, "fb", "termb", "/work/repo-t1b");
+	const falconId = await putFlight(w.url, w.ctrl1, w.t1, "falcon-1", "/work/repo-t2");
 	const db = new Database(path.join(w.home, "airport.db"));
 	try {
+		const ag = (sql: string, ...p: string[]) => db.query<{ id: string }, string[]>(sql).get(...p)!.id;
+		const agC1 = ag("SELECT id FROM agents WHERE tower_id = ?1 AND kind = 'controller'", w.t1);
+		const agP1 = ag("SELECT a.id FROM agents a JOIN flights f ON f.id = a.flight_id WHERE a.tower_id = ?1 AND f.callsign = 'f1'", w.t1);
+		const agP2 = ag("SELECT a.id FROM agents a JOIN flights f ON f.id = a.flight_id WHERE a.tower_id = ?1 AND f.callsign = 'f9'", w.t2);
+		const agPb = ag("SELECT a.id FROM agents a JOIN flights f ON f.id = a.flight_id WHERE a.tower_id = ?1 AND f.callsign = 'fb'", t1b);
 		db.exec(`
-			WITH history(id, place_key, title, state, filed_by) AS (VALUES
-				(1, '/work/repo-t1', 'Pilot filing', 'claimed', '${t1b}/fb@termb'),
-				(2, '/work/repo-t1', 'Other pilot reports', 'ready', 'human'),
-				(3, '/work/repo-t1', 'Same-state done', 'done', 'human'),
-				(4, '/work/repo-t1', 'Ordinary promotion', 'ready', 'human'),
-				(5, '/work/repo-t2', 'Done away', 'done', 'controller:${w.t1}'),
-				(7, '/work/repo-t1', 'Human filing', 'new', 'human'),
-				(8, '/work/repo-t1', 'Closed after done', 'closed', 'human')
-			)
-			INSERT INTO tickets (id, place_key, place_label, title, body, state, filed_by, created_at, updated_at)
-			SELECT id, place_key, place_key, title, 'Details', state, filed_by, 0, 0 FROM history;
-
-			INSERT INTO ticket_updates (id, ticket_id, state, kind, author, text, at) VALUES
-				(1, 2, 'new', 'filed', 'human', '', 0),
-				(2, 2, 'claimed', 'claim', '${t1b}/fb@termb', '', 0),
-				(3, 3, 'new', 'filed', 'human', '', 0),
-				(4, 4, 'new', 'filed', 'human', '', 0),
-				(5, 5, 'new', 'filed', 'controller:${w.t1}', '', 0),
-				(7, 8, 'new', 'filed', 'human', '', 0),
-				(8, 5, 'claimed', 'claim', '${w.t1}/f1@term1', '', 0),
-				(9, 8, 'claimed', 'claim', '${w.t1}/f1@term1', '', 0),
-				(10, 3, 'done', 'done', '${w.t1}/f1@term1', '', 0);
-
-			INSERT INTO ticket_updates (id, ticket_id, state, kind, author, text, at) VALUES
-				(11, 1, 'new', 'filed', '${t1b}/fb@termb', '', 0),
-				(12, 2, 'blocked', 'block', '${w.t2}/f9@term9', '', 0),
-				(13, 2, 'done', 'done', '${t1b}/fb@termb', '', 0),
-				(14, 2, 'ready', 'release', '${t1b}/fb@termb', '', 0),
-				(15, 3, NULL, 'note', '${w.t1}/f1@term1', '', 0),
-				(17, 5, 'done', 'done', '${w.t1}/f1@term1', '', 0),
-				(20, 4, 'ready', 'promote', 'controller:${w.t1}', 'Ordinary ready', 0),
-				(21, 7, 'new', 'filed', 'human', '', 0),
-				(22, 8, 'done', 'done', '${w.t1}/f1@term1', '', 0),
-				(23, 1, 'claimed', 'claim', '${t1b}/fb@termb', '', 0);
+			INSERT INTO tickets (id, place_key, title, body, state, filed_by_kind, filed_by_agent_id, created_at, updated_at) VALUES
+				(1, '/work/repo-t1', 'Pilot filing', 'Details', 'claimed', 'agent', '${agPb}', 0, 0),
+				(2, '/work/repo-t1', 'Other pilot reports', 'Details', 'ready', 'human', NULL, 0, 0),
+				(3, '/work/repo-t1', 'Same-state done', 'Details', 'done', 'human', NULL, 0, 0),
+				(4, '/work/repo-t1', 'Ordinary promotion', 'Details', 'ready', 'human', NULL, 0, 0),
+				(5, '/work/repo-t2', 'Done away', 'Details', 'done', 'agent', '${agC1}', 0, 0),
+				(7, '/work/repo-t1', 'Human filing', 'Details', 'new', 'human', NULL, 0, 0),
+				(8, '/work/repo-t1', 'Closed after done', 'Details', 'closed', 'human', NULL, 0, 0);
+			INSERT INTO ticket_updates (id, ticket_id, state, kind, author_kind, author_agent_id, text, at) VALUES
+				(1, 2, 'new', 'filed', 'human', NULL, '', 0), (2, 2, 'claimed', 'claim', 'agent', '${agPb}', '', 0),
+				(3, 3, 'new', 'filed', 'human', NULL, '', 0), (4, 4, 'new', 'filed', 'human', NULL, '', 0),
+				(5, 5, 'new', 'filed', 'agent', '${agC1}', '', 0), (7, 8, 'new', 'filed', 'human', NULL, '', 0),
+				(8, 5, 'claimed', 'claim', 'agent', '${agP1}', '', 0), (9, 8, 'claimed', 'claim', 'agent', '${agP1}', '', 0),
+				(10, 3, 'done', 'done', 'agent', '${agP1}', '', 0), (11, 1, 'new', 'filed', 'agent', '${agPb}', '', 0),
+				(12, 2, 'blocked', 'block', 'agent', '${agP2}', '', 0), (13, 2, 'done', 'done', 'agent', '${agPb}', '', 0),
+				(14, 2, 'ready', 'release', 'agent', '${agPb}', '', 0), (15, 3, NULL, 'note', 'agent', '${agP1}', '', 0),
+				(17, 5, 'done', 'done', 'agent', '${agP1}', '', 0), (20, 4, 'ready', 'promote', 'agent', '${agC1}', 'Ordinary ready', 0),
+				(21, 7, 'new', 'filed', 'human', NULL, '', 0), (22, 8, 'done', 'done', 'agent', '${agP1}', '', 0),
+				(23, 1, 'claimed', 'claim', 'agent', '${agPb}', '', 0);
 		`);
 	} finally {
 		db.close();
 	}
 	expect((await markRead(w.url, w.ctrl1, { cursor: 10 }, w.t1)).status).toBe(200);
-	return w;
+	return { ...w, falconId };
 }
 
 const getInbox = (url: string, tok: string, tower: string) =>
@@ -103,8 +106,9 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 		for (const place of ["/work/demo-a", "/work/demo-ab"] as const) {
 			const tower = await mkTower(url, humanToken, place);
 			const controller = await mintToken(url, humanToken, { role: "controller", tower_id: tower, terminal_key: "c" });
+			await mkFlight(url, controller, tower, "f1", "p", place);
 			const pilot = await mintToken(url, humanToken, { role: "pilot", tower_id: tower, flight_id: "f1", terminal_key: "p" });
-			const ticket = await mkTicket(url, controller, { place_key: place, place_label: place });
+			const ticket = await mkTicket(url, controller, { place_key: place });
 			expect((await postUpdate(url, controller, ticket.id, { state: "ready", text: "Ready" })).status).toBe(201);
 			expect((await postUpdate(url, pilot, ticket.id, { state: "claimed", text: "Claimed" })).status).toBe(201);
 			holders.push({ tower, controller, pilot, ticketId: ticket.id });
@@ -131,13 +135,13 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 		expect(news.status).toBe(200);
 		expect(news.body.updates.map(u => u.id)).toEqual([11]);
 		expect(news.body.cursor).toBe(23);
-		expect(news.body.conditions).toEqual([{ flight_terminal: "falcon-1@term-falcon-1", condition: "unregistered" }]);
+		expect(news.body.conditions).toEqual([{ flight_id: w.falconId, flight_terminal: "falcon-1@term-falcon-1", condition: "unregistered" }]);
 	});
 
 	test("a flight repository and controller filing history do not bring in away pilot filings", async () => {
 		const w = await setupNewsHistory();
 		expect((await markRead(w.url, w.ctrl1, { cursor: 23 }, w.t1)).status).toBe(200);
-		await mkTicket(w.url, w.pilot2, { place_key: "/work/repo-t2", place_label: "Repo T2", title: "Away filing" });
+		await mkTicket(w.url, w.pilot2, { place_key: "/work/repo-t2", title: "Away filing" });
 		const news = await getInbox(w.url, w.ctrl1, w.t1);
 		expect(news.status).toBe(200);
 		expect(news.body.updates).toEqual([]);
@@ -158,10 +162,11 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 		expect(news.body.cursor).toBe(5);
 
 		expect((await postUpdate(w.url, w.pilot1a, ticket.id, { state: "claimed", text: "" })).status).toBe(201);
+		const f1Id = await flightId(w.url, w.ctrl1, w.t1, "f1");
 		expect(
 			(
 				await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.humanToken), {
-					holder: `${w.t1}/f1@term1`,
+					flight_id: f1Id,
 					reason: "flight session ended",
 				})
 			).status,
@@ -225,14 +230,8 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 	] as const)("scrub lists only open home titles in ticket-ID order with %s", async (_label, expected) => {
 		const w = await setupWorld();
 		await putFlight(w.url, w.ctrl1, w.t1, "falcon-1", "/work/repo-flight");
-		await mkTicket(w.url, w.humanToken, { place_key: "/work/repo-flight", place_label: "Flight", title: "Flight repository ticket" });
-		const away = await mkTicket(w.url, w.humanToken, { place_key: "/work/repo-t2", place_label: "Repo T2", title: "Historical controller filing" });
-		const db = new Database(path.join(w.home, "airport.db"));
-		try {
-			db.query("UPDATE tickets SET filed_by = ?1 WHERE id = ?2").run(`controller:${w.t1}`, away.id);
-		} finally {
-			db.close();
-		}
+		await mkTicket(w.url, w.humanToken, { place_key: "/work/repo-flight", title: "Flight repository ticket" });
+		await mkTicket(w.url, w.ctrl1, { place_key: "/work/repo-t2", title: "Historical controller filing" });
 		const closed = await mkTicket(w.url, w.ctrl1, { title: "Closed in home place" });
 		expect((await postUpdate(w.url, w.ctrl1, closed.id, { state: "closed", text: "done", closed_as: "dropped" })).status).toBe(201);
 		for (const title of expected) await mkTicket(w.url, w.ctrl1, { title });
@@ -269,12 +268,9 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 		const w = await setupWorld();
 		const t1b = await mkTower(w.url, w.humanToken, "/work/repo-t1b");
 		const ctrl1b = await mintToken(w.url, w.humanToken, { role: "controller", tower_id: t1b, terminal_key: "ctrl-1b" });
-		const pilot1bOther = await mintToken(w.url, w.humanToken, {
-			role: "pilot",
-			tower_id: t1b,
-			flight_id: "fb",
-			terminal_key: "term-1b",
-		});
+		const f1Id = await flightId(w.url, w.ctrl1, w.t1, "f1");
+		const fb = await mkFlight(w.url, ctrl1b, t1b, "fb", "term-1b", "/work/repo-t1b");
+		const pilot1bOther = await mintToken(w.url, w.humanToken, { role: "pilot", tower_id: t1b, flight_id: fb.id, terminal_key: "term-1b" });
 		expect((await getInbox(w.url, w.ctrl1, w.t1)).status).toBe(200);
 		expect((await getInbox(w.url, ctrl1b, t1b)).status).toBe(200);
 
@@ -282,7 +278,7 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 		const tCtrlRel = await mkTicket(w.url, w.ctrl1, { title: "Controller release-all" });
 		const tHumanRel = await mkTicket(w.url, w.ctrl1, { title: "Human release-all" });
 		const tSelf = await mkTicket(w.url, w.ctrl1, { title: "Controller self-claim and done return" });
-		const tOtherTower = await mkTicket(w.url, ctrl1b, { place_key: "/work/repo-t1b", place_label: "Repo T1B", title: "Other tower pilot" });
+		const tOtherTower = await mkTicket(w.url, ctrl1b, { place_key: "/work/repo-t1b", title: "Other tower pilot" });
 		for (const t of [tCtrlRel, tHumanRel, tSelf, tOtherTower]) {
 			expect((await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "promote" })).status).toBe(201);
 		}
@@ -293,7 +289,7 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 		expect(
 			(
 				await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
-					holder: `${w.t1}/f1@term1`,
+					flight_id: f1Id,
 					reason: "the flight was closed",
 				})
 			).status,
@@ -308,7 +304,7 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 		expect(
 			(
 				await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.humanToken), {
-					holder: `${w.t1}/f1@term1`,
+					flight_id: f1Id,
 					reason: "the flight's session ended",
 				})
 			).status,
@@ -328,18 +324,18 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 		expect(
 			(
 				await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.humanToken), {
-					holder: `${t1b}/fb@term-1b`,
+					flight_id: fb.id,
 					reason: "the flight's session ended",
 				})
 			).status,
 		).toBe(200);
 		const otherRelId = (await api<TicketView>(w.url, `/api/v1/tickets/${tOtherTower.id}`, "GET", bearer(ctrl1b))).body.updates.at(-1)!.id;
-		// 6. Controller self-claims tSelf, assigns to term1 (pilot takes over claimed -> claimed), then release-all -> news for t1.
+		// 6. Controller self-claims tSelf, assigns to f1 (pilot takes over claimed -> claimed), then release-all -> news for t1.
 		expect((await postUpdate(w.url, w.ctrl1, tSelf.id, { state: "claimed", text: "self claim 3" })).status).toBe(201);
 		expect(
 			(
 				await api(w.url, `/api/v1/tickets/${tSelf.id}/assignment`, "PUT", bearer(w.ctrl1), {
-					terminal_key: "term1",
+					flight_id: f1Id,
 					seen_holder: `controller:${w.t1}`,
 				})
 			).status,
@@ -348,7 +344,7 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 		expect(
 			(
 				await api(w.url, "/api/v1/tickets/release-all", "POST", bearer(w.ctrl1), {
-					holder: `${w.t1}/f1@term1`,
+					flight_id: f1Id,
 					reason: "the flight was closed",
 				})
 			).status,

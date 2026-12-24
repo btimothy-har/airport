@@ -13,7 +13,7 @@ describe("normalized flight plan tables over HTTP", () => {
 		const ctx = await setupFlight(() => {});
 
 		const missing = await api<ErrBody>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1",
+			flight_id: ctx.flightId,
 			base: "main",
 			objectives: ["Ship"],
 			tickets: [99999],
@@ -24,13 +24,11 @@ describe("normalized flight plan tables over HTTP", () => {
 
 		const firstTicket = await api<Ticket>(ctx.srv, ctx.ctrl, "POST", "/api/v1/tickets", {
 			place_key: ctx.repo,
-			place_label: "Repo",
 			title: "First ticket",
 			body: "Track work",
 		});
 		const secondTicket = await api<Ticket>(ctx.srv, ctx.ctrl, "POST", "/api/v1/tickets", {
 			place_key: ctx.repo,
-			place_label: "Repo",
 			title: "Second ticket",
 			body: "Track more work",
 		});
@@ -41,7 +39,7 @@ describe("normalized flight plan tables over HTTP", () => {
 
 		// Higher id filed first, plus a repeat: order is preserved and repeat dropped.
 		const created = await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1",
+			flight_id: ctx.flightId,
 			base: "main",
 			objectives: ["Ship"],
 			tickets: [t2, t1, t2],
@@ -58,7 +56,7 @@ describe("normalized flight plan tables over HTTP", () => {
 	test("filing a second open plan for the same flight returns 409", async () => {
 		const ctx = await setupFlight(() => {});
 		const body = {
-			flight_id: "owl-1",
+			flight_id: ctx.flightId,
 			base: "main",
 			objectives: ["Ship"],
 			tickets: [],
@@ -104,7 +102,7 @@ describe("normalized flight plan tables over HTTP", () => {
 		});
 
 		const created = await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1",
+			flight_id: ctx.flightId,
 			base: "main",
 			objectives: ["Split plan storage"],
 			tickets: [],
@@ -189,7 +187,7 @@ describe("normalized flight plan tables over HTTP", () => {
 	test("direct step read returns 404 for unknown plan or step", async () => {
 		const ctx = await setupFlight(() => {});
 		const created = await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1",
+			flight_id: ctx.flightId,
 			base: "main",
 			objectives: ["Ship"],
 			tickets: [],
@@ -204,7 +202,7 @@ describe("normalized flight plan tables over HTTP", () => {
 	test("dropping a planned step persists state dropped and the exact reason across plan and step reads", async () => {
 		const ctx = await setupFlight(() => {});
 		const created = await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1",
+			flight_id: ctx.flightId,
 			base: "main",
 			objectives: ["Ship"],
 			tickets: [],
@@ -233,7 +231,7 @@ describe("normalized flight plan tables over HTTP", () => {
 	test("tower status names the next non-done step by position after completing the first and reordering", async () => {
 		const ctx = await setupFlight(() => {});
 		const created = await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1",
+			flight_id: ctx.flightId,
 			base: "main",
 			objectives: ["Ship"],
 			tickets: [],

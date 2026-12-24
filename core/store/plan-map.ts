@@ -89,6 +89,7 @@ export function toPlan(p: ServerPlan): Plan {
 	return {
 		id: p.id,
 		...(p.flight_id !== undefined && p.flight_id !== null ? { flightId: p.flight_id } : {}),
+		...(p.callsign !== undefined && p.callsign !== null ? { callsign: p.callsign } : {}),
 		state: p.state,
 		objectives: p.objectives,
 		tickets: p.tickets,

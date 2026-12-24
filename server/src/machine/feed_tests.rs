@@ -261,21 +261,34 @@ async fn clear_activity_marks_active_towers_only_and_logs_errors_without_stallin
     store
         .with_conn(|c| {
             c.execute_batch(
-                "INSERT INTO towers(id, place_key, folder, label, created_at) VALUES ('t1', '/p1', '/p1', '', 1), ('t_old', '/p2', '/p2', '', 1);
+                "INSERT INTO towers(id, place_key, label, created_at) VALUES ('t1', '/p1', '', 1), ('t_old', '/p2', '', 1);
                  INSERT INTO tower_state(tower_id, ended_at) VALUES ('t1', NULL), ('t_old', 2);
                  INSERT INTO flights(id, tower_id, callsign, title, charter, repo_json, effort, created_at)
                    VALUES ('fl_0000000000000001', 't1', 'f1', 'a', 'c', '{}', 'med', 1),
                           ('fl_0000000000000002', 't1', 'f2', 'a', 'c', '{}', 'med', 1),
                           ('fl_0000000000000003', 't_old', 'fo', 'a', 'c', '{}', 'med', 1);
-                 INSERT INTO flight_state(flight_id, status, copy_json, terminal, launched, closed_at)
-                   VALUES ('fl_0000000000000001', 'open', '{}', 'p1', 1, NULL),
-                          ('fl_0000000000000002', 'open', '{}', 'p2', 1, NULL),
-                          ('fl_0000000000000003', 'open', '{}', 'p1', 1, NULL);
-                 INSERT INTO flight_conditions(tower_id, flight_terminal, condition)
-                   VALUES ('t1', 'f1@p1', 'idle'), ('t1', 'f1@p1', 'blocked'),
-                          ('t1', 'f1@p1', 'error'), ('t1', 'f1@p1', 'held'),
-                          ('t1', 'f1@p1', 'ended'), ('t1', 'f2@p2', 'idle'),
-                          ('t_old', 'fo@p1', 'idle');",
+                 INSERT INTO flight_state(flight_id, status, copy_json, launched, closed_at)
+                   VALUES ('fl_0000000000000001', 'open', '{}', 1, NULL),
+                          ('fl_0000000000000002', 'open', '{}', 1, NULL),
+                          ('fl_0000000000000003', 'open', '{}', 1, NULL);
+                 INSERT INTO agents(id, tower_id, flight_id, kind, created_at)
+                   VALUES ('ag_c1', 't1', NULL, 'controller', 1),
+                          ('ag_c2', 't_old', NULL, 'controller', 1),
+                          ('ag_p1', 't1', 'fl_0000000000000001', 'pilot', 1),
+                          ('ag_p2', 't1', 'fl_0000000000000002', 'pilot', 1),
+                          ('ag_p3', 't_old', 'fl_0000000000000003', 'pilot', 1);
+                 INSERT INTO agent_state(agent_id, present, since, terminal)
+                   VALUES ('ag_p1', 1, 1, 'p1'),
+                          ('ag_p2', 1, 1, 'p2'),
+                          ('ag_p3', 1, 1, 'p1');
+                 INSERT INTO controller_condition_acks(agent_id, flight_id, condition, hold_number)
+                   VALUES ('ag_c1', 'fl_0000000000000001', 'idle', NULL),
+                          ('ag_c1', 'fl_0000000000000001', 'blocked', NULL),
+                          ('ag_c1', 'fl_0000000000000001', 'error', NULL),
+                          ('ag_c1', 'fl_0000000000000001', 'held', 1),
+                          ('ag_c1', 'fl_0000000000000001', 'ended', NULL),
+                          ('ag_c1', 'fl_0000000000000002', 'idle', NULL),
+                          ('ag_c2', 'fl_0000000000000003', 'idle', NULL);",
             )
             .map_err(crate::store::internal)
         })
@@ -287,17 +300,17 @@ async fn clear_activity_marks_active_towers_only_and_logs_errors_without_stallin
     );
     let remaining: Vec<(String, String, String)> = store
         .with_conn(|c| {
-            let mut st = c.prepare("SELECT tower_id, flight_terminal, condition FROM flight_conditions ORDER BY tower_id, flight_terminal, condition").map_err(crate::store::internal)?;
+            let mut st = c.prepare("SELECT agent_id, flight_id, condition FROM controller_condition_acks ORDER BY agent_id, flight_id, condition").map_err(crate::store::internal)?;
             st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(crate::store::internal)?.collect::<Result<Vec<_>, _>>().map_err(crate::store::internal)
         })
         .unwrap();
     assert_eq!(
         remaining,
         vec![
-            ("t1".into(), "f1@p1".into(), "ended".into()),
-            ("t1".into(), "f1@p1".into(), "held".into()),
-            ("t1".into(), "f2@p2".into(), "idle".into()),
-            ("t_old".into(), "fo@p1".into(), "idle".into()),
+            ("ag_c1".into(), "fl_0000000000000001".into(), "ended".into()),
+            ("ag_c1".into(), "fl_0000000000000001".into(), "held".into()),
+            ("ag_c1".into(), "fl_0000000000000002".into(), "idle".into()),
+            ("ag_c2".into(), "fl_0000000000000003".into(), "idle".into()),
         ]
     );
 
@@ -305,8 +318,8 @@ async fn clear_activity_marks_active_towers_only_and_logs_errors_without_stallin
     store
         .with_conn(|c| {
             c.execute_batch(
-                "INSERT INTO flight_conditions(tower_id, flight_terminal, condition) VALUES ('t1', 'f1@p1', 'idle');
-                 CREATE TRIGGER abort_fc BEFORE DELETE ON flight_conditions BEGIN SELECT RAISE(ABORT, 'fault'); END;",
+                "INSERT INTO controller_condition_acks(agent_id, flight_id, condition, hold_number) VALUES ('ag_c1', 'fl_0000000000000001', 'idle', NULL);
+                 CREATE TRIGGER abort_fc BEFORE DELETE ON controller_condition_acks BEGIN SELECT RAISE(ABORT, 'fault'); END;",
             )
             .map_err(crate::store::internal)
         })

@@ -328,6 +328,7 @@ pub fn flight_shell_line(
     flight: &UpsertFlightRequest,
     restart: Option<&LaunchRestart>,
     run_id: &str,
+    flight_id: &airport_protocol::FlightId,
     url: ServerUrlArg<'_>,
 ) -> String {
     let pick = effort_pick(flight.effort);
@@ -345,8 +346,9 @@ pub fn flight_shell_line(
     } else {
         ""
     };
+    let fid = flight_id.as_str();
     format!(
-        "{choose}unset AIRPORT_ADMIN_TOKEN_FILE; {url_var}=\"${{12}}\" AIRPORT_TOKEN_FILE=\"${{13}}\" AIRPORT_ROLE=flight AIRPORT_RUN_ID=\"{run_id}\" AIRPORT_HOME=\"$4\" AIRPORT_SPACE=\"$5\" AIRPORT_FLIGHT=\"$2\" AIRPORT_REPO=\"$7\" AIRPORT_REPO_LABEL=\"$8\" AIRPORT_MAIN=\"$9\" AIRPORT_FLIGHT_TITLE=\"${{11}}\" sh -c 'AIRPORT_PID=$$ exec \"$@\"' _ omp{cont}{eff} --config \"$3\" --system-prompt-template \"${{10}}\" --extension \"$6\" --extension \"${{6%/*/*}}/flight/index.ts\" --plugin-dir \"${{6%/*/*/*}}/prompts\" \"$1\""
+        "{choose}unset AIRPORT_ADMIN_TOKEN_FILE; {url_var}=\"${{12}}\" AIRPORT_TOKEN_FILE=\"${{13}}\" AIRPORT_ROLE=flight AIRPORT_RUN_ID=\"{run_id}\" AIRPORT_FLIGHT_ID=\"{fid}\" AIRPORT_HOME=\"$4\" AIRPORT_SPACE=\"$5\" AIRPORT_FLIGHT=\"$2\" AIRPORT_REPO=\"$7\" AIRPORT_REPO_LABEL=\"$8\" AIRPORT_MAIN=\"$9\" AIRPORT_FLIGHT_TITLE=\"${{11}}\" sh -c 'AIRPORT_PID=$$ exec \"$@\"' _ omp{cont}{eff} --config \"$3\" --system-prompt-template \"${{10}}\" --extension \"$6\" --extension \"${{6%/*/*}}/flight/index.ts\" --plugin-dir \"${{6%/*/*/*}}/prompts\" \"$1\""
     )
 }
 

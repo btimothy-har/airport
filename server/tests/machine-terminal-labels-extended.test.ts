@@ -64,21 +64,21 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
 		await standIn.waitConnected();
 		const human = srv.humanToken;
-		const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
+		const tw1 = await createTower(srv, human, { place_key: repo });
 
-		await putFlight(srv, tw1, repo, "keep-1", "t-keep", wtKeep);
-		await putFlight(srv, tw1, repo, "stale-1", "t-stale", wtKeep);
-		await putFlight(srv, tw1, repo, "bare-1", "t-bare", wtKeep);
-		const pKeep = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "keep-1", terminal_key: "t-keep" })).token;
-		const pStale = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "stale-1", terminal_key: "t-stale" })).token;
-		const pBare = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "bare-1", terminal_key: "t-bare" })).token;
+		const keepId = await putFlight(srv, tw1, repo, "keep-1", "t-keep", wtKeep);
+		const staleId = await putFlight(srv, tw1, repo, "stale-1", "t-stale", wtKeep);
+		const bareId = await putFlight(srv, tw1, repo, "bare-1", "t-bare", wtKeep);
+		const pKeep = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: keepId })).token;
+		const pStale = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: staleId })).token;
+		const pBare = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: bareId })).token;
 
 		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/keep-1@t-keep`, terminal: "t-keep", run_id: "r1" });
 		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/stale-1@t-stale`, terminal: "t-stale", run_id: "r1" });
 		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/bare-1@t-bare`, terminal: "t-bare", run_id: "r1" });
 
 		const makeClaimed = async (pilot: string, title: string) => {
-			const tk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title, body: "b" }));
+			const tk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, title, body: "b" }));
 			await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, human, { state: "ready", text: "go" });
 			await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, pilot, { state: "claimed", text: "mine" });
 			return tk.id;
@@ -124,31 +124,32 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
 		await standIn.waitConnected();
 		const human = srv.humanToken;
-		const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
-		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null, terminal_key: `controller:${tw1}` })).token;
-		await putFlight(srv, tw1, repo, "target-1", "t-target", wt);
-		await putFlight(srv, tw1, repo, "holder-1", "t-holder", wt);
-		await putFlight(srv, tw1, repo, "rival-1", "t-rival", wt);
-		const pHolder = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "holder-1", terminal_key: "t-holder" })).token;
-		const pTarget = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: "target-1", terminal_key: "t-target" })).token;
+		const tw1 = await createTower(srv, human, { place_key: repo });
+		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null })).token;
+		const targetId = await putFlight(srv, tw1, repo, "target-1", "t-target", wt);
+		const holderId = await putFlight(srv, tw1, repo, "holder-1", "t-holder", wt);
+		const rivalId = await putFlight(srv, tw1, repo, "rival-1", "t-rival", wt);
+		const pHolder = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: holderId })).token;
+		const pTarget = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: targetId })).token;
 		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, pTarget, { key: `${tw1}/target-1@t-target`, terminal: "t-target", run_id: "r1", worktree: wt });
 
-		const tkHeld = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "held", body: "b" }));
+		const tkHeld = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, title: "held", body: "b" }));
 		await post(`${srv.url}/api/v1/tickets/${tkHeld.id}/updates`, human, { state: "ready", text: "go" });
 		await post(`${srv.url}/api/v1/tickets/${tkHeld.id}/updates`, pHolder, { state: "claimed", text: "mine" });
 
-		const tkRival = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "rival", body: "b" }));
+		const tkRival = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, title: "rival", body: "b" }));
 		await post(`${srv.url}/api/v1/tickets/${tkRival.id}/updates`, human, { state: "ready", text: "go" });
 		const assignRivalRes = await fetch(`${srv.url}/api/v1/tickets/${tkRival.id}/assignment`, {
 			method: "PUT",
 			headers: hdrs(ctrl),
-			body: JSON.stringify({ terminal_key: "t-rival" }),
+			body: JSON.stringify({ flight_id: rivalId }),
 		});
 		expect(assignRivalRes.status).toBe(200);
-		const tkRivalBefore = await readJson<{ ticket: { assigned_to: string | null } }>(
+		const tkRivalBefore = await readJson<{ ticket: { assigned_to: string | null; assigned_flight_id: string | null } }>(
 			await fetch(`${srv.url}/api/v1/tickets/${tkRival.id}`, { headers: hdrs(human) }),
 		);
-		expect(tkRivalBefore.ticket.assigned_to).toBe("t-rival");
+		expect(tkRivalBefore.ticket.assigned_to).toBe("rival-1");
+		expect(tkRivalBefore.ticket.assigned_flight_id).toBe(rivalId);
 
 		// Push foreign terminals BEFORE t-target so waiting on t-target's activity proves all three events are applied in order.
 		standIn.standIn.sendStarted("t-holder", { app: "omp", state: "idle" }, Date.now(), { "airport.tower": "other-tw", "airport.flight": "other-1" });
@@ -164,11 +165,15 @@ describe("label checks on stored terminal addresses outside flight operations", 
 			await fetch(`${srv.url}/api/v1/tickets/${tkHeld.id}`, { headers: hdrs(human) }),
 		);
 		expect(tkHeldBefore.ticket.state).toBe("claimed");
+		const agents = await readJson<components["schemas"]["AgentListResponse"]>(
+			await fetch(`${srv.url}/api/v1/towers/${tw1}/agents?kind=pilot`, { headers: hdrs(human) }),
+		);
+		const targetAgentId = agents.agents.find(a => a.terminal === "t-target")!.id;
 		const ackNext = async () => {
 			const list = await waitFor(
 				async () =>
 					(await readJson<{ deliveries: Array<{ id: number }> }>(
-						await fetch(`${srv.url}/api/v1/deliveries?terminal_key=t-target&state=pending`, { headers: hdrs(pTarget) }),
+						await fetch(`${srv.url}/api/v1/deliveries?recipient_agent_id=${targetAgentId}&state=pending`, { headers: hdrs(pTarget) }),
 					)).deliveries,
 				ds => ds.length > 0,
 			);
@@ -178,18 +183,18 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		};
 
 		const [resHeld] = await Promise.all([
-			post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/target-1/assign`, ctrl, { ticket: tkHeld.id }),
+			post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/${targetId}/assign`, ctrl, { ticket: tkHeld.id }),
 			ackNext(),
 		]);
 		expect(resHeld.status).toBe(200);
 
 		const [resRival] = await Promise.all([
-			post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/target-1/assign`, ctrl, { ticket: tkRival.id }),
+			post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/${targetId}/assign`, ctrl, { ticket: tkRival.id }),
 			ackNext(),
 		]);
 		expect(resRival.status).toBe(200);
 		const rivalBody = await readJson<{ text: string }>(resRival);
-		expect(rivalBody.text).toBe(`assigned #${tkRival.id} to target-1`);
+		expect(rivalBody.text).toBe(`assigned #${tkRival.id} to target-1 (${targetId})`);
 	}, 15_000);
 
 	test("status activity and inbox flight conditions ignore a foreign live terminal at a flight's stored address", async () => {
@@ -199,7 +204,7 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		const srv = await startServer(home, isolatedEnv(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath }));
 		await standIn.waitConnected();
 		const human = srv.humanToken;
-		const tw1 = await createTower(srv, human, { place_key: repo, folder: repo });
+		const tw1 = await createTower(srv, human, { place_key: repo });
 
 		await putFlight(srv, tw1, repo, "owl-1", "t-owl", wt);
 		await putFlight(srv, tw1, repo, "sentinel-1", "t-sentinel", wt);
@@ -234,7 +239,7 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		await standIn.waitConnected();
 		const human = srv.humanToken;
 		const realRepo = fs.realpathSync(repo);
-		const tw1 = await createTower(srv, human, { place_key: realRepo, folder: realRepo });
+		const tw1 = await createTower(srv, human, { place_key: realRepo });
 		expect((await fetch(`${srv.url}/api/v1/towers/${tw1}`, {
 			method: "PATCH",
 			headers: hdrs(human),
@@ -251,7 +256,7 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		);
 
 		const newRes = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights`, human, {
-			id: "wren-1",
+			callsign: "wren-1",
 			title: "Parent check",
 			charter: "work",
 		});
@@ -259,8 +264,8 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		const newRun = standIn.calls.find(c => c.method === "terminal.run");
 		expect(newRun?.params?.parent).toBeUndefined();
 
-		await putFlight(srv, tw1, repo, "jay-1", "t-old", wt);
-		const startRes = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/jay-1/start`, human);
+		const jayId = await putFlight(srv, tw1, repo, "jay-1", "t-old", wt);
+		const startRes = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/${jayId}/start`, human);
 		expect(startRes.status).toBe(200);
 		const startRun = standIn.calls.filter(c => c.method === "terminal.run").at(-1);
 		expect(startRun?.params?.parent).toBeUndefined();
@@ -279,8 +284,8 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		});
 		await standIn.waitConnected();
 		const backdated = Date.now() - 120_000;
-		const rival = await createTower(srv, srv.humanToken, { place_key: "/other", folder: "/other", workspace_id: "sp-gone" });
-		const rivalTok = await mintTokenFile(srv, { role: "controller", tower_id: rival, flight_id: null, terminal_key: `controller:${rival}` });
+		const rival = await createTower(srv, srv.humanToken, { place_key: "/other", workspace_id: "sp-gone" });
+		const rivalTok = await mintTokenFile(srv, { role: "controller", tower_id: rival, flight_id: null });
 		expect((await fetch(`${srv.url}/api/v1/towers/${rival}`, {
 			method: "PATCH",
 			headers: hdrs(srv.humanToken),

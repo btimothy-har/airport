@@ -109,7 +109,11 @@ impl FromRequestParts<AppState> for AuthUser {
     }
 }
 
-pub fn event_visible_to(ev: &ServerEvent, id: &AuthIdentity) -> bool {
+pub fn event_visible_to(
+    ev: &ServerEvent,
+    id: &AuthIdentity,
+    caller_agent_id: Option<&airport_protocol::AgentId>,
+) -> bool {
     if ev.event_type == EventType::Resync {
         return true;
     }
@@ -127,7 +131,7 @@ pub fn event_visible_to(ev: &ServerEvent, id: &AuthIdentity) -> bool {
             &ev.data,
             ServerEventData::DeliveryCreated(d)
                 if ev.tower_id.as_deref() == id.tower_id.as_deref()
-                    && Some(d.terminal_key.as_str()) == id.terminal_key.as_deref()
+                    && Some(&d.recipient_agent_id) == caller_agent_id
         ),
     }
 }
@@ -218,33 +222,47 @@ pub async fn mint_token(
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
-    if auth.identity.role == TokenRole::Controller {
+    let caller_tower = if auth.identity.role == TokenRole::Controller {
         if req.role != TokenRole::Pilot {
             return forbidden("controllers can only mint pilot tokens");
         }
-        let target_tower = req
+        let own_tower = auth.identity.tower_id.as_deref();
+        if req.agent_id.is_none() {
+            let target_tower = req
+                .tower_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if target_tower != own_tower {
+                return forbidden("controllers can only mint pilot tokens for their own tower");
+            }
+            if req
+                .flight_id
+                .as_ref()
+                .map(|f| f.as_str().trim())
+                .filter(|s| !s.is_empty())
+                .is_none()
+            {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "bad_request",
+                    "controller-minted pilot tokens require flight_id",
+                );
+            }
+        } else if let Some(tid) = req
             .tower_id
             .as_deref()
             .map(str::trim)
-            .filter(|s| !s.is_empty());
-        if target_tower != auth.identity.tower_id.as_deref() {
+            .filter(|s| !s.is_empty())
+            && Some(tid) != own_tower
+        {
             return forbidden("controllers can only mint pilot tokens for their own tower");
         }
-        if req
-            .flight_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .is_none()
-        {
-            return api_error(
-                StatusCode::BAD_REQUEST,
-                "bad_request",
-                "controller-minted pilot tokens require flight_id",
-            );
-        }
-    }
-    match store::mint_token(&state.store, req) {
+        own_tower
+    } else {
+        None
+    };
+    match store::mint_token_for_caller(&state.store, req, caller_tower) {
         Ok(resp) => (StatusCode::CREATED, Json(resp)).into_response(),
         Err(err) => map_store_err(err),
     }

@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ListedTicket as ServerListedTicket, Ticket as ServerTicket, TicketUpdate as ServerTicketUpdate, TicketView as ServerTicketView } from "../../../client/index.ts";
-import { SERVER_OLDER_MESSAGE } from "../../format/text.ts";
-import { requireUpdateKind, toListedTicket, toNewsEntry, toTicketView } from "../../store/server-map.ts";
-import { AirportError } from "../../store/store.ts";
+import { toFlight, toListedTicket, toNewsEntry, toTicketView } from "../../store/server-map.ts";
 function sampleTicket(overrides: Partial<ServerTicket> = {}): ServerTicket {
 	return {
 		id: 1,
@@ -110,25 +108,19 @@ describe("core/store/server-map explicit update kinds", () => {
 		expect(listed.latest).toEqual(expectedLatest);
 	});
 
-	test("missing update kind from an older server throws SERVER_OLDER_MESSAGE with server_older kind", () => {
-		const withoutKind = { ...sampleUpdate() } as Partial<ServerTicketUpdate>;
-		delete withoutKind.kind;
-		const stale = withoutKind as ServerTicketUpdate;
-		const expected = new AirportError(SERVER_OLDER_MESSAGE, "server_older");
-
-		for (const call of [
-			() => requireUpdateKind(stale),
-			() => toListedTicket({ ticket: sampleTicket(), latest_update: stale, done_by: null, under: null, open_waits_for: [], labels: [] }),
-			() => toTicketView({ ticket: sampleTicket(), updates: [stale], links: [], children: [], parent_ref: null, waits_for: [], labels: [] }),
-			() => toNewsEntry(stale),
-		]) {
-			try {
-				call();
-				expect.unreachable("should have thrown");
-			} catch (err) {
-				expect(err).toEqual(expected);
-				expect((err as AirportError).kind).toBe("server_older");
-			}
-		}
+	test("toFlight preserves callsign as id and server FlightId as flightId", () => {
+		const mapped = toFlight({
+			id: "fl_0123456789abcdef",
+			callsign: "kestrel-42",
+			pilot_agent_id: "ag_0123456789abcdef",
+			title: "Nightly export",
+			charter: "Ship export",
+			repo: { key: "/work/repo", label: "repo", main: "/work/repo" },
+			terminal: "t8",
+			launched: 1_000,
+			copy: { kind: "full", path: "/work/wt", branch: "wt/kestrel-42", base: "main" },
+		});
+		expect(mapped.id).toBe("kestrel-42");
+		expect(mapped.flightId).toBe("fl_0123456789abcdef");
 	});
 });

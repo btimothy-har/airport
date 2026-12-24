@@ -10,9 +10,7 @@ use airport_machine::copies::{
     CopyContext, CopyError, RandomUuid, Repo, ServerCopyOptions, could_not_make, drop_fresh,
     make_copy,
 };
-use airport_machine::flight_state::{
-    flight_of_session, flight_session_prefix, tower_session_prefix,
-};
+use airport_machine::flight_state::{flight_of_session, tower_session_prefix};
 use airport_machine::host::{ProcessEnv, SystemClock, user_home_from_env, user_shell};
 use airport_machine::launch::{PRODUCT_WORDS, bird_of, normalize_title, pick_callsign};
 use airport_machine::run::SystemRunner;
@@ -23,11 +21,11 @@ use axum::extract::{Path as AxumPath, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
-use crate::agents::flights::store::{list_flights, upsert_flight};
+use crate::agents::flights::store::list_flights;
 use crate::agents::require_tower_access;
-use crate::agents::sessions::store::forget_sessions;
 use crate::auth::AuthUser;
 use crate::contract::api_error;
+use crate::identifiers::format_flight_label;
 use crate::machine::flight_repo::resolve_target_repo;
 use crate::machine::launch::{LaunchErrorKind, LaunchSpec, launch_flight};
 use crate::machine::live::{
@@ -127,7 +125,7 @@ pub async fn handle_new_flight(
             Err(err) => return map_err(err),
         };
 
-    let explicit_id = req.id;
+    let explicit_id = req.callsign;
     let who = match &explicit_id {
         Some(id) => format!("flight {id}"),
         None => "new flight".to_string(),
@@ -142,8 +140,11 @@ pub async fn handle_new_flight(
                 PRODUCT_WORDS.join(", ")
             ));
         }
-        if flights.iter().any(|f| f.callsign == *id) {
-            return conflict(format!("flight {id} exists already"));
+        if let Some(existing) = flights.iter().find(|f| f.callsign == *id) {
+            return conflict(format!(
+                "flight {} exists already",
+                format_flight_label(&existing.callsign, &existing.id)
+            ));
         }
         if reserved.contains(id.as_str()) {
             return conflict(format!(
@@ -276,12 +277,6 @@ pub async fn handle_new_flight(
             }
         };
 
-        let prefix = flight_session_prefix(&tower.id, &id);
-        if let Err(err) = forget_sessions(&state.store, &tower.id, &prefix) {
-            let msg = drop_worktree(store_err_msg(&err).to_string(), false).await;
-            return map_err(StoreError::Internal(msg));
-        }
-
         let draft = airport_protocol::UpsertFlightRequest {
             callsign: id.clone(),
             title: title.clone(),
@@ -294,7 +289,6 @@ pub async fn handle_new_flight(
         };
         let mut spec = LaunchSpec::new(&tlabel, &main_path, Some(&copy.path));
         spec.parent = parent_terminal.as_deref();
-
         let recorded = Arc::new(Mutex::new(None::<FlightRecord>));
         let upsert_conflict = Arc::new(AtomicBool::new(false));
         let (store_cb, events_cb, tower_id_cb) = (
@@ -303,37 +297,38 @@ pub async fn handle_new_flight(
             tower.id.clone(),
         );
         let (recorded_cb, conflict_cb) = (Arc::clone(&recorded), Arc::clone(&upsert_conflict));
-        let launch_res =
-            launch_flight(
-                &state,
-                &client,
-                &tower,
-                &draft,
-                spec,
-                move |next| match upsert_flight(
-                    &store_cb,
-                    &events_cb,
-                    &tower_id_cb,
-                    next.callsign.as_str(),
-                    next.clone(),
-                    Some("none"),
-                ) {
-                    Ok(saved) => {
-                        *recorded_cb.lock().unwrap() = Some(saved);
-                        Ok(())
-                    }
-                    Err(StoreError::Conflict(msg)) => {
-                        conflict_cb.store(true, Ordering::SeqCst);
-                        if msg.contains("already exists") {
-                            Err(format!("flight {} exists already", next.callsign))
-                        } else {
-                            Err(msg)
-                        }
-                    }
-                    Err(err) => Err(store_err_msg(&err).to_string()),
-                },
-            )
-            .await;
+        let minted_flight_id = match crate::identifiers::mint_flight_id() {
+            Ok(fid) => fid,
+            Err(err) => return map_err(err),
+        };
+        let fid_cb = minted_flight_id.clone();
+        let launch_res = launch_flight(
+            &state,
+            &client,
+            &tower,
+            &minted_flight_id,
+            &draft,
+            spec,
+            move |next| match crate::agents::flights::upsert::create_flight(
+                &store_cb,
+                &events_cb,
+                &tower_id_cb,
+                next.clone(),
+                Some(fid_cb),
+            ) {
+                Ok(saved) => {
+                    let fid = saved.id.clone();
+                    *recorded_cb.lock().unwrap() = Some(saved);
+                    Ok(fid)
+                }
+                Err(StoreError::Conflict(msg)) => {
+                    conflict_cb.store(true, Ordering::SeqCst);
+                    Err(msg)
+                }
+                Err(err) => Err(store_err_msg(&err).to_string()),
+            },
+        )
+        .await;
 
         match launch_res {
             Ok(address) => {
@@ -342,7 +337,10 @@ pub async fn handle_new_flight(
                     .unwrap()
                     .take()
                     .expect("record ran before launch_flight returned Ok");
-                let text = format!("started {id} · {title} as {address}");
+                let text = format!(
+                    "started {} · {title} as {address}",
+                    format_flight_label(&flight.callsign, &flight.id)
+                );
                 (
                     StatusCode::CREATED,
                     Json(NewFlightResponse { flight, text }),
@@ -350,7 +348,18 @@ pub async fn handle_new_flight(
                     .into_response()
             }
             Err(err) => {
-                let msg = drop_worktree(err.message, err.still_running).await;
+                let mut err_msg = err.message;
+                if let Some(created) = recorded.lock().unwrap().take()
+                    && let Some(note) = crate::machine::launch_files::close_failed_new_flight(
+                        &state,
+                        &tower.id,
+                        &created,
+                        err.still_running,
+                    )
+                {
+                    err_msg.push_str(&note);
+                }
+                let msg = drop_worktree(err_msg, err.still_running).await;
                 if upsert_conflict.load(Ordering::SeqCst)
                     || err.kind == LaunchErrorKind::SharedWorktree
                 {

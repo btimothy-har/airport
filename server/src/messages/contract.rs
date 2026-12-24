@@ -1,3 +1,4 @@
+use airport_protocol::{AgentId, FlightId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -15,8 +16,12 @@ pub struct DirectMessage {
     pub tower_id: String,
     pub sender_kind: MessageSenderKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_agent_id: Option<AgentId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_flight_id: Option<FlightId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sender: Option<String>,
-    pub recipient: String,
+    pub recipient_agent_id: AgentId,
     #[schema(min_length = 1)]
     pub text: String,
     pub at: i64,

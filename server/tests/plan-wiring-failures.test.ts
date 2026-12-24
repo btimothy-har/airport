@@ -79,7 +79,7 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 		test(`holds with truthful per-try text, notifies inbox, and removes discarded folders/terminals: ${tc.name}`, async () => {
 			const ctx = await setupFlight(tc.action, { timeoutMs: tc.timeoutMs });
 			const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-				flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+				flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 				steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 			})).body.id;
 			await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
@@ -100,7 +100,7 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 
 			const inbox = (await api<Inbox>(ctx.srv, ctx.ctrl, "GET", `/api/v1/towers/${ctx.towerId}/inbox`)).body;
 			expect(inbox.conditions.some(c => c.condition === "held" && c.hold_number === 1)).toBe(true);
-			const messages = (await api<Deliveries>(ctx.srv, ctx.pilot, "GET", "/api/v1/deliveries?terminal_key=t1")).body.deliveries;
+			const messages = (await api<Deliveries>(ctx.srv, ctx.pilot, "GET", `/api/v1/deliveries?recipient_agent_id=${ctx.pilotAgentId}`)).body.deliveries;
 			expect(messages.filter(d => d.kind === "plan_check")).toEqual([]);
 		}, tc.timeoutMs ? 15_000 : undefined);
 	}
@@ -108,7 +108,7 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 	test("time limit passing before Herdr is asked records timeout, not Herdr unreachable", async () => {
 		const ctx = await setupFlight(() => {}, { timeoutMs: 1 });
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
@@ -134,7 +134,7 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 			finish(0);
 		});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
@@ -144,7 +144,7 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 		fs.mkdirSync(path.dirname(staleMarker), { recursive: true });
 		fs.writeFileSync(staleMarker, "leftover");
 
-		const ack = ackPlanHold(ctx.srv, ctx.pilot, "t1");
+		const ack = ackPlanHold(ctx.srv, ctx.pilot, ctx.pilotAgentId);
 		await api<AnswerRes>(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/plans/${planId}/answer`, {
 			action: "continue", hold: 1, words: "Try again",
 		});
@@ -175,7 +175,7 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 			},
 		);
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
@@ -189,7 +189,7 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 	test("timeout counts from persisted started_at across server restart", async () => {
 		const ctx = await setupFlight(() => {}, { timeoutMs: 10_000 });
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
@@ -209,7 +209,7 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 			cs.attempt = 2;
 		});
 		const srv2 = await startServer(ctx.home, ctx.env);
-		const deliv = await waitPendingDelivery(srv2, ctx.pilot, "t1", "plan_check");
+		const deliv = await waitPendingDelivery(srv2, ctx.pilot, ctx.pilotAgentId, "plan_check");
 		expect((deliv.payload as Record<string, unknown>).outcome).toBe("held_for_controller");
 		expect(ctx.herdr.runs.length).toBe(1);
 	});
@@ -230,7 +230,7 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 			},
 		);
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
@@ -248,7 +248,7 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 			herdrOpts: { failRunRemaining: () => 999 },
 		});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
@@ -270,7 +270,7 @@ describe("flight-keyed plan checker failures, retries, and truthful holds", () =
 			},
 		});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});

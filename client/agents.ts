@@ -65,6 +65,11 @@ export interface AgentsClient {
 	endTower(towerId: string): Promise<EndTowerResponse>;
 
 	listFlights(towerId: string, opts?: { includeClosed?: boolean }): Promise<FlightRecord[]>;
+	createFlight(
+		towerId: string,
+		record: UpsertFlightRequest,
+		opts?: { signal?: AbortSignal },
+	): Promise<FlightRecord>;
 	upsertFlight(
 		towerId: string,
 		flightId: string,
@@ -76,7 +81,6 @@ export interface AgentsClient {
 	listSessions(towerId: string, prefix?: string): Promise<SessionView[]>;
 	registerSession(towerId: string, req: RegisterSessionRequest): Promise<SessionView>;
 	updateSession(towerId: string, sessionKey: string, req: UpdateSessionRequest): Promise<SessionView>;
-	forgetSessions(towerId: string, prefix: string): Promise<void>;
 
 	getControllerState(towerId: string): Promise<ControllerState>;
 	updateControllerState(towerId: string, req: UpdateControllerStateRequest): Promise<ControllerState>;
@@ -146,6 +150,16 @@ export function createAgentsClient(http: HttpClient): AgentsClient {
 			return res.flights;
 		},
 
+		createFlight(towerId, record, opts) {
+			return http.request<FlightRecord>({
+				method: "POST",
+				path: `/api/v1/towers/${encodeSegment(towerId)}/flights`,
+				body: record,
+				signal: opts?.signal,
+				errorClass: AirportError,
+			});
+		},
+
 		upsertFlight(towerId, flightId, record, opts) {
 			return http.request<FlightRecord>({
 				method: "PUT",
@@ -189,15 +203,6 @@ export function createAgentsClient(http: HttpClient): AgentsClient {
 				method: "PATCH",
 				path: `/api/v1/towers/${encodeSegment(towerId)}/sessions/${encodeSegment(sessionKey)}`,
 				body: req,
-				errorClass: AirportError,
-			});
-		},
-
-		forgetSessions(towerId, prefix) {
-			return http.request<void>({
-				method: "DELETE",
-				path: `/api/v1/towers/${encodeSegment(towerId)}/sessions`,
-				query: { prefix },
 				errorClass: AirportError,
 			});
 		},

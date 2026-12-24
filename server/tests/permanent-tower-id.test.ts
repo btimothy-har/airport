@@ -15,14 +15,13 @@ test("creating a tower always mints an ID, refuses requests carrying id, and enf
 		fetch(`${url}/api/v1/towers`, {
 			method: "POST",
 			headers: hdrs,
-			body: JSON.stringify({ place_key: place, folder: place, ...fields }),
+			body: JSON.stringify({ place_key: place, ...fields }),
 		});
 
 	const created = await create("/work/project");
 	expect(created.status).toBe(201);
-	const tower = (await created.json()) as { id: string; controller_terminal_key: string; ended_at: number | null };
+	const tower = (await created.json()) as { id: string; ended_at: number | null };
 	expect(tower.id).toMatch(/^tw_[0-9a-f]{16}$/);
-	expect(tower.controller_terminal_key).toBe(`controller:${tower.id}`);
 	expect(tower.ended_at).toBeNull();
 
 	const samePlace = await create("/work/project");
@@ -37,14 +36,14 @@ test("creating a tower always mints an ID, refuses requests carrying id, and enf
 		expect(err.message).toContain("unknown field `id`");
 	}
 
-	const withKey = await create("/work/another", { controller_terminal_key: "custom-key" });
-	expect(withKey.status).toBe(201);
-	const withKeyTower = (await withKey.json()) as { id: string; controller_terminal_key: string };
-	expect(withKeyTower.id).toMatch(/^tw_[0-9a-f]{16}$/);
-	expect(withKeyTower.controller_terminal_key).toBe("custom-key");
+	const other = await create("/work/another");
+	expect(other.status).toBe(201);
+	const otherTower = (await other.json()) as { id: string };
+	expect(otherTower.id).toMatch(/^tw_[0-9a-f]{16}$/);
+	expect(otherTower.id).not.toBe(tower.id);
 
 	const listed = (await (await fetch(`${url}/api/v1/towers`, { headers: hdrs })).json()) as { towers: Array<{ id: string }> };
-	expect(listed.towers.map(t => t.id).sort()).toEqual([tower.id, withKeyTower.id].sort());
+	expect(listed.towers.map(t => t.id).sort()).toEqual([tower.id, otherTower.id].sort());
 });
 
 test("create tower rejects '.', '..', padded dots, and backslashes in workspace_id while allowing non-traversal dots", async () => {
@@ -54,7 +53,7 @@ test("create tower rejects '.', '..', padded dots, and backslashes in workspace_
 		fetch(`${url}/api/v1/towers`, { method: "POST", headers: hdrs, body: JSON.stringify(body) });
 
 	for (const workspace_id of [".", "..", " . ", " .. ", "a\\b", "\\"]) {
-		const res = await postTower({ place_key: "/work/bad-ws", folder: "/work/bad-ws", workspace_id });
+		const res = await postTower({ place_key: "/work/bad-ws", workspace_id });
 		expect(res.status).toBe(400);
 		const err = (await res.json()) as { error: string };
 		expect(err.error).toBe("bad_request");
@@ -62,7 +61,7 @@ test("create tower rejects '.', '..', padded dots, and backslashes in workspace_
 	const before = (await (await fetch(`${url}/api/v1/towers`, { headers: hdrs })).json()) as { towers: unknown[] };
 	expect(before.towers).toEqual([]);
 
-	const ok = await postTower({ place_key: "/work/dot-ok", folder: "/work/dot-ok", workspace_id: "ws.1" });
+	const ok = await postTower({ place_key: "/work/dot-ok", workspace_id: "ws.1" });
 	expect(ok.status).toBe(201);
 	const after = (await (await fetch(`${url}/api/v1/towers`, { headers: hdrs })).json()) as { towers: Array<{ workspace_id: string | null }> };
 	expect(after.towers.map(t => t.workspace_id)).toEqual(["ws.1"]);
@@ -80,11 +79,22 @@ async function workspaceFixture() {
 	return {
 		server, request,
 		create: (slug: string, workspace_id?: string | null, place = `/work/${slug}`) =>
-			request("/towers", "POST", { place_key: place, folder: place, workspace_id }),
+			request("/towers", "POST", { place_key: place, workspace_id }),
 		patch: (id: string, body: object, token?: string) => request(`/towers/${id}`, "PATCH", body, token),
-		mint: (role: "controller" | "pilot", tower_id: string) => mintTokenFile(server, {
-			role, tower_id, terminal_key: "terminal", flight_id: role === "pilot" ? "flight" : null,
-		}),
+		mint: async (role: "controller" | "pilot", tower_id: string, existingFlightId?: string) => {
+			let flightId = existingFlightId ?? "owl-1";
+			if (role === "pilot" && !existingFlightId) {
+				const r = await request(`/towers/${tower_id}/flights`, "POST", {
+					callsign: flightId, title: flightId, charter: "c", terminal: "terminal", launched: 1000,
+					repo: { key: `/work/${tower_id}`, label: "repo", main: `/work/${tower_id}` },
+					copy: { kind: "full", path: `/work/${tower_id}/wt`, branch: `wt/${flightId}`, base: "main" },
+				});
+				expect(r.status).toBe(201);
+				const body = (await r.json()) as { id: string };
+				flightId = body.id;
+			}
+			return mintTokenFile(server, { role, tower_id, flight_id: role === "pilot" ? flightId : null });
+		},
 	};
 }
 
@@ -219,7 +229,7 @@ test("serve refuses a database of another schema version without changing its by
 
 	expect(result.exitCode).toBe(1);
 	expect(result.stderr.toString()).toBe(
-		"airport-server serve: this database was made by another build of the airport (schema version 18, this build uses 28): move it and its person token aside to start fresh\n",
+		"airport-server serve: this database was made by another build of the airport (schema version 18, this build uses 1): move it and its person token aside to start fresh\n",
 	);
 	expect(readFileSync(dbPath)).toEqual(before);
 });
@@ -232,8 +242,16 @@ test("ending a tower enforces auth and flights, cleans state atomically, is idem
 	const t2Res = await create("t2", null, "/work/other");
 	expect(t2Res.status).toBe(201);
 	const t2 = ((await t2Res.json()) as { id: string }).id;
+	const flightBody = {
+		callsign: "owl-10", title: "Live", charter: "Work", terminal: "p2", launched: 1,
+		repo: { key: "/work/repo", label: "repo", main: "/work/repo" },
+		copy: { kind: "full", path: "/tmp/wt", branch: "wt/owl-10", base: "main" },
+	};
+	const putRes = await request(`/towers/${t1}/flights`, "POST", flightBody);
+	expect(putRes.status).toBe(201);
+	const owlFl = (await putRes.json()) as { id: string };
 	const ctrl = await mint("controller", t1);
-	const pilot = await mint("pilot", t1);
+	const pilot = await mint("pilot", t1, owlFl.id);
 	const otherPilot = await mint("pilot", t2);
 	const t2Ctrl = await mint("controller", t2);
 
@@ -244,29 +262,23 @@ test("ending a tower enforces auth and flights, cleans state atomically, is idem
 	expect((await request(`/towers/${t1}/claim`, "POST", undefined, ctrl.token)).status).toBe(200);
 	expect((await patch(t1, { controller: { terminal: "p1", tab: "tab1", since: 1, launched: 1 } })).status).toBe(200);
 	expect((await request(`/towers/${t1}/sessions`, "POST", { key: `controller:${t1}`, terminal: "p1" }, ctrl.token)).status).toBe(201);
-	const flightBody = {
-		callsign: "owl-10", title: "Live", charter: "Work", terminal: "p2", launched: 1,
-		repo: { key: "/work/repo", label: "repo", main: "/work/repo" },
-		copy: { path: "/tmp/wt", branch: "wt/owl-10", base: "main" },
-	};
-	expect((await request(`/towers/${t1}/flights/owl-10`, "PUT", flightBody)).status).toBe(200);
-
 	const withFlights = await request(`/towers/${t1}/end`, "POST");
 	expect(withFlights.status).toBe(409);
 	expect(await withFlights.json()).toHaveProperty("message", `tower '${t1}' still has 1 flight(s): close them before ending the tower`);
 
 	const claimTicket = async (place: string, title: string, holderToken: string) => {
-		const made = (await (await request("/tickets", "POST", { place_key: place, place_label: place, title, body: "b" })).json()) as { id: number };
+		const made = (await (await request("/tickets", "POST", { place_key: place, title, body: "b" })).json()) as { id: number };
 		expect((await request(`/tickets/${made.id}/updates`, "POST", { state: "ready", text: "" })).status).toBe(201);
 		expect((await request(`/tickets/${made.id}/updates`, "POST", { state: "claimed", text: "" }, holderToken)).status).toBe(201);
 		return made.id;
 	};
+	expect((await request(`/towers/${t2}/flights`, "POST", { ...flightBody, repo: { key: "/work/other", label: "other", main: "/work/other" } })).status).toBe(201);
 	const orphanId = await claimTicket("/work/repo", "Orphan", pilot.token);
 	const controllerHeldId = await claimTicket("/work/repo", "Controller-held", ctrl.token);
 	const blockedId = await claimTicket("/work/repo", "Blocked", pilot.token);
 	expect((await request(`/tickets/${blockedId}/updates`, "POST", { state: "blocked", text: "waiting" }, pilot.token)).status).toBe(201);
 	const otherId = await claimTicket("/work/other", "Other", otherPilot.token);
-	expect((await request(`/towers/${t1}/flights/owl-10`, "DELETE")).status).toBe(204);
+	expect((await request(`/towers/${t1}/flights/${owlFl.id}`, "DELETE")).status).toBe(204);
 
 	const sseRes = await fetch(`${server.url}/api/v1/events?tower_id=${t1}`, {
 		headers: { authorization: `Bearer ${ctrl.token}` },
@@ -290,7 +302,7 @@ test("ending a tower enforces auth and flights, cleans state atomically, is idem
 	expect(existsSync(ctrl.tokenFile)).toBe(false);
 	expect(existsSync(pilot.tokenFile)).toBe(false);
 	expect(await (await request("/folder-claims?place_key=%2Fwork%2Frepo")).json()).toEqual({ claims: [] });
-	expect(await (await request(`/towers/${t1}/sessions`)).json()).toMatchObject({ sessions: [{ presence: "ended", ended_reason: "process_gone" }] });
+	expect(await (await request(`/towers/${t1}/sessions`)).json()).toMatchObject({ sessions: [{ presence: "ended", ended_reason: "tower_ended" }] });
 	expect(await (await request(`/tickets/${orphanId}`)).json()).toMatchObject({ ticket: { state: "ready", holder: null }, updates: expect.arrayContaining([expect.objectContaining({ kind: "release_session_end", author: "human", text: "tower ended" })]) });
 	for (const id of [controllerHeldId, blockedId]) {
 		expect(await (await request(`/tickets/${id}`)).json()).toMatchObject({ ticket: { state: "ready", holder: null } });
@@ -302,11 +314,11 @@ test("ending a tower enforces auth and flights, cleans state atomically, is idem
 	expect(await repeat.json()).toMatchObject({ ended: false, released_tickets: [], tower: { ended_at: endBody.tower.ended_at } });
 
 	expect((await patch(t1, { workspace_id: "x" })).status).toBe(409);
-	expect((await request(`/towers/${t1}/flights/owl-10`, "PUT", flightBody)).status).toBe(409);
+	expect((await request(`/towers/${t1}/flights`, "POST", flightBody)).status).toBe(409);
 	expect((await request(`/towers/${t1}/sessions`, "POST", { key: `controller:${t1}`, terminal: "p1" })).status).toBe(409);
-	expect((await request("/tokens", "POST", { role: "controller", tower_id: t1, terminal_key: `controller:${t1}` })).status).toBe(409);
+	expect((await request("/tokens", "POST", { role: "controller", tower_id: t1 })).status).toBe(409);
 	const delivery = await request("/deliveries", "POST", {
-		tower_id: t1, terminal_key: `controller:${t1}`, kind: "workspace_send_now", sender: "human",
+		tower_id: t1, recipient_agent_id: "ag_0000000000000001", kind: "workspace_send_now", sender_kind: "human",
 		payload: { channel_id: 1, message_ids: [10] },
 	});
 	expect(delivery.status).toBe(409);

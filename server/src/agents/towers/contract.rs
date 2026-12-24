@@ -58,8 +58,8 @@ pub struct ControllerInboxResponse {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct MarkInboxReadRequest {
-    #[serde(default)]
     pub cursor: Option<i64>,
     #[serde(default)]
     pub message_cursor: Option<i64>,

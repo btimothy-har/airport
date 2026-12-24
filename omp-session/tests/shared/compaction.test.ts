@@ -94,7 +94,7 @@ function makeStubSession(opts: {
 		terminal: role === "flight" ? "t1" : "",
 		self,
 		runId: "run_0123456789abcdef",
-		value: (name: string) => (name === "AIRPORT_FLIGHT" ? flight : ""),
+		value: (name: string) => (name === "AIRPORT_FLIGHT" ? flight : name === "AIRPORT_FLIGHT_ID" ? "fl_0123456789abcdef" : ""),
 		store,
 	} as unknown as AirportSession);
 
@@ -152,7 +152,7 @@ function makeStubSession(opts: {
 describe("automatic compaction capture", () => {
 	test.each([
 		["controller", "controller:tw_sync", {}],
-		["flight", "tw_sync/kestrel-1@t1", { flight_id: "kestrel-1" }],
+		["flight", "tw_sync/kestrel-1@t1", { flight_id: "fl_0123456789abcdef" }],
 	] as const)("captures %s automatic compaction on synchronous back-to-back unawaited emits", async (role, sessionKey, extra) => {
 		const stub = makeStubSession({ role, space: "tw_sync", flight: "kestrel-1", sessionId: "omp-sync-1" });
 		await stub.fireAutoSync({ entry: { shortSummary: "Short", summary: "Full summary" } });

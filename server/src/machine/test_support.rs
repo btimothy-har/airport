@@ -8,8 +8,8 @@ use std::time::Duration;
 use airport_machine::launch::FLIGHT_TEMPLATE;
 use airport_machine::{HerdrClient, HerdrEndpoint, env_of};
 use airport_protocol::{
-    Callsign, FlightEffort, FlightId, FlightRecord, FlightStatus, PlaceRef, Tower, WorkingCopyKind,
-    WorkingCopyRecord,
+    AgentId, Callsign, FlightEffort, FlightId, FlightRecord, FlightStatus, PlaceRef, Tower,
+    WorkingCopyKind, WorkingCopyRecord,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -218,12 +218,22 @@ impl LaunchHarness {
             .store
             .with_conn(|c| {
                 c.execute(
-                    "INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('tw_1', ?1, ?1, '', 1000)",
+                    "INSERT INTO towers (id, place_key, label, created_at) VALUES ('tw_1', ?1, '', 1000)",
                     [&main_s],
                 )
                 .map_err(internal)?;
                 c.execute(
                     "INSERT INTO tower_state (tower_id, ended_at) VALUES ('tw_1', NULL)",
+                    [],
+                )
+                .map_err(internal)?;
+                c.execute(
+                    "INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES ('ag_c00000000000001', 'tw_1', NULL, 'controller', 1000)",
+                    [],
+                )
+                .map_err(internal)?;
+                c.execute(
+                    "INSERT INTO agent_state (agent_id, present, since, terminal) VALUES ('ag_c00000000000001', 1, 1000, 'ctrl-1')",
                     [],
                 )
                 .map_err(internal)
@@ -244,6 +254,12 @@ impl LaunchHarness {
             id: FlightId::new(format!(
                 "fl_{:016x}",
                 id.bytes().fold(1u64, |acc, byte| acc
+                    .wrapping_mul(31)
+                    .wrapping_add(u64::from(byte)))
+            )),
+            pilot_agent_id: AgentId::new(format!(
+                "ag_{:016x}",
+                id.bytes().fold(2u64, |acc, byte| acc
                     .wrapping_mul(31)
                     .wrapping_add(u64::from(byte)))
             )),
@@ -271,6 +287,20 @@ impl LaunchHarness {
         }
     }
 
+    pub(crate) fn seed_flight(&self, tower_id: &str, callsign: &str, terminal: &str) -> FlightId {
+        let mut req = self.flight(callsign, None).to_upsert();
+        req.terminal = terminal.into();
+        req.launched = 1000;
+        crate::agents::flights::upsert::create_flight(
+            &self.state.store,
+            &self.state.events_tx,
+            tower_id,
+            req,
+            None,
+        )
+        .unwrap()
+        .id
+    }
     pub(crate) fn spec(&self) -> LaunchSpec<'_> {
         let mut s = LaunchSpec::new("repo-a", &self.main, Some(&self.worktree));
         s.wait_timeout = Duration::from_secs(2);
@@ -280,13 +310,37 @@ impl LaunchHarness {
 
     pub(crate) fn seed_claimed_ticket(&self, ticket_id: i64, holder: &str) {
         let main_s = self.main.to_string_lossy().into_owned();
+        let (tower_id, rest) = holder.split_once('/').expect("holder tower/callsign@term");
+        let (callsign, term) = rest.split_once('@').expect("holder callsign@term");
         self.state
             .store
             .with_conn(|c| {
+                let found: Option<(String, String)> = c
+                    .query_row(
+                        "SELECT f.id, a.id FROM flights f
+                         JOIN agents a ON a.flight_id = f.id AND a.kind = 'pilot'
+                         JOIN agent_state ast ON ast.agent_id = a.id
+                         WHERE f.tower_id = ?1 AND f.callsign = ?2 AND ast.terminal = ?3",
+                        rusqlite::params![tower_id, callsign, term],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .ok();
+                let (fid, aid) = if let Some(pair) = found {
+                    pair
+                } else {
+                    let has_open: bool = c
+                        .query_row(
+                            "SELECT EXISTS(SELECT 1 FROM flights f JOIN flight_state fs ON fs.flight_id = f.id AND fs.status = 'open' WHERE f.tower_id = ?1 AND f.callsign = ?2)",
+                            rusqlite::params![tower_id, callsign],
+                            |r| r.get(0),
+                        )
+                        .unwrap_or(false);
+                    crate::tickets::test_support::seed_flight_with_agent(c, tower_id, callsign, term, !has_open)?
+                };
                 c.execute(
-                    "INSERT INTO tickets (id, place_key, place_label, title, body, state, holder, filed_by, created_at, updated_at)
-                     VALUES (?1, ?2, 'repo-a', 'T', 'B', 'claimed', ?3, 'controller:tw_1', 1000, 1000)",
-                    rusqlite::params![ticket_id, main_s, holder],
+                    "INSERT INTO tickets (id, place_key, title, body, state, holder_kind, holding_flight_id, holding_agent_id, filed_by_kind, filed_by_agent_id, created_at, updated_at)
+                     VALUES (?1, ?2, 'T', 'B', 'claimed', 'flight', ?3, ?4, 'human', NULL, 1000, 1000)",
+                    rusqlite::params![ticket_id, main_s, fid, aid],
                 )
                 .map_err(internal)
             })
@@ -298,7 +352,18 @@ impl LaunchHarness {
             .store
             .with_conn(|c| {
                 c.query_row(
-                    "SELECT state, holder FROM tickets WHERE id = ?1",
+                    "SELECT t.state,
+                            CASE t.holder_kind
+                                WHEN 'human' THEN 'human'
+                                WHEN 'controller' THEN 'controller:' || ha.tower_id
+                                WHEN 'flight' THEN hf.tower_id || '/' || hf.callsign || '@' || COALESCE(hast.terminal, '')
+                                ELSE NULL
+                            END
+                     FROM tickets t
+                     LEFT JOIN agents ha ON ha.id = t.holding_agent_id
+                     LEFT JOIN agent_state hast ON hast.agent_id = ha.id
+                     LEFT JOIN flights hf ON hf.id = t.holding_flight_id
+                     WHERE t.id = ?1",
                     [ticket_id],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )

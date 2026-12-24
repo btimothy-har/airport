@@ -16,7 +16,7 @@ export const activeTimers = (rig: Rig, ms?: number) =>
 	rig.delayed.filter(t => !t.cleared && (ms === undefined || t.ms === ms));
 export const pilotClient = async (rig: Rig, flightId = "a", terminal = "t7") => {
 	const srv = rig.server!;
-	await srv.admin.agents.upsertFlight(rig.space, flightId, {
+	const flight = await srv.admin.agents.createFlight(rig.space, {
 		callsign: flightId,
 		title: `Flight ${flightId}`,
 		charter: "c",
@@ -26,7 +26,7 @@ export const pilotClient = async (rig: Rig, flightId = "a", terminal = "t7") => 
 		launched: Date.now(),
 		copy: { kind: "full", path: `/work/wt/${flightId}`, branch: `feat/${flightId}`, base: "refs/remotes/origin/main" },
 	});
-	const mint = await srv.admin.http.mintToken({ role: "pilot", tower_id: rig.space, flight_id: flightId, terminal_key: terminal });
+	const mint = await srv.admin.http.mintToken({ role: "pilot", tower_id: rig.space, flight_id: flight.id });
 	return createClient({ baseUrl: srv.running.url, tokenFile: mint.token_file });
 };
 
@@ -46,7 +46,7 @@ export const waitForLive = async (rig: Rig): Promise<void> => {
 	const admin = rig.server!.admin.agents;
 	const deadline = Date.now() + 4000;
 	while (Date.now() < deadline) {
-		const row = (await admin.listSessions(rig.space, `controller:${rig.space}`)).find(r => r.key === `controller:${rig.space}`);
+		const row = (await admin.listSessions(rig.space, `controller:${rig.space}`)).findLast(r => r.key === `controller:${rig.space}`);
 		if (row?.presence === "live") return;
 		await Bun.sleep(20);
 	}
@@ -78,7 +78,7 @@ export async function withMockSse(
 		await waitFor(() => stream !== undefined);
 		await body(async (updates, messages, conditions = 0) => {
 			const total = updates + messages + conditions;
-			const frame = `event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: controller.space, total, updates, messages, conditions } })}\n\n`;
+			const frame = `event: inbox_unread_updated\ndata: ${JSON.stringify({ type: "inbox_unread_updated", data: { tower_id: controller.space, total, updates, messages, conditions} })}\n\n`;
 			stream!.enqueue(encoder.encode(frame));
 			await Bun.sleep(30);
 		});

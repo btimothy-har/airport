@@ -41,23 +41,23 @@ describe("controller inbox message_cursor, scrubbing, and schema", () => {
 		const { home, srv, towerId, ctrl, pilotA, putFlight } = await setupMessageTower([
 			{ address: "t1", state: "live", status: { app: "omp", state: "idle" } },
 		]);
-		await putFlight("owl-1", "t1");
+		const owl = await putFlight("owl-1", "t1");
 
 		expect((await api(srv, pilotA, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: "controller", text: "pilot one" })).status).toBe(200);
 		const firstInbox = await api<ControllerInboxResponse>(srv, ctrl, "GET", `/api/v1/towers/${towerId}/inbox`);
 		const pilotMsgId = firstInbox.body.messages[0]!.id;
 
 		// Send a controller->pilot message so tower MAX(id) advances past the pilot message.
-		const acked = ackNext(srv, pilotA, "t1", "idle_started");
+		const acked = ackNext(srv, pilotA, owl.pilot_agent_id, "idle_started");
 		const sendCtrl = await api(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/messages`, {
-			to: "owl-1",
+			to: owl.id,
 			text: "controller reply",
 		});
 		await acked;
 		expect(sendCtrl.status).toBe(200);
 
 		const db = new Database(path.join(home, "airport.db"), { readonly: true });
-		const maxId = db.query<{ max_id: number }, [string]>("SELECT MAX(id) AS max_id FROM messages WHERE tower_id = ?").get(towerId)!.max_id;
+		const maxId = db.query<{ max_id: number }, [string]>("SELECT MAX(m.id) AS max_id FROM messages m JOIN agents ra ON ra.id = m.recipient_agent_id WHERE ra.tower_id = ?").get(towerId)!.max_id;
 		db.close();
 		expect(maxId).toBeGreaterThan(pilotMsgId);
 
@@ -93,37 +93,19 @@ describe("controller inbox message_cursor, scrubbing, and schema", () => {
 		expect(inbox.body.messages[0]!.text).toBe("check \uFFFDthis");
 	});
 
-	test("fresh database schema creates messages table with expected columns and sender constraints", async () => {
-		const { home, towerId } = await setupMessageTower();
+	test("inbox messages expose sender_agent_id, recipient_agent_id, and projected sender via HTTP", async () => {
+		const { srv, towerId, ctrlAgentId, ctrl, pilotA, putFlight } = await setupMessageTower();
+		const owl = await putFlight("owl-1", "t1");
 
-		const db = new Database(path.join(home, "airport.db"));
-		try {
-			const tables = new Set(
-				db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(r => r.name),
-			);
-			expect(tables.has("messages")).toBe(true);
-
-			const colsOf = (table: string) =>
-				db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().map(c => c.name);
-			expect(colsOf("messages").sort()).toEqual(["at", "id", "recipient", "sender", "sender_kind", "text", "tower_id"]);
-
-			for (const [label, senderKind, sender] of [
-				["unknown sender_kind", "human", "alice"],
-				["program with sender", "program", "airport"],
-				["pilot without sender", "pilot", null],
-				["controller without sender", "controller", null],
-			] as const) {
-				expect(
-					() =>
-						db.run(
-							"INSERT INTO messages (tower_id, sender_kind, sender, recipient, text, at) VALUES (?, ?, ?, 'controller', 'x', 1)",
-							[towerId, senderKind, sender],
-						),
-					label,
-				).toThrow();
-			}
-		} finally {
-			db.close();
-		}
+		expect((await api(srv, pilotA, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: "controller", text: "status" })).status).toBe(200);
+		const inbox = await api<ControllerInboxResponse>(srv, ctrl, "GET", `/api/v1/towers/${towerId}/inbox`);
+		expect(inbox.status).toBe(200);
+		expect(inbox.body.messages).toHaveLength(1);
+		const msg = inbox.body.messages[0]!;
+		expect(msg.sender_kind).toBe("pilot");
+		expect(msg.sender_agent_id).toBe(owl.pilot_agent_id);
+		expect(msg.sender).toBe("owl-1");
+		expect(msg.recipient_agent_id).toBe(ctrlAgentId);
+		expect("recipient" in msg).toBe(false);
 	});
 });

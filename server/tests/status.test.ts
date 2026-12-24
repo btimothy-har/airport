@@ -30,7 +30,7 @@ interface TowerStatusResponse {
 		hold_number?: number | null;
 		plan: { id: number; state: string; holds: number; active_step: string | null } | null;
 		holds: Array<{ id: number; title: string; state: string }>;
-		assigned: Array<{ id: number; title: string; state: string; assigned_to?: string | null }>;
+		assigned: Array<{ id: number; title: string; state: string; assigned_to?: string | null; assigned_flight_id?: string | null }>;
 	}>;
 	queue: {
 		ready: Array<{ id: number; title: string; state: string }>;
@@ -110,7 +110,7 @@ async function req<T>(url: string, token: string, init: RequestInit = {}): Promi
 async function createTower(baseUrl: string, humanToken: string, place_key: string, label?: string): Promise<string> {
 	const res = await req<{ id: string }>(`${baseUrl}/api/v1/towers`, humanToken, {
 		method: "POST",
-		body: JSON.stringify({ place_key, folder: place_key, ...(label ? { label } : {}) }),
+		body: JSON.stringify({ place_key, ...(label ? { label } : {}) }),
 	});
 	expect(res.status).toBe(201);
 	return res.body.id;
@@ -124,37 +124,49 @@ async function mintToken(
 	flight_id?: string,
 	terminal_key?: string,
 ): Promise<string> {
+	let resolvedFlightId: string | null = flight_id ?? null;
+	if (role === "pilot" && flight_id) {
+		resolvedFlightId = await putFlight(baseUrl, humanToken, tower_id, flight_id, terminal_key ?? "p1");
+	}
 	const res = await req<{ token_file: string }>(`${baseUrl}/api/v1/tokens`, humanToken, {
 		method: "POST",
 		body: JSON.stringify({
 			role,
 			tower_id,
-			flight_id: flight_id ?? null,
-			terminal_key: terminal_key ?? (role === "controller" ? `controller:${tower_id}` : "p1"),
+			flight_id: resolvedFlightId,
 		}),
 	});
 	expect(res.status).toBe(201);
 	return fs.readFileSync(res.body.token_file, "utf8").trim();
 }
 
-async function putFlight(baseUrl: string, token: string, towerId: string, id: string, terminal: string) {
-	expect(
-		(
-			await req(`${baseUrl}/api/v1/towers/${towerId}/flights/${id}`, token, {
-				method: "PUT",
-				body: JSON.stringify({
-					callsign: id,
-					title: `flight ${id}`,
-					charter: "c",
-					repo: { key: "/work/p1/.git", label: "p1", main: "/work/p1", folder: null },
-					effort: "med",
-					terminal,
-					launched: Date.now(),
-					copy: { kind: "full", path: `/work/wt/${id}`, branch: `feat/${id}`, base: "refs/remotes/origin/main" },
-				}),
-			})
-		).status,
-	).toBe(200);
+async function putFlight(baseUrl: string, token: string, towerId: string, id: string, terminal: string): Promise<string> {
+	const list = await req<{ flights: Array<{ id: string; callsign: string }> }>(`${baseUrl}/api/v1/towers/${towerId}/flights`, token);
+	const existing = list.status === 200 ? list.body.flights.find((f) => f.callsign === id) : undefined;
+	const body = JSON.stringify({
+		callsign: id,
+		title: `flight ${id}`,
+		charter: "c",
+		repo: { key: "/work/p1/.git", label: "p1", main: "/work/p1", folder: null },
+		effort: "med",
+		terminal,
+		launched: Date.now(),
+		copy: { kind: "full", path: `/work/wt/${id}`, branch: `feat/${id}`, base: "refs/remotes/origin/main" },
+	});
+	if (existing) {
+		const res = await req<{ id: string }>(`${baseUrl}/api/v1/towers/${towerId}/flights/${existing.id}`, token, {
+			method: "PUT",
+			body,
+		});
+		expect(res.status).toBe(200);
+		return res.body.id;
+	}
+	const res = await req<{ id: string }>(`${baseUrl}/api/v1/towers/${towerId}/flights`, token, {
+		method: "POST",
+		body,
+	});
+	expect(res.status).toBe(201);
+	return res.body.id;
 }
 
 describe("read-only tower status endpoint", () => {
@@ -187,7 +199,7 @@ describe("read-only tower status endpoint", () => {
 		).toBe(200);
 
 		// f1: live, working, active plan, holds a claimed ticket.
-		await putFlight(url, humanToken, t1, "f1", "p1");
+		const f1Id = await putFlight(url, humanToken, t1, "f1", "p1");
 		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
 			method: "POST",
 			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" }),
@@ -199,7 +211,7 @@ describe("read-only tower status endpoint", () => {
 		const plan = await req<{ id: number }>(`${url}/api/v1/plans/flight`, pilot1, {
 			method: "POST",
 			body: JSON.stringify({
-				flight_id: "f1",
+				flight_id: f1Id,
 				base: "main",
 				objectives: ["obj"],
 				tickets: [],
@@ -224,17 +236,11 @@ describe("read-only tower status endpoint", () => {
 			method: "POST",
 			body: JSON.stringify({ key: `${t1}/f2@p2`, terminal: "p2", run_id: "r2" }),
 		});
-		const seedDb = new Database(path.join(home, "airport.db"));
-		seedDb.run(
-			"INSERT INTO flight_conditions (tower_id, flight_terminal, condition) VALUES (?, 'f1@p1', 'unplaced'), (?, 'f2@p2', 'shared')",
-			[t1, t1],
-		);
-		seedDb.close();
 
 		// Tickets: claimed by f1, ready unassigned, new (fresh), and done.
 		const tClaimed = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: "claimed one", body: "b" }),
+			body: JSON.stringify({ place_key: "/work/p1", title: "claimed one", body: "b" }),
 		});
 		await req(`${url}/api/v1/tickets/${tClaimed.body.id}/updates`, ctrl, {
 			method: "POST",
@@ -247,7 +253,7 @@ describe("read-only tower status endpoint", () => {
 
 		const tReady = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: "ready one", body: "b" }),
+			body: JSON.stringify({ place_key: "/work/p1", title: "ready one", body: "b" }),
 		});
 		await req(`${url}/api/v1/tickets/${tReady.body.id}/updates`, ctrl, {
 			method: "POST",
@@ -256,7 +262,7 @@ describe("read-only tower status endpoint", () => {
 
 		const tAssigned = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: "assigned one", body: "b" }),
+			body: JSON.stringify({ place_key: "/work/p1", title: "assigned one", body: "b" }),
 		});
 		await req(`${url}/api/v1/tickets/${tAssigned.body.id}/updates`, ctrl, {
 			method: "POST",
@@ -266,18 +272,18 @@ describe("read-only tower status endpoint", () => {
 			(
 				await req(`${url}/api/v1/tickets/${tAssigned.body.id}/assignment`, ctrl, {
 					method: "PUT",
-					body: JSON.stringify({ terminal_key: "p1" }),
+					body: JSON.stringify({ flight_id: f1Id }),
 				})
 			).status,
 		).toBe(200);
 		const tNew = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: "fresh one", body: "b" }),
+			body: JSON.stringify({ place_key: "/work/p1", title: "fresh one", body: "b" }),
 		});
 
 		const tDone = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: "done one", body: "b" }),
+			body: JSON.stringify({ place_key: "/work/p1", title: "done one", body: "b" }),
 		});
 		await req(`${url}/api/v1/tickets/${tDone.body.id}/updates`, ctrl, {
 			method: "POST",
@@ -335,7 +341,6 @@ describe("read-only tower status endpoint", () => {
 		const f2 = st.body.flights.find((f) => f.callsign === "f2")!;
 		expect(f2.presence).toBe("live");
 		expect(f2.condition).toBeNull();
-		expect(st.body.flights.some((f) => f.condition === "shared" || f.condition === "unplaced")).toBe(false);
 
 		expect(st.body.queue.ready.map((t) => t.id)).toEqual([tReady.body.id, tAssigned.body.id]);
 		expect(st.body.queue.fresh.map((t) => t.id)).toEqual([tNew.body.id]);
@@ -396,7 +401,7 @@ describe("read-only tower status endpoint", () => {
 		const t1 = await createTower(url, humanToken, "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", t1);
 
-		// Simulate airport open: PATCH /towers/{id} saves the Herdr tab terminal id ("t3") into controller_terminal_key.
+		// Simulate airport open: PATCH /towers/{id} saves the Herdr tab terminal id ("t3") into controller.terminal.
 		expect(
 			(
 				await req(`${url}/api/v1/towers/${t1}`, humanToken, {
@@ -442,7 +447,7 @@ describe("read-only tower status endpoint", () => {
 
 		const tkUnder = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ place_key: "/work/p_1", place_label: "P_1", title: "under ticket", body: "b" }),
+			body: JSON.stringify({ place_key: "/work/p_1", title: "under ticket", body: "b" }),
 		});
 		await req(`${url}/api/v1/tickets/${tkUnder.body.id}/updates`, ctrlUnder, {
 			method: "POST",
@@ -455,7 +460,7 @@ describe("read-only tower status endpoint", () => {
 
 		const tkX = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ place_key: "/work/px1", place_label: "PX1", title: "x ticket", body: "b" }),
+			body: JSON.stringify({ place_key: "/work/px1", title: "x ticket", body: "b" }),
 		});
 		await req(`${url}/api/v1/tickets/${tkX.body.id}/updates`, ctrlX, {
 			method: "POST",

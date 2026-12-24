@@ -56,7 +56,6 @@ export function getCheckpoints<T = CompactionCheckpointListResponse>(
 export async function createTower(srv: RunningServer, placeKey: string): Promise<string> {
 	const { res, body } = await postJson<{ id: string }>(srv.url, "/api/v1/towers", srv.humanToken, {
 		place_key: placeKey,
-		folder: placeKey,
 	});
 	expect(res.status).toBe(201);
 	return body.id;
@@ -69,11 +68,13 @@ export async function registerSession(
 	key: string,
 	terminal: string,
 	ompSessionId: string | null = null,
+	runId?: string,
 ) {
 	const { res } = await postJson(srv.url, `/api/v1/towers/${towerId}/sessions`, tok, {
 		key,
 		terminal,
 		omp_session_id: ompSessionId,
+		...(runId ? { run_id: runId } : {}),
 	});
 	expect(res.status).toBe(201);
 }
@@ -85,18 +86,32 @@ export async function mintPilot(
 	terminalKey: string,
 	register = true,
 	ompSessionId: string | null = null,
-): Promise<{ token: string; key: string }> {
+): Promise<{ token: string; key: string; flightId: string }> {
 	const key = `${towerId}/${flightId}@${terminalKey}`;
+	const putFlight = await fetch(`${srv.url}/api/v1/towers/${towerId}/flights`, {
+		method: "POST",
+		headers: { ...bearer(srv.humanToken), "content-type": "application/json" },
+		body: JSON.stringify({
+			callsign: flightId,
+			title: flightId,
+			charter: "Work",
+			terminal: terminalKey,
+			launched: 1,
+			repo: { key: "/work/project-a", label: "project-a", main: "/work/project-a" },
+			copy: { kind: "full", path: `/tmp/wt-${flightId}`, branch: `wt/${flightId}`, base: "main" },
+		}),
+	});
+	expect(putFlight.status).toBe(201);
+	const fl = (await putFlight.json()) as { id: string };
 	const minted = await mintTokenFile(srv, {
 		role: "pilot",
 		tower_id: towerId,
-		flight_id: flightId,
-		terminal_key: terminalKey,
+		flight_id: fl.id,
 	});
 	if (register) {
 		await registerSession(srv, towerId, minted.token, key, terminalKey, ompSessionId);
 	}
-	return { token: minted.token, key };
+	return { token: minted.token, key, flightId: fl.id };
 }
 
 export function checkpointPayload(
@@ -118,12 +133,12 @@ export async function setupTower(placeKey = "/work/project-a") {
 	const srv = await startServer(home);
 	const towerId = await createTower(srv, placeKey);
 	const ctrlKey = `controller:${towerId}`;
+	const ctrlTerminal = `controller:${towerId}`;
 	const ctrl = await mintTokenFile(srv, {
 		role: "controller",
 		tower_id: towerId,
 		flight_id: null,
-		terminal_key: ctrlKey,
 	});
-	await registerSession(srv, towerId, ctrl.token, ctrlKey, ctrlKey, "omp-row-initial");
+	await registerSession(srv, towerId, ctrl.token, ctrlKey, ctrlTerminal, "omp-row-initial");
 	return { home, srv, towerId, ctrlKey, ctrl: ctrl.token };
 }

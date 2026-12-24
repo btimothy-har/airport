@@ -85,7 +85,7 @@ async function createTower(url: string, auth: Record<string, string>, slug: stri
 	const res = await fetch(`${url}/api/v1/towers`, {
 		method: "POST",
 		headers: { ...auth, "content-type": "application/json" },
-		body: JSON.stringify({ place_key: `/work/repo-${slug}`, folder: `/tmp/${slug}` }),
+		body: JSON.stringify({ place_key: `/work/repo-${slug}` }),
 	});
 	expect(res.status).toBe(201);
 	return (await res.json()) as Tower;
@@ -212,7 +212,7 @@ describe("airport HTTP server", () => {
 		const stderr = await new Response(proc.stderr as ReadableStream).text();
 		expect(stdout).toBe("");
 		expect(stderr).toContain(
-			"this database was made by another build of the airport (schema version 99, this build uses 28): move it and its person token aside to start fresh",
+			"this database was made by another build of the airport (schema version 99, this build uses 1): move it and its person token aside to start fresh",
 		);
 		expect(fs.statSync(home).mode & 0o777).toBe(0o755);
 		expect(fs.statSync(dbPath).mode & 0o777).toBe(0o644);
@@ -341,8 +341,8 @@ describe("airport HTTP server", () => {
 		expect(await got.json()).toEqual(created);
 
 		for (const [body, contentType] of [
-			[JSON.stringify({ place_key: "   ", folder: "/tmp/a" }), "application/json"],
-			[JSON.stringify({ folder: "/tmp/a" }), "application/json"],
+			[JSON.stringify({ place_key: "   " }), "application/json"],
+			[JSON.stringify({}), "application/json"],
 			["not json", "text/plain"],
 		]) {
 			const bad = await fetch(`${first.url}/api/v1/towers`, {
@@ -373,16 +373,18 @@ describe("airport HTTP server", () => {
 		const t1 = await createTower(url, auth, "tower-1");
 		const sse = await openSse(`${url}/api/v1/events?tower_id=${t1.id}&scope=session_presence_updated`, auth);
 		try {
-			await fetch(`${url}/api/v1/towers/${t2.id}/sessions`, {
+			const s2 = await fetch(`${url}/api/v1/towers/${t2.id}/sessions`, {
 				method: "POST",
 				headers: { ...auth, "content-type": "application/json" },
-				body: JSON.stringify({ key: `${t2.id}/f1@p1`, terminal: "p1" }),
+				body: JSON.stringify({ key: `controller:${t2.id}`, terminal: "p1" }),
 			});
-			await fetch(`${url}/api/v1/towers/${t1.id}/sessions`, {
+			expect(s2.status).toBe(201);
+			const s1 = await fetch(`${url}/api/v1/towers/${t1.id}/sessions`, {
 				method: "POST",
 				headers: { ...auth, "content-type": "application/json" },
-				body: JSON.stringify({ key: `${t1.id}/f1@p1`, terminal: "p1" }),
+				body: JSON.stringify({ key: `controller:${t1.id}`, terminal: "p1" }),
 			});
+			expect(s1.status).toBe(201);
 			const ev = await sse.nextEvent();
 			expect(ev.event).toBe("session_presence_updated");
 			expect(ev.data?.tower_id).toBe(t1.id);
@@ -766,21 +768,23 @@ describe("airport HTTP server", () => {
 				role: "controller",
 				tower_id: t1,
 				flight_id: null,
-				terminal_key: `controller:${t1}`,
 			}),
 		});
 		expect(mintRes.status).toBe(201);
 		const minted = (await mintRes.json()) as components["schemas"]["MintTokenResponse"];
 		const ctrlAuth = { authorization: `Bearer ${fs.readFileSync(minted.token_file, "utf8").trim()}` };
+		const agentsRes = await fetch(`${url}/api/v1/towers/${t1}/agents?kind=controller`, { headers: auth });
+		expect(agentsRes.status).toBe(200);
+		const ctrlAgentId = ((await agentsRes.json()) as components["schemas"]["AgentListResponse"]).agents[0]!.id;
 
 		const waitReq = fetch(`${url}/api/v1/deliveries?wait=true`, {
 			method: "POST",
 			headers: { ...auth, "content-type": "application/json" },
 			body: JSON.stringify({
 				tower_id: t1,
-				terminal_key: `controller:${t1}`,
+				recipient_agent_id: ctrlAgentId,
 				kind: "workspace_send_now",
-				sender: "human",
+				sender_kind: "human",
 				payload: { channel_id: 1, message_ids: [10] },
 				ttl_ms: 2000,
 			}),
@@ -790,7 +794,7 @@ describe("airport HTTP server", () => {
 		await Bun.sleep(1300);
 		expect(proc.exitCode).toBeNull();
 
-		const listRes = await fetch(`${url}/api/v1/deliveries?tower_id=${t1}&terminal_key=controller:${t1}`, {
+		const listRes = await fetch(`${url}/api/v1/deliveries?recipient_agent_id=${ctrlAgentId}`, {
 			headers: ctrlAuth,
 		});
 		expect(listRes.status).toBe(200);

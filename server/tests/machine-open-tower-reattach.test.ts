@@ -40,24 +40,23 @@ describe("POST /api/v1/machine/towers/open — refusal, reattach, and choose mod
 		standIn.setTerminal({ address: "t10", state: "live" });
 
 		// Create a flight and set an inbox read marker before refusal/reattach.
-		const putFlight = await fetch(`${srv.url}/api/v1/towers/${twId}/flights/falcon-1`, {
-			method: "PUT",
+		const putFlight = await fetch(`${srv.url}/api/v1/towers/${twId}/flights`, {
+			method: "POST",
 			headers: { ...auth, "content-type": "application/json" },
 			body: JSON.stringify({
 				callsign: "falcon-1",
 				title: "keep me",
 				charter: "work",
 				repo: { key: repo, label: "repo", main: repo },
-				copy: { base: "main", branch: "feat/keep", path: repo },
+				copy: { kind: "full", base: "main", branch: "feat/keep", path: repo },
 				terminal: "t-fl-1",
 				launched: Date.now(),
 				effort: "med",
 			}),
 		});
-		expect(putFlight.status).toBe(200);
+		expect(putFlight.status).toBe(201);
 		const filed = await postJson(`${srv.url}/api/v1/tickets`, srv.humanToken, {
 			place_key: repo,
-			place_label: "repo",
 			title: "keep marker",
 			body: "body",
 		});
@@ -129,10 +128,10 @@ describe("POST /api/v1/machine/towers/open — refusal, reattach, and choose mod
 
 		// In-flight claim without recorded controller: refused within 30s, released once >= 30s old.
 		const repoInFlight = initGitRepo(path.join(home, "repo-inflight"));
-		const inflightRes = await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: repoInFlight, folder: repoInFlight });
+		const inflightRes = await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: repoInFlight });
 		expect(inflightRes.status).toBe(201);
 		const inflightId = (await readJson<{ id: string }>(inflightRes)).id;
-		const inflightTok = (await mintTokenFile(srv, { role: "controller", tower_id: inflightId, flight_id: null, terminal_key: `controller:${inflightId}` })).token;
+		const inflightTok = (await mintTokenFile(srv, { role: "controller", tower_id: inflightId, flight_id: null })).token;
 		expect((await postJson(`${srv.url}/api/v1/towers/${inflightId}/claim`, inflightTok, {})).status).toBe(200);
 		shim.setSpaces([{ id: "sp3", folder: repoInFlight, machine: null, active: true, tabs: [] }]);
 		shim.setNextTerm("t30");

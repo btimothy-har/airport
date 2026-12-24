@@ -56,7 +56,7 @@ describe("ticket and flight checks", () => {
 
 	test("a number of 0, a list holding a 0 and a text of spaces are given, so they reach the operation, which answers in its own words", async () => {
 		const controller = await boot(CONTROLLER_ENV);
-		const id = (await controller.server!.admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Fix the parser", body: "Make it accept tabs." })).id;
+		const id = (await controller.server!.admin.tickets.create({ place_key: ALPHA.main, title: "Fix the parser", body: "Make it accept tabs." })).id;
 		expect(await controller.run("ticket", { op: "read", ticket: 0 })).toEqual(refused("not found on the airport server"));
 		expect(await controller.run("ticket", { op: "file", title: "  ", text: "b" })).toEqual(refused("a ticket needs a title of one line, 1 to 120 characters"));
 		expect(await controller.run("ticket", { op: "file", title: "t", text: " \n" })).toEqual(refused("a ticket needs a text of 1 to 8000 characters"));
@@ -69,7 +69,7 @@ describe("ticket and flight checks", () => {
 		expect((await controller.run("flight", { op: "new", flight: " ", title: " ", charter: " " })).text).not.toMatch(/^new needs /);
 		expect((await controller.run("flight", { op: "start", flight: " " })).text).not.toMatch(/^start needs /);
 		const flight = await boot(SERVER_FLIGHT_ENV);
-		const mine = (await flight.server!.admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Fix the parser", body: "Make it accept tabs." })).id;
+		const mine = (await flight.server!.admin.tickets.create({ place_key: ALPHA.main, title: "Fix the parser", body: "Make it accept tabs." })).id;
 		await flight.server!.admin.tickets.postUpdate(mine, { state: "ready", text: "" });
 		await flight.run("ticket", { op: "claim", ticket: mine });
 		expect(await flight.run("ticket", { op: "claim", ticket: 0 })).toEqual(refused("not found on the airport server"));
@@ -90,7 +90,7 @@ describe("ticket and flight checks", () => {
 	test("a parent of 0 is given, so it reaches the store, which answers in its own words", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		expect(await controller.run("ticket", { op: "file", title: "t", text: "b", parent: 0 })).toEqual(refused("parent ticket #0 not found"));
-		await controller.server!.admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Fix the parser", body: "Make it accept tabs." });
+		await controller.server!.admin.tickets.create({ place_key: ALPHA.main, title: "Fix the parser", body: "Make it accept tabs." });
 		expect(await controller.run("ticket", { op: "under", ticket: 1, parent: 0 })).toEqual(refused("parent ticket #0 not found"));
 		const flight = await boot(SERVER_FLIGHT_ENV);
 		expect(await flight.run("ticket", { op: "file", title: "t", text: "b", parent: 0 })).toEqual(refused("parent ticket #0 not found"));
@@ -136,7 +136,7 @@ describe("ticket and flight checks", () => {
 
 	test("a controller without a tower refuses all its ticket operations but read, and all flight operations", async () => {
 		const controller = await boot(CONTROLLER_ENV, { tower: false });
-		const id = (await controller.server!.admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Fix the parser", body: "Make it accept tabs." })).id;
+		const id = (await controller.server!.admin.tickets.create({ place_key: ALPHA.main, title: "Fix the parser", body: "Make it accept tabs." })).id;
 		const asked = [{ op: "list" }, { op: "file", title: "t", text: "b" }, { op: "note", ticket: id, text: "x" }, { op: "ready", tickets: [id] }, { op: "close", ticket: id, as: "dropped" }];
 		for (const params of asked) expect(await controller.run("ticket", params)).toEqual(refused("this workspace has no tower yet"));
 		expect(await controller.run("ticket", { op: "read", ticket: id })).toEqual(refused(`unknown tower '${controller.space}'`));
@@ -147,7 +147,7 @@ describe("ticket and flight checks", () => {
 
 	test("the controller's tower is read at each use, not once", async () => {
 		const controller = await boot(CONTROLLER_ENV);
-		await controller.server!.admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Fix the parser", body: "Make it accept tabs." });
+		await controller.server!.admin.tickets.create({ place_key: ALPHA.main, title: "Fix the parser", body: "Make it accept tabs." });
 		// The server has no delete-tower API. Snapshot and remove/re-insert the row in this rig's disposable database.
 		const dbPath = path.join(controller.server!.running.home, "airport.db");
 		const removeTower = (): { tower: Record<string, unknown>; state: Record<string, unknown> } => {

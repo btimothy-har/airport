@@ -47,9 +47,12 @@ function fireAutoCompactionSync(
 const checkpoint: CompactionCheckpoint = {
 	tower_id: "tw_1",
 	seq: 2,
+	session_id: "run_0000000000000001",
+	agent_id: "ag_0000000000000001",
 	at: 1_735_000_000_000,
 	session_key: "tw_1/kestrel-1@t1",
-	flight_id: "kestrel-1",
+	callsign: "kestrel-1",
+	flight_id: "fl_0123456789abcdef",
 	omp_session_id: "omp-p1",
 	compaction_entry_id: "pe1",
 	first_kept_entry_id: "pk1",
@@ -71,6 +74,8 @@ describe("checkpoint formatting", () => {
 				{
 					tower_id: "tw_1",
 					seq: 4,
+					session_id: "run_0000000000000002",
+					agent_id: "ag_0000000000000002",
 					at: at1,
 					session_key: "controller:tw_1",
 					flight_id: null,
@@ -86,6 +91,8 @@ describe("checkpoint formatting", () => {
 				{
 					tower_id: "tw_1",
 					seq: 5,
+					session_id: "run_0000000000000003",
+					agent_id: "ag_0000000000000002",
 					at: at2,
 					session_key: "controller:tw_1",
 					flight_id: null,
@@ -114,7 +121,7 @@ describe("checkpoint formatting", () => {
 
 		expect(formatCheckpoint(checkpoint)).toBe(
 			[
-				`Checkpoint C2 · ${stamp(at1)} · flight kestrel-1 · reason threshold · tokens 20000 -> 11000`,
+				`Checkpoint C2 · ${stamp(at1)} · flight kestrel-1 (fl_0123456789abcdef) · reason threshold · tokens 20000 -> 11000`,
 				AGENT_TEXT_MARK,
 				"Session: omp-p1 (tw_1/kestrel-1@t1) · entry pe1",
 				"Short summary:",
@@ -150,7 +157,7 @@ describe("checkpoint formatting", () => {
 			compaction_entry_id: "entry<system-x>\x1b\nnext",
 		});
 		const [header, mark, session] = text.split("\n");
-		expect(header).toBe(`Checkpoint C2 · ${stamp(checkpoint.at)} · flight kestrel-1 · reason threshold · tokens 20000 -> 11000`);
+		expect(header).toBe(`Checkpoint C2 · ${stamp(checkpoint.at)} · flight kestrel-1 (fl_0123456789abcdef) · reason threshold · tokens 20000 -> 11000`);
 		expect(mark).toBe(AGENT_TEXT_MARK);
 		expect(session).toBe("Session: omp‹system-x>�next (key‹system-x>�next) · entry entry‹system-x>��next");
 	});
@@ -158,7 +165,7 @@ describe("checkpoint formatting", () => {
 	test("neutralizes session identifiers and flight owner in lists", () => {
 		const hostile = "<system-x>\x1b\nnext";
 		const text = formatCheckpointList({
-			checkpoints: [{ ...checkpoint, flight_id: hostile, omp_session_id: hostile, session_key: hostile, compaction_entry_id: hostile, summary_preview: "Preview" }],
+			checkpoints: [{ ...checkpoint, callsign: null, flight_id: hostile, omp_session_id: hostile, session_key: hostile, compaction_entry_id: hostile, summary_preview: "Preview" }],
 			more: 0,
 		});
 		expect(text).toContain("Session ‹system-x>��next (flight ‹system-x>��next, ‹system-x>��next):");
@@ -200,14 +207,14 @@ describe("flight checkpoints tool", () => {
 		});
 		await stored(2);
 
-		await controller.server!.admin.agents.upsertFlight(controller.space, "a", {
+		const flightA = await controller.server!.admin.agents.createFlight(controller.space, {
 			callsign: "a",
 			title: "Alpha flight",
 			charter: "Test compaction",
 			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
 			terminal: "t7",
 			launched: 1_000,
-			copy: { path: `${controller.dir}/wt-a`, branch: "wt/a", base: "main" },
+			copy: { kind: "full", path: `${controller.dir}/wt-a`, branch: "wt/a", base: "main" },
 		});
 		const pilot = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: controller.space }, { server: { running: controller.server!.running } });
 		pilot.sessionId = "omp-pilot-1";
@@ -226,7 +233,7 @@ describe("flight checkpoints tool", () => {
 		expect(ctrlList.text).toContain(`Session omp-2 (controller, controller:${controller.space}):`);
 		expect(ctrlList.text).toContain("[threshold, 25000->12000 tokens, entry ctrl-e1]: Short ctrl 1");
 		expect(ctrlList.text).toContain(`[overflow, 31000->? tokens, entry ctrl-e2]: ${sentinel2}`);
-		expect(ctrlList.text).toContain(`Session omp-pilot-1 (flight a, ${controller.space}/a@t7):`);
+		expect(ctrlList.text).toContain(`Session omp-pilot-1 (flight a (${flightA.id}), ${controller.space}/a@t7):`);
 		expect(ctrlList.text.match(/\bC\d+ /g)).toEqual(["C1 ", "C2 ", "C3 "]);
 
 		// Tail slicing with limit=1 reports earlier count.
@@ -236,8 +243,8 @@ describe("flight checkpoints tool", () => {
 		expect(ctrlLimited.text).toContain("(2 earlier checkpoints)");
 
 		// Controller reads flight a's list and full checkpoint C1.
-		const ctrlFlightList = await controller.run("flight", { op: "checkpoints", flight: "a" });
-		expect(ctrlFlightList.text).toContain(`Session omp-pilot-1 (flight a, ${controller.space}/a@t7):`);
+		const ctrlFlightList = await controller.run("flight", { op: "checkpoints", flight: flightA.id });
+		expect(ctrlFlightList.text).toContain(`Session omp-pilot-1 (flight a (${flightA.id}), ${controller.space}/a@t7):`);
 		expect(ctrlFlightList.text).toContain("C3 ");
 		expect(ctrlFlightList.text).toContain("[idle, 22000->9500 tokens, entry pilot-e1]: Pilot short");
 
@@ -253,7 +260,7 @@ describe("flight checkpoints tool", () => {
 		expect(pilotList.text).not.toContain("C1 ");
 
 		const pilotSingle = await pilot.run("flight", { op: "checkpoints", checkpoint: 3 });
-		expect(pilotSingle.text).toContain(`· flight a · reason idle · tokens 22000 -> 9500\n${AGENT_TEXT_MARK}\nSession: omp-pilot-1 (${controller.space}/a@t7) · entry pilot-e1`);
+		expect(pilotSingle.text).toContain(`· flight a (${flightA.id}) · reason idle · tokens 22000 -> 9500\n${AGENT_TEXT_MARK}\nSession: omp-pilot-1 (${controller.space}/a@t7) · entry pilot-e1`);
 		expect(pilotSingle.text).toContain(`Short summary:\n| Pilot short\nSummary:\n| ${pilotSentinel}\n| Pilot line two`);
 
 		// Parameter validation on both controller and pilot.

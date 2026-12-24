@@ -37,17 +37,17 @@ describe("roles", () => {
 		expect(sorted(controller.tools.map(tool => tool.name))).toEqual(["flight", "flightplan", "report", "scratchpad", "ticket"]);
 		const steering = controller.tools.find(tool => tool.name === "flight")!.description;
 		expect(steering).toContain("- `new` {flight?, title, charter, repo?, effort?}");
-		expect(steering).toContain("Leave `flight` out: the program gives the flight a callsign, a bird and a two-digit number such as `kestrel-42`, and its answer names it; use that name from then on.");
+		expect(steering).toContain("Leave `flight` out: the program gives the flight a callsign, a bird and a two-digit number such as `kestrel-42`, and its answer names both the callsign and the flight id (`fl_…`); use the flight id in later tool calls.");
 		expect(steering).toContain("`title` says what the flight is for, written to read well after the callsign: `kestrel-42 · Ticket panel for Herdr`.");
 		expect(steering).toContain("`effort` is `lo`, `med` or `hi`: choose it by how open the flight's work is, not by how much there is of it");
 		expect(steering).toContain("`lo` starts the flight on the user's `smol` model role (else at thinking `low`), `med` or none on the `default` role, as omp starts on its own, and `hi` on the `slow` role (else at thinking `high`)");
 		expect(steering).toContain("One that a live session of another tower's flight holds is refused too: bring it to the user.");
 		expect(steering).toContain("with your `text` after it when you give one (custom instructions for this assignment)");
 		expect(steering).toContain("A ticket another flight of your tower holds or reported `done` is refused while the tower lists that flight: ask its pilot to let it go with `ticket release`. A claim whose session has ended goes back to the queue once the session took the message and is assigned; an assign the session did not take leaves it held; a `done` ticket of a flight whose session has ended is refused: close that flight, or start it again on the user's yes.");
-		expect(steering).toContain("- `send` {flight, text}: hands a message to a flight's session, which takes it as a user message from you: an answer, information, a wrap-up, or a task (work handed to a flight with no ticket). `sent` means the session took it; when it did not take it within " + DELIVERY_MS / 1000 + " seconds the message is withdrawn and never arrives. A session that took the message but did not confirm it may still show it (check its status before sending again); one that did not take the message answers `flight <id>'s session could not take the message: not delivered`. A control character or line separator but newline and tab, and an `<hc>` or `<system-…>` tag, are refused. A `send` text has no limit in characters; the `text` of `assign` has the same refusals and is at most 2000 characters.");
+		expect(steering).toContain("- `send` {flight, text}: hands a message to a flight's session (`flight` takes the flight's id, `fl_…`), which takes it as a user message from you: an answer, information, a wrap-up, or a task (work handed to a flight with no ticket). `sent` means the session took it; when it did not take it within " + DELIVERY_MS / 1000 + " seconds the message is withdrawn and never arrives. A session that took the message but did not confirm it may still show it (check its status before sending again); one that did not take the message answers `flight <id>'s session could not take the message: not delivered`. A control character or line separator but newline and tab, and an `<hc>` or `<system-…>` tag, are refused. A `send` text has no limit in characters; the `text` of `assign` has the same refusals and is at most 2000 characters.");
 		expect(steering).not.toContain("has not armed its mailbox");
 		expect(steering).toContain("and records the flight as the ticket's assignee (`assigned_to`) only once the session took it: an assign the session did not take records nothing, and its refusals are those of `send`");
-		expect(steering).toContain("`assign` {flight, ticket, text?}: hands a flight's live session the message that a ready ticket is its to claim");
+		expect(steering).toContain("`assign` {flight, ticket, text?}: hands a flight's live session (`flight` takes the flight's id, `fl_…`) the message that a ready ticket is its to claim");
 		for (const gone of ["MAX_TYPED_LINES", "50 lines", "types a message", "unsubmitted", "undefined"]) expect(steering).not.toContain(gone);
 		expect(steering).not.toContain("no length limit");
 		expect(steering).toContain("A flight is an omp session that works an assigned scope (its tickets and the tasks sent to it, which may land as one pull request, several, or a report)");
@@ -58,7 +58,7 @@ describe("roles", () => {
 		expect(own).toContain("- `status`:");
 		expect(own).toContain("- `send` {flight, text}:");
 		expect(own).toContain("With `controller`, leaves the text for the controller, which the tower tells of it at its next look and which reads it with its updates: for a decision or an answer you need, or what the controller must know, whether or not you hold a ticket.");
-		expect(own).toContain("- `send` {flight, text}: with a flight's id, hands the text to another live flight's session, which takes it as a user message that names your flight in its first line; never to your own flight. `sent` means that session took it; when it did not within " + DELIVERY_MS / 1000 + " seconds the message is withdrawn and never arrives.");
+		expect(own).toContain("- `send` {flight, text}: with a flight's id (`fl_…`), hands the text to another live flight's session, which takes it as a user message that names your flight in its first line; never to your own flight. `sent` means that session took it; when it did not within " + DELIVERY_MS / 1000 + " seconds the message is withdrawn and never arrives.");
 		expect(own).toContain("Either way 1 to 2000 characters, with no control character or line separator but newline and tab, and no `<hc>` or `<system-…>` tag.");
 		for (const gone of ["MAX_TYPED_LINES", "50 lines", "types the text", "lines too", "undefined"]) expect(own).not.toContain(gone);
 		expect(own).not.toContain("never to your own flight or to the controller");
@@ -203,7 +203,7 @@ describe("roles", () => {
 
 	test("a subagent files nothing and is shown no tickets", async () => {
 		const rig = await boot(CONTROLLER_ENV);
-		await rig.server!.admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "SECRET title", body: "SECRET body" });
+		await rig.server!.admin.tickets.create({ place_key: ALPHA.main, title: "SECRET title", body: "SECRET body" });
 		const sub = rig.ctx({ agent: { kind: "sub" } });
 		const outcomes = [await rig.run("ticket", { op: "list" }, sub), await rig.run("ticket", { op: "read", ticket: 1 }, sub), await rig.run("ticket", { op: "file", title: "t", text: "b" }, sub)];
 		expect(outcomes.map(outcome => outcome.text)).toEqual(Array(3).fill("Only a tower's controller and its flights use tickets."));
@@ -253,10 +253,10 @@ describe("the environment", () => {
 		const sessions = await flight.server!.admin.agents.listSessions(flight.space, sessionName);
 		expect(sessions.find(s => s.key === sessionName)).toMatchObject({ key: sessionName, terminal: "t7", worktree: flight.dir, omp_session_id: "omp-1" });
 		expect(await flight.run("ticket", { op: "file", title: "t", text: "b" })).toEqual({ text: "filed #1: the controller decides when it is ready" });
-		expect((await flight.server!.admin.tickets.get(1)).ticket).toMatchObject({ place_key: ALPHA.main, place_label: ALPHA.label, filed_by: sessionName });
+		expect((await flight.server!.admin.tickets.get(1)).ticket).toMatchObject({ place_key: ALPHA.main, place_label: "alpha", filed_by: sessionName });
 		await flight.server!.admin.tickets.postUpdate(1, { state: "ready", text: "" });
 		expect(await flight.run("ticket", { op: "claim", ticket: 1 })).toEqual({ text: "claimed #1" });
-		expect((await flight.run("ticket", { op: "list" })).text).toBe(`${LISTING}\n#1 [claimed] t · held by ${sessionName} (you) · last: claimed`);
+		expect((await flight.run("ticket", { op: "list" })).text).toBe(`${LISTING}\n#1 [claimed] t · held by a (you) · Flight a · last: claimed`);
 		expect(await flight.fire("tool_call", { toolName: "bash" }, flight.ctx({ cwd: main }))).toMatchObject({ block: true });
 		unchanged(await flight.fire("tool_call", { toolName: "bash" }, flight.ctx({ cwd: flight.dir })));
 	});
@@ -273,7 +273,7 @@ describe("the environment", () => {
 	test("git is started with the process's environment as it is at the call", async () => {
 		const flight = await boot(SERVER_FLIGHT_ENV);
 		const work = makeRepo(flight.dir, "work");
-		const id = (await flight.server!.admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Fix the parser", body: "Make it accept tabs." })).id;
+		const id = (await flight.server!.admin.tickets.create({ place_key: ALPHA.main, title: "Fix the parser", body: "Make it accept tabs." })).id;
 		await flight.server!.admin.tickets.postUpdate(id, { state: "ready", text: "" });
 		await flight.run("ticket", { op: "claim", ticket: id });
 		process.env.HC_PROBE = "at the third call";
@@ -298,7 +298,7 @@ describe("what holds whatever the operation", () => {
 		const controller = await polling();
 		const admin = controller.server!.admin;
 		await admin.agents.markInboxRead(controller.space, { cursor: 0, conditions: [] });
-		const id = (await admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "SECRET title", body: "SECRET body" })).id;
+		const id = (await admin.tickets.create({ place_key: ALPHA.main, title: "SECRET title", body: "SECRET body" })).id;
 		await admin.tickets.postUpdate(id, { state: "ready", text: "" });
 		await admin.tickets.postUpdate(id, { state: "claimed", text: "" });
 		await admin.tickets.postUpdate(id, { state: "claimed", text: "SECRET note" });
@@ -317,7 +317,7 @@ describe("what holds whatever the operation", () => {
 		const controller = await polling();
 		const flight = await boot(SERVER_FLIGHT_ENV);
 		const abroad = makeRepo(controller.dir, "abroad");
-		const seed = (rig: Rig, title = "Fix the parser") => rig.server!.admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title, body: "Make it accept tabs." });
+		const seed = (rig: Rig, title = "Fix the parser") => rig.server!.admin.tickets.create({ place_key: ALPHA.main, title, body: "Make it accept tabs." });
 		const id = (await seed(controller)).id;
 		const mine = (await seed(flight)).id;
 		const open = (await seed(flight, "Second")).id;

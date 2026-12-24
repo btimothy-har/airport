@@ -3,6 +3,7 @@
 use serde_json::{Map, Value};
 use tokio::sync::broadcast;
 
+use crate::agents::identities::store::controller_agent_id_conn;
 use crate::contract::ServerEvent;
 use crate::messages::MessageSenderKind;
 use crate::messages::store::insert_message;
@@ -97,18 +98,27 @@ pub fn post_size_notice(
     owner: &PlanOwner,
     notice: &SizeNotice,
 ) {
-    let (Some(tower_id), Some(flight_id)) = (owner.tower_id.as_deref(), owner.flight_id.as_deref())
+    let (Some(tower_id), Some(flight_label)) = (
+        owner.tower_id.as_deref(),
+        owner
+            .callsign
+            .as_deref()
+            .or_else(|| owner.flight_id.as_ref().map(|f| f.as_str())),
+    ) else {
+        return;
+    };
+    let Ok(Some(ctrl_agent)) = store.with_conn(|conn| controller_agent_id_conn(conn, tower_id))
     else {
         return;
     };
-    let text = format!("Flight {flight_id}: {}", format_size_notice(notice));
+    let text = format!("Flight {flight_label}: {}", format_size_notice(notice));
     let _ = insert_message(
         store,
         events_tx,
         tower_id,
         MessageSenderKind::Program,
         None,
-        "controller",
+        &ctrl_agent,
         &text,
     );
 }
@@ -198,10 +208,8 @@ mod tests {
             .create_tower(
                 CreateTowerRequest {
                     place_key: "/tmp/repo".into(),
-                    folder: Some("/tmp/repo".into()),
                     label: None,
                     reports_enabled: None,
-                    controller_terminal_key: Some("controller:tw".into()),
                     workspace_id: None,
                     space_folder: None,
                     repo: None,
@@ -212,8 +220,8 @@ mod tests {
             .unwrap();
         let owner = PlanOwner {
             tower_id: Some(tower.id.clone()),
-            flight_id: Some("bird-1".into()),
-            terminal_key: Some("t1".into()),
+            flight_id: Some(airport_protocol::FlightId::new("fl_0000000000000001")),
+            callsign: Some("bird-1".into()),
         };
         let notice = SizeNotice {
             step_id: "build".into(),
@@ -221,13 +229,18 @@ mod tests {
             actual_lines: 220,
         };
         post_size_notice(&store, &events_tx, &owner, &notice);
+        let ctrl_agent = store
+            .with_conn(|conn| controller_agent_id_conn(conn, &tower.id))
+            .unwrap()
+            .expect("controller agent");
         let messages = store
-            .with_conn(|conn| unread_controller_messages(conn, &tower.id, 0))
+            .with_conn(|conn| unread_controller_messages(conn, &tower.id, &ctrl_agent, 0))
             .unwrap();
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].sender_kind, MessageSenderKind::Program);
+        assert_eq!(messages[0].sender_agent_id, None);
         assert_eq!(messages[0].sender, None);
-        assert_eq!(messages[0].recipient, "controller");
+        assert_eq!(messages[0].recipient_agent_id, ctrl_agent);
         assert!(messages[0].text.contains(&format_size_notice(&notice)));
         let _ = fs::remove_dir_all(&home);
     }

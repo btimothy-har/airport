@@ -23,15 +23,7 @@ export interface ConditionEntry {
 	hold_number?: number;
 }
 
-export interface DirectMessage {
-	id: number;
-	tower_id: string;
-	sender_kind: "controller" | "pilot" | "program";
-	sender?: string;
-	recipient: string;
-	text: string;
-	at: number;
-}
+export type DirectMessage = components["schemas"]["DirectMessage"];
 
 export interface ControllerInboxResponse {
 	counts: InboxUnreadCounts;
@@ -62,9 +54,9 @@ export async function putTestFlight(
 	towerId: string,
 	id: string,
 	opts: { title?: string; terminal?: string } = {},
-): Promise<void> {
-	const res = await fetch(`${baseUrl}/api/v1/towers/${towerId}/flights/${id}`, {
-		method: "PUT",
+): Promise<string> {
+	const res = await fetch(`${baseUrl}/api/v1/towers/${towerId}/flights`, {
+		method: "POST",
 		headers: authHeaders(token),
 		body: JSON.stringify({
 			callsign: id,
@@ -77,7 +69,9 @@ export async function putTestFlight(
 			copy: { kind: "full", path: `/work/wt/${id}`, branch: "feat/x", base: "refs/remotes/origin/main" },
 		}),
 	});
-	expect(res.status).toBe(200);
+	expect(res.status).toBe(201);
+	const body = (await res.json()) as { id: string };
+	return body.id;
 }
 
 export async function sendDirectMessage(
@@ -130,7 +124,7 @@ async function startFakeHerdr(sockPath: string, terms: FakeTerm[]): Promise<(ter
 						: req.method === "events.subscribe"
 							? { seq, terminals: terms.map(t => ({ ...t, labels: {}, argv: [], cwd: "/w" })) }
 							: null;
-				if (result) socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result })}\n`);
+				if (result) socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result})}\n`);
 			}
 		});
 	});
@@ -139,7 +133,7 @@ async function startFakeHerdr(sockPath: string, terms: FakeTerm[]): Promise<(ter
 	await ready.promise;
 	servers.push(standIn);
 	return (terminal, labels) => {
-		active?.write(`${JSON.stringify({ jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "labels", data: { labels } } })}\n`);
+		active?.write(`${JSON.stringify({ jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "labels", data: { labels} } })}\n`);
 	};
 }
 
@@ -181,19 +175,18 @@ export async function setupMessageTower(herdr?: FakeTerm[]) {
 		}
 	}
 	const place = fs.mkdtempSync(path.join(home, "repo-"));
-	const towerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: place, folder: place });
+	const towerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: place });
 	expect(towerRes.status).toBe(201);
 	const towerId = towerRes.body.id;
-	const mint = (role: "controller" | "pilot", tower_id: string, flight_id: string | null, terminal_key: string) =>
-		mintTokenFile(srv, { role, tower_id, flight_id, terminal_key }).then(r => r.token);
-	const [ctrl, pilotA, pilotB] = await Promise.all([
-		mint("controller", towerId, null, `controller:${towerId}`),
-		mint("pilot", towerId, "owl-1", "t1"),
-		mint("pilot", towerId, "wren-2", "t2"),
-	]);
+	const mint = (role: "controller" | "pilot", tower_id: string, flight_id: string | null, _terminal_key?: string) =>
+		mintTokenFile(srv, { role, tower_id, flight_id }).then(r => r.token);
+	const ctrl = await mint("controller", towerId, null);
+	const ctrlAgentId = (await api<components["schemas"]["AgentListResponse"]>(srv, ctrl, "GET", `/api/v1/towers/${towerId}/agents?kind=controller`)).body.agents[0]!.id;
 	const putFlight = async (id: string, terminal: string, launched = Date.now()) => {
 		setLabels?.(terminal, { "airport.tower": towerId, "airport.flight": id });
-		const r = await api(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/${id}`, {
+		const list = await api<{ flights: Array<components["schemas"]["FlightView"]> }>(srv, ctrl, "GET", `/api/v1/towers/${towerId}/flights`);
+		const existing = list.body.flights.find(f => f.callsign === id && f.status === "open");
+		const payload = {
 			callsign: id,
 			title: id,
 			charter: "work",
@@ -202,44 +195,50 @@ export async function setupMessageTower(herdr?: FakeTerm[]) {
 			terminal,
 			launched,
 			copy: { kind: "full", path: path.join(place, `wt-${id}`), branch: `wt/${id}`, base: "origin/main" },
-		});
-		expect(r.status).toBe(200);
+		};
+		if (existing) {
+			const r = await api<components["schemas"]["FlightView"]>(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/${existing.id}`, payload);
+			expect(r.status).toBe(200);
+			return r.body;
+		}
+		const r = await api<components["schemas"]["FlightView"]>(srv, ctrl, "POST", `/api/v1/towers/${towerId}/flights`, payload);
+		expect(r.status).toBe(201);
+		return r.body;
 	};
-	return { home, srv, towerId, place, ctrl, pilotA, pilotB, mint, putFlight };
+	const [flA, flB] = await Promise.all([putFlight("owl-1", "t1"), putFlight("wren-2", "t2")]);
+	const [pilotA, pilotB] = await Promise.all([
+		mint("pilot", towerId, flA.id),
+		mint("pilot", towerId, flB.id),
+	]);
+	return { home, srv, towerId, ctrlAgentId, place, ctrl, pilotA, pilotB, mint, putFlight };
+}
+
+async function waitNextPending(srv: RunningServer, token: string, recipientAgentId: string, errMsg: string) {
+	const deadline = Date.now() + 4000;
+	while (Date.now() < deadline) {
+		const rows = (await api<Deliveries>(srv, token, "GET", `/api/v1/deliveries?recipient_agent_id=${recipientAgentId}&state=pending`)).body.deliveries ?? [];
+		if (rows.length > 0) return rows[0]!;
+		await Bun.sleep(20); // polling real server binary delivery queue
+	}
+	throw new Error(errMsg);
 }
 
 export async function ackNext(
 	srv: RunningServer,
 	token: string,
-	term: string,
+	recipientAgentId: string,
 	mode: "idle_started" | "queued_aside" | "failed",
-): Promise<{ id: number; payload: unknown }> {
-	const deadline = Date.now() + 4000;
-	while (Date.now() < deadline) {
-		const rows = (await api<Deliveries>(srv, token, "GET", `/api/v1/deliveries?terminal_key=${term}&state=pending`)).body.deliveries ?? [];
-		if (rows.length > 0) {
-			const row = rows[0]!;
-			await api(srv, token, "POST", `/api/v1/deliveries/${row.id}/claim`);
-			await api(srv, token, "POST", `/api/v1/deliveries/${row.id}/ack`, { mode });
-			return { id: row.id, payload: row.payload };
-		}
-		await Bun.sleep(20); // polling real server binary delivery queue
-	}
-	throw new Error("no pending delivery appeared");
+): Promise<components["schemas"]["Delivery"]> {
+	const row = await waitNextPending(srv, token, recipientAgentId, "no pending delivery appeared");
+	const claimed = await api<components["schemas"]["Delivery"]>(srv, token, "POST", `/api/v1/deliveries/${row.id}/claim`);
+	await api(srv, token, "POST", `/api/v1/deliveries/${row.id}/ack`, { mode });
+	return claimed.body;
 }
 
-export async function withdrawNext(srv: RunningServer, token: string, term: string): Promise<number> {
-	const deadline = Date.now() + 4000;
-	while (Date.now() < deadline) {
-		const rows = (await api<Deliveries>(srv, token, "GET", `/api/v1/deliveries?terminal_key=${term}&state=pending`)).body.deliveries ?? [];
-		if (rows.length > 0) {
-			const row = rows[0]!;
-			expect((await api(srv, token, "POST", `/api/v1/deliveries/${row.id}/withdraw`)).status).toBe(200);
-			return row.id;
-		}
-		await Bun.sleep(20); // polling real server binary delivery queue
-	}
-	throw new Error("no pending delivery appeared to withdraw");
+export async function withdrawNext(srv: RunningServer, token: string, recipientAgentId: string): Promise<number> {
+	const row = await waitNextPending(srv, token, recipientAgentId, "no pending delivery appeared to withdraw");
+	expect((await api(srv, token, "POST", `/api/v1/deliveries/${row.id}/withdraw`)).status).toBe(200);
+	return row.id;
 }
 
 export async function openMessageSse(srv: RunningServer, token: string, query: string) {

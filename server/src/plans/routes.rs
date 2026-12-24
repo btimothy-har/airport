@@ -1,7 +1,7 @@
 use crate::auth::{AuthIdentity, AuthUser, TokenRole};
 use crate::contract::api_error;
 use crate::plans::contract::PlanActRequest;
-use crate::plans::{flight_routes, store::PlanOwner};
+use crate::plans::{flight_routes, step_routes, store::PlanOwner};
 use crate::routes::AppState;
 use axum::{
     Json, Router,
@@ -28,19 +28,19 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/plans/{plan_id}/act", post(act_on_plan))
         .route(
             "/api/v1/plans/{plan_id}/steps/{step_id}",
-            get(flight_routes::get_plan_step),
+            get(step_routes::get_plan_step),
         )
         .route(
             "/api/v1/plans/{plan_id}/steps/{step_id}/start",
-            post(flight_routes::start_plan_step),
+            post(step_routes::start_plan_step),
         )
         .route(
             "/api/v1/plans/{plan_id}/steps/{step_id}/answers",
-            post(flight_routes::answer_plan_items),
+            post(step_routes::answer_plan_items),
         )
         .route(
             "/api/v1/plans/{plan_id}/steps/{step_id}/end",
-            post(flight_routes::end_plan_step),
+            post(step_routes::end_plan_step),
         )
 }
 
@@ -48,7 +48,7 @@ pub(super) fn owner_from_identity(id: &AuthIdentity) -> PlanOwner {
     PlanOwner {
         tower_id: id.tower_id.clone(),
         flight_id: id.flight_id.clone(),
-        terminal_key: id.terminal_key.clone(),
+        callsign: id.callsign().map(str::to_string),
     }
 }
 
@@ -57,16 +57,10 @@ pub(super) fn in_plan_scope(owner: &PlanOwner, id: &AuthIdentity) -> bool {
         TokenRole::Human => true,
         TokenRole::Controller => owner.tower_id.is_some() && owner.tower_id == id.tower_id,
         TokenRole::Pilot => {
-            if owner.tower_id.is_none() || owner.tower_id != id.tower_id {
-                return false;
-            }
-            if owner.flight_id.is_some() {
-                owner.flight_id == id.flight_id
-            } else if owner.terminal_key.is_some() {
-                owner.terminal_key == id.terminal_key
-            } else {
-                false
-            }
+            owner.tower_id.is_some()
+                && owner.tower_id == id.tower_id
+                && owner.flight_id.is_some()
+                && owner.flight_id == id.flight_id
         }
     }
 }

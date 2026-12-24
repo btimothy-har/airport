@@ -80,11 +80,11 @@
         "operationId": "list_deliveries",
         "parameters": [
           {
-            "name": "terminal_key",
+            "name": "recipient_agent_id",
             "in": "query",
             "required": true,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/AgentId"
             }
           },
           {
@@ -1433,7 +1433,7 @@
             }
           },
           {
-            "name": "flight",
+            "name": "flight_id",
             "in": "query",
             "required": false,
             "schema": {
@@ -1762,6 +1762,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Plan"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -2441,7 +2451,7 @@
             }
           },
           {
-            "name": "assigned_to",
+            "name": "assigned_flight_id",
             "in": "query",
             "required": false,
             "schema": {
@@ -2464,6 +2474,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TicketListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -3375,6 +3395,160 @@
         }
       }
     },
+    "/api/v1/towers/{tower_id}/agents": {
+      "get": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "list_agents",
+        "parameters": [
+          {
+            "name": "tower_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/AgentKind"
+            }
+          },
+          {
+            "name": "flight_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "create_agent",
+        "parameters": [
+          {
+            "name": "tower_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAgentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/towers/{tower_id}/checkpoints": {
       "get": {
         "tags": [
@@ -3391,7 +3565,23 @@
             }
           },
           {
-            "name": "flight",
+            "name": "session_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agent_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "flight_id",
             "in": "query",
             "required": false,
             "schema": {
@@ -3995,6 +4185,84 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "create_flight",
+        "parameters": [
+          {
+            "name": "tower_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertFlightRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlightView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/towers/{tower_id}/flights/{flight_id}": {
@@ -4023,7 +4291,7 @@
           {
             "name": "expected_terminal",
             "in": "query",
-            "description": "Compare-and-swap guard: expected current terminal key, or 'none' when expecting no flight record",
+            "description": "Compare-and-swap guard: expected current terminal key",
             "required": false,
             "schema": {
               "type": "string"
@@ -4062,6 +4330,16 @@
             }
           },
           "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
             "description": "",
             "content": {
               "application/json": {
@@ -4656,11 +4934,27 @@
             }
           },
           {
+            "name": "agent_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "prefix",
             "in": "query",
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "include_ended",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -4734,56 +5028,6 @@
             }
           },
           "409": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "paths"
-        ],
-        "operationId": "forget_sessions",
-        "parameters": [
-          {
-            "name": "tower_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "prefix",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": ""
-          },
-          "403": {
             "description": "",
             "content": {
               "application/json": {
@@ -5587,6 +5831,96 @@
           "failed"
         ]
       },
+      "AgentId": {
+        "type": "string"
+      },
+      "AgentKind": {
+        "type": "string",
+        "enum": [
+          "controller",
+          "pilot",
+          "checker"
+        ]
+      },
+      "AgentListResponse": {
+        "type": "object",
+        "required": [
+          "agents"
+        ],
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentRecord"
+            }
+          }
+        }
+      },
+      "AgentRecord": {
+        "type": "object",
+        "required": [
+          "id",
+          "tower_id",
+          "kind",
+          "created_at",
+          "present",
+          "since"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "current_session_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SessionId"
+              }
+            ]
+          },
+          "flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
+            ]
+          },
+          "id": {
+            "$ref": "#/components/schemas/AgentId"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AgentKind"
+          },
+          "present": {
+            "type": "boolean"
+          },
+          "since": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "tab": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "terminal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tower_id": {
+            "type": "string"
+          }
+        }
+      },
       "AnswerPlanItemsRequest": {
         "type": "object",
         "required": [
@@ -5728,17 +6062,17 @@
       "AssignTicketRequest": {
         "type": "object",
         "required": [
-          "terminal_key"
+          "flight_id"
         ],
         "properties": {
+          "flight_id": {
+            "$ref": "#/components/schemas/FlightId"
+          },
           "seen_holder": {
             "type": [
               "string",
               "null"
             ]
-          },
-          "terminal_key": {
-            "type": "string"
           },
           "text": {
             "type": [
@@ -5747,7 +6081,8 @@
             ],
             "maxLength": 2000
           }
-        }
+        },
+        "additionalProperties": false
       },
       "AssignTicketResponse": {
         "type": "object",
@@ -5791,10 +6126,34 @@
           "role"
         ],
         "properties": {
+          "agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
+          "flight_callsign": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Callsign"
+              }
+            ]
+          },
           "flight_id": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
             ]
           },
           "role": {
@@ -6044,6 +6403,8 @@
         "required": [
           "tower_id",
           "seq",
+          "session_id",
+          "agent_id",
           "at",
           "session_key",
           "compaction_entry_id",
@@ -6052,9 +6413,22 @@
           "summary"
         ],
         "properties": {
+          "agent_id": {
+            "$ref": "#/components/schemas/AgentId"
+          },
           "at": {
             "type": "integer",
             "format": "int64"
+          },
+          "callsign": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Callsign"
+              }
+            ]
           },
           "compaction_entry_id": {
             "type": "string",
@@ -6070,9 +6444,13 @@
             "minLength": 1
           },
           "flight_id": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
             ]
           },
           "omp_session_id": {
@@ -6089,6 +6467,9 @@
           "seq": {
             "type": "integer",
             "format": "int64"
+          },
+          "session_id": {
+            "$ref": "#/components/schemas/SessionId"
           },
           "session_key": {
             "type": "string",
@@ -6152,6 +6533,8 @@
         "required": [
           "tower_id",
           "seq",
+          "session_id",
+          "agent_id",
           "at",
           "session_key",
           "compaction_entry_id",
@@ -6160,9 +6543,22 @@
           "summary_preview"
         ],
         "properties": {
+          "agent_id": {
+            "$ref": "#/components/schemas/AgentId"
+          },
           "at": {
             "type": "integer",
             "format": "int64"
+          },
+          "callsign": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Callsign"
+              }
+            ]
           },
           "compaction_entry_id": {
             "type": "string",
@@ -6178,9 +6574,13 @@
             "minLength": 1
           },
           "flight_id": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
             ]
           },
           "omp_session_id": {
@@ -6197,6 +6597,9 @@
           "seq": {
             "type": "integer",
             "format": "int64"
+          },
+          "session_id": {
+            "$ref": "#/components/schemas/SessionId"
           },
           "session_key": {
             "type": "string",
@@ -6246,12 +6649,16 @@
       "ConditionEntry": {
         "type": "object",
         "required": [
+          "flight_id",
           "flight_terminal",
           "condition"
         ],
         "properties": {
           "condition": {
             "$ref": "#/components/schemas/FlightCondition"
+          },
+          "flight_id": {
+            "$ref": "#/components/schemas/FlightId"
           },
           "flight_terminal": {
             "type": "string"
@@ -6298,9 +6705,13 @@
             "minimum": 0
           },
           "flight_id": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
             ]
           },
           "role": {
@@ -6390,6 +6801,16 @@
           "launched"
         ],
         "properties": {
+          "agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
           "launched": {
             "type": "integer",
             "format": "int64"
@@ -6441,10 +6862,43 @@
           }
         }
       },
+      "CreateAgentRequest": {
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AgentKind"
+          },
+          "tab": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "terminal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateCompactionCheckpointRequest": {
         "type": "object",
         "required": [
-          "session_key",
           "compaction_entry_id",
           "reason",
           "tokens_before",
@@ -6465,9 +6919,13 @@
             "minLength": 1
           },
           "flight_id": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
             ]
           },
           "omp_session_id": {
@@ -6481,8 +6939,21 @@
           "reason": {
             "$ref": "#/components/schemas/CompactionReason"
           },
+          "session_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SessionId"
+              }
+            ]
+          },
           "session_key": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "maxLength": 128,
             "minLength": 1
           },
@@ -6514,15 +6985,16 @@
             "format": "int64",
             "minimum": 0
           }
-        }
+        },
+        "additionalProperties": false
       },
       "CreateDeliveryRequest": {
         "type": "object",
         "required": [
           "tower_id",
-          "terminal_key",
+          "recipient_agent_id",
           "kind",
-          "sender",
+          "sender_kind",
           "payload"
         ],
         "properties": {
@@ -6536,11 +7008,21 @@
             "$ref": "#/components/schemas/DeliveryKind"
           },
           "payload": {},
-          "sender": {
-            "type": "string"
+          "recipient_agent_id": {
+            "$ref": "#/components/schemas/AgentId"
           },
-          "terminal_key": {
-            "type": "string"
+          "sender_agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
+          "sender_kind": {
+            "$ref": "#/components/schemas/DeliverySenderKind"
           },
           "tower_id": {
             "type": "string"
@@ -6552,7 +7034,8 @@
             ],
             "format": "int64"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "CreateDeliveryResponse": {
         "type": "object",
@@ -6589,7 +7072,7 @@
             "maxLength": 4000
           },
           "flight_id": {
-            "type": "string"
+            "$ref": "#/components/schemas/FlightId"
           },
           "objectives": {
             "type": "array",
@@ -6652,7 +7135,6 @@
         "type": "object",
         "required": [
           "place_key",
-          "place_label",
           "title",
           "body"
         ],
@@ -6691,9 +7173,6 @@
           "place_key": {
             "type": "string"
           },
-          "place_label": {
-            "type": "string"
-          },
           "title": {
             "type": "string",
             "maxLength": 120,
@@ -6710,7 +7189,8 @@
               "format": "int64"
             }
           }
-        }
+        },
+        "additionalProperties": false
       },
       "CreateTowerRequest": {
         "type": "object",
@@ -6726,18 +7206,6 @@
               {
                 "$ref": "#/components/schemas/ControllerRecord"
               }
-            ]
-          },
-          "controller_terminal_key": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "folder": {
-            "type": [
-              "string",
-              "null"
             ]
           },
           "label": {
@@ -6813,8 +7281,9 @@
         "required": [
           "id",
           "tower_id",
-          "terminal_key",
+          "recipient_agent_id",
           "kind",
+          "sender_kind",
           "sender",
           "nonce",
           "payload",
@@ -6856,14 +7325,37 @@
             "type": "string"
           },
           "payload": {},
+          "recipient_agent_id": {
+            "$ref": "#/components/schemas/AgentId"
+          },
           "sender": {
             "type": "string"
           },
+          "sender_agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
+          "sender_flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
+            ]
+          },
+          "sender_kind": {
+            "$ref": "#/components/schemas/DeliverySenderKind"
+          },
           "state": {
             "$ref": "#/components/schemas/DeliveryState"
-          },
-          "terminal_key": {
-            "type": "string"
           },
           "tower_id": {
             "type": "string"
@@ -6874,7 +7366,7 @@
         "type": "object",
         "required": [
           "delivery_id",
-          "terminal_key",
+          "recipient_agent_id",
           "kind"
         ],
         "properties": {
@@ -6885,8 +7377,18 @@
           "kind": {
             "$ref": "#/components/schemas/DeliveryKind"
           },
-          "terminal_key": {
-            "type": "string"
+          "recipient_agent_id": {
+            "$ref": "#/components/schemas/AgentId"
+          },
+          "sender_agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
           }
         }
       },
@@ -6913,6 +7415,15 @@
             }
           }
         }
+      },
+      "DeliverySenderKind": {
+        "type": "string",
+        "enum": [
+          "controller",
+          "pilot",
+          "program",
+          "human"
+        ]
       },
       "DeliveryState": {
         "type": "string",
@@ -6956,7 +7467,7 @@
           "id",
           "tower_id",
           "sender_kind",
-          "recipient",
+          "recipient_agent_id",
           "text",
           "at"
         ],
@@ -6969,13 +7480,33 @@
             "type": "integer",
             "format": "int64"
           },
-          "recipient": {
-            "type": "string"
+          "recipient_agent_id": {
+            "$ref": "#/components/schemas/AgentId"
           },
           "sender": {
             "type": [
               "string",
               "null"
+            ]
+          },
+          "sender_agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
+          "sender_flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
             ]
           },
           "sender_kind": {
@@ -7117,8 +7648,6 @@
           "ended",
           "blocked",
           "error",
-          "unplaced",
-          "shared",
           "unregistered",
           "held",
           "idle"
@@ -7177,6 +7706,7 @@
         "required": [
           "id",
           "callsign",
+          "pilot_agent_id",
           "title",
           "charter",
           "repo",
@@ -7217,6 +7747,9 @@
           "launched": {
             "type": "integer",
             "format": "int64"
+          },
+          "pilot_agent_id": {
+            "$ref": "#/components/schemas/AgentId"
           },
           "repo": {
             "$ref": "#/components/schemas/PlaceRef"
@@ -7403,12 +7936,15 @@
       "InboxConditionEntry": {
         "type": "object",
         "required": [
-          "flight_terminal",
+          "flight_id",
           "condition"
         ],
         "properties": {
           "condition": {
             "$ref": "#/components/schemas/InboxCondition"
+          },
+          "flight_id": {
+            "$ref": "#/components/schemas/FlightId"
           },
           "flight_terminal": {
             "type": "string"
@@ -7592,6 +8128,16 @@
           "held_tickets"
         ],
         "properties": {
+          "flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
+            ]
+          },
           "held_tickets": {
             "type": "array",
             "items": {
@@ -7715,7 +8261,8 @@
             ],
             "format": "int64"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "MarkWorkspaceSeenRequest": {
         "type": "object",
@@ -7766,20 +8313,28 @@
           "role"
         ],
         "properties": {
+          "agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
           "flight_id": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
             ]
           },
           "role": {
             "$ref": "#/components/schemas/TokenRole"
-          },
-          "terminal_key": {
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "tower_id": {
             "type": [
@@ -7787,7 +8342,8 @@
               "null"
             ]
           }
-        }
+        },
+        "additionalProperties": false
       },
       "MintTokenResponse": {
         "type": "object",
@@ -7797,6 +8353,16 @@
           "role"
         ],
         "properties": {
+          "agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
           "role": {
             "$ref": "#/components/schemas/TokenRole"
           },
@@ -7881,6 +8447,16 @@
           "charter"
         ],
         "properties": {
+          "callsign": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Callsign"
+              }
+            ]
+          },
           "charter": {
             "type": "string"
           },
@@ -7894,16 +8470,6 @@
               }
             ]
           },
-          "id": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/Callsign"
-              }
-            ]
-          },
           "repo": {
             "type": [
               "string",
@@ -7913,7 +8479,8 @@
           "title": {
             "type": "string"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "NewFlightResponse": {
         "type": "object",
@@ -8160,6 +8727,16 @@
           "base": {
             "type": "string"
           },
+          "callsign": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Callsign"
+              }
+            ]
+          },
           "closed": {
             "type": [
               "integer",
@@ -8182,9 +8759,13 @@
             "format": "int64"
           },
           "flight_id": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
             ]
           },
           "hold": {
@@ -8508,10 +9089,24 @@
           "holds"
         ],
         "properties": {
+          "callsign": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Callsign"
+              }
+            ]
+          },
           "flight_id": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
             ]
           },
           "holds": {
@@ -8822,6 +9417,16 @@
               },
               {
                 "$ref": "#/components/schemas/PlanStepCheckState"
+              }
+            ]
+          },
+          "checker_agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
               }
             ]
           },
@@ -9160,13 +9765,22 @@
       },
       "RegisterSessionRequest": {
         "type": "object",
-        "required": [
-          "key",
-          "terminal"
-        ],
         "properties": {
+          "agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
           "key": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "omp_session_id": {
             "type": [
@@ -9181,7 +9795,16 @@
             ]
           },
           "terminal": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transcript_path": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "worktree": {
             "type": [
@@ -9189,24 +9812,42 @@
               "null"
             ]
           }
-        }
+        },
+        "additionalProperties": false
       },
       "ReleaseAllTicketsRequest": {
         "type": "object",
         "required": [
-          "holder",
           "reason"
         ],
         "properties": {
-          "holder": {
-            "type": "string"
+          "agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
+          "flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
+            ]
           },
           "reason": {
             "type": "string",
             "maxLength": 8000,
             "minLength": 1
           }
-        }
+        },
+        "additionalProperties": false
       },
       "ReleaseAllTicketsResponse": {
         "type": "object",
@@ -9528,8 +10169,15 @@
       "SessionEndedReason": {
         "type": "string",
         "enum": [
-          "process_gone"
+          "process_gone",
+          "replaced",
+          "closed",
+          "tower_ended",
+          "switched"
         ]
+      },
+      "SessionId": {
+        "type": "string"
       },
       "SessionListResponse": {
         "type": "object",
@@ -9556,12 +10204,27 @@
         "type": "object",
         "required": [
           "tower_id",
+          "agent_id",
+          "session_id",
           "session_key",
           "terminal",
           "run_id",
           "presence"
         ],
         "properties": {
+          "agent_id": {
+            "$ref": "#/components/schemas/AgentId"
+          },
+          "callsign": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Callsign"
+              }
+            ]
+          },
           "ended_reason": {
             "oneOf": [
               {
@@ -9572,11 +10235,24 @@
               }
             ]
           },
+          "flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
+            ]
+          },
           "presence": {
             "$ref": "#/components/schemas/SessionPresence"
           },
           "run_id": {
             "type": "string"
+          },
+          "session_id": {
+            "$ref": "#/components/schemas/SessionId"
           },
           "session_key": {
             "type": "string"
@@ -9619,12 +10295,24 @@
       "SessionView": {
         "type": "object",
         "required": [
+          "id",
+          "agent_id",
           "key",
-          "terminal",
           "run_id",
+          "started_at",
           "presence"
         ],
         "properties": {
+          "agent_id": {
+            "$ref": "#/components/schemas/AgentId"
+          },
+          "ended_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
           "ended_reason": {
             "oneOf": [
               {
@@ -9634,6 +10322,9 @@
                 "$ref": "#/components/schemas/SessionEndedReason"
               }
             ]
+          },
+          "id": {
+            "$ref": "#/components/schemas/SessionId"
           },
           "key": {
             "type": "string"
@@ -9657,8 +10348,21 @@
           "run_id": {
             "type": "string"
           },
+          "started_at": {
+            "type": "integer",
+            "format": "int64"
+          },
           "terminal": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transcript_path": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "worktree": {
             "type": [
@@ -9771,6 +10475,16 @@
           "updated_at"
         ],
         "properties": {
+          "assigned_flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
+            ]
+          },
           "assigned_to": {
             "type": [
               "string",
@@ -9816,6 +10530,16 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "holding_flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
             ]
           },
           "id": {
@@ -9874,6 +10598,26 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "callsign": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Callsign"
+              }
+            ]
+          },
+          "flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
             ]
           },
           "ticket_id": {
@@ -10312,14 +11056,38 @@
           "created_at"
         ],
         "properties": {
+          "agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
           "created_at": {
             "type": "integer",
             "format": "int64"
           },
+          "flight_callsign": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Callsign"
+              }
+            ]
+          },
           "flight_id": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
             ]
           },
           "role": {
@@ -10355,7 +11123,6 @@
         "required": [
           "id",
           "place_key",
-          "folder",
           "label",
           "created_at",
           "reports_enabled"
@@ -10371,12 +11138,6 @@
               }
             ]
           },
-          "controller_terminal_key": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "created_at": {
             "type": "integer",
             "format": "int64"
@@ -10387,9 +11148,6 @@
               "null"
             ],
             "format": "int64"
-          },
-          "folder": {
-            "type": "string"
           },
           "id": {
             "type": "string"
@@ -10796,9 +11554,6 @@
       },
       "UpdateSessionRequest": {
         "type": "object",
-        "required": [
-          "terminal"
-        ],
         "properties": {
           "omp_session_id": {
             "type": [
@@ -10807,7 +11562,16 @@
             ]
           },
           "terminal": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transcript_path": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "worktree": {
             "type": [
@@ -10815,7 +11579,8 @@
               "null"
             ]
           }
-        }
+        },
+        "additionalProperties": false
       },
       "UpdateTowerRequest": {
         "type": "object",
@@ -10955,6 +11720,7 @@
       "WorkingCopyRecord": {
         "type": "object",
         "required": [
+          "kind",
           "path",
           "branch",
           "base"

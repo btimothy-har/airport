@@ -104,6 +104,8 @@ pub struct PlanStep {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check_state: Option<PlanStepCheckState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checker_agent_id: Option<crate::AgentId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub patch: Option<PlanStepPatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_tree: Option<String>,
@@ -177,7 +179,9 @@ pub struct PlanEnded {
 pub struct Plan {
     pub id: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub flight_id: Option<String>,
+    pub flight_id: Option<crate::FlightId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callsign: Option<crate::Callsign>,
     pub state: PlanState,
     pub base: String,
     pub filed: i64,

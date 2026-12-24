@@ -176,6 +176,7 @@ fn apply_first_look(
         });
     }
     next.steps[idx].check_state = None;
+    next.steps[idx].checker_agent_id = None;
     for (target_idx, lines) in resolved_estimates {
         next.steps[target_idx].estimate_lines = Some(lines);
     }
@@ -322,6 +323,7 @@ fn apply_later_look(
         });
     }
     next.steps[idx].check_state = None;
+    next.steps[idx].checker_agent_id = None;
 
     let open_blocking = next.steps[idx]
         .items

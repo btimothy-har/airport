@@ -25,13 +25,13 @@ pub struct UpdateLabelColourRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CreateTicketRequest {
     /// Optional explicit ticket ID for the one-off importer so existing numbers survive.
     #[serde(default)]
     #[schema(minimum = 1)]
     pub id: Option<i64>,
     pub place_key: String,
-    pub place_label: String,
     #[schema(min_length = 1, max_length = 120, pattern = "^[^\\r\\n]+$")]
     pub title: String,
     #[schema(min_length = 1, max_length = 8000)]
@@ -98,6 +98,8 @@ pub struct TicketMetadataUpdatedEventData {
 pub struct TicketAssignedEventData {
     pub ticket_id: i64,
     pub assigned_to: Option<String>,
+    pub flight_id: Option<airport_protocol::FlightId>,
+    pub callsign: Option<airport_protocol::Callsign>,
 }
 
 /// ID-only notification emitted when a ticket is created; carries no agent-written title or body.

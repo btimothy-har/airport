@@ -1,5 +1,6 @@
 use crate::agents::towers::contract::{InboxUnreadCounts, InboxUnreadEventData};
-use crate::agents::towers::store::{ClockConfig, read_inbox_conn};
+use crate::agents::towers::inbox_store::{read_inbox_conn, unread_conditions_conn};
+use crate::agents::towers::store::ClockConfig;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::messages::MessageSenderKind;
 use crate::store::{Store, now_ms};
@@ -142,14 +143,8 @@ impl InboxNotifier {
                 continue;
             };
             let conditions = match self.store.with_conn(|conn| {
-                super::store::unread_conditions_conn(
-                    conn,
-                    &tower_id,
-                    &place_key,
-                    self.clock,
-                    &self.herdr,
-                )
-                .map(|c| c.len())
+                unread_conditions_conn(conn, &tower_id, &place_key, self.clock, &self.herdr)
+                    .map(|c| c.len())
             }) {
                 Ok(n) => n,
                 Err(_) => {
@@ -306,9 +301,9 @@ mod tests {
                     let tid = format!("t{i}");
                     let place = format!("/work/p{i}");
                     tx.execute(
-                        "INSERT INTO towers (id, place_key, folder, label, created_at, created_log_cursor)
-                         VALUES (?1, ?2, ?3, '', ?4, 0)",
-                        params![tid, place, place, now],
+                        "INSERT INTO towers (id, place_key, label, created_at, created_log_cursor)
+                         VALUES (?1, ?2, '', ?3, 0)",
+                        params![tid, place, now],
                     )
                     .map_err(crate::store::internal)?;
                     tx.execute(
@@ -316,8 +311,27 @@ mod tests {
                         params![tid],
                     )
                     .map_err(crate::store::internal)?;
+                    let cid = format!("ag_c{i:015x}");
+                    tx.execute(
+                        "INSERT INTO agents (id, tower_id, flight_id, kind, created_at)
+                         VALUES (?1, ?2, NULL, 'controller', ?3)",
+                        params![cid, tid, now],
+                    )
+                    .map_err(crate::store::internal)?;
+                    tx.execute(
+                        "INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab)
+                         VALUES (?1, 0, ?2, NULL, NULL, NULL)",
+                        params![cid, now],
+                    )
+                    .map_err(crate::store::internal)?;
+                    tx.execute(
+                        "INSERT INTO controller_inbox (agent_id) VALUES (?1)",
+                        params![cid],
+                    )
+                    .map_err(crate::store::internal)?;
                     if i < 5 {
                         let fid = format!("fl_{i:016x}");
+                        let pid = format!("ag_p{i:015x}");
                         tx.execute(
                             "INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, effort, created_at)
                              VALUES (?1, ?2, 'f1', 'flight', 'c', '{\"key\":\"/k\",\"label\":\"p\",\"main\":\"/m\"}', 'med', ?3)",
@@ -325,25 +339,41 @@ mod tests {
                         )
                         .map_err(crate::store::internal)?;
                         tx.execute(
-                            "INSERT INTO flight_state (flight_id, status, copy_json, terminal, launched, closed_at)
-                             VALUES (?1, 'open', '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"main\"}', 'p1', ?2, NULL)",
+                            "INSERT INTO flight_state (flight_id, status, copy_json, launched, closed_at)
+                             VALUES (?1, 'open', '{\"kind\":\"full\",\"path\":\"/w\",\"branch\":\"b\",\"base\":\"main\"}', ?2, NULL)",
                             params![fid, now - 300_000],
                         )
                         .map_err(crate::store::internal)?;
+                        tx.execute(
+                            "INSERT INTO agents (id, tower_id, flight_id, kind, created_at)
+                             VALUES (?1, ?2, ?3, 'pilot', ?4)",
+                            params![pid, tid, fid, now - 300_000],
+                        )
+                        .map_err(crate::store::internal)?;
+                        tx.execute(
+                            "INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab)
+                             VALUES (?1, 0, ?2, NULL, 'p1', NULL)",
+                            params![pid, now - 300_000],
+                        )
+                        .map_err(crate::store::internal)?;
                     }
+                    let (akind, aagent): (&str, Option<String>) = if i < 5 {
+                        ("agent", Some(format!("ag_p{i:015x}")))
+                    } else {
+                        ("human", None)
+                    };
                     for j in 0..40 {
                         let ticket_id = (i * 40 + j + 1) as i64;
                         tx.execute(
-                            "INSERT INTO tickets (id, place_key, place_label, title, body, state, filed_by, created_at, updated_at, rank)
-                             VALUES (?1, ?2, 'P', 'ticket', 'body', 'ready', 'pilot', ?3, ?3, ?1)",
+                            "INSERT INTO tickets (id, place_key, title, body, state, filed_by_kind, filed_by_agent_id, created_at, updated_at, rank)
+                             VALUES (?1, ?2, 'ticket', 'body', 'ready', 'human', NULL, ?3, ?3, ?1)",
                             params![ticket_id, place, now],
                         )
                         .map_err(crate::store::internal)?;
-                        let author = format!("{tid}/f1@p1");
                         tx.execute(
-                            "INSERT INTO ticket_updates (ticket_id, kind, state, author, text, at)
-                             VALUES (?1, 'done', 'done', ?2, 'update', ?3)",
-                            params![ticket_id, author, now],
+                            "INSERT INTO ticket_updates (ticket_id, kind, state, author_kind, author_agent_id, text, at)
+                             VALUES (?1, 'done', 'done', ?2, ?3, 'update', ?4)",
+                            params![ticket_id, akind, aagent, now],
                         )
                         .map_err(crate::store::internal)?;
                     }
@@ -376,17 +406,22 @@ mod tests {
 
         // Now delete the flight on t0 and verify tick_clock detects the condition change (1 -> 0)
         // and reuses cached updates=40 without recomputing tickets.
-        store
-            .with_conn(|conn| {
-                conn.execute(
-                    "INSERT INTO sessions (tower_id, key, terminal, run_id, presence, presence_changed_at)
-                     VALUES ('t0', 't0/f1@p1', 'p1', 'r1', 'live', ?1)",
-                    params![now],
-                )
-                .map_err(crate::store::internal)?;
-                Ok(())
-            })
-            .expect("insert live session");
+        let (sess_tx, _) = broadcast::channel(8);
+        crate::agents::sessions::store::register_session(
+            &store,
+            &sess_tx,
+            "t0",
+            crate::agents::sessions::RegisterSessionRequest {
+                agent_id: None,
+                key: Some("t0/f1@p1".into()),
+                terminal: Some("p1".into()),
+                worktree: None,
+                omp_session_id: None,
+                transcript_path: None,
+                run_id: Some("r1".into()),
+            },
+        )
+        .expect("register live session");
         notifier.tick_clock();
         let ev = rx.try_recv().expect("condition change broadcast");
         match ev.data {

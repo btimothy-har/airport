@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 #[test]
 fn first_look_report_refuses_invalid_shapes_and_text_limits() {
     let req = CreateFlightPlanRequest {
-        flight_id: "bird-1".into(),
+        flight_id: airport_protocol::FlightId::new("fl_0000000000000001"),
         base: "main".into(),
         objectives: vec![PlanText("Obj".into())],
         tickets: vec![],
@@ -103,7 +103,7 @@ fn first_look_report_refuses_invalid_shapes_and_text_limits() {
 #[test]
 fn design_first_look_estimates_are_kept_when_design_passes_on_later_look() {
     let req = CreateFlightPlanRequest {
-        flight_id: "bird-1".into(),
+        flight_id: airport_protocol::FlightId::new("fl_0000000000000001"),
         base: "main".into(),
         objectives: vec![PlanText("Obj".into())],
         tickets: vec![],
@@ -174,7 +174,8 @@ fn design_first_look_estimates_are_kept_when_design_passes_on_later_look() {
 fn a_recorded_terminal_leaves_the_time_the_check_began() {
     let plan = start_check(&single_build_plan(None), "build", 120);
 
-    let plan = record_check_started(&plan, "build", "t1".into(), "/tmp/res.json".into()).unwrap();
+    let plan =
+        record_check_started(&plan, "build", "t1".into(), "/tmp/res.json".into(), None).unwrap();
 
     assert_eq!(plan.steps[0].check_state.as_ref().unwrap().started_at, 120);
 }
@@ -183,7 +184,8 @@ fn a_recorded_terminal_leaves_the_time_the_check_began() {
 fn mixed_check_failure_retries_once_then_holds_with_truthful_text() {
     let plan = start_check(&single_build_plan(None), "build", 120);
     let plan = record_check_tree(&plan, "build", "p1".into(), "tree-abc".into()).unwrap();
-    let plan = record_check_started(&plan, "build", "t1".into(), "/tmp/res.json".into()).unwrap();
+    let plan =
+        record_check_started(&plan, "build", "t1".into(), "/tmp/res.json".into(), None).unwrap();
     assert_eq!(
         plan.steps[0].check_state.as_ref().unwrap().tree.as_deref(),
         Some("tree-abc")

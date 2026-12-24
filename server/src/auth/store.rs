@@ -1,7 +1,11 @@
 use crate::auth::contract::{
     AuthIdentity, MintTokenRequest, MintTokenResponse, TokenRecord, TokenRole,
 };
+use crate::auth::resolve::{
+    TOKEN_IDENTITY_SELECT, identity_from_cols, resolve_mint_target, str_to_role,
+};
 use crate::store::{Store, StoreError, now_ms, set_mode};
+use airport_protocol::FlightId;
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use std::io::Write;
@@ -12,16 +16,17 @@ CREATE TABLE IF NOT EXISTS tokens (
     token_id TEXT PRIMARY KEY,
     token_hash TEXT NOT NULL UNIQUE,
     role TEXT NOT NULL CHECK (role IN ('human', 'controller', 'pilot')),
-    tower_id TEXT,
-    flight_id TEXT,
-    terminal_key TEXT,
+    agent_id TEXT REFERENCES agents(id) ON DELETE RESTRICT,
     token_file TEXT,
     is_bootstrap INTEGER NOT NULL DEFAULT 0,
     is_session INTEGER NOT NULL DEFAULT 0,
     link_used_at INTEGER,
     revoked_at INTEGER,
-    created_at INTEGER NOT NULL
-);";
+    created_at INTEGER NOT NULL,
+    CHECK ((role = 'human' AND agent_id IS NULL) OR (role IN ('controller', 'pilot') AND agent_id IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_tokens_agent_id ON tokens (agent_id) WHERE agent_id IS NOT NULL;";
+pub type RevokedTokens = Vec<(String, Option<String>)>;
 
 #[derive(Debug, Clone)]
 pub struct StoredAuth {
@@ -61,19 +66,6 @@ fn role_to_str(role: TokenRole) -> &'static str {
         TokenRole::Human => "human",
         TokenRole::Controller => "controller",
         TokenRole::Pilot => "pilot",
-    }
-}
-
-fn str_to_role(s: &str) -> rusqlite::Result<TokenRole> {
-    match s {
-        "human" => Ok(TokenRole::Human),
-        "controller" => Ok(TokenRole::Controller),
-        "pilot" => Ok(TokenRole::Pilot),
-        _ => Err(rusqlite::Error::InvalidColumnType(
-            0,
-            "role".into(),
-            rusqlite::types::Type::Text,
-        )),
     }
 }
 
@@ -159,23 +151,24 @@ pub fn ensure_bootstrap_human_token(
 
 pub fn lookup_token(store: &Store, raw: &str) -> Result<Option<StoredAuth>, StoreError> {
     let hash = sha256_hex(raw);
+    let sql = format!(
+        "{TOKEN_IDENTITY_SELECT} WHERE t.token_hash = ?1 AND t.revoked_at IS NULL AND (t.role != 'pilot' OR fs.status = 'open')"
+    );
     store.with_conn(|conn| {
-        conn.query_row(
-            "SELECT token_id, role, tower_id, flight_id, terminal_key
-             FROM tokens WHERE token_hash = ?1 AND revoked_at IS NULL",
-            params![hash],
-            |r| {
-                Ok(StoredAuth {
-                    token_id: r.get(0)?,
-                    identity: AuthIdentity {
-                        role: str_to_role(&r.get::<_, String>(1)?)?,
-                        tower_id: r.get(2)?,
-                        flight_id: r.get(3)?,
-                        terminal_key: r.get(4)?,
-                    },
-                })
-            },
-        )
+        conn.query_row(&sql, params![hash], |r| {
+            let role = str_to_role(&r.get::<_, String>(1)?)?;
+            Ok(StoredAuth {
+                token_id: r.get(0)?,
+                identity: identity_from_cols(
+                    role,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ),
+            })
+        })
         .optional()
         .map_err(internal)
     })
@@ -263,23 +256,25 @@ pub fn revoke_cookie_session(store: &Store, raw: &str) -> Option<String> {
 }
 
 pub fn list_tokens(store: &Store) -> Result<Vec<TokenRecord>, StoreError> {
+    let sql = format!(
+        "{TOKEN_IDENTITY_SELECT} WHERE t.revoked_at IS NULL AND t.is_session = 0 ORDER BY t.created_at ASC, t.rowid ASC"
+    );
     store.with_conn(|conn| {
-        let mut stmt = conn
-            .prepare(
-                "SELECT token_id, role, tower_id, flight_id, terminal_key, created_at
-                 FROM tokens WHERE revoked_at IS NULL AND is_session = 0
-                 ORDER BY created_at ASC, token_id ASC",
-            )
-            .map_err(internal)?;
+        let mut stmt = conn.prepare(&sql).map_err(internal)?;
         let rows = stmt
             .query_map([], |r| {
+                let role = str_to_role(&r.get::<_, String>(1)?)?;
+                let id =
+                    identity_from_cols(role, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?);
                 Ok(TokenRecord {
                     token_id: r.get(0)?,
-                    role: str_to_role(&r.get::<_, String>(1)?)?,
-                    tower_id: r.get(2)?,
-                    flight_id: r.get(3)?,
-                    terminal_key: r.get(4)?,
-                    created_at: r.get(5)?,
+                    role: id.role,
+                    agent_id: id.agent_id,
+                    tower_id: id.tower_id,
+                    flight_id: id.flight_id,
+                    flight_callsign: id.flight_callsign,
+                    terminal_key: id.terminal_key,
+                    created_at: r.get(7)?,
                 })
             })
             .map_err(internal)?
@@ -289,41 +284,16 @@ pub fn list_tokens(store: &Store) -> Result<Vec<TokenRecord>, StoreError> {
     })
 }
 
-fn non_empty_opt(v: Option<String>) -> Option<String> {
-    v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+pub fn mint_token(store: &Store, req: MintTokenRequest) -> Result<MintTokenResponse, StoreError> {
+    mint_token_for_caller(store, req, None)
 }
 
-pub fn mint_token(store: &Store, req: MintTokenRequest) -> Result<MintTokenResponse, StoreError> {
-    if let Some(raw) = req.tower_id.as_deref() {
-        crate::identifiers::validate_tower_identifier("tower_id", raw)
-            .map_err(StoreError::BadRequest)?;
-    }
-    if let Some(raw) = req.flight_id.as_deref() {
-        crate::identifiers::validate_agent_identifier("flight_id", raw)
-            .map_err(StoreError::BadRequest)?;
-    }
-    if let Some(raw) = req.terminal_key.as_deref() {
-        crate::identifiers::validate_terminal_key("terminal_key", raw)
-            .map_err(StoreError::BadRequest)?;
-    }
-    let tower_id = non_empty_opt(req.tower_id);
-    let flight_id = non_empty_opt(req.flight_id);
-    let terminal_key = non_empty_opt(req.terminal_key);
-    match req.role {
-        TokenRole::Human if tower_id.is_some() || flight_id.is_some() || terminal_key.is_some() => {
-            return Err(StoreError::BadRequest(
-                "human tokens must not set tower_id, flight_id, or terminal_key".into(),
-            ));
-        }
-        TokenRole::Controller | TokenRole::Pilot
-            if tower_id.is_none() || terminal_key.is_none() =>
-        {
-            return Err(StoreError::BadRequest(
-                "controller and pilot tokens require tower_id and terminal_key".into(),
-            ));
-        }
-        _ => {}
-    }
+pub fn mint_token_for_caller(
+    store: &Store,
+    req: MintTokenRequest,
+    caller_tower: Option<&str>,
+) -> Result<MintTokenResponse, StoreError> {
+    let target = store.with_conn(|conn| resolve_mint_target(conn, &req, caller_tower))?;
 
     let tokens_dir = store.home_dir().join("tokens");
     std::fs::create_dir_all(&tokens_dir).map_err(internal)?;
@@ -335,19 +305,18 @@ pub fn mint_token(store: &Store, req: MintTokenRequest) -> Result<MintTokenRespo
     let file_str = file_path.to_string_lossy().to_string();
 
     if let Err(err) = store.with_conn(|conn| {
-        if let Some(tid) = tower_id.as_deref() {
-            crate::agents::towers::store::require_tower_not_ended(conn, tid)?;
-        }
+        let target = resolve_mint_target(conn, &req, caller_tower)?;
         conn.execute(
-            "INSERT INTO tokens (token_id, token_hash, role, tower_id, flight_id, terminal_key, token_file, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO tokens (token_id, token_hash, role, agent_id, token_file, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 token_id,
                 sha256_hex(&raw),
                 role_to_str(req.role),
-                tower_id,
-                flight_id,
-                terminal_key,
+                target
+                    .agent_id
+                    .as_ref()
+                    .map(airport_protocol::AgentId::as_str),
                 file_str,
                 now_ms()
             ],
@@ -362,7 +331,8 @@ pub fn mint_token(store: &Store, req: MintTokenRequest) -> Result<MintTokenRespo
         token_id,
         token_file: file_str,
         role: req.role,
-        terminal_key,
+        agent_id: target.agent_id,
+        terminal_key: target.terminal_key,
     })
 }
 
@@ -375,7 +345,10 @@ pub fn revoke_token(
         let tx = conn.transaction().map_err(internal)?;
         let row: Option<(i64, String, Option<String>, Option<String>)> = tx
             .query_row(
-                "SELECT is_bootstrap, role, tower_id, token_file FROM tokens WHERE token_id = ?1 AND revoked_at IS NULL",
+                "SELECT t.is_bootstrap, t.role, a.tower_id, t.token_file
+                 FROM tokens t
+                 LEFT JOIN agents a ON a.id = t.agent_id
+                 WHERE t.token_id = ?1 AND t.revoked_at IS NULL",
                 params![token_id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
@@ -423,31 +396,51 @@ pub fn revoke_token(
     }
 }
 
-/// Revokes every active pilot token minted for `(tower_id, flight_id)` inside `tx` and returns
+/// Revokes every active pilot token minted for `flight_id` inside `tx` and returns
 /// `(token_id, token_file)` pairs for post-commit stream shutdown and file unlinking.
 pub(crate) fn revoke_flight_tokens_tx(
     tx: &rusqlite::Transaction<'_>,
-    tower_id: &str,
-    flight_id: &str,
+    flight_id: &FlightId,
     now: i64,
 ) -> Result<Vec<(String, Option<String>)>, StoreError> {
     let mut stmt = tx
         .prepare(
-            "SELECT token_id, token_file FROM tokens
-             WHERE role = 'pilot' AND tower_id = ?1 AND flight_id = ?2 AND revoked_at IS NULL",
+            "UPDATE tokens SET revoked_at = ?1
+             WHERE role = 'pilot'
+               AND agent_id IN (SELECT id FROM agents WHERE flight_id = ?2 AND kind = 'pilot')
+               AND revoked_at IS NULL
+             RETURNING token_id, token_file",
         )
         .map_err(internal)?;
     let rows = stmt
-        .query_map(params![tower_id, flight_id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_map(params![now, flight_id.as_str()], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
         .map_err(internal)?
         .collect::<Result<Vec<(String, Option<String>)>, _>>()
         .map_err(internal)?;
-    drop(stmt);
-    tx.execute(
-        "UPDATE tokens SET revoked_at = ?1
-         WHERE role = 'pilot' AND tower_id = ?2 AND flight_id = ?3 AND revoked_at IS NULL",
-        params![now, tower_id, flight_id],
-    )
-    .map_err(internal)?;
+    Ok(rows)
+}
+
+/// Revokes every active token minted for agents of `tower_id` inside `tx` and returns
+/// `(token_id, token_file)` pairs for post-commit stream shutdown and file unlinking.
+pub(crate) fn revoke_tower_tokens_tx(
+    tx: &rusqlite::Transaction<'_>,
+    tower_id: &str,
+    now: i64,
+) -> Result<Vec<(String, Option<String>)>, StoreError> {
+    let mut stmt = tx
+        .prepare(
+            "UPDATE tokens SET revoked_at = ?1
+             WHERE agent_id IN (SELECT id FROM agents WHERE tower_id = ?2)
+               AND revoked_at IS NULL
+             RETURNING token_id, token_file",
+        )
+        .map_err(internal)?;
+    let rows = stmt
+        .query_map(params![now, tower_id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(internal)?
+        .collect::<Result<Vec<(String, Option<String>)>, _>>()
+        .map_err(internal)?;
     Ok(rows)
 }

@@ -16,6 +16,7 @@ mod persistence_read;
 pub mod routes;
 pub mod rules;
 pub mod seams;
+pub mod step_routes;
 pub mod step_types;
 pub mod store;
 #[cfg(test)]

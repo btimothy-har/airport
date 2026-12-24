@@ -84,7 +84,22 @@ async function mkTower(url: string, humanTok: string, slug: string): Promise<str
 	const res = await fetch(`${url}/api/v1/towers`, {
 		method: "POST",
 		headers: jsonBearer(humanTok),
-		body: JSON.stringify({ place_key: `/work/r-${slug}`, folder: `/work/p-${slug}` }),
+		body: JSON.stringify({ place_key: `/work/r-${slug}` }),
+	});
+	expect(res.status).toBe(201);
+	const { id } = (await res.json()) as { id: string };
+	return id;
+}
+
+async function mkFlight(url: string, humanTok: string, towerId: string, callsign: string, terminal: string) {
+	const res = await fetch(`${url}/api/v1/towers/${towerId}/flights`, {
+		method: "POST",
+		headers: jsonBearer(humanTok),
+		body: JSON.stringify({
+			callsign, title: callsign, charter: "c", terminal, launched: 1000,
+			repo: { key: `/work/${towerId}`, label: "repo", main: `/work/${towerId}` },
+			copy: { kind: "full", path: `/work/${towerId}/wt-${callsign}`, branch: `wt/${callsign}`, base: "main" },
+		}),
 	});
 	expect(res.status).toBe(201);
 	const { id } = (await res.json()) as { id: string };
@@ -132,17 +147,16 @@ describe("server open event connection registry", () => {
 	test("pilot SSE auto-binds session_key, exposes no raw secret, and cleans up on disconnect", async () => {
 		const { url, humanToken } = await startServer();
 		const t1 = await mkTower(url, humanToken, "t1");
+		const f1 = await mkFlight(url, humanToken, t1, "f1", "p1");
 		const ctrl = await mint(url, humanToken, {
 			role: "controller",
 			tower_id: t1,
 			flight_id: null,
-			terminal_key: `controller:${t1}`,
 		});
 		const pilot = await mint(url, humanToken, {
 			role: "pilot",
 			tower_id: t1,
-			flight_id: "f1",
-			terminal_key: "p1",
+			flight_id: f1,
 		});
 
 		const stream = await openSse(url, pilot.raw, `?tower_id=${t1}&scope=delivery_created`);
@@ -155,7 +169,7 @@ describe("server open event connection registry", () => {
 				token_id: pilot.tokenId,
 				role: "pilot",
 				tower_id: t1,
-				flight_id: "f1",
+				flight_id: f1,
 				terminal_key: "p1",
 				session_key: `${t1}/f1@p1`,
 				connected_at: expect.any(Number),
@@ -171,11 +185,11 @@ describe("server open event connection registry", () => {
 	test("tracks two concurrent connections for one session independently", async () => {
 		const { url, humanToken } = await startServer();
 		const t1 = await mkTower(url, humanToken, "t1");
+		const f1 = await mkFlight(url, humanToken, t1, "f1", "p1");
 		const pilot = await mint(url, humanToken, {
 			role: "pilot",
 			tower_id: t1,
-			flight_id: "f1",
-			terminal_key: "p1",
+			flight_id: f1,
 		});
 
 		const s1 = await openSse(url, pilot.raw, `?tower_id=${t1}`);
@@ -199,42 +213,27 @@ describe("server open event connection registry", () => {
 		const { url, humanToken } = await startServer();
 		const t1 = await mkTower(url, humanToken, "t1");
 		const t2 = await mkTower(url, humanToken, "t2");
+		const f1 = await mkFlight(url, humanToken, t1, "f1", "p1");
 		const ctrl1 = await mint(url, humanToken, {
 			role: "controller",
 			tower_id: t1,
 			flight_id: null,
-			terminal_key: `controller:${t1}`,
 		});
 		const ctrl2 = await mint(url, humanToken, {
 			role: "controller",
 			tower_id: t2,
 			flight_id: null,
-			terminal_key: `controller:${t2}`,
 		});
 		const pilot1 = await mint(url, humanToken, {
 			role: "pilot",
 			tower_id: t1,
-			flight_id: "f1",
-			terminal_key: "p1",
+			flight_id: f1,
 		});
 
 		expect((await openSse(url, humanToken, `?session_key=${t1}/f1@p1`)).res.status).toBe(400);
 		expect((await openSse(url, ctrl1.raw, "?session_key=%20")).res.status).toBe(400);
 		expect((await openSse(url, pilot1.raw, `?session_key=${t1}/f2@p2`)).res.status).toBe(403);
 		expect((await openSse(url, ctrl1.raw, `?session_key=${t1}/f1@p1`)).res.status).toBe(403);
-		const unboundPilot = await mint(url, humanToken, {
-			role: "pilot",
-			tower_id: t1,
-			flight_id: null,
-			terminal_key: "p-unbound",
-		});
-		const unboundStream = await openSse(url, unboundPilot.raw, `?tower_id=${t1}`);
-		expect(unboundStream.res.status).toBe(200);
-		const unboundConns = await waitForCount(url, humanToken, t1, 1);
-		expect(unboundConns[0]!.token_id).toBe(unboundPilot.tokenId);
-		expect(unboundConns[0]!.session_key).toBeNull();
-		unboundStream.close();
-		await waitForCount(url, humanToken, t1, 0);
 
 		const ctrlStream = await openSse(url, ctrl1.raw, `?tower_id=${t1}`);
 		expect(ctrlStream.res.status).toBe(200);

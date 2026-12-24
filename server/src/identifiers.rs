@@ -86,6 +86,31 @@ pub fn validate_place_key(label: &str, raw: &str) -> Result<String, String> {
     Ok(raw.to_owned())
 }
 
+/// Derives a short display label from a canonical `place_key` (its final path segment, or `"/"`).
+pub fn place_label_from_key(place_key: &str) -> String {
+    std::path::Path::new(place_key)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("/")
+        .to_string()
+}
+
+/// Derives a ticket's display place label from stored facts: the newest tower's label at
+/// `place_key` (active or ended), else `"~"` for the user's home folder, else the last path segment.
+pub fn derive_place_label(place_key: &str, tower_label: Option<&str>) -> String {
+    if let Some(label) = tower_label.map(str::trim).filter(|s| !s.is_empty()) {
+        return label.to_string();
+    }
+    if let Some(home) =
+        airport_machine::host::user_home_from_env(&airport_machine::host::ProcessEnv)
+        && place_key == airport_machine::claims::folder_place_key(&home)
+    {
+        return "~".to_string();
+    }
+    place_label_from_key(place_key)
+}
+
 /// Mints a globally unique flight identity (`fl_` + 16 lowercase hex digits).
 pub fn mint_flight_id() -> Result<airport_protocol::FlightId, crate::store::StoreError> {
     let mut bytes = [0u8; 8];
@@ -102,6 +127,65 @@ pub fn is_flight_id_shape(raw: &str) -> bool {
     raw.len() == 19
         && raw.starts_with("fl_")
         && raw[3..]
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+pub fn format_flight_label(
+    callsign: &airport_protocol::Callsign,
+    id: &airport_protocol::FlightId,
+) -> String {
+    format!("{callsign} ({id})")
+}
+
+/// Validates that `raw` is a server-minted `FlightId` (`fl_` + 16 lowercase hex chars),
+/// returning `StoreError::BadRequest` otherwise (including when a callsign is supplied).
+pub fn parse_flight_id(raw: &str) -> Result<airport_protocol::FlightId, crate::store::StoreError> {
+    if is_flight_id_shape(raw) {
+        Ok(airport_protocol::FlightId::new(raw))
+    } else {
+        Err(crate::store::StoreError::BadRequest(format!(
+            "'{raw}' is not a flight id (fl_ and 16 hex digits): use the id shown in the status"
+        )))
+    }
+}
+
+/// Mints a globally unique agent identity (`ag_` + 16 lowercase hex digits).
+pub fn mint_agent_id() -> Result<airport_protocol::AgentId, crate::store::StoreError> {
+    let mut bytes = [0u8; 8];
+    getrandom::getrandom(&mut bytes)
+        .map_err(|e| crate::store::StoreError::Internal(format!("random agent id: {e}")))?;
+    Ok(airport_protocol::AgentId::new(format!(
+        "ag_{:016x}",
+        u64::from_be_bytes(bytes)
+    )))
+}
+
+/// True iff `raw` has the shape of a server-minted `AgentId` (`ag_` + 16 lowercase hex chars).
+pub fn is_agent_id_shape(raw: &str) -> bool {
+    raw.len() == 19
+        && raw.starts_with("ag_")
+        && raw[3..]
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Mints a globally unique session run identity (`run_` + 16 lowercase hex digits).
+pub fn mint_session_id() -> Result<airport_protocol::SessionId, crate::store::StoreError> {
+    let mut bytes = [0u8; 8];
+    getrandom::getrandom(&mut bytes)
+        .map_err(|e| crate::store::StoreError::Internal(format!("random session id: {e}")))?;
+    Ok(airport_protocol::SessionId::new(format!(
+        "run_{:016x}",
+        u64::from_be_bytes(bytes)
+    )))
+}
+
+/// True iff `raw` has the shape of a server-minted `SessionId` (`run_` + 16 lowercase hex chars).
+pub fn is_session_id_shape(raw: &str) -> bool {
+    raw.len() == 20
+        && raw.starts_with("run_")
+        && raw[4..]
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }

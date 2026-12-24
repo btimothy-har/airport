@@ -22,7 +22,7 @@ describe("session names", () => {
 		repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
 		terminal: "t7",
 		launched: NOW,
-		copy: { path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" },
+		copy: { kind: "full" as const, path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" },
 	});
 
 	test("a controller's session is named after its workspace in capitals, the home tower's HOME, and a flight's after its id in capitals and its title, at start and after a switch, each name marked once", async () => {
@@ -38,21 +38,21 @@ describe("session names", () => {
 
 		const homeTower = (await controller.server!.admin.agents.createTower({
 			place_key: `${ALPHA.main}/home`,
-			folder: ALPHA.main,
 			label: "~",
 		})).id;
 		const home = await boot({ ...CONTROLLER_ENV, AIRPORT_SPACE: homeTower }, { server: { running: controller.server!.running } });
 		await home.fire("session_start");
 		expect(home.session.name).toBe("\u{f084b} TOWER: HOME");
 
-		const named = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_FLIGHT: "linnet-41" });
-		await named.server!.admin.agents.upsertFlight(named.space, "linnet-41", flightRecord("linnet-41", "Reading a transcript"));
+		const named = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_FLIGHT: "linnet-41" }, { server: { flightTitle: "Reading a transcript" } });
 		await named.fire("session_start");
 		expect(named.session.name).toBe("\u{f001d} LINNET-41: Reading a transcript");
 	});
 
 	test("a flight's session the tower does not list yet is named from the title its launch gave", async () => {
 		const rig = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_FLIGHT: "linnet-41", AIRPORT_FLIGHT_TITLE: "Reading a transcript" });
+		const listed = (await rig.server!.admin.agents.listFlights(rig.space)).find(f => f.callsign === "linnet-41");
+		if (listed) await rig.server!.admin.agents.deleteFlight(rig.space, listed.id);
 		rig.session = { name: "MERGE: Merge main into a stack", source: "auto", entries: [] };
 		await rig.fire("session_start");
 		expect(rig.session.name).toBe("\u{f001d} LINNET-41: Reading a transcript");
@@ -83,7 +83,9 @@ describe("session names", () => {
 		expect(await named(CONTROLLER_ENV, { entries: [] }, () => {}, undefined, { tower: false })).toBeUndefined();
 		expect(await named(CONTROLLER_ENV, { entries: [] }, rig => rig.server!.running.stop())).toBeUndefined();
 		expect(await named(SERVER_FLIGHT_ENV, { entries: [] }, async rig => {
-			await rig.server!.admin.agents.upsertFlight(rig.space, "b", flightRecord("b"));
+			const listedA = (await rig.server!.admin.agents.listFlights(rig.space)).find(f => f.callsign === "a");
+			if (listedA) await rig.server!.admin.agents.deleteFlight(rig.space, listedA.id);
+			await rig.server!.admin.agents.createFlight(rig.space, flightRecord("b"));
 		})).toBeUndefined();
 	}, 15_000);
 });
@@ -91,6 +93,7 @@ describe("session names", () => {
 describe("the /park command", () => {
 	test("a flight's /park posts to the machine park route without spawning the CLI, notifies info or scrubbed refusal warning, and hides 500 details", async () => {
 		const rig = await boot(SERVER_FLIGHT_ENV);
+		const flightId = (await rig.server!.admin.agents.listFlights(rig.space)).find(f => f.callsign === "a")!.id;
 		const park = rig.commands.get("park")!;
 		const realFetch = globalThis.fetch;
 		const seen: { url: string; method?: string }[] = [];
@@ -103,7 +106,7 @@ describe("the /park command", () => {
 		let index = 0;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			if (url.endsWith(`/api/v1/machine/towers/${rig.space}/flights/a/park`)) {
+			if (url.endsWith(`/api/v1/machine/towers/${rig.space}/flights/${flightId}/park`)) {
 				seen.push({ url, method: init?.method });
 				return responses[index++]!();
 			}
@@ -112,7 +115,7 @@ describe("the /park command", () => {
 		try {
 			for (let i = 0; i < responses.length; i++) await park.handler("", rig.ctx());
 			await park.handler("", rig.ctx({ agent: { kind: "sub" } }));
-			expect(seen).toEqual(Array(responses.length).fill({ url: `${rig.server!.running.url}/api/v1/machine/towers/${rig.space}/flights/a/park`, method: "POST" }));
+			expect(seen).toEqual(Array(responses.length).fill({ url: `${rig.server!.running.url}/api/v1/machine/towers/${rig.space}/flights/${flightId}/park`, method: "POST" }));
 			expect(rig.notifications).toEqual([
 				["parked t7: its tab is gone", "info"],
 				["t7 is in no tab: nothing to park\uFFFD", "warning"],
@@ -124,9 +127,12 @@ describe("the /park command", () => {
 		}
 	});
 
-	test("a controller's /park warns without calling the server or spawning the CLI", async () => {
-		const controller = await boot(CONTROLLER_ENV);
-		const park = controller.commands.get("park")!;
+	test.each([
+		["controller", CONTROLLER_ENV, "park is a flight's command: a tower's terminal is a tab"],
+		["pilot without a flight id", { ...SERVER_FLIGHT_ENV, AIRPORT_FLIGHT_ID: "" }, "this session has no flight id (AIRPORT_FLIGHT_ID is not set): start the flight again"],
+	])("/park warns a %s without calling the server or spawning the CLI", async (_role, env, warning) => {
+		const rig = await boot(env);
+		const park = rig.commands.get("park")!;
 		const realFetch = globalThis.fetch;
 		const machineCalls: string[] = [];
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -135,8 +141,8 @@ describe("the /park command", () => {
 			return realFetch(input, init);
 		}) as typeof fetch;
 		try {
-			await park.handler("", controller.ctx());
-			expect(controller.notifications).toEqual([["park is a flight's command: a tower's terminal is a tab", "warning"]]);
+			await park.handler("", rig.ctx());
+			expect(rig.notifications).toEqual([[warning, "warning"]]);
 			expect(machineCalls).toEqual([]);
 		} finally {
 			globalThis.fetch = realFetch;

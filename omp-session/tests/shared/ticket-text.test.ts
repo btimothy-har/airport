@@ -27,7 +27,6 @@ async function foreignTower(rig: Rig, label: string, place = ALPHA.main): Promis
 	if (existing) return existing;
 	const created = await srv.admin.agents.createTower({
 		place_key: `${ALPHA.main}/foreign-${label}`,
-		folder: place,
 		label: path.basename(place),
 	});
 	map.set(label, created.id);
@@ -44,9 +43,28 @@ async function asClient(rig: Rig, who: string, place = ALPHA.main): Promise<Airp
 	const match = who.match(/^([^/]+)\/([^@]+)@(.+)$/);
 	const towerId = who.startsWith("controller:") ? who.slice("controller:".length) : match?.[1];
 	if (!towerId) throw new Error(`unsupported actor: ${who}`);
+	let flightId: string | undefined;
+	if (match) {
+		const existing = (await srv.admin.agents.listFlights(towerId)).find(f => f.callsign === match[2]);
+		if (existing) {
+			flightId = existing.id;
+		} else {
+			const created = await srv.admin.agents.createFlight(towerId, {
+				callsign: match[2],
+				title: `Flight ${match[2]}`,
+				charter: "Work",
+				repo: { key: place, label: path.basename(place), main: place, folder: null },
+				effort: "med",
+				terminal: match[3],
+				launched: Date.now(),
+				copy: { kind: "full", path: `/work/wt/${match[2]}`, branch: `wt/${match[2]}`, base: "main" },
+			});
+			flightId = created.id;
+		}
+	}
 	const minted = await mintTokenFile(srv.running, match
-		? { role: "pilot", tower_id: towerId, flight_id: match[2], terminal_key: match[3] }
-		: { role: "controller", tower_id: towerId, terminal_key: "t1" });
+		? { role: "pilot", tower_id: towerId, flight_id: flightId! }
+		: { role: "controller", tower_id: towerId });
 	if (towerId !== rig.space) {
 		const db = new Database(path.join(srv.running.home, "airport.db"));
 		try {
@@ -67,7 +85,6 @@ async function fileTicket(rig: Rig, over: Partial<{ place: string; label: string
 	const client = await asClient(rig, over.by ?? controllerOf(rig), place);
 	const created = await client.tickets.create({
 		place_key: place,
-		place_label: over.label ?? ALPHA.label,
 		title: over.title ?? "Fix the parser",
 		body: over.body ?? "Make it accept tabs.",
 		...(over.parent !== undefined ? { parent: over.parent } : {}),
@@ -75,13 +92,41 @@ async function fileTicket(rig: Rig, over: Partial<{ place: string; label: string
 	return created.id;
 }
 
+function setFlightTerminal(dbPath: string, towerId: string, callsign: string, terminal: string): void {
+	const db = new Database(dbPath);
+	try {
+		db.run("PRAGMA busy_timeout = 5000");
+		db.run(
+			"UPDATE agent_state SET terminal = ? WHERE agent_id IN (SELECT a.id FROM agents a JOIN flights f ON f.id = a.flight_id JOIN flight_state fs ON fs.flight_id = f.id WHERE f.tower_id = ? AND f.callsign = ? AND fs.status = 'open' AND a.kind = 'pilot')",
+			[terminal, towerId, callsign],
+		);
+	} finally {
+		db.close();
+	}
+}
+
 async function claimTicket(rig: Rig, holder = sessionOf(rig), over: Parameters<typeof fileTicket>[1] = {}): Promise<number> {
 	const id = await fileTicket(rig, over);
 	const place = over.place ?? ALPHA.main;
 	const ctrl = await asClient(rig, controllerOf(rig), place);
 	await ctrl.tickets.postUpdate(id, { state: "ready", text: "" });
+	const srv = rig.server!;
+	const match = holder.match(/^([^/]+)\/([^@]+)@(.+)$/);
+	const existing = match ? (await srv.admin.agents.listFlights(match[1])).find(f => f.callsign === match[2]) : undefined;
+	const dbPath = path.join(srv.running.home, "airport.db");
 	const pilot = await asClient(rig, holder, place);
-	await pilot.tickets.postUpdate(id, { state: "claimed", text: "" });
+	const changedTerminal = Boolean(match && existing && existing.terminal !== match[3]);
+	if (changedTerminal && match) setFlightTerminal(dbPath, match[1], match[2], match[3]);
+	try {
+		await pilot.tickets.postUpdate(id, { state: "claimed", text: "" });
+	} finally {
+		if (changedTerminal && match && existing) setFlightTerminal(dbPath, match[1], match[2], existing.terminal);
+		if (match && !existing) {
+			const created = (await srv.admin.agents.listFlights(match[1])).find(f => f.callsign === match[2]);
+			if (created) await srv.admin.agents.deleteFlight(match[1], created.id);
+			serverClients.get(srv.running)?.delete(holder);
+		}
+	}
 	return id;
 }
 
@@ -118,12 +163,15 @@ describe("ticket: reading", () => {
 		const lines = [
 			"#6 [ready] six · last: released",
 			"#1 [new] one",
-			`#2 [claimed] two · held by ${sessionOf(flight)} (you) · last: claimed`,
-			`#3 [claimed] three · held by ${sessionOf(flight)} (you) · branch feature/x · last: note`,
+			"#2 [claimed] two · held by a (you) · Flight a · last: claimed",
+			"#3 [claimed] three · held by a (you) · Flight a · branch feature/x · last: note",
 			`#4 [done] four · branch feature/y · ${PULL} · last: done`,
 			"#5 [new] five · last: note",
 			"#7 [closed] seven · last: closed",
-			...others.map((holder, at) => `#${8 + at} [claimed] other ${at} · held by ${holder} · last: claimed`),
+			`#8 [claimed] other 0 · held by a (you) · Flight a · last: claimed`,
+			`#9 [claimed] other 1 · held by ${sessionOf(flight, "ab", "t7")} · last: claimed`,
+			`#10 [claimed] other 2 · held by a (you) · Flight a · last: claimed`,
+			`#11 [claimed] other 3 · held by ${sp2}/a@t7 · last: claimed`,
 			`#${merged} [closed] merged · branch feature/z · ${PULL} · last: closed`,
 		];
 		// Without a state the closed tickets are left out.
@@ -137,7 +185,7 @@ describe("ticket: reading", () => {
 	});
 
 	test("a holder that is a listed flight of the tower shows as its callsign and title, its own claim still marked (you); any other holder shows whole", async () => {
-		const flight = await boot(SERVER_FLIGHT_ENV);
+		const flight = await boot(SERVER_FLIGHT_ENV, { server: { flightTitle: "Mend the roof" } });
 		const mkFlight = (id: string, terminal: string, title: string) => ({
 			callsign: id,
 			title,
@@ -147,18 +195,19 @@ describe("ticket: reading", () => {
 			launched: NOW,
 			copy: { kind: "full" as const, path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" },
 		});
-		await flight.server!.admin.agents.upsertFlight(flight.space, "a", mkFlight("a", "t7", "Mend the roof"));
-		await flight.server!.admin.agents.upsertFlight(flight.space, "c", mkFlight("c", "t9", "Paint the door"));
+		const oldC = await flight.server!.admin.agents.createFlight(flight.space, mkFlight("c", "t8", "Old door"));
+		const earlier = await claimTicket(flight, sessionOf(flight, "c", "t8"), { title: "earlier" });
+		await flight.server!.admin.agents.deleteFlight(flight.space, oldC.id);
+		await flight.server!.admin.agents.createFlight(flight.space, mkFlight("c", "t9", "Paint the door"));
 		const sp2 = await foreignTower(flight, "sp2");
 		const mine = await claimTicket(flight, sessionOf(flight), { title: "mine" });
 		const peer = await claimTicket(flight, sessionOf(flight, "c", "t9"), { title: "peer" });
-		const earlier = await claimTicket(flight, sessionOf(flight, "c", "t8"), { title: "earlier" });
 		const unlisted = await claimTicket(flight, sessionOf(flight, "d", "t3"), { title: "unlisted" });
 		const foreign = await claimTicket(flight, `${sp2}/c@t9`, { title: "foreign" });
 		const lines = [
+			`#${earlier} [claimed] earlier · held by ${sessionOf(flight, "c", "t8")} · last: claimed`,
 			`#${mine} [claimed] mine · held by a (you) · Mend the roof · last: claimed`,
 			`#${peer} [claimed] peer · held by c · Paint the door · last: claimed`,
-			`#${earlier} [claimed] earlier · held by ${sessionOf(flight, "c", "t8")} · last: claimed`,
 			`#${unlisted} [claimed] unlisted · held by ${sessionOf(flight, "d", "t3")} · last: claimed`,
 			`#${foreign} [claimed] foreign · held by ${sp2}/c@t9 · last: claimed`,
 		];
@@ -190,8 +239,8 @@ describe("ticket: reading", () => {
 		const first = await fileTicket(controller, { title: "kept" });
 		const second = await fileTicket(controller, { title: "shut" });
 		await ctrl.tickets.postUpdate(second, { state: "closed", closed_as: "merged", text: "" });
-		expect(await controller.run("ticket", { op: "list" })).toEqual({ text: [LISTING, "r:", `#${first} [new] kept`].join("\n") });
-		expect(await controller.run("ticket", { op: "list", state: "closed" })).toEqual({ text: [LISTING, "r:", `#${second} [closed] shut · last: closed`].join("\n") });
+		expect(await controller.run("ticket", { op: "list" })).toEqual({ text: [LISTING, "alpha:", `#${first} [new] kept`].join("\n") });
+		expect(await controller.run("ticket", { op: "list", state: "closed" })).toEqual({ text: [LISTING, "alpha:", `#${second} [closed] shut · last: closed`].join("\n") });
 	});
 
 	test("the controller lists its tower's place under its label, filtering by state and leaving out other places", async () => {
@@ -205,10 +254,10 @@ describe("ticket: reading", () => {
 		await ctrl.tickets.postUpdate(ready, { state: "ready", text: "" });
 		const held = await claimTicket(controller, sessionOf(controller), { title: "alpha two" });
 
-		const all = [LISTING, "r:", `#${ready} [ready] alpha ready · last: promoted`, "#1 [new] alpha one", `#${held} [claimed] alpha two · held by ${sessionOf(controller)} · last: claimed`];
+		const all = [LISTING, "alpha:", `#${ready} [ready] alpha ready · last: promoted`, "#1 [new] alpha one", `#${held} [claimed] alpha two · held by ${sessionOf(controller)} · last: claimed`];
 		expect(await controller.run("ticket", { op: "list" })).toEqual({ text: all.join("\n") });
-		expect(await controller.run("ticket", { op: "list", state: "ready" })).toEqual({ text: [LISTING, "r:", `#${ready} [ready] alpha ready · last: promoted`].join("\n") });
-		expect(await controller.run("ticket", { op: "list", state: "new" })).toEqual({ text: [LISTING, "r:", "#1 [new] alpha one"].join("\n") });
+		expect(await controller.run("ticket", { op: "list", state: "ready" })).toEqual({ text: [LISTING, "alpha:", `#${ready} [ready] alpha ready · last: promoted`].join("\n") });
+		expect(await controller.run("ticket", { op: "list", state: "new" })).toEqual({ text: [LISTING, "alpha:", "#1 [new] alpha one"].join("\n") });
 		expect(await controller.run("ticket", { op: "list", state: "closed" })).toEqual({ text: "No tickets." });
 	});
 
@@ -280,13 +329,13 @@ describe("ticket: reading", () => {
 					`closed as merged by ${ctrlName}`,
 				].join("\n"),
 			);
-			expect((await rig.run("ticket", { op: "read", ticket: bare })).text).toBe([`Ticket #2 [new] in r, filed by ${ctrlName}`, AGENT_TEXT_MARK, "Title: Fix the parser", "| Make it accept tabs.", `filed by ${ctrlName}`].join("\n"));
-			expect((await rig.run("ticket", { op: "read", ticket: dropped })).text).toStartWith(`Ticket #3 [closed] in r, filed by ${ctrlName} · closed as dropped\n`);
-			expect((await rig.run("ticket", { op: "read", ticket: held })).text).toStartWith(`Ticket #4 [claimed] in r, filed by ${ctrlName} · held by ${selfName}${you(selfName)}\n`);
-			expect((await rig.run("ticket", { op: "read", ticket: pulled })).text).toStartWith(`Ticket #5 [done] in r, filed by ${ctrlName}\n${AGENT_TEXT_MARK}\nTitle: Fix the parser\nBranch: feature/p\nPull request: ${PULL}\n| Make it accept tabs.\n`);
-			expect((await rig.run("ticket", { op: "read", ticket: other })).text).toStartWith(`Ticket #${other} [claimed] in r, filed by ${ctrlName} · held by ${otherName}${you(otherName)}\n`);
-			expect((await rig.run("ticket", { op: "read", ticket: lookalike })).text).toStartWith(`Ticket #${lookalike} [claimed] in r, filed by ${ctrlName} · held by ${lookalikeName}\n`);
-			expect((await rig.run("ticket", { op: "read", ticket: longer })).text).toStartWith(`Ticket #${longer} [claimed] in r, filed by ${ctrlName} · held by ${longerName}\n`);
+			expect((await rig.run("ticket", { op: "read", ticket: bare })).text).toBe([`Ticket #2 [new] in alpha, filed by ${ctrlName}`, AGENT_TEXT_MARK, "Title: Fix the parser", "| Make it accept tabs.", `filed by ${ctrlName}`].join("\n"));
+			expect((await rig.run("ticket", { op: "read", ticket: dropped })).text).toStartWith(`Ticket #3 [closed] in alpha, filed by ${ctrlName} · closed as dropped\n`);
+			expect((await rig.run("ticket", { op: "read", ticket: held })).text).toStartWith(`Ticket #4 [claimed] in alpha, filed by ${ctrlName} · held by ${selfName}${you(selfName)}\n`);
+			expect((await rig.run("ticket", { op: "read", ticket: pulled })).text).toStartWith(`Ticket #5 [done] in alpha, filed by ${ctrlName}\n${AGENT_TEXT_MARK}\nTitle: Fix the parser\nBranch: feature/p\nPull request: ${PULL}\n| Make it accept tabs.\n`);
+			expect((await rig.run("ticket", { op: "read", ticket: other })).text).toStartWith(`Ticket #${other} [claimed] in alpha, filed by ${ctrlName} · held by ${otherName}${you(otherName)}\n`);
+			expect((await rig.run("ticket", { op: "read", ticket: lookalike })).text).toStartWith(`Ticket #${lookalike} [claimed] in alpha, filed by ${ctrlName} · held by ${selfName}${you(selfName)}\n`);
+			expect((await rig.run("ticket", { op: "read", ticket: longer })).text).toStartWith(`Ticket #${longer} [claimed] in alpha, filed by ${ctrlName} · held by ${longerName}\n`);
 			expect(await rig.run("ticket", { op: "read", ticket: 99 })).toEqual(refused("not found on the airport server"));
 		}
 	});
@@ -295,8 +344,10 @@ describe("ticket: reading", () => {
 		const flight = await boot(SERVER_FLIGHT_ENV);
 		const ctrl = await asClient(flight, controllerOf(flight));
 		const holder = sessionOf(flight, "b", "t3");
+		await asClient(flight, holder);
 		const id = await claimTicket(flight, holder);
-		await ctrl.tickets.releaseAll({ holder, reason: "the flight could not be told: hc send failed\nsecond line\n\nlast" });
+		const flightId = (await flight.server!.admin.agents.listFlights(flight.space)).find(f => f.callsign === "b")!.id;
+		await ctrl.tickets.releaseAll({ flight_id: flightId, reason: "the flight could not be told: hc send failed\nsecond line\n\nlast" });
 		const lines = (await flight.run("ticket", { op: "read", ticket: id })).text.split("\n");
 		expect(lines.slice(-5)).toEqual([`claimed by ${holder}`, `released by ${controllerOf(flight)}: the flight could not be told: hc send failed`, "| second line", "| ", "| last"]);
 	});
@@ -312,14 +363,15 @@ describe("ticket: reading", () => {
 		await Bun.sleep(2);
 		await self.tickets.postUpdate(id, { state: "claimed", text: "a\u2028b" });
 		await Bun.sleep(2);
-		await ctrl.tickets.releaseAll({ holder: sessionOf(flight), reason: "first\u2029second" });
+		const flightId = (await flight.server!.admin.agents.listFlights(flight.space)).find(f => f.callsign === "a")!.id;
+		await ctrl.tickets.releaseAll({ flight_id: flightId, reason: "first\u2029second" });
 		const lines = (await flight.run("ticket", { op: "read", ticket: id })).text.split("\n");
 		expect(lines.slice(3, 12)).toEqual(["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"].map(word => `| ${word}`));
 		expect(lines.slice(-6)).toEqual([`claimed by ${sessionOf(flight)}`, `note by ${sessionOf(flight)}:`, "| a", "| b", `released by ${controllerOf(flight)}: first`, "| second"]);
 	});
 
 	test("a list shows a ticket below its parent, indented, in the listing's order among its siblings, and the parent says how many of all its tickets are closed, listed or not", async () => {
-		for (const [env, heading] of [[CONTROLLER_ENV, ["r:"]], [SERVER_FLIGHT_ENV, []]] as const) {
+		for (const [env, heading] of [[CONTROLLER_ENV, ["alpha:"]], [SERVER_FLIGHT_ENV, []]] as const) {
 			const rig = await boot(env);
 			const ctrl = await asClient(rig, controllerOf(rig));
 			const parent = await fileTicket(rig, { title: "parent" });
@@ -359,10 +411,10 @@ describe("ticket: reading", () => {
 			await ctrl.tickets.postUpdate(other, { state: "closed", closed_as: "dropped", text: "" });
 			await ctrl.tickets.postUpdate(parent, { state: "new", text: "keep it" });
 			expect((await rig.run("ticket", { op: "read", ticket: parent })).text).toBe(
-				[`Ticket #${parent} [new] in r, filed by ${ctrlName}`, AGENT_TEXT_MARK, "Title: parent", "| Whole.", "Under it:", `#${child} [new] child`, `#${other} [closed] other`, `filed by ${ctrlName}`, `note by ${ctrlName}:`, "| keep it"].join("\n"),
+				[`Ticket #${parent} [new] in alpha, filed by ${ctrlName}`, AGENT_TEXT_MARK, "Title: parent", "| Whole.", "Under it:", `#${child} [new] child`, `#${other} [closed] other`, `filed by ${ctrlName}`, `note by ${ctrlName}:`, "| keep it"].join("\n"),
 			);
 			expect((await rig.run("ticket", { op: "read", ticket: child })).text).toBe(
-				[`Ticket #${child} [new] in r, filed by ${ctrlName}`, AGENT_TEXT_MARK, "Title: child", `under #${parent}: parent`, "| Make it accept tabs.", `filed by ${ctrlName}`].join("\n"),
+				[`Ticket #${child} [new] in alpha, filed by ${ctrlName}`, AGENT_TEXT_MARK, "Title: child", `under #${parent}: parent`, "| Make it accept tabs.", `filed by ${ctrlName}`].join("\n"),
 			);
 		}
 	});

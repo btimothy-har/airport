@@ -1,10 +1,13 @@
+use crate::agents::sessions::store::project_session_key;
 use crate::agents::towers::store::{require_active_tower, require_tower};
 use crate::checkpoints::contract::{
     CompactionCheckpoint, CompactionCheckpointListResponse, CompactionCheckpointSummary,
     CompactionReason, CreateCompactionCheckpointRequest,
 };
+use crate::checkpoints::resolve::resolve_checkpoint_session;
 use crate::store::{Store, StoreError, internal, now_ms};
-use rusqlite::{OptionalExtension, params};
+use airport_protocol::{AgentId, AgentKind, Callsign, FlightId, SessionId};
+use rusqlite::{OptionalExtension, TransactionBehavior, params, params_from_iter, types::ToSql};
 
 pub const MAX_ID_CHARS: usize = 128;
 pub const MAX_SHORT_SUMMARY_CHARS: usize = 2_000;
@@ -14,13 +17,12 @@ pub const MAX_LIMIT: i64 = 200;
 const PREVIEW_MAX_CHARS: usize = 120;
 
 pub const CHECKPOINTS_DDL: &str = "
-CREATE TABLE IF NOT EXISTS compaction_checkpoints (
-    tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS checkpoints (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     seq INTEGER NOT NULL,
-    at INTEGER NOT NULL,
-    session_key TEXT NOT NULL,
-    flight_id TEXT,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE RESTRICT,
     omp_session_id TEXT,
+    at INTEGER NOT NULL,
     compaction_entry_id TEXT NOT NULL,
     first_kept_entry_id TEXT,
     reason TEXT NOT NULL CHECK (reason IN ('threshold', 'overflow', 'idle', 'incomplete')),
@@ -28,17 +30,37 @@ CREATE TABLE IF NOT EXISTS compaction_checkpoints (
     tokens_after INTEGER CHECK (tokens_after IS NULL OR tokens_after >= 0),
     short_summary TEXT,
     summary TEXT NOT NULL,
-    summary_truncated INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (tower_id, seq)
+    summary_truncated INTEGER NOT NULL DEFAULT 0
 );
-CREATE INDEX IF NOT EXISTS idx_compaction_checkpoints_tower_flight_seq
-    ON compaction_checkpoints (tower_id, flight_id, seq);";
+CREATE INDEX IF NOT EXISTS idx_checkpoints_session ON checkpoints (session_id, at, id);
+CREATE INDEX IF NOT EXISTS idx_checkpoints_session_seq ON checkpoints (session_id, seq);";
 
-const SELECT_COLS: &str = "tower_id, seq, at, session_key, flight_id, omp_session_id, compaction_entry_id, first_kept_entry_id, reason, tokens_before, tokens_after, short_summary, summary, summary_truncated";
+const SELECT_COLS: &str = "
+    a.tower_id, c.seq, c.session_id, a.id, a.kind, f.id, f.callsign, s.terminal,
+    c.at, c.omp_session_id, c.compaction_entry_id, c.first_kept_entry_id,
+    c.reason, c.tokens_before, c.tokens_after, c.short_summary, c.summary, c.summary_truncated
+";
+
+const FROM_JOIN: &str = "
+    FROM checkpoints c
+    JOIN sessions s ON s.id = c.session_id
+    JOIN agents a ON a.id = s.agent_id
+    LEFT JOIN flights f ON f.id = a.flight_id
+";
+
+#[derive(Debug, Clone, Copy)]
+pub enum CheckpointCaller<'a> {
+    Controller(&'a AgentId),
+    Pilot {
+        agent_id: &'a AgentId,
+        flight_id: &'a FlightId,
+    },
+}
 
 #[derive(Debug, Clone)]
 pub struct ValidatedCreateRequest {
-    pub session_key: String,
+    pub session_id: Option<SessionId>,
+    pub session_key: Option<String>,
     pub omp_session_id: Option<String>,
     pub compaction_entry_id: String,
     pub first_kept_entry_id: Option<String>,
@@ -48,6 +70,15 @@ pub struct ValidatedCreateRequest {
     pub short_summary: Option<String>,
     pub summary: String,
     pub summary_truncated: bool,
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ListCheckpointsFilter<'a> {
+    pub session_id: Option<&'a SessionId>,
+    pub agent_id: Option<&'a AgentId>,
+    pub flight_id: Option<&'a FlightId>,
+    pub pilot_agent_id: Option<&'a AgentId>,
+    pub pilot_flight_id: Option<&'a FlightId>,
 }
 
 fn validate_required_text(field: &str, raw: &str, max_chars: usize) -> Result<String, StoreError> {
@@ -86,13 +117,41 @@ fn validate_optional_id(
 
 pub fn validate_create_request(
     req: &CreateCompactionCheckpointRequest,
-    is_controller: bool,
+    caller: CheckpointCaller<'_>,
 ) -> Result<ValidatedCreateRequest, StoreError> {
-    let session_key = validate_id("session_key", &req.session_key, MAX_ID_CHARS)?;
-    if is_controller && req.flight_id.is_some() {
-        return Err(StoreError::BadRequest(
-            "controller checkpoints must not specify flight_id".into(),
-        ));
+    let session_id = match req.session_id.as_ref() {
+        Some(sid) => Some(SessionId::new(validate_id(
+            "session_id",
+            sid.as_str(),
+            MAX_ID_CHARS,
+        )?)),
+        None => None,
+    };
+    let session_key =
+        validate_optional_id("session_key", req.session_key.as_deref(), MAX_ID_CHARS)?;
+    if let Some(fid) = req.flight_id.as_ref()
+        && !crate::identifiers::is_flight_id_shape(fid.as_str())
+    {
+        return Err(StoreError::BadRequest(format!(
+            "flight_id '{}' must be a flight id (fl_<16 hex>)",
+            fid.as_str()
+        )));
+    }
+    match caller {
+        CheckpointCaller::Controller(_) if req.flight_id.is_some() => {
+            return Err(StoreError::BadRequest(
+                "controller checkpoints must not specify flight_id".into(),
+            ));
+        }
+        CheckpointCaller::Pilot {
+            flight_id: own_flight,
+            ..
+        } if req.flight_id.as_ref().is_some_and(|f| f != own_flight) => {
+            return Err(StoreError::Forbidden(
+                "pilots may only create checkpoints for their own flight".into(),
+            ));
+        }
+        _ => {}
     }
     let omp_session_id = validate_optional_id(
         "omp_session_id",
@@ -135,6 +194,7 @@ pub fn validate_create_request(
     let summary = validate_required_text("summary", &req.summary, MAX_SUMMARY_CHARS)?;
 
     Ok(ValidatedCreateRequest {
+        session_id,
         session_key,
         omp_session_id,
         compaction_entry_id,
@@ -145,6 +205,16 @@ pub fn validate_create_request(
         short_summary,
         summary,
         summary_truncated: req.summary_truncated,
+    })
+}
+
+pub(crate) fn parse_agent_kind_col(idx: usize, raw: String) -> rusqlite::Result<AgentKind> {
+    AgentKind::parse(&raw).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            idx,
+            rusqlite::types::Type::Text,
+            format!("invalid agent kind '{raw}'").into(),
+        )
     })
 }
 
@@ -159,22 +229,39 @@ fn parse_reason_col(idx: usize, raw: String) -> rusqlite::Result<CompactionReaso
 }
 
 fn row_to_checkpoint(r: &rusqlite::Row<'_>) -> rusqlite::Result<CompactionCheckpoint> {
-    let reason = parse_reason_col(8, r.get(8)?)?;
+    let tower_id: String = r.get(0)?;
+    let session_id = SessionId::new(r.get::<_, String>(2)?);
+    let agent_id = AgentId::new(r.get::<_, String>(3)?);
+    let agent_kind = parse_agent_kind_col(4, r.get(4)?)?;
+    let flight_id = r.get::<_, Option<String>>(5)?.map(FlightId::new);
+    let flight_callsign: Option<String> = r.get(6)?;
+    let terminal: Option<String> = r.get(7)?;
+    let reason = parse_reason_col(12, r.get(12)?)?;
+    let session_key = project_session_key(
+        &tower_id,
+        agent_kind,
+        flight_callsign.as_deref(),
+        &agent_id,
+        terminal.as_deref(),
+    );
     Ok(CompactionCheckpoint {
-        tower_id: r.get(0)?,
+        tower_id,
         seq: r.get(1)?,
-        at: r.get(2)?,
-        session_key: r.get(3)?,
-        flight_id: r.get(4)?,
-        omp_session_id: r.get(5)?,
-        compaction_entry_id: r.get(6)?,
-        first_kept_entry_id: r.get(7)?,
+        session_id,
+        agent_id,
+        at: r.get(8)?,
+        session_key,
+        flight_id,
+        callsign: flight_callsign.map(Callsign::new),
+        omp_session_id: r.get(9)?,
+        compaction_entry_id: r.get(10)?,
+        first_kept_entry_id: r.get(11)?,
         reason,
-        tokens_before: r.get(9)?,
-        tokens_after: r.get(10)?,
-        short_summary: r.get(11)?,
-        summary: r.get(12)?,
-        summary_truncated: r.get(13)?,
+        tokens_before: r.get(13)?,
+        tokens_after: r.get(14)?,
+        short_summary: r.get(15)?,
+        summary: r.get(16)?,
+        summary_truncated: r.get(17)?,
     })
 }
 
@@ -204,9 +291,12 @@ fn row_to_summary(r: &rusqlite::Row<'_>) -> rusqlite::Result<CompactionCheckpoin
     Ok(CompactionCheckpointSummary {
         tower_id: cp.tower_id,
         seq: cp.seq,
+        session_id: cp.session_id,
+        agent_id: cp.agent_id,
         at: cp.at,
         session_key: cp.session_key,
         flight_id: cp.flight_id,
+        callsign: cp.callsign,
         omp_session_id: cp.omp_session_id,
         compaction_entry_id: cp.compaction_entry_id,
         first_kept_entry_id: cp.first_kept_entry_id,
@@ -222,50 +312,42 @@ fn row_to_summary(r: &rusqlite::Row<'_>) -> rusqlite::Result<CompactionCheckpoin
 pub fn create_checkpoint(
     store: &Store,
     tower_id: &str,
-    flight_id: Option<&str>,
+    caller: CheckpointCaller<'_>,
     req: ValidatedCreateRequest,
 ) -> Result<CompactionCheckpoint, StoreError> {
     let at = now_ms();
     store.with_conn(|conn| {
-        let tx = conn.transaction().map_err(internal)?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(internal)?;
         require_active_tower(&tx, tower_id)?;
-        let session_exists = tx
-            .query_row(
-                "SELECT 1 FROM sessions WHERE tower_id = ?1 AND key = ?2",
-                params![tower_id, req.session_key],
-                |_| Ok(()),
-            )
-            .optional()
-            .map_err(internal)?
-            .is_some();
-        if !session_exists {
-            return Err(StoreError::NotFound(format!(
-                "session '{}' not found for tower '{tower_id}'",
-                req.session_key
-            )));
-        }
+        let resolved = resolve_checkpoint_session(&tx, tower_id, caller, &req)?;
 
         let seq: i64 = tx
             .query_row(
-                "SELECT COALESCE(MAX(seq), 0) + 1 FROM compaction_checkpoints WHERE tower_id = ?1",
+                "SELECT COALESCE(MAX(c.seq), 0) + 1
+                 FROM checkpoints c
+                 JOIN sessions s ON s.id = c.session_id
+                 JOIN agents a ON a.id = s.agent_id
+                 WHERE a.tower_id = ?1",
                 params![tower_id],
                 |r| r.get(0),
             )
             .map_err(internal)?;
 
+        let omp_session_id = req.omp_session_id.or(resolved.omp_session_id);
+
         tx.execute(
-            "INSERT INTO compaction_checkpoints (
-                tower_id, seq, at, session_key, flight_id, omp_session_id,
+            "INSERT INTO checkpoints (
+                seq, session_id, omp_session_id, at,
                 compaction_entry_id, first_kept_entry_id, reason,
                 tokens_before, tokens_after, short_summary, summary, summary_truncated
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
-                tower_id,
                 seq,
+                resolved.session_id.as_str(),
+                omp_session_id.as_deref(),
                 at,
-                req.session_key,
-                flight_id,
-                req.omp_session_id,
                 req.compaction_entry_id,
                 req.first_kept_entry_id,
                 req.reason.as_str(),
@@ -279,13 +361,23 @@ pub fn create_checkpoint(
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
 
+        let session_key = project_session_key(
+            tower_id,
+            resolved.agent_kind,
+            resolved.flight_callsign.as_deref(),
+            &resolved.agent_id,
+            resolved.terminal.as_deref(),
+        );
         Ok(CompactionCheckpoint {
             tower_id: tower_id.to_string(),
             seq,
+            session_id: resolved.session_id,
+            agent_id: resolved.agent_id,
             at,
-            session_key: req.session_key,
-            flight_id: flight_id.map(str::to_string),
-            omp_session_id: req.omp_session_id,
+            session_key,
+            flight_id: resolved.flight_id,
+            callsign: resolved.flight_callsign.map(Callsign::new),
+            omp_session_id,
             compaction_entry_id: req.compaction_entry_id,
             first_kept_entry_id: req.first_kept_entry_id,
             reason: req.reason,
@@ -301,7 +393,7 @@ pub fn create_checkpoint(
 pub fn list_checkpoints(
     store: &Store,
     tower_id: &str,
-    flight_id: Option<&str>,
+    filter: ListCheckpointsFilter<'_>,
     limit: i64,
 ) -> Result<CompactionCheckpointListResponse, StoreError> {
     if !(1..=MAX_LIMIT).contains(&limit) {
@@ -311,54 +403,58 @@ pub fn list_checkpoints(
     }
     store.with_conn(|conn| {
         require_tower(conn, tower_id)?;
-        let (total, mut rows) = match flight_id {
-            None => {
-                let total: i64 = conn
-                    .query_row(
-                        "SELECT COUNT(*) FROM compaction_checkpoints WHERE tower_id = ?1",
-                        params![tower_id],
-                        |r| r.get(0),
-                    )
-                    .map_err(internal)?;
-                let mut stmt = conn
-                    .prepare(&format!(
-                        "SELECT {SELECT_COLS} FROM compaction_checkpoints
-                         WHERE tower_id = ?1
-                         ORDER BY seq DESC
-                         LIMIT ?2"
-                    ))
-                    .map_err(internal)?;
-                let rows = stmt
-                    .query_map(params![tower_id, limit], row_to_summary)
-                    .map_err(internal)?
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(internal)?;
-                (total, rows)
+        let mut conditions = vec!["a.tower_id = ?".to_string()];
+        let mut bind_values: Vec<String> = vec![tower_id.to_string()];
+
+        if let Some(own_agent) = filter.pilot_agent_id {
+            if let Some(req_flight) = filter.flight_id {
+                let matches_own = filter
+                    .pilot_flight_id
+                    .is_some_and(|own_fid| own_fid == req_flight);
+                if !matches_own {
+                    return Err(StoreError::Forbidden(
+                        "pilots may only read checkpoints for their own flight".into(),
+                    ));
+                }
             }
-            Some(flight) => {
-                let total: i64 = conn
-                    .query_row(
-                        "SELECT COUNT(*) FROM compaction_checkpoints WHERE tower_id = ?1 AND flight_id = ?2",
-                        params![tower_id, flight],
-                        |r| r.get(0),
-                    )
-                    .map_err(internal)?;
-                let mut stmt = conn
-                    .prepare(&format!(
-                        "SELECT {SELECT_COLS} FROM compaction_checkpoints
-                         WHERE tower_id = ?1 AND flight_id = ?2
-                         ORDER BY seq DESC
-                         LIMIT ?3"
-                    ))
-                    .map_err(internal)?;
-                let rows = stmt
-                    .query_map(params![tower_id, flight, limit], row_to_summary)
-                    .map_err(internal)?
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(internal)?;
-                (total, rows)
-            }
-        };
+            conditions.push("a.id = ?".to_string());
+            bind_values.push(own_agent.as_str().to_string());
+        } else if let Some(req_flight) = filter.flight_id {
+            conditions.push("f.id = ?".to_string());
+            bind_values.push(req_flight.as_str().to_string());
+        }
+
+        if let Some(sid) = filter.session_id {
+            conditions.push("c.session_id = ?".to_string());
+            bind_values.push(sid.as_str().to_string());
+        }
+        if let Some(aid) = filter.agent_id {
+            conditions.push("a.id = ?".to_string());
+            bind_values.push(aid.as_str().to_string());
+        }
+
+        let where_sql = conditions.join(" AND ");
+        let total: i64 = conn
+            .query_row(
+                &format!("SELECT COUNT(*) {FROM_JOIN} WHERE {where_sql}"),
+                params_from_iter(bind_values.iter()),
+                |r| r.get(0),
+            )
+            .map_err(internal)?;
+
+        let mut list_params: Vec<&dyn ToSql> =
+            bind_values.iter().map(|s| s as &dyn ToSql).collect();
+        list_params.push(&limit);
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT {SELECT_COLS} {FROM_JOIN} WHERE {where_sql} ORDER BY c.seq DESC LIMIT ?"
+            ))
+            .map_err(internal)?;
+        let mut rows = stmt
+            .query_map(params_from_iter(list_params), row_to_summary)
+            .map_err(internal)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(internal)?;
         rows.reverse();
         let more = (total - rows.len() as i64).max(0);
         Ok(CompactionCheckpointListResponse {
@@ -381,9 +477,7 @@ pub fn get_checkpoint(
     store.with_conn(|conn| {
         require_tower(conn, tower_id)?;
         conn.query_row(
-            &format!(
-                "SELECT {SELECT_COLS} FROM compaction_checkpoints WHERE tower_id = ?1 AND seq = ?2"
-            ),
+            &format!("SELECT {SELECT_COLS} {FROM_JOIN} WHERE a.tower_id = ?1 AND c.seq = ?2"),
             params![tower_id, seq],
             row_to_checkpoint,
         )

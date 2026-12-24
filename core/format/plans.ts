@@ -148,7 +148,15 @@ function holdLines(plan: Plan, now: number, role: PlanStatusRole): string[] {
 /** Universal plan status overview shared by pilot and controller. */
 export function formatPlanStatus(plan: Plan, now: number, role: PlanStatusRole = "pilot"): string {
 	const working = current(plan);
-	const flight = plan.flightId ? ` · flight ${scrub(plan.flightId)}` : "";
+	const flightName =
+		plan.callsign && plan.flightId
+			? `${scrub(plan.callsign)} (${scrub(plan.flightId)})`
+			: plan.callsign
+				? scrub(plan.callsign)
+				: plan.flightId
+					? scrub(plan.flightId)
+					: undefined;
+	const flight = flightName ? ` · flight ${flightName}` : "";
 	const lines = [
 		`Flight plan ${plan.id} (${plan.state})${flight}`,
 		AGENT_TEXT_MARK,

@@ -33,10 +33,8 @@ fn stale_claim_release_uses_cas_on_token_and_preserves_newer_claim() {
         .create_tower(
             CreateTowerRequest {
                 place_key: place.into(),
-                folder: Some(place.into()),
                 label: Some("alpha".into()),
                 reports_enabled: None,
-                controller_terminal_key: None,
                 workspace_id: None,
                 space_folder: None,
                 repo: None,
@@ -49,9 +47,9 @@ fn stale_claim_release_uses_cas_on_token_and_preserves_newer_claim() {
         &state.store,
         MintTokenRequest {
             role: TokenRole::Controller,
+            agent_id: None,
             tower_id: Some(t.id.clone()),
             flight_id: None,
-            terminal_key: Some(format!("controller:{}", t.id)),
         },
     )
     .unwrap();
@@ -120,10 +118,8 @@ fn claim_before_open_handles_lost_race_to_other_tower_and_own_earlier_token_recl
         .create_tower(
             CreateTowerRequest {
                 place_key: place.into(),
-                folder: Some(place.into()),
                 label: Some("alpha".into()),
                 reports_enabled: None,
-                controller_terminal_key: None,
                 workspace_id: Some("sp-a".into()),
                 space_folder: None,
                 repo: None,
@@ -136,9 +132,9 @@ fn claim_before_open_handles_lost_race_to_other_tower_and_own_earlier_token_recl
         &state.store,
         MintTokenRequest {
             role: TokenRole::Controller,
+            agent_id: None,
             tower_id: Some(t_a.id.clone()),
             flight_id: None,
-            terminal_key: Some(format!("controller:{}", t_a.id)),
         },
     )
     .unwrap();
@@ -154,10 +150,8 @@ fn claim_before_open_handles_lost_race_to_other_tower_and_own_earlier_token_recl
         .create_tower(
             CreateTowerRequest {
                 place_key: "/repos/race-other".into(),
-                folder: Some("/repos/race-other".into()),
                 label: Some("other".into()),
                 reports_enabled: None,
-                controller_terminal_key: None,
                 workspace_id: Some("sp-b".into()),
                 space_folder: None,
                 repo: None,

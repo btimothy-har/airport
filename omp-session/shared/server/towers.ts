@@ -8,7 +8,7 @@ import { fixedServerErrorMessage, sessionAirportError } from "./index.ts";
 
 type TowersDomain = Pick<
 	SessionStore,
-	"loadTower" | "needTower" | "reportsOff" | "registerSession" | "placeSession" | "identifySession" | "sessionRow" | "claimFolder" | "towerStatus"
+	"loadTower" | "needTower" | "reportsOff" | "registerSession" | "sessionRow" | "claimFolder" | "towerStatus"
 >;
 
 export function serverTowers(client: AirportClient): TowersDomain {
@@ -41,31 +41,15 @@ export function serverTowers(client: AirportClient): TowersDomain {
 		},
 		async registerSession(space, row) {
 			try {
-				await client.agents.registerSession(space, {
+				const view = await client.agents.registerSession(space, {
 					key: row.key,
 					terminal: row.terminal,
 					...(row.runId !== undefined ? { run_id: row.runId } : {}),
+					...(row.ompSessionId !== undefined ? { omp_session_id: row.ompSessionId } : {}),
+					...(row.worktree !== undefined ? { worktree: row.worktree } : {}),
+					...(row.transcriptPath !== undefined ? { transcript_path: row.transcriptPath } : {}),
 				});
-			} catch (error) {
-				if (error instanceof ClientError && error.status === 409) {
-					throw new AirportError(error.message.trim() || fixedServerErrorMessage(error), "conflict");
-				}
-				sessionAirportError(error);
-			}
-		},
-		async placeSession(space, key, terminal, worktree) {
-			try {
-				await client.agents.updateSession(space, key, { terminal, worktree });
-			} catch (error) {
-				if (error instanceof ClientError && error.status === 409) {
-					throw new AirportError(error.message.trim() || fixedServerErrorMessage(error), "conflict");
-				}
-				sessionAirportError(error);
-			}
-		},
-		async identifySession(space, key, terminal, omp) {
-			try {
-				await client.agents.updateSession(space, key, { terminal, omp_session_id: omp });
+				return view.agent_id;
 			} catch (error) {
 				if (error instanceof ClientError && error.status === 409) {
 					throw new AirportError(error.message.trim() || fixedServerErrorMessage(error), "conflict");
@@ -76,8 +60,9 @@ export function serverTowers(client: AirportClient): TowersDomain {
 		async sessionRow(space, key) {
 			try {
 				const rows = await client.agents.listSessions(space, key);
-				const exact = rows.find(rec => rec.key === key);
-				return exact ? toSessionRow(exact) : undefined;
+				const matching = rows.filter(rec => rec.key === key);
+				const exact = matching.find(rec => rec.presence === "live") ?? matching.at(-1);
+				return exact ? toSessionRow({ ...exact, terminal: exact.terminal ?? "" }) : undefined;
 			} catch (error) {
 				if (error instanceof ClientError && error.status === 404) return undefined;
 				sessionAirportError(error);

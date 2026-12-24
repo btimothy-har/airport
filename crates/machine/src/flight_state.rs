@@ -223,11 +223,12 @@ mod tests {
     #[test]
     fn resolves_worktree_root_and_is_main_for_git_and_folder_flights() {
         use airport_protocol::{
-            Callsign, FlightId, FlightStatus, PlaceRef, WorkingCopyKind, WorkingCopyRecord,
+            AgentId, Callsign, FlightId, FlightStatus, PlaceRef, WorkingCopyKind, WorkingCopyRecord,
         };
         use std::fs;
         let sample = |repo: &Path, folder: Option<bool>| FlightRecord {
             id: FlightId::new("fl_0000000000000001"),
+            pilot_agent_id: AgentId::new("ag_0000000000000001"),
             callsign: Callsign::new("owl-1"),
             status: FlightStatus::Open,
             closed_at: None,

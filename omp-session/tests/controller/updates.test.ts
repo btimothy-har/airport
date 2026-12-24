@@ -12,12 +12,18 @@ afterEach(closeRigs);
 afterAll(closeRigs);
 const pilotClient = async (rig: Rig, flightId = "a", terminal = "t7", space = rig.space) => {
 	const srv = rig.server!;
-	const mint = await srv.admin.http.mintToken({ role: "pilot", tower_id: space, flight_id: flightId, terminal_key: terminal });
+	let flight = (await srv.admin.agents.listFlights(space)).find(f => f.callsign === flightId);
+	if (!flight) {
+		await addFlight(rig, flightId, `Work on ${flightId}`, terminal);
+		flight = (await srv.admin.agents.listFlights(space)).find(f => f.callsign === flightId);
+	}
+	if (!flight) throw new Error(`flight ${flightId} not found in tower ${space}`);
+	const mint = await srv.admin.http.mintToken({ role: "pilot", tower_id: space, flight_id: flight.id });
 	return createClient({ baseUrl: srv.running.url, tokenFile: mint.token_file });
 };
 
-const addFlight = async (rig: Rig, id = "a", title = "Work on auth", terminal = "t7") => {
-	await rig.server!.admin.agents.upsertFlight(rig.space, id, {
+const addFlight = async (rig: Rig, id = "a", title = "Work on auth", terminal = "t7") =>
+	rig.server!.admin.agents.createFlight(rig.space, {
 		callsign: id,
 		title,
 		charter: "c",
@@ -27,14 +33,13 @@ const addFlight = async (rig: Rig, id = "a", title = "Work on auth", terminal = 
 		launched: Date.now(),
 		copy: { kind: "full", path: `/work/wt/${id}`, branch: `feat/${id}`, base: "refs/remotes/origin/main" },
 	});
-};
 
 describe("server-backed flight updates", () => {
 	test("flight updates without status uses /inbox and /inbox/read with zero CLI calls, and omits status", async () => {
 		const controller = await boot(CONTROLLER_ENV);
-		await addFlight(controller, "a", "Work on auth", "t7");
+		const flightA = await addFlight(controller, "a", "Work on auth", "t7");
 		const pilot = await pilotClient(controller);
-		const ticket = await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Fix auth", body: "b" });
+		const ticket = await pilot.tickets.create({ place_key: ALPHA.main, title: "Fix auth", body: "b" });
 		await pilot.machine.sendMessage(controller.space, { to: "controller", text: "Need a ruling." });
 
 		const urls: string[] = [];
@@ -51,8 +56,8 @@ describe("server-backed flight updates", () => {
 			expect(urls.some(u => u.includes(`POST`) && u.includes(`/towers/${controller.space}/inbox/read`))).toBe(true);
 
 			expect(first.text).toStartWith("2 unread updates, now marked read ");
-			expect(first.text).toContain(`Flight a filed #${ticket.id}:`);
-			expect(first.text).toContain("- From flight a,");
+			expect(first.text).toContain(`Flight a (${flightA.id}) filed #${ticket.id}:`);
+			expect(first.text).toContain(`- From flight a (${flightA.id}) · Work on auth,`);
 			expect(first.text).toContain("  | Need a ruling.");
 			expect(first.text).not.toContain("Queue (");
 
@@ -65,9 +70,9 @@ describe("server-backed flight updates", () => {
 
 	test("flight updates with status: true requests include_status=true and includes server status above updates", async () => {
 		const controller = await boot(CONTROLLER_ENV);
-		await addFlight(controller, "a", "Work on auth", "t7");
+		const flightA = await addFlight(controller, "a", "Work on auth", "t7");
 		const pilot = await pilotClient(controller);
-		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Task", body: "b" });
+		await pilot.tickets.create({ place_key: ALPHA.main, title: "Task", body: "b" });
 
 		const urls: string[] = [];
 		const realFetch = globalThis.fetch;
@@ -81,8 +86,8 @@ describe("server-backed flight updates", () => {
 			expect(out.isError).toBeUndefined();
 			expect(urls.some(u => u.includes(`/towers/${controller.space}/inbox?include_status=true`))).toBe(true);
 			expect(out.text).toContain("1 flight");
-			expect(out.text).toContain("- a (t7) · Work on auth");
-			expect(out.text).toContain("Flight a · Work on auth filed #");
+			expect(out.text).toContain(`- a (${flightA.id}) (t7) · Work on auth`);
+			expect(out.text).toContain(`Flight a (${flightA.id}) · Work on auth filed #`);
 		} finally {
 			globalThis.fetch = realFetch;
 		}
@@ -102,6 +107,7 @@ describe("server-backed flight updates", () => {
 						updates: [],
 						messages: [],
 						conditions: allConditions.map((condition, i) => ({
+							flight_id: `fl_${String(i).padStart(16, "0")}`,
 							flight_terminal: `f${i}@t${i}`,
 							condition,
 							...(condition === "held" ? { hold_number: 2 } : {}),
@@ -114,6 +120,7 @@ describe("server-backed flight updates", () => {
 			}
 			if (init?.method === "POST" && url.includes(`/towers/${controller.space}/inbox/read`)) {
 				markedBody = JSON.parse(String(init.body));
+				return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
 			}
 			return realFetch(input, init);
 		}) as typeof fetch;
@@ -121,14 +128,15 @@ describe("server-backed flight updates", () => {
 			const out = await controller.run("flight", { op: "updates" });
 			expect(out.isError).toBeUndefined();
 			expect(out.text).toContain("6 unread updates, now marked read");
-			expect(out.text).toContain("- Flight f0 is ended: bring it to the user with whether you would start it again");
-			expect(out.text).toContain("- Flight f1 is blocked: read its screen with `hc read t1 --lines 0`");
-			expect(out.text).toContain("- Flight f2 is error: read its screen with `hc read t2 --lines 0`");
-			expect(out.text).toContain("- Flight f3 is unregistered: close it and make it again");
-			expect(out.text).toContain("- Flight f4 is held 2: read its plan with `flightplan status` (using the plan id from `flight status`): a plan is held when the pilot declined a blocking item, a third or later look left blocking items, a checker failed, or the pilot asked for a plan change.");
-			expect(out.text).toContain("- Flight f5 is idle: read its ticket's log");
+			expect(out.text).toContain("- Flight f0 (fl_0000000000000000) is ended: bring it to the user with whether you would start it again");
+			expect(out.text).toContain("- Flight f1 (fl_0000000000000001) is blocked: read its screen with `hc read t1 --lines 0`");
+			expect(out.text).toContain("- Flight f2 (fl_0000000000000002) is error: read its screen with `hc read t2 --lines 0`");
+			expect(out.text).toContain("- Flight f3 (fl_0000000000000003) is unregistered: close it and make it again");
+			expect(out.text).toContain("- Flight f4 (fl_0000000000000004) is held 2: read its plan with `flightplan status` (using the plan id from `flight status`): a plan is held when the pilot declined a blocking item, a third or later look left blocking items, a checker failed, or the pilot asked for a plan change.");
+			expect(out.text).toContain("- Flight f5 (fl_0000000000000005) is idle: read its ticket's log");
 			expect(markedBody).toMatchObject({
 				conditions: allConditions.map((condition, i) => ({
+					flight_id: `fl_${String(i).padStart(16, "0")}`,
 					flight_terminal: `f${i}@t${i}`,
 					condition,
 					...(condition === "held" ? { hold_number: 2 } : {}),
@@ -141,9 +149,10 @@ describe("server-backed flight updates", () => {
 
 	test("caps partial pulls at PULL_COUNT and advances cursors only past shown items", async () => {
 		const controller = await boot(CONTROLLER_ENV);
+		await addFlight(controller, "a");
 		const pilot = await pilotClient(controller);
 		for (let i = 1; i <= PULL_COUNT + 2; i++) {
-			await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: `Task ${i}`, body: "b" });
+			await pilot.tickets.create({ place_key: ALPHA.main, title: `Task ${i}`, body: "b" });
 		}
 		const first = await controller.run("flight", { op: "updates" });
 		expect(first.text).toStartWith(`${PULL_COUNT} unread updates, now marked read`);
@@ -178,7 +187,10 @@ describe("server-backed flight updates", () => {
 		expect(third).toEqual({ text: "No unread updates." });
 	});
 
-	test("renders pilot messages as From flight and program messages without sender as From airport, advancing message_cursor", async () => {
+	test.each([
+		["a message without a sender id uses its callsign alone", undefined, "owl-1"],
+		["a closed sender keeps its id after callsign reuse", "fl_0000000000000001", "owl-1 (fl_0000000000000001)"],
+	])("pilot and program message headings: %s", async (_case, senderFlightId, senderLabel) => {
 		const controller = await boot({ ...CONTROLLER_ENV, AIRPORT_SERVER_URL: "http://127.0.0.1:1" }, { server: false });
 		const now = Date.now();
 		let markedBody: unknown;
@@ -191,7 +203,15 @@ describe("server-backed flight updates", () => {
 				return json({ id: controller.space, place_key: ALPHA.main, place_path: ALPHA.main, repo_label: ALPHA.label, label: "alpha", reports_enabled: true, created_at: 1000, ended_at: null });
 			}
 			if (method === "GET" && url.endsWith(`/towers/${controller.space}/flights`)) {
-				return json({ flights: [] });
+				return json({ flights: [{
+					id: "fl_0000000000000002",
+					callsign: "owl-1",
+					title: "New flight's work",
+					terminal: "t9",
+					status: "open",
+					repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+					copy: { kind: "full", path: "/work/wt/owl-1", branch: "wt/owl-1", base: "main" },
+				}] });
 			}
 			if (method === "GET" && url.includes(`/towers/${controller.space}/inbox`)) {
 				return json({
@@ -203,6 +223,7 @@ describe("server-backed flight updates", () => {
 							tower_id: controller.space,
 							sender_kind: "pilot",
 							sender: "owl-1",
+							sender_flight_id: senderFlightId,
 							recipient: "controller",
 							text: "Need a ruling.",
 							at: now,
@@ -231,7 +252,9 @@ describe("server-backed flight updates", () => {
 			const out = await controller.run("flight", { op: "updates" });
 			expect(out.isError).toBeUndefined();
 			expect(out.text).toContain("2 unread updates, now marked read");
-			expect(out.text).toContain("- From flight owl-1, just now:\n  | Need a ruling.");
+			expect(out.text).toContain(`- From flight ${senderLabel}, just now:\n  | Need a ruling.`);
+			expect(out.text).not.toContain("fl_0000000000000002");
+			expect(out.text).not.toContain("New flight's work");
 			expect(out.text).toContain("- From airport, just now:\n  | Flight owl-1 build passed its estimate.\n  | Check the diff size.");
 			expect(markedBody).toEqual({ cursor: 0, message_cursor: 11, conditions: [] });
 		} finally {
@@ -257,19 +280,22 @@ describe("server-backed flight updates", () => {
 
 	test("an earlier-session author never gets a currently listed flight's title when status: true", async () => {
 		const controller = await boot(CONTROLLER_ENV);
-		// Flight 'a' is currently listed in terminal t9, while the pilot entry came from an earlier session at t7.
-		await addFlight(controller, "a", "Current session title", "t9");
+		// An earlier closed flight 'a' at t7 filed a ticket, then a new flight 'a' launched at t9.
+		const oldFlight = await addFlight(controller, "a", "Old session title", "t7");
 		const earlierPilot = await pilotClient(controller, "a", "t7");
-		await earlierPilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Old session work", body: "b" });
+		await earlierPilot.tickets.create({ place_key: ALPHA.main, title: "Old session work", body: "b" });
+		await controller.server!.admin.agents.deleteFlight(controller.space, oldFlight.id);
+		const currentFlight = await addFlight(controller, "a", "Current session title", "t9");
 		const out = await controller.run("flight", { op: "updates", status: true });
 		expect(out.text).toContain("Flight a (an earlier session) filed #");
-		expect(out.text).not.toContain("Flight a · Current session title filed");
+		expect(out.text).not.toContain(`Flight a (${currentFlight.id}) · Current session title filed`);
 	});
 
 	test("an aborted flight updates call throws without marking anything read", async () => {
 		const controller = await boot(CONTROLLER_ENV);
+		await addFlight(controller, "a");
 		const pilot = await pilotClient(controller);
-		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Keep unread", body: "b" });
+		await pilot.tickets.create({ place_key: ALPHA.main, title: "Keep unread", body: "b" });
 
 		const ac = new AbortController();
 		ac.abort();

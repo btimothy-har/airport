@@ -17,8 +17,8 @@ afterEach(cleanupMessageFixture);
 
 describe("direct messages logging, long controller messages, and SSE", () => {
 	test("pilot to controller stores a trimmed direct message, updates inbox, and emits message_created and inbox_unread_updated SSE", async () => {
-		const { srv, towerId, ctrl, pilotA, putFlight } = await setupMessageTower();
-		await putFlight("owl-1", "t1");
+		const { srv, towerId, ctrlAgentId, ctrl, pilotA, putFlight } = await setupMessageTower();
+		const owl = await putFlight("owl-1", "t1");
 		const sse = await openMessageSse(srv, ctrl, `tower_id=${towerId}&scope=message_created,inbox_unread_updated`);
 		try {
 			const toCtrl = await api<SendRes>(srv, pilotA, "POST", `/api/v1/machine/towers/${towerId}/messages`, {
@@ -37,8 +37,9 @@ describe("direct messages logging, long controller messages, and SSE", () => {
 			expect(msg).toMatchObject({
 				tower_id: towerId,
 				sender_kind: "pilot",
+				sender_agent_id: owl.pilot_agent_id,
 				sender: "owl-1",
-				recipient: "controller",
+				recipient_agent_id: ctrlAgentId,
 				text: "need ruling",
 			});
 			expect(typeof msg.at).toBe("number");
@@ -66,43 +67,43 @@ describe("direct messages logging, long controller messages, and SSE", () => {
 	});
 
 	test("controller and pilot live flight sends log to messages, emit message_created, and stay out of controller inbox", async () => {
-		const { home, srv, towerId, ctrl, pilotA, pilotB, putFlight } = await setupMessageTower([
+		const { home, srv, towerId, ctrlAgentId, ctrl, pilotA, pilotB, putFlight } = await setupMessageTower([
 			{ address: "t1", state: "live", status: { app: "omp", state: "idle" } },
 			{ address: "t2", state: "live", status: { app: "omp", state: "working" } },
 		]);
-		await putFlight("owl-1", "t1");
-		await putFlight("wren-2", "t2");
+		const owl = await putFlight("owl-1", "t1");
+		const wren = await putFlight("wren-2", "t2");
 
 		const sse = await openMessageSse(srv, ctrl, `tower_id=${towerId}&scope=message_created,inbox_unread_updated`);
 		try {
 			const padded = `  ${"x".repeat(2005)}  `;
-			const p1 = ackNext(srv, pilotA, "t1", "idle_started");
-			const r1 = await api<SendRes>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: "owl-1", text: padded });
+			const p1 = ackNext(srv, pilotA, owl.pilot_agent_id, "idle_started");
+			const r1 = await api<SendRes>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: owl.id, text: padded });
 			await p1;
 			expect(r1.status).toBe(200);
 
-			const p2 = ackNext(srv, pilotB, "t2", "queued_aside");
-			const r2 = await api<SendRes>(srv, pilotA, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: "wren-2", text: "  hi  " });
+			const p2 = ackNext(srv, pilotB, wren.pilot_agent_id, "queued_aside");
+			const r2 = await api<SendRes>(srv, pilotA, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: wren.id, text: "  hi  " });
 			await p2;
 			expect(r2.status).toBe(200);
 
-			const p3 = ackNext(srv, pilotB, "t2", "failed");
-			const r3 = await api<Err>(srv, pilotA, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: "wren-2", text: "fail" });
+			const p3 = ackNext(srv, pilotB, wren.pilot_agent_id, "failed");
+			const r3 = await api<Err>(srv, pilotA, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: wren.id, text: "fail" });
 			await p3;
 			expect(r3.status).toBe(409);
 
 			await sse.waitFor(list => list.filter(f => f.event === "message_created").length === 3);
 			const db = new Database(path.join(home, "airport.db"), { readonly: true });
 			const rows = db
-				.query<{ id: number; tower_id: string; sender_kind: string; sender: string | null; recipient: string; text: string }, [string]>(
-					"SELECT id, tower_id, sender_kind, sender, recipient, text FROM messages WHERE tower_id = ? ORDER BY id ASC",
+				.query<{ id: number; tower_id: string; sender_kind: string; sender_agent_id: string | null; recipient_agent_id: string; text: string }, [string]>(
+					"SELECT m.id, ra.tower_id, m.sender_kind, m.sender_agent_id, m.recipient_agent_id, m.text FROM messages m JOIN agents ra ON ra.id = m.recipient_agent_id WHERE ra.tower_id = ? ORDER BY m.id ASC",
 				)
 				.all(towerId);
 			db.close();
 			expect(rows).toEqual([
-				{ id: rows[0]!.id, tower_id: towerId, sender_kind: "controller", sender: "controller", recipient: "owl-1", text: padded },
-				{ id: rows[1]!.id, tower_id: towerId, sender_kind: "pilot", sender: "owl-1", recipient: "wren-2", text: "hi" },
-				{ id: rows[2]!.id, tower_id: towerId, sender_kind: "pilot", sender: "owl-1", recipient: "wren-2", text: "fail" },
+				{ id: rows[0]!.id, tower_id: towerId, sender_kind: "controller", sender_agent_id: ctrlAgentId, recipient_agent_id: owl.pilot_agent_id, text: padded },
+				{ id: rows[1]!.id, tower_id: towerId, sender_kind: "pilot", sender_agent_id: owl.pilot_agent_id, recipient_agent_id: wren.pilot_agent_id, text: "hi" },
+				{ id: rows[2]!.id, tower_id: towerId, sender_kind: "pilot", sender_agent_id: owl.pilot_agent_id, recipient_agent_id: wren.pilot_agent_id, text: "fail" },
 			]);
 			expect(sse.frames.filter(f => f.event === "message_created").map(f => f.data.data)).toEqual([
 				{ message_id: rows[0]!.id, tower_id: towerId, sender_kind: "controller" },
@@ -126,33 +127,33 @@ describe("direct messages logging, long controller messages, and SSE", () => {
 	});
 
 	test("long controller message is delivered to the live flight and stored whole in messages", async () => {
-		const { home, srv, towerId, ctrl, pilotA, putFlight } = await setupMessageTower([
+		const { home, srv, towerId, ctrlAgentId, ctrl, pilotA, putFlight } = await setupMessageTower([
 			{ address: "t1", state: "live", status: { app: "omp", state: "idle" } },
 		]);
-		await putFlight("owl-1", "t1");
+		const owl = await putFlight("owl-1", "t1");
 
 		const longText = "a".repeat(10_000);
-		const acked = ackNext(srv, pilotA, "t1", "idle_started");
+		const acked = ackNext(srv, pilotA, owl.pilot_agent_id, "idle_started");
 		const res = await api<SendRes>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/messages`, {
-			to: "owl-1",
+			to: owl.id,
 			text: longText,
 		});
 		const delivery = await acked;
 		expect(res).toEqual({
 			status: 200,
-			body: { delivery_id: delivery.id, outcome: "idle_started", text: "sent to owl-1" },
+			body: { delivery_id: delivery.id, outcome: "idle_started", text: `sent to owl-1 (${owl.id})` },
 		});
 		expect(delivery.payload).toBe(longText);
 
 		const db = new Database(path.join(home, "airport.db"), { readonly: true });
 		const rows = db
-			.query<{ sender_kind: string; sender: string | null; recipient: string; text: string }, [string]>(
-				"SELECT sender_kind, sender, recipient, text FROM messages WHERE tower_id = ?",
+			.query<{ sender_kind: string; sender_agent_id: string | null; recipient_agent_id: string; text: string }, [string]>(
+				"SELECT m.sender_kind, m.sender_agent_id, m.recipient_agent_id, m.text FROM messages m JOIN agents ra ON ra.id = m.recipient_agent_id WHERE ra.tower_id = ?",
 			)
 			.all(towerId);
 		db.close();
 		expect(rows).toEqual([
-			{ sender_kind: "controller", sender: "controller", recipient: "owl-1", text: longText },
+			{ sender_kind: "controller", sender_agent_id: ctrlAgentId, recipient_agent_id: owl.pilot_agent_id, text: longText },
 		]);
 	});
 
@@ -160,11 +161,11 @@ describe("direct messages logging, long controller messages, and SSE", () => {
 		const { srv, towerId, ctrl, putFlight } = await setupMessageTower([
 			{ address: "t1", state: "live", status: { app: "omp", state: "idle" } },
 		]);
-		await putFlight("owl-1", "t1");
+		const owl = await putFlight("owl-1", "t1");
 
-		const withdraw = withdrawNext(srv, ctrl, "t1");
+		const withdraw = withdrawNext(srv, ctrl, owl.pilot_agent_id);
 		const res = await api<Err>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/messages`, {
-			to: "owl-1",
+			to: owl.id,
 			text: "hello",
 		});
 		await withdraw;

@@ -90,28 +90,28 @@ describe("flights identity, retention, and resolution", () => {
 		const t2 = await createTower("/repo/fl-b");
 
 		// Reject extra identity/state fields on PUT body (400).
-		const badPut = await fetch(`${url}/api/v1/towers/${t1.id}/flights/falcon-11`, {
-			method: "PUT",
+		const badPut = await fetch(`${url}/api/v1/towers/${t1.id}/flights`, {
+			method: "POST",
 			headers: { ...bearer(token), "content-type": "application/json" },
 			body: JSON.stringify({ ...sampleUpsert("falcon-11", "term-1"), id: "falcon-11" }),
 		});
 		expect(badPut.status).toBe(400);
 
 		// Same callsign open simultaneously in two towers gets distinct fl_ IDs.
-		const f1 = (await (
-			await fetch(`${url}/api/v1/towers/${t1.id}/flights/falcon-11?expected_terminal=none`, {
-				method: "PUT",
-				headers: { ...bearer(token), "content-type": "application/json" },
-				body: JSON.stringify(sampleUpsert("falcon-11", "term-1", 100)),
-			})
-		).json()) as FlightRecord;
-		const f2Other = (await (
-			await fetch(`${url}/api/v1/towers/${t2.id}/flights/falcon-11?expected_terminal=none`, {
-				method: "PUT",
-				headers: { ...bearer(token), "content-type": "application/json" },
-				body: JSON.stringify(sampleUpsert("falcon-11", "term-b", 100)),
-			})
-		).json()) as FlightRecord;
+		const f1Res = await fetch(`${url}/api/v1/towers/${t1.id}/flights`, {
+			method: "POST",
+			headers: { ...bearer(token), "content-type": "application/json" },
+			body: JSON.stringify(sampleUpsert("falcon-11", "term-1", 100)),
+		});
+		expect(f1Res.status).toBe(201);
+		const f1 = (await f1Res.json()) as FlightRecord;
+		const f2Res = await fetch(`${url}/api/v1/towers/${t2.id}/flights`, {
+			method: "POST",
+			headers: { ...bearer(token), "content-type": "application/json" },
+			body: JSON.stringify(sampleUpsert("falcon-11", "term-b", 100)),
+		});
+		expect(f2Res.status).toBe(201);
+		const f2Other = (await f2Res.json()) as FlightRecord;
 		expect(f1.id).toMatch(FLIGHT_ID_RE);
 		expect(f2Other.id).toMatch(FLIGHT_ID_RE);
 		expect(f1.id).not.toBe(f2Other.id);
@@ -142,7 +142,7 @@ describe("flights identity, retention, and resolution", () => {
 			await fetch(`${url}/api/v1/tokens`, {
 				method: "POST",
 				headers: { ...bearer(token), "content-type": "application/json" },
-				body: JSON.stringify({ role: "pilot", tower_id: t1.id, flight_id: "falcon-11", terminal_key: "term-2" }),
+				body: JSON.stringify({ role: "pilot", tower_id: t1.id, flight_id: f1.id }),
 			})
 		).json()) as MintTokenResponse;
 		const pilotSecret = fs.readFileSync(pilotTok.token_file, "utf8").trim();
@@ -180,7 +180,7 @@ describe("flights identity, retention, and resolution", () => {
 			await fetch(`${url}/api/v1/tokens`, {
 				method: "POST",
 				headers: { ...bearer(token), "content-type": "application/json" },
-				body: JSON.stringify({ role: "controller", tower_id: t1.id, terminal_key: "ctrl-1" }),
+				body: JSON.stringify({ role: "controller", tower_id: t1.id }),
 			})
 		).json()) as MintTokenResponse;
 		const ctrlSecret = fs.readFileSync(ctrlTok.token_file, "utf8").trim();
@@ -211,7 +211,7 @@ describe("flights identity, retention, and resolution", () => {
 		}
 	});
 
-	test("concurrent creates leave one open flight, status omits closed reused callsign, and closed terminal is refused by ticket assignment", async () => {
+	test("concurrent creates leave one open flight, status omits closed reused callsign, and closed flight is refused by ticket assignment", async () => {
 		const { url, token } = await startServer();
 		const tower = (await (
 			await fetch(`${url}/api/v1/towers`, {
@@ -223,31 +223,31 @@ describe("flights identity, retention, and resolution", () => {
 
 		// Two concurrent creates of the same callsign leave exactly one open flight (one 200, one 409).
 		const [rA, rB] = await Promise.all([
-			fetch(`${url}/api/v1/towers/${tower.id}/flights/race-1?expected_terminal=none`, {
-				method: "PUT",
+			fetch(`${url}/api/v1/towers/${tower.id}/flights`, {
+				method: "POST",
 				headers: { ...bearer(token), "content-type": "application/json" },
 				body: JSON.stringify(sampleUpsert("race-1", "t-a", 100)),
 			}),
-			fetch(`${url}/api/v1/towers/${tower.id}/flights/race-1?expected_terminal=none`, {
-				method: "PUT",
+			fetch(`${url}/api/v1/towers/${tower.id}/flights`, {
+				method: "POST",
 				headers: { ...bearer(token), "content-type": "application/json" },
 				body: JSON.stringify(sampleUpsert("race-1", "t-b", 101)),
 			}),
 		]);
-		expect([rA.status, rB.status].sort()).toEqual([200, 409]);
-		const fOld = (await (rA.status === 200 ? rA : rB).json()) as FlightRecord;
+		expect([rA.status, rB.status].sort()).toEqual([201, 409]);
+		const fOld = (await (rA.status === 201 ? rA : rB).json()) as FlightRecord;
 
 		// Close fOld, then reuse callsign race-1 on a new terminal t-new.
 		expect(
 			(await fetch(`${url}/api/v1/towers/${tower.id}/flights/${fOld.id}`, { method: "DELETE", headers: bearer(token) })).status,
 		).toBe(204);
-		const fNew = (await (
-			await fetch(`${url}/api/v1/towers/${tower.id}/flights/race-1?expected_terminal=none`, {
-				method: "PUT",
-				headers: { ...bearer(token), "content-type": "application/json" },
-				body: JSON.stringify(sampleUpsert("race-1", "t-new", 200)),
-			})
-		).json()) as FlightRecord;
+		const fNewRes = await fetch(`${url}/api/v1/towers/${tower.id}/flights`, {
+			method: "POST",
+			headers: { ...bearer(token), "content-type": "application/json" },
+			body: JSON.stringify(sampleUpsert("race-1", "t-new", 200)),
+		});
+		expect(fNewRes.status).toBe(201);
+		const fNew = (await fNewRes.json()) as FlightRecord;
 		expect(fNew.id).not.toBe(fOld.id);
 
 		// Tower status omits the closed flight and shows only the open reused flight.
@@ -259,12 +259,11 @@ describe("flights identity, retention, and resolution", () => {
 		expect(status.flights[0].callsign).toBe("race-1");
 		expect(status.flights[0].terminal).toBe("t-new");
 
-		// Closed flight's old terminal is refused by ticket assignment.
 		const filed = (await (
 			await fetch(`${url}/api/v1/tickets`, {
 				method: "POST",
 				headers: { ...bearer(token), "content-type": "application/json" },
-				body: JSON.stringify({ place_key: "/repo/conc", place_label: "conc", title: "Assign check", body: "b" }),
+				body: JSON.stringify({ place_key: "/repo/conc", title: "Assign check", body: "b" }),
 			})
 		).json()) as { id: number };
 		await fetch(`${url}/api/v1/tickets/${filed.id}/updates`, {
@@ -275,9 +274,9 @@ describe("flights identity, retention, and resolution", () => {
 		const badAssign = await fetch(`${url}/api/v1/tickets/${filed.id}/assignment`, {
 			method: "PUT",
 			headers: { ...bearer(token), "content-type": "application/json" },
-			body: JSON.stringify({ assigned_to: fOld.terminal }),
+			body: JSON.stringify({ flight_id: fOld.id }),
 		});
-		expect(badAssign.status).toBe(400);
+		expect(badAssign.status).toBe(404);
 
 		// Monotone close across repeated open/close cycles (HTTP-only check).
 		const all = (await (

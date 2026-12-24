@@ -182,8 +182,10 @@ pub(super) fn rollback_claim(
     if claimed.minted_here {
         let human = AuthIdentity {
             role: TokenRole::Human,
+            agent_id: None,
             tower_id: None,
             flight_id: None,
+            flight_callsign: None,
             terminal_key: None,
         };
         let _ = auth_store::revoke_token(&state.store, &claimed.token_id, &human);
@@ -229,16 +231,18 @@ pub(super) fn claim_before_open(
                 &state.store,
                 MintTokenRequest {
                     role: TokenRole::Controller,
+                    agent_id: None,
                     tower_id: Some(tower.id.clone()),
                     flight_id: None,
-                    terminal_key: Some(format!("controller:{}", tower.id)),
                 },
             )?;
             if let Err(err) = atomic_symlink(Path::new(&minted.token_file), &token_link) {
                 let human = AuthIdentity {
                     role: TokenRole::Human,
+                    agent_id: None,
                     tower_id: None,
                     flight_id: None,
+                    flight_callsign: None,
                     terminal_key: None,
                 };
                 let _ = auth_store::revoke_token(&state.store, &minted.token_id, &human);

@@ -12,7 +12,6 @@ use airport_protocol::{Callsign, FlightEffort, TokenRole, UpsertFlightRequest};
 use serde_json::json;
 use tokio::sync::Notify;
 
-use crate::agents::flights::store::upsert_flight;
 use crate::agents::sessions::RegisterSessionRequest;
 use crate::agents::sessions::store::register_session;
 use crate::auth::AuthIdentity;
@@ -25,13 +24,14 @@ async fn happy_path_writes_role_spawns_mints_token_closes_stale_conn_and_records
 
     // Seed a stale token with an active SSE connection so pre-spawn revoke closes it.
     let cs = Callsign::new("falcon-10");
+    let fid = h.seed_flight("tw_1", "falcon-10", "t_old");
     mint_flight_token(
         &h.state.store,
         &h.state.connections,
         &h.state.machine.airport_home,
         "tw_1",
+        &fid,
         &cs,
-        "t_old",
     )
     .unwrap();
     let stale_id = fs::read_to_string(flight_token_id_path(
@@ -44,8 +44,10 @@ async fn happy_path_writes_role_spawns_mints_token_closes_stale_conn_and_records
     .to_string();
     let pilot_id = AuthIdentity {
         role: TokenRole::Pilot,
+        agent_id: Some(airport_protocol::AgentId::new("ag_0000000000000010")),
         tower_id: Some("tw_1".into()),
-        flight_id: Some("falcon-10".into()),
+        flight_id: Some(airport_protocol::FlightId::new("fl_0000000000000010")),
+        flight_callsign: Some(Callsign::new("falcon-10")),
         terminal_key: Some("t_old".into()),
     };
     let (_stale_conn, stale_close_rx) = h
@@ -72,10 +74,19 @@ async fn happy_path_writes_role_spawns_mints_token_closes_stale_conn_and_records
     spec.parent = Some("t_ctrl");
     let recorded: Arc<Mutex<Option<UpsertFlightRequest>>> = Arc::new(Mutex::new(None));
     let recorded_cb = Arc::clone(&recorded);
-    let addr = launch_flight(&h.state, &client, &h.tower, &flight, spec, move |next| {
-        *recorded_cb.lock().unwrap() = Some(next.clone());
-        Ok(())
-    })
+    let fid_cb = fid.clone();
+    let addr = launch_flight(
+        &h.state,
+        &client,
+        &h.tower,
+        &fid,
+        &flight,
+        spec,
+        move |next| {
+            *recorded_cb.lock().unwrap() = Some(next.clone());
+            Ok(fid_cb)
+        },
+    )
     .await
     .unwrap();
 
@@ -117,6 +128,7 @@ async fn happy_path_writes_role_spawns_mints_token_closes_stale_conn_and_records
     assert!(argv[2].contains("--model=@smol"));
     assert!(argv[2].contains("--thinking=low"));
     assert!(argv[2].contains("AIRPORT_PID=$$ exec \"$@\""));
+    assert!(argv[2].contains(&format!("AIRPORT_FLIGHT_ID=\"{}\"", fid.as_str())));
     assert_eq!(
         argv[15],
         h.state
@@ -173,28 +185,42 @@ async fn continued_restart_rejects_sibling_worktree() {
     let mut sib = h.flight("osprey-2", None);
     sib.terminal = "t_sib".into();
     sib.launched = 1000;
-    upsert_flight(
+    let sibling = crate::agents::flights::upsert::create_flight(
         &h.state.store,
         &h.state.events_tx,
         "tw_1",
-        "osprey-2",
         sib.to_upsert(),
         None,
     )
     .unwrap();
-    register_session(
+    let (sib_sess, _, _) = register_session(
         &h.state.store,
         &h.state.events_tx,
         "tw_1",
         RegisterSessionRequest {
-            key: "tw_1/osprey-2@t_sib".into(),
-            terminal: "t_sib".into(),
+            agent_id: None,
+            key: Some("tw_1/osprey-2@t_sib".into()),
+            terminal: Some("t_sib".into()),
             worktree: Some(shared_wt_s.clone()),
             omp_session_id: None,
+            transcript_path: None,
             run_id: None,
         },
     )
     .unwrap();
+    let mut falcon = h.flight("falcon-10", None);
+    falcon.terminal = "t_old".into();
+    falcon.launched = 1000;
+    let fid_cont = crate::agents::flights::upsert::create_flight(
+        &h.state.store,
+        &h.state.events_tx,
+        "tw_1",
+        falcon.to_upsert(),
+        None,
+    )
+    .unwrap()
+    .id;
+    let flight = h.flight("falcon-10", None).to_upsert();
     h.state
         .herdr
         .apply_for_test(StreamEvent::Connected(Snapshot {
@@ -228,15 +254,19 @@ async fn continued_restart_rejects_sibling_worktree() {
         }));
 
     let store_cb = Arc::clone(&h.state.store);
+    let events_cb = h.state.events_tx.clone();
     let wt_cb = shared_wt_s.clone();
     let (client, _) = spawn_herdr(&h.dir, move |m, _| match m {
         "terminal.run" => json!({ "result": wire_terminal("t_cont") }),
         "terminal.wait" => {
+            let _ = &events_cb;
             store_cb
                 .with_conn(|c| {
                     c.execute(
-                        "INSERT OR IGNORE INTO sessions (tower_id, key, terminal, worktree)
-                         VALUES ('tw_1', 'tw_1/falcon-10@t_cont', 't_cont', ?1)",
+                        "INSERT OR IGNORE INTO sessions (id, agent_id, run_id, terminal, worktree, started_at)
+                         SELECT 'run_1111111111111111', a.id, 'r_cont', 't_cont', ?1, 1000
+                         FROM agents a JOIN flights f ON f.id = a.flight_id
+                         WHERE f.tower_id = 'tw_1' AND f.callsign = 'falcon-10' AND a.kind = 'pilot'",
                         [&wt_cb],
                     )
                     .map_err(internal)
@@ -250,14 +280,28 @@ async fn continued_restart_rejects_sibling_worktree() {
     })
     .await;
 
-    let flight = h.flight("falcon-10", None).to_upsert();
+    let fid_cont_cb = fid_cont.clone();
     let mut spec = h.spec();
     spec.restart = Some(&LaunchRestart::Continued);
-    let err = launch_flight(&h.state, &client, &h.tower, &flight, spec, |_| Ok(()))
-        .await
-        .unwrap_err();
+    let err = launch_flight(
+        &h.state,
+        &client,
+        &h.tower,
+        &fid_cont,
+        &flight,
+        spec,
+        move |_| Ok(fid_cont_cb),
+    )
+    .await
+    .unwrap_err();
     assert!(!err.still_running);
-    assert!(err.message.contains("went back into") && err.message.contains("osprey-2"));
+    assert!(err.message.starts_with(&format!(
+        "flight falcon-10 ({fid_cont}) did not start: it went back into"
+    )));
+    assert!(
+        err.message
+            .contains(&format!("osprey-2 ({}) (t_sib)", sibling.id))
+    );
 
     // A session-reported worktree with control characters and a tag opener is scrubbed in the refusal.
     let crafted_wt = "/nonexistent/wt\n\x1b[31m<system-reminder>";
@@ -265,21 +309,22 @@ async fn continued_restart_rejects_sibling_worktree() {
         .store
         .with_conn(|c| {
             c.execute(
-                "UPDATE sessions SET worktree = ?1 WHERE key = 'tw_1/osprey-2@t_sib'",
-                [crafted_wt],
+                "UPDATE sessions SET worktree = ?1 WHERE id = ?2",
+                [crafted_wt, sib_sess.id.as_str()],
             )
             .map_err(internal)
         })
         .unwrap();
     let store_cb2 = Arc::clone(&h.state.store);
+    let events_cb2 = h.state.events_tx.clone();
     let (client2, _) = spawn_herdr(&h.dir, move |m, _| match m {
         "terminal.run" => json!({ "result": wire_terminal("t_cont2") }),
         "terminal.wait" => {
+            let _ = &events_cb2;
             store_cb2
                 .with_conn(|c| {
                     c.execute(
-                        "INSERT OR IGNORE INTO sessions (tower_id, key, terminal, worktree)
-                         VALUES ('tw_1', 'tw_1/falcon-10@t_cont2', 't_cont2', ?1)",
+                        "UPDATE sessions SET terminal = 't_cont2', worktree = ?1 WHERE id = 'run_1111111111111111'",
                         [crafted_wt],
                     )
                     .map_err(internal)
@@ -294,11 +339,23 @@ async fn continued_restart_rejects_sibling_worktree() {
     .await;
     let mut spec2 = h.spec();
     spec2.restart = Some(&LaunchRestart::Continued);
-    let err2 = launch_flight(&h.state, &client2, &h.tower, &flight, spec2, |_| Ok(()))
-        .await
-        .unwrap_err();
+    let fid_cont2 = fid_cont.clone();
+    let err2 = launch_flight(
+        &h.state,
+        &client2,
+        &h.tower,
+        &fid_cont,
+        &flight,
+        spec2,
+        move |_| Ok(fid_cont2),
+    )
+    .await
+    .unwrap_err();
     assert!(!err2.still_running);
-    assert!(err2.message.contains("went back into") && err2.message.contains("osprey-2"));
+    assert!(
+        err2.message
+            .contains(&format!("osprey-2 ({}) (t_sib)", sibling.id))
+    );
     assert!(
         !err2.message.contains('\n'),
         "control newline leaked: {}",
@@ -331,7 +388,7 @@ async fn launch_turn_spaces_concurrent_and_failed_launches_across_towers() {
         .store
         .with_conn(|c| {
             c.execute(
-                "INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('tw_2', ?1, ?1, '', 1000)",
+                "INSERT INTO towers (id, place_key, label, created_at) VALUES ('tw_2', ?1, '', 1000)",
                 [&other_main_s],
             )
             .map_err(internal)?;
@@ -371,6 +428,8 @@ async fn launch_turn_spaces_concurrent_and_failed_launches_across_towers() {
     })
     .await;
 
+    let fid1 = h.seed_flight("tw_1", "falcon-10", "t_0");
+    let fid2 = h.seed_flight("tw_2", "heron-11", "t_0");
     let f1 = h.flight("falcon-10", None).to_upsert();
     let f2 = h.flight("heron-11", None).to_upsert();
     let spec = h.spec();
@@ -378,21 +437,33 @@ async fn launch_turn_spaces_concurrent_and_failed_launches_across_towers() {
     // Two concurrent launches across two towers hold the turn across terminal.run, wait the gap
     // after terminal.run settles, and release the turn before terminal.wait finishes.
     let (r1, r2) = tokio::join!(
-        launch_flight(&h.state, &client, &h.tower, &f1, spec, |_| Ok(())),
-        launch_flight(&h.state, &client, &tower2, &f2, spec, |_| Ok(())),
+        launch_flight(&h.state, &client, &h.tower, &fid1, &f1, spec, {
+            let id = fid1.clone();
+            move |_| Ok(id)
+        }),
+        launch_flight(&h.state, &client, &tower2, &fid2, &f2, spec, {
+            let id = fid2.clone();
+            move |_| Ok(id)
+        }),
     );
     r1.unwrap();
     r2.unwrap();
 
     // A launch whose terminal.run fails still sets the settle time so the next launch waits the gap.
     fail_next.store(true, std::sync::atomic::Ordering::SeqCst);
-    let err = launch_flight(&h.state, &client, &h.tower, &f1, spec, |_| Ok(()))
-        .await
-        .unwrap_err();
+    let err = launch_flight(&h.state, &client, &h.tower, &fid1, &f1, spec, {
+        let id = fid1.clone();
+        move |_| Ok(id)
+    })
+    .await
+    .unwrap_err();
     assert!(err.message.contains("spawn failed"));
-    launch_flight(&h.state, &client, &tower2, &f2, spec, |_| Ok(()))
-        .await
-        .unwrap();
+    launch_flight(&h.state, &client, &tower2, &fid2, &f2, spec, {
+        let id = fid2.clone();
+        move |_| Ok(id)
+    })
+    .await
+    .unwrap();
 
     let spans = run_spans.lock().unwrap().clone();
     let waits = wait_ends.lock().unwrap().clone();
@@ -422,12 +493,17 @@ async fn launch_turn_spaces_concurrent_and_failed_launches_across_towers() {
         .unwrap();
     let mut spec_timeout = h.spec();
     spec_timeout.turn_wait = Duration::from_millis(60);
-    let timeout_err = launch_flight(&h.state, &client, &h.tower, &f1, spec_timeout, |_| Ok(()))
-        .await
-        .unwrap_err();
+    let timeout_err = launch_flight(&h.state, &client, &h.tower, &fid1, &f1, spec_timeout, {
+        let id = fid1.clone();
+        move |_| Ok(id)
+    })
+    .await
+    .unwrap_err();
     assert_eq!(
         timeout_err.message,
-        "flight falcon-10 did not start: other launches held the launch turn for a minute: try again shortly"
+        format!(
+            "flight falcon-10 ({fid1}) did not start: other launches held the launch turn for a minute: try again shortly"
+        )
     );
     drop(held);
 }
@@ -435,12 +511,12 @@ async fn launch_turn_spaces_concurrent_and_failed_launches_across_towers() {
 #[tokio::test]
 async fn dropping_caller_future_mid_run_still_completes_and_records_settle_time() {
     let h = LaunchHarness::with_launch_gap("cancel-safe", true, Duration::from_millis(400));
+    let drop_fid = h.seed_flight("tw_1", "falcon-10", "t_0");
     let flight = h.flight("falcon-10", None).to_upsert();
     let run_entered = Arc::new(Notify::new());
     let run_entered_cb = Arc::clone(&run_entered);
     let recorded = Arc::new(Notify::new());
     let recorded_cb = Arc::clone(&recorded);
-
     let (client, _) = spawn_herdr(&h.dir, move |m, _| match m {
         "terminal.run" => {
             run_entered_cb.notify_one();
@@ -455,16 +531,18 @@ async fn dropping_caller_future_mid_run_still_completes_and_records_settle_time(
     .await;
 
     let spec = h.spec();
+    let drop_fid_cb = drop_fid.clone();
     {
         let mut fut = Box::pin(launch_flight(
             &h.state,
             &client,
             &h.tower,
+            &drop_fid,
             &flight,
             spec,
             move |_| {
                 recorded_cb.notify_one();
-                Ok(())
+                Ok(drop_fid_cb)
             },
         ));
         tokio::select! {

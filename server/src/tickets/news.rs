@@ -1,8 +1,8 @@
 use crate::store::{StoreError, internal};
+use crate::tickets::actors::{UPDATE_FROM, UPDATE_SELECT};
 use crate::tickets::contract::TicketUpdate;
 use crate::tickets::store::row_to_update;
 use rusqlite::{Connection, params};
-
 // Callers pairing this with `controller_news` must run both inside the same SQLite transaction
 // so the returned cursor and updates come from the same read snapshot.
 pub(crate) fn newest_update_id(conn: &Connection) -> Result<i64, StoreError> {
@@ -24,49 +24,44 @@ pub(crate) fn controller_news(
     tower_place: &str,
     after: i64,
 ) -> Result<Vec<TicketUpdate>, StoreError> {
-    let tower_prefix = format!("{tower_id}/");
-
-    conn.prepare(
-        "SELECT u.id, u.ticket_id, u.state, u.kind, u.author, u.text, u.closed_as, u.at
-         FROM ticket_updates u
+    conn.prepare(&format!(
+        "SELECT {UPDATE_SELECT} {UPDATE_FROM}
          JOIN tickets t ON t.id = u.ticket_id
          WHERE u.id > ?1
            AND t.state <> 'closed'
            AND t.place_key = ?2
            AND (
                (
-                   instr(u.author, 'controller:') <> 1
-                   AND instr(u.author, '/') > 1
-                   AND instr(substr(u.author, instr(u.author, '/') + 1), '@') > 0
+                   u.author_kind = 'agent'
+                   AND ua.kind = 'pilot'
                    AND (
                        u.kind = 'filed'
                        OR (
-                           instr(u.author, ?3) = 1
+                           ua.tower_id = ?3
                            AND u.kind IN ('block', 'done', 'release')
                        )
                    )
                )
                OR (
                    u.kind = 'release_session_end'
-                   AND instr(
-                       COALESCE(
-                           (
-                               SELECT u3.author FROM ticket_updates u3
-                               WHERE u3.ticket_id = u.ticket_id
-                                 AND u3.id < u.id
-                                 AND u3.kind IN ('claim', 'takeover')
-                               ORDER BY u3.id DESC LIMIT 1
-                           ),
-                           ''
-                       ),
-                       ?3
-                   ) = 1
+                   AND EXISTS (
+                       SELECT 1 FROM ticket_updates u3
+                       JOIN agents a3 ON a3.id = u3.author_agent_id
+                       WHERE u3.id = (
+                           SELECT MAX(u4.id) FROM ticket_updates u4
+                           WHERE u4.ticket_id = u.ticket_id
+                             AND u4.id < u.id
+                             AND u4.kind IN ('claim', 'takeover')
+                       )
+                       AND a3.kind = 'pilot'
+                       AND a3.tower_id = ?3
+                   )
                )
            )
-         ORDER BY u.id ASC",
-    )
+         ORDER BY u.id ASC"
+    ))
     .map_err(internal)?
-    .query_map(params![after, tower_place, tower_prefix], row_to_update)
+    .query_map(params![after, tower_place, tower_id], row_to_update)
     .map_err(internal)?
     .collect::<Result<Vec<_>, _>>()
     .map_err(internal)

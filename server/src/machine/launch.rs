@@ -16,11 +16,13 @@ use airport_protocol::Tower;
 use rusqlite::TransactionBehavior;
 
 use crate::agents::sessions::store::list_sessions as list_session_rows;
+use crate::identifiers::format_flight_label;
 use crate::machine::launch_files::{mint_flight_token, revoke_flight_token, write_flight_role};
 use crate::machine::live::{others_in_worktree, read_live_terminals};
 use crate::routes::AppState;
 use crate::store::{StoreError, internal, now_ms};
-use crate::tickets::updates::release_tickets_for_holder_tx;
+use crate::tickets::release::ReleaseTarget;
+use crate::tickets::updates::release_tickets_for_target_tx;
 
 pub const LAUNCH_WAIT: Duration = Duration::from_secs(5);
 pub const END_WAIT: Duration = Duration::from_secs(5);
@@ -97,7 +99,7 @@ fn store_err_msg(err: &StoreError) -> &str {
 fn release_tickets_after_failed_launch(
     state: &AppState,
     tower_id: &str,
-    holder: &str,
+    flight_id: &airport_protocol::FlightId,
 ) -> Result<(), StoreError> {
     let cfg = state.store.cfg();
     let now = now_ms();
@@ -105,12 +107,18 @@ fn release_tickets_after_failed_launch(
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
-        let author = format!("controller:{tower_id}");
-        let (_, evs) = release_tickets_for_holder_tx(
+        let fid = flight_id.clone();
+        let aid = crate::agents::identities::store::controller_agent_id_conn(&tx, tower_id)?
+            .ok_or_else(|| {
+                StoreError::Internal(format!("controller agent for tower '{tower_id}' not found"))
+            })?;
+        let author_ref =
+            crate::tickets::actors::ActorRef::Agent(aid, format!("controller:{tower_id}"));
+        let (_, evs) = release_tickets_for_target_tx(
             &tx,
             cfg,
-            holder,
-            &author,
+            &ReleaseTarget::Flight(fid),
+            &author_ref,
             "the flight did not start",
             Some(tower_id),
             now,
@@ -132,12 +140,15 @@ pub async fn launch_flight<F>(
     state: &AppState,
     client: &HerdrClient,
     tower: &Tower,
+    flight_id: &airport_protocol::FlightId,
     flight: &airport_protocol::UpsertFlightRequest,
     spec: LaunchSpec<'_>,
     record: F,
 ) -> Result<String, LaunchError>
 where
-    F: FnOnce(&airport_protocol::UpsertFlightRequest) -> Result<(), String> + Send + 'static,
+    F: FnOnce(&airport_protocol::UpsertFlightRequest) -> Result<airport_protocol::FlightId, String>
+        + Send
+        + 'static,
 {
     let run_id = new_run_id().map_err(LaunchError::internal)?;
 
@@ -156,7 +167,7 @@ where
 
     let url_file = state.machine.server_home.join("server.url");
     let url_arg = ServerUrlArg::File(&url_file);
-    let line = flight_shell_line(flight, spec.restart, &run_id, url_arg);
+    let line = flight_shell_line(flight, spec.restart, &run_id, flight_id, url_arg);
     let cwd = launch_cwd(spec.main, spec.worktree, flight.copy.subfolder.as_deref());
     let shell = user_shell(&ProcessEnv);
     let argv = flight_shell_argv(
@@ -189,7 +200,9 @@ where
     let state_owned = state.clone();
     let client_owned = client.clone();
     let tower_owned = tower.clone();
+    let flight_id_owned = flight_id.clone();
     let flight_owned = flight.clone();
+    let flight_label = format_flight_label(&flight.callsign, flight_id);
     let is_continued = matches!(spec.restart, Some(LaunchRestart::Continued));
     let wait_timeout = spec.wait_timeout;
     let turn_wait = spec.turn_wait;
@@ -200,7 +213,7 @@ where
             let _turn = state_owned
                 .machine
                 .launch_turn()
-                .acquire(flight_owned.callsign.as_str(), turn_wait)
+                .acquire(&flight_label, turn_wait)
                 .await
                 .map_err(LaunchError::plain)?;
             client_owned
@@ -208,15 +221,11 @@ where
                 .await
                 .map_err(|e| match e {
                     HerdrError::Rpc { .. } => {
-                        LaunchError::plain(format!(
-                            "flight {} did not start: {e}",
-                            flight_owned.callsign.as_str()
-                        ))
+                        LaunchError::plain(format!("flight {flight_label} did not start: {e}"))
                     }
                     other => LaunchError {
                         message: format!(
-                            "flight {} did not start: {other}; terminal may still run: check Herdr",
-                            flight_owned.callsign.as_str()
+                            "flight {flight_label} did not start: {other}; terminal may still run: check Herdr"
                         ),
                         still_running: true,
                         kind: LaunchErrorKind::Launch,
@@ -228,13 +237,17 @@ where
         let session = flight_session_key(&tower_owned.id, &flight_owned.callsign, &address);
         let mut exited = false;
         let outcome: Result<(), (LaunchErrorKind, String)> = async {
+            let mut next = flight_owned.clone();
+            next.terminal = address.clone();
+            next.launched = now_ms();
+            let recorded_id = record(&next).map_err(|m| (LaunchErrorKind::Launch, m))?;
             mint_flight_token(
                 &state_owned.store,
                 &state_owned.connections,
                 home,
                 &tower_owned.id,
+                &recorded_id,
                 &flight_owned.callsign,
-                &address,
             )
             .map_err(|m| (LaunchErrorKind::Internal, m))?;
             let waited = client_owned
@@ -243,7 +256,7 @@ where
                 .map_err(|e| {
                     (
                         LaunchErrorKind::Launch,
-                        format!("flight {} did not start: {e}", flight_owned.callsign.as_str()),
+                        format!("flight {flight_label} did not start: {e}"),
                     )
                 })?;
             exited =
@@ -255,7 +268,7 @@ where
                     .unwrap_or_else(|| "null".into());
                 return Err((
                     LaunchErrorKind::Launch,
-                    format!("flight {} did not start (exit {code})", flight_owned.callsign.as_str()),
+                    format!("flight {flight_label} did not start (exit {code})"),
                 ));
             }
             if is_continued {
@@ -282,7 +295,7 @@ where
                     let others = others_in_worktree(
                         &state_owned,
                         &tower_owned,
-                        &flight_owned.callsign,
+                        &recorded_id,
                         &flight_owned.repo,
                         Path::new(&wt),
                         &live,
@@ -298,8 +311,7 @@ where
                         return Err((
                             LaunchErrorKind::SharedWorktree,
                             format!(
-                                "flight {} did not start: it went back into {}, the worktree of {}; bring it to the user",
-                                flight_owned.callsign.as_str(),
+                                "flight {flight_label} did not start: it went back into {}, the worktree of {}; bring it to the user",
                                 prompt_line(&wt),
                                 others.join(", ")
                             ),
@@ -307,13 +319,9 @@ where
                     }
                 }
             }
-            let mut next = flight_owned.clone();
-            next.terminal = address.clone();
-            next.launched = now_ms();
-            record(&next).map_err(|m| (LaunchErrorKind::Launch, m))
+            Ok(())
         }
         .await;
-
         if let Err((err_kind, err_msg)) = outcome {
             let left = client_owned.end_terminal(&address, END_WAIT).await.err();
             let revoke_err = revoke_flight_token(
@@ -339,11 +347,14 @@ where
                     kind: err_kind,
                 });
             }
-            let release_note =
-                release_tickets_after_failed_launch(&state_owned, &tower_owned.id, &session)
-                    .err()
-                    .map(|e| format!("; tickets could not be released ({e:?})"))
-                    .unwrap_or_default();
+            let release_note = release_tickets_after_failed_launch(
+                &state_owned,
+                &tower_owned.id,
+                &flight_id_owned,
+            )
+            .err()
+            .map(|e| format!("; tickets could not be released ({e:?})"))
+            .unwrap_or_default();
             return Err(LaunchError {
                 message: format!("{err_msg}{revoke_note}{release_note}"),
                 still_running: false,

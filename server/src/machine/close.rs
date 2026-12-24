@@ -19,6 +19,7 @@ use crate::agents::require_tower_access;
 use crate::agents::sessions::store as sessions_store;
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
+use crate::identifiers::format_flight_label;
 use crate::machine::live::{
     conflict, flight_of, flight_terminal, load_active_tower, others_in_worktree,
     read_live_terminals,
@@ -78,6 +79,7 @@ pub async fn close_flight(
         Ok(t) => t,
         Err(resp) => return resp,
     };
+    let flight_label = format_flight_label(&flight.callsign, &flight.id);
 
     let settling_guard = state.machine.hold_settling_terminal(&flight.terminal);
     if flight_terminal(&live, &tower.id, &flight.callsign, &flight.terminal).is_some() {
@@ -90,8 +92,8 @@ pub async fn close_flight(
                 StatusCode::BAD_GATEWAY,
                 "herdr_error",
                 format!(
-                    "flight {}: terminal {} could not be ended ({err}): end it, then close again",
-                    flight.callsign, flight.terminal
+                    "flight {flight_label}: terminal {} could not be ended ({err}): end it, then close again",
+                    flight.terminal
                 ),
             );
         }
@@ -102,10 +104,19 @@ pub async fn close_flight(
     let omp_id = sessions_store::list_sessions(&state.store, &tower.id, Some(&prefix))
         .ok()
         .and_then(|rows| {
-            rows.iter()
-                .find(|r| r.key == key)
+            let own: Vec<_> = rows
+                .into_iter()
+                .filter(|r| r.agent_id == flight.pilot_agent_id)
+                .collect();
+            own.iter()
+                .find(|r| {
+                    r.key == key && r.omp_session_id.as_deref().is_some_and(|s| !s.is_empty())
+                })
                 .and_then(|r| r.omp_session_id.clone())
-                .or_else(|| rows.into_iter().find_map(|r| r.omp_session_id))
+                .or_else(|| {
+                    own.into_iter()
+                        .find_map(|r| r.omp_session_id.filter(|s| !s.is_empty()))
+                })
         });
 
     let settled = match close_store::settle_and_delete_flight(
@@ -150,7 +161,7 @@ pub async fn close_flight(
     let others = match others_in_worktree(
         &state,
         &tower,
-        &flight.callsign,
+        &flight.id,
         &flight.repo,
         Path::new(&flight.copy.path),
         &live,
@@ -221,16 +232,13 @@ pub async fn close_flight(
             .and_then(|root| session_files(&root, &[id]).remove(id))
             .map(|p| p.display().to_string())
     });
-    let unclaimed_assigned_tickets = match close_store::open_assigned_tickets(
-        &state.store,
-        &tower.place_key,
-        &flight.terminal,
-    ) {
-        Ok(ids) => ids,
-        Err(err) => return map_err(err),
-    };
+    let unclaimed_assigned_tickets =
+        match close_store::open_assigned_tickets(&state.store, &tower.place_key, &flight.id) {
+            Ok(ids) => ids,
+            Err(err) => return map_err(err),
+        };
 
-    let mut lines = vec![format!("closed {}", flight.callsign)];
+    let mut lines = vec![format!("closed {flight_label}")];
     if !released_tickets.is_empty() {
         let ids = released_tickets
             .iter()

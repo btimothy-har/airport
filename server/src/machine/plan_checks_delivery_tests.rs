@@ -40,6 +40,7 @@ struct Checking {
     coord: Arc<PlanCheckCoordinator>,
     plan: Plan,
     key: CheckKey,
+    pilot_agent_id: airport_protocol::AgentId,
 }
 
 impl Checking {
@@ -66,10 +67,8 @@ impl Checking {
             .create_tower(
                 CreateTowerRequest {
                     place_key: place.clone(),
-                    folder: Some(place),
                     label: None,
                     reports_enabled: None,
-                    controller_terminal_key: Some("controller:tw".into()),
                     workspace_id: None,
                     space_folder: None,
                     repo: None,
@@ -78,11 +77,39 @@ impl Checking {
                 &events_tx,
             )
             .unwrap();
+        let flight = crate::agents::flights::upsert::create_flight(
+            &store,
+            &events_tx,
+            &tower.id,
+            crate::agents::flights::contract::UpsertFlightRequest {
+                callsign: airport_protocol::Callsign::new("bird-1"),
+                title: "Test".into(),
+                charter: "Test".into(),
+                repo: crate::agents::flights::contract::PlaceRef {
+                    key: wt.to_string_lossy().into_owned(),
+                    label: "wt".into(),
+                    main: wt.to_string_lossy().into_owned(),
+                    folder: None,
+                },
+                effort: Some(airport_protocol::FlightEffort::Med),
+                terminal: "term-1".into(),
+                launched: 1,
+                copy: crate::agents::flights::contract::WorkingCopyRecord {
+                    kind: airport_protocol::WorkingCopyKind::Full,
+                    path: wt.to_string_lossy().into_owned(),
+                    branch: "feat/test".into(),
+                    base: "main".into(),
+                    subfolder: None,
+                },
+            },
+            None,
+        )
+        .unwrap();
         let created = create_flight_plan(
             &store,
             &events_tx,
             CreateFlightPlanRequest {
-                flight_id: "bird-1".into(),
+                flight_id: flight.id.clone(),
                 base: "main".into(),
                 objectives: vec![PlanText("Ship".into())],
                 tickets: vec![],
@@ -90,8 +117,8 @@ impl Checking {
             },
             PlanOwner {
                 tower_id: Some(tower.id),
-                flight_id: Some("bird-1".into()),
-                terminal_key: Some("term-1".into()),
+                flight_id: Some(flight.id),
+                callsign: Some("bird-1".into()),
             },
             true,
             |_| true,
@@ -123,15 +150,21 @@ impl Checking {
             shutdown_tx,
             coord,
             plan,
+            pilot_agent_id: flight.pilot_agent_id,
         }
     }
 
     fn pending_messages(&self) -> usize {
-        list_deliveries(&self.store, "term-1", None, Some(DeliveryState::Pending))
-            .unwrap()
-            .into_iter()
-            .filter(|d| d.kind == DeliveryKind::PlanCheck)
-            .count()
+        list_deliveries(
+            &self.store,
+            &self.pilot_agent_id,
+            None,
+            Some(DeliveryState::Pending),
+        )
+        .unwrap()
+        .into_iter()
+        .filter(|d| d.kind == DeliveryKind::PlanCheck)
+        .count()
     }
 }
 

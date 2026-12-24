@@ -20,13 +20,13 @@ import {
 
 afterEach(cleanupWiringTests);
 
-type FlightCtx = { srv: RunningServer; pilot: string; ctrl: string; towerId: string };
+type FlightCtx = { srv: RunningServer; pilot: string; ctrl: string; towerId: string; flightId: string };
 
 const PASS = { summary: "All clear", items: [] };
 
 async function startBuild(ctx: FlightCtx): Promise<number> {
 	const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-		flight_id: "owl-1",
+		flight_id: ctx.flightId,
 		base: "main",
 		objectives: ["Ship"],
 		tickets: [],
@@ -70,7 +70,7 @@ async function waitUntil(pred: () => Promise<boolean> | boolean, timeoutMs = 500
 
 async function waitForRecordedTerminal(ctx: FlightCtx) {
 	await waitUntil(async () => {
-		const plan = (await api<Plan>(ctx.srv, ctx.ctrl, "GET", "/api/v1/plans/by-flight/owl-1")).body;
+		const plan = (await api<Plan>(ctx.srv, ctx.ctrl, "GET", `/api/v1/plans/by-flight/${ctx.flightId}`)).body;
 		return Boolean(plan.steps[0]?.check_state?.terminal);
 	});
 }
@@ -220,7 +220,7 @@ describe("nested checker checkouts", () => {
 			fs.readdirSync(path.join(ctx.home, "plan-checks")).some(name => name.startsWith(`p${planId}-build-l1-a1-left-`)),
 		).toBe(true);
 
-		const ack = ackPlanHold(ctx.srv, ctx.pilot, "t1");
+		const ack = ackPlanHold(ctx.srv, ctx.pilot, ctx.pilotAgentId);
 		const ans = await api<AnswerRes>(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/plans/${planId}/answer`, {
 			action: "continue",
 			hold: 1,
@@ -401,7 +401,7 @@ describe("nested checker checkouts", () => {
 		fs.writeFileSync(pendingResultFile, JSON.stringify(PASS));
 		finishPending(0);
 
-		const deliv = await waitPendingDelivery(srv2, ctx.pilot, "t1", "plan_check");
+		const deliv = await waitPendingDelivery(srv2, ctx.pilot, ctx.pilotAgentId, "plan_check");
 		expect((deliv.payload as Record<string, unknown>).outcome).toBe("completed");
 		await waitUntil(() => !fs.existsSync(path.join(ctx.wt, ".airport-check")));
 		expect(hasCheckWorktreeEntry(ctx.wt)).toBe(false);
@@ -425,7 +425,7 @@ describe("nested checker checkouts", () => {
 			expect(worktreeList(ctx.repo)).toContain(wtReal);
 			expect(worktreeList(ctx.repo)).not.toContain("check-orphan");
 
-			const closed = await api(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/flights/owl-1/close`);
+			const closed = await api(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/flights/${ctx.flightId}/close`);
 			expect(closed.status).toBe(200);
 
 			const list = worktreeList(ctx.repo);
@@ -480,7 +480,7 @@ describe("nested checker checkouts", () => {
 		expect(excludeBefore).not.toContain(".airport-check");
 
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1",
+			flight_id: ctx.flightId,
 			base: "main",
 			objectives: ["Ship"],
 			tickets: [],

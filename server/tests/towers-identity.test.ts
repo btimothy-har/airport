@@ -71,7 +71,7 @@ function sampleUpsert(callsign: string, terminal: string, launched = 100): Upser
 }
 
 describe("towers identity and state split", () => {
-	test("defaults folder and label, refuses immutable PATCH fields and mismatched repo.main, and enforces scratchpad tower FK", async () => {
+	test("defaults label, refuses immutable PATCH fields and mismatched repo.main, and enforces scratchpad tower FK", async () => {
 		const { url, token } = await startServer();
 
 		const createdRes = await fetch(`${url}/api/v1/towers`, {
@@ -81,7 +81,7 @@ describe("towers identity and state split", () => {
 		});
 		expect(createdRes.status).toBe(201);
 		const tower = (await createdRes.json()) as Tower;
-		expect(tower.folder).toBe("/work/repo-alpha");
+		expect(tower.place_key).toBe("/work/repo-alpha");
 		expect(tower.label).toBe("repo-alpha");
 		expect(tower.ended_at).toBeNull();
 
@@ -99,7 +99,7 @@ describe("towers identity and state split", () => {
 		const patched = (await patchedRes.json()) as Tower;
 		expect(patched.space_folder).toBe("/space/alpha");
 		expect(patched.reports_enabled).toBe(true);
-		expect(patched.folder).toBe("/work/repo-alpha");
+		expect(patched.place_key).toBe("/work/repo-alpha");
 		expect(patched.label).toBe("repo-alpha");
 
 		// PATCH carrying immutable label or folder is refused with 400 (not silently dropped).
@@ -116,21 +116,19 @@ describe("towers identity and state split", () => {
 			expect(res.status).toBe(400);
 		}
 
-		// Scratchpad entry for a nonexistent tower fails with 404.
-		const badCtrlTok = (await (
-			await fetch(`${url}/api/v1/tokens`, {
-				method: "POST",
-				headers: { ...bearer(token), "content-type": "application/json" },
-				body: JSON.stringify({ role: "controller", tower_id: "tw_missing", terminal_key: "t0" }),
-			})
-		).json()) as MintTokenResponse;
-		const badCtrlSecret = fs.readFileSync(badCtrlTok.token_file, "utf8").trim();
+		// Minting a controller token or posting a scratchpad entry for a nonexistent tower fails with 404.
+		const badMint = await fetch(`${url}/api/v1/tokens`, {
+			method: "POST",
+			headers: { ...bearer(token), "content-type": "application/json" },
+			body: JSON.stringify({ role: "controller", tower_id: "tw_missing" }),
+		});
+		expect(badMint.status).toBe(404);
 		const badScratch = await fetch(`${url}/api/v1/towers/tw_missing/scratchpad`, {
 			method: "POST",
-			headers: { ...bearer(badCtrlSecret), "content-type": "application/json" },
+			headers: { ...bearer(token), "content-type": "application/json" },
 			body: JSON.stringify({ text: "note", standing_rule: true }),
 		});
-		expect(badScratch.status).toBe(404);
+		expect(badScratch.status).toBe(403);
 	});
 
 	test("end_tower refuses while an open flight exists and succeeds when only closed flights remain", async () => {
@@ -140,16 +138,16 @@ describe("towers identity and state split", () => {
 			await fetch(`${url}/api/v1/towers`, {
 				method: "POST",
 				headers: { ...bearer(token), "content-type": "application/json" },
-				body: JSON.stringify({ place_key: "/repo/one", folder: "/repo/one", label: "one" }),
+				body: JSON.stringify({ place_key: "/repo/one", label: "one" }),
 			})
 		).json()) as Tower;
 
-		const put = await fetch(`${url}/api/v1/towers/${tower.id}/flights/falcon-11?expected_terminal=none`, {
-			method: "PUT",
+		const put = await fetch(`${url}/api/v1/towers/${tower.id}/flights`, {
+			method: "POST",
 			headers: { ...bearer(token), "content-type": "application/json" },
 			body: JSON.stringify(sampleUpsert("falcon-11", "term-1", 100)),
 		});
-		expect(put.status).toBe(200);
+		expect(put.status).toBe(201);
 		const f1 = (await put.json()) as { id: string };
 
 		const endBlocked = await fetch(`${url}/api/v1/towers/${tower.id}/end`, {

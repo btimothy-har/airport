@@ -26,7 +26,7 @@ describe("flight-keyed plan holds, answers, and size notices", () => {
 			finish(0);
 		});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
@@ -43,7 +43,7 @@ describe("flight-keyed plan holds, answers, and size notices", () => {
 		const inbox = (await api<Inbox>(ctx.srv, ctx.ctrl, "GET", `/api/v1/towers/${ctx.towerId}/inbox`)).body;
 		expect(inbox.conditions.some(c => c.condition === "held" && c.hold_number === 1)).toBe(true);
 
-		const ackRefuse = ackPlanHold(ctx.srv, ctx.pilot, "t1");
+		const ackRefuse = ackPlanHold(ctx.srv, ctx.pilot, ctx.pilotAgentId);
 		const refused = await api<AnswerRes>(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/plans/${planId}/answer`, {
 			action: "refuse", hold: 1, words: "Please fix it here",
 		});
@@ -54,7 +54,7 @@ describe("flight-keyed plan holds, answers, and size notices", () => {
 			answers: [{ item: "B1", disposition: "declined", reason: "really upstream" }],
 		})).status).toBe(200);
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "declining again" });
-		const ackApprove = ackPlanHold(ctx.srv, ctx.pilot, "t1");
+		const ackApprove = ackPlanHold(ctx.srv, ctx.pilot, ctx.pilotAgentId);
 		const approved = await api<AnswerRes>(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/plans/${planId}/answer`, {
 			action: "approve", hold: 2, words: "Accepted upstream",
 		});
@@ -82,7 +82,7 @@ describe("flight-keyed plan holds, answers, and size notices", () => {
 			finish(0);
 		});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
@@ -109,12 +109,12 @@ describe("flight-keyed plan holds, answers, and size notices", () => {
 		});
 		expect(personAns.status).toBe(200);
 		expect(personAns.body.steps[0]!.items?.find(i => i.id === "B2")?.state).toBe("accepted");
-		const checkDeliv = await waitPendingDelivery(ctx.srv, ctx.pilot, "t1", "plan_check");
+		const checkDeliv = await waitPendingDelivery(ctx.srv, ctx.pilot, ctx.pilotAgentId, "plan_check");
 		expect((checkDeliv.payload as Record<string, unknown>).outcome).toBe("completed");
 		expect(ctx.herdr.runs.length).toBe(2);
-		const allDelivs = (await api<Deliveries>(ctx.srv, ctx.pilot, "GET", "/api/v1/deliveries?terminal_key=t1&state=pending")).body.deliveries ?? [];
+		const allDelivs = (await api<Deliveries>(ctx.srv, ctx.pilot, "GET", `/api/v1/deliveries?recipient_agent_id=${ctx.pilotAgentId}&state=pending`)).body.deliveries ?? [];
 		expect(allDelivs.some(d => d.kind === "plan_hold")).toBe(false);
-		expect((await api<Plan>(ctx.srv, ctx.pilot, "GET", "/api/v1/plans/by-flight/owl-1")).body.state).toBe("complete");
+		expect((await api<Plan>(ctx.srv, ctx.pilot, "GET", `/api/v1/plans/by-flight/${ctx.flightId}`)).body.state).toBe("complete");
 	});
 
 	test("third look holds for controller (blocking_standing), appears in inbox, and approve completes", async () => {
@@ -133,7 +133,7 @@ describe("flight-keyed plan holds, answers, and size notices", () => {
 			finish(0);
 		});
 		const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-			flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+			flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 			steps: [{ id: "build", kind: "build", goal: "Build", criteria: ["ok"] }],
 		})).body.id;
 		await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/start`, {});
@@ -152,7 +152,7 @@ describe("flight-keyed plan holds, answers, and size notices", () => {
 		const inbox = (await api<Inbox>(ctx.srv, ctx.ctrl, "GET", `/api/v1/towers/${ctx.towerId}/inbox`)).body;
 		expect(inbox.conditions.some(c => c.condition === "held" && c.hold_number === 1)).toBe(true);
 
-		const ack = ackPlanHold(ctx.srv, ctx.pilot, "t1");
+		const ack = ackPlanHold(ctx.srv, ctx.pilot, ctx.pilotAgentId);
 		const approved = await api<AnswerRes>(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/plans/${planId}/answer`, {
 			action: "approve", hold: 1, words: "Ship with known issue",
 		});
@@ -209,7 +209,7 @@ describe("flight-keyed plan holds, answers, and size notices", () => {
 
 		try {
 			const planId = (await api<Plan>(ctx.srv, ctx.pilot, "POST", "/api/v1/plans/flight", {
-				flight_id: "owl-1", base: "main", objectives: ["Ship"], tickets: [],
+				flight_id: ctx.flightId, base: "main", objectives: ["Ship"], tickets: [],
 				steps: [{ id: "a", kind: "build", goal: "Big", criteria: ["ok"], estimate_lines: 100 }],
 			})).body.id;
 			await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/start`, {});
@@ -224,7 +224,7 @@ describe("flight-keyed plan holds, answers, and size notices", () => {
 			expect(msg).toMatchObject({
 				tower_id: ctx.towerId,
 				sender_kind: "program",
-				recipient: "controller",
+				recipient_agent_id: ctx.ctrlAgentId,
 			});
 			expect("sender" in msg).toBe(false);
 			expect(msg.text.startsWith("Flight owl-1: ")).toBe(true);

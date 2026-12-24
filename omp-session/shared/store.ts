@@ -78,9 +78,10 @@ export interface SessionStore {
 	loadTower(space: string): Promise<Tower | undefined>;
 	needTower(space: string): Promise<Tower>;
 	reportsOff(space: string): Promise<boolean>;
-	registerSession(space: string, row: { key: string; terminal: string; runId?: string }): Promise<void>;
-	placeSession(space: string, key: string, terminal: string, worktree: string): Promise<void>;
-	identifySession(space: string, key: string, terminal: string, omp: string): Promise<void>;
+	registerSession(
+		space: string,
+		row: { key: string; terminal: string; runId?: string; ompSessionId?: string; worktree?: string; transcriptPath?: string },
+	): Promise<string | void>;
 	sessionRow(space: string, key: string): Promise<SessionRow | undefined>;
 	claimFolder(space: string): Promise<void>;
 	towerStatus(space: string, opts?: { signal?: AbortSignal }): Promise<TowerStatusResponse>;
@@ -109,7 +110,7 @@ export interface SessionStore {
 	getCheckpoint(space: string, seq: number): Promise<CompactionCheckpoint>;
 
 	// Deliveries
-	listPendingDeliveries(terminalKey: string): Promise<Delivery[]>;
+	listPendingDeliveries(recipientAgentId: string): Promise<Delivery[]>;
 	claimDelivery(deliveryId: number): Promise<Delivery>;
 	ackDelivery(deliveryId: number, mode: AckMode): Promise<Delivery>;
 	subscribeDeliveries(towerId: string, options: DeliveryStreamOptions): Promise<EventStream>;
@@ -141,7 +142,7 @@ export interface SessionStore {
 
 	// Machine actions
 	sendMessage(space: string, req: SendMessageRequest, opts?: { signal?: AbortSignal }): Promise<string>;
-	listMachineSessions(space: string, opts?: { flight?: string; limit?: number; signal?: AbortSignal }): Promise<string>;
+	listMachineSessions(space: string, opts?: { flightId?: string; limit?: number; signal?: AbortSignal }): Promise<string>;
 	assignFlight(space: string, flightId: string, req: AssignFlightRequest, opts?: { signal?: AbortSignal }): Promise<string>;
 	answerPlan(space: string, planId: number, req: AnswerPlanRequest, opts?: { signal?: AbortSignal }): Promise<string>;
 	parkFlight(space: string, flightId: string): Promise<string>;

@@ -64,11 +64,11 @@ pub fn headline(text: &str) -> String {
 
 /// Files a flight-keyed plan: 1+ steps (single `build` allowed), no `review` step, no 2-step minimum.
 pub fn new_flight_plan(req: CreateFlightPlanRequest, at: i64) -> Result<Plan, StoreError> {
-    let flight_id = req.flight_id.trim().to_string();
-    if flight_id.is_empty() {
+    let flight_id = airport_protocol::FlightId::new(req.flight_id.as_str().trim());
+    if flight_id.as_str().is_empty() {
         return Err(StoreError::BadRequest("flight_id must be non-empty".into()));
     }
-    check_len(&flight_id, "flight_id")?;
+    check_len(flight_id.as_str(), "flight_id")?;
     check_len(&req.base, "base")?;
     check_texts_len(&req.objectives, "objectives")?;
     let objectives = filled_texts(req.objectives);
@@ -128,6 +128,7 @@ pub fn new_flight_plan(req: CreateFlightPlanRequest, at: i64) -> Result<Plan, St
     Ok(Plan {
         id: 0,
         flight_id: Some(flight_id),
+        callsign: None,
         state: PlanState::Active,
         base: req.base,
         filed: at,

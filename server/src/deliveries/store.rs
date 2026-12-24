@@ -1,9 +1,16 @@
 use crate::auth::random_hex;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
-use crate::deliveries::contract::{
-    AckMode, Delivery, DeliveryCreatedData, DeliveryKind, DeliveryState, DeliveryUpdatedData,
+use crate::deliveries::codec::{
+    ack_to_str, kind_to_str, project_sender, sender_kind_to_str, state_to_str, str_to_ack,
+    str_to_kind, str_to_sender_kind, str_to_state,
 };
-use crate::store::{Store, StoreConfig, StoreError, insert_event_tx, now_ms};
+use crate::deliveries::contract::{
+    AckMode, Delivery, DeliveryCreatedData, DeliveryKind, DeliverySenderKind, DeliveryState,
+    DeliveryUpdatedData,
+};
+use crate::events::insert_event_tx;
+use crate::store::{Store, StoreConfig, StoreError, now_ms};
+use airport_protocol::{AgentId, AgentKind, FlightId};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::Value;
 use tokio::sync::broadcast;
@@ -11,34 +18,36 @@ use tokio::sync::broadcast;
 pub const DELIVERIES_DDL: &str = "
 CREATE TABLE IF NOT EXISTS deliveries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    tower_id TEXT NOT NULL,
-    terminal_key TEXT NOT NULL,
+    recipient_agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE RESTRICT,
     kind TEXT NOT NULL CHECK (kind IN ('assignment', 'direct', 'workspace_send_now', 'plan_hold', 'plan_check')),
-    sender TEXT NOT NULL,
-    sender_token_id TEXT,
+    sender_kind TEXT NOT NULL CHECK (sender_kind IN ('controller', 'pilot', 'program', 'human')),
+    sender_agent_id TEXT REFERENCES agents(id) ON DELETE RESTRICT,
     nonce TEXT NOT NULL,
     payload_json TEXT NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('pending', 'claimed', 'delivered', 'failed', 'withdrawn')),
-    ack_mode TEXT CHECK (ack_mode IN ('idle_started', 'queued_aside', 'failed')),
+    ack_mode TEXT CHECK (ack_mode IS NULL OR ack_mode IN ('idle_started', 'queued_aside', 'failed')),
     expect_report INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
-    claimed_at INTEGER
+    claimed_at INTEGER,
+    CHECK (
+        (sender_kind IN ('program', 'human') AND sender_agent_id IS NULL)
+        OR (sender_kind IN ('controller', 'pilot') AND sender_agent_id IS NOT NULL)
+    )
 );
-CREATE INDEX IF NOT EXISTS idx_deliveries_terminal_state ON deliveries (terminal_key, state, id);";
+CREATE INDEX IF NOT EXISTS idx_deliveries_recipient_state ON deliveries (recipient_agent_id, state, id);";
 
 pub struct DeliveryRow {
     pub delivery: Delivery,
-    pub sender_token_id: Option<String>,
     pub claimed_at: Option<i64>,
 }
 
-pub struct CreateDeliveryInput<'a> {
+pub struct CreateDeliveryInput {
     pub tower_id: String,
-    pub terminal_key: String,
+    pub recipient_agent_id: AgentId,
     pub kind: DeliveryKind,
-    pub sender: String,
-    pub sender_token_id: Option<&'a str>,
+    pub sender_kind: DeliverySenderKind,
+    pub sender_agent_id: Option<AgentId>,
     pub payload: Value,
     pub expect_report: bool,
     pub now: i64,
@@ -49,112 +58,93 @@ fn internal(e: impl std::fmt::Display) -> StoreError {
     StoreError::Internal(e.to_string())
 }
 
-pub(super) fn kind_to_str(k: DeliveryKind) -> &'static str {
-    match k {
-        DeliveryKind::Assignment => "assignment",
-        DeliveryKind::Direct => "direct",
-        DeliveryKind::WorkspaceSendNow => "workspace_send_now",
-        DeliveryKind::PlanHold => "plan_hold",
-        DeliveryKind::PlanCheck => "plan_check",
-    }
-}
-
-fn str_to_kind(s: &str) -> rusqlite::Result<DeliveryKind> {
-    match s {
-        "assignment" => Ok(DeliveryKind::Assignment),
-        "direct" => Ok(DeliveryKind::Direct),
-        "workspace_send_now" => Ok(DeliveryKind::WorkspaceSendNow),
-        "plan_hold" => Ok(DeliveryKind::PlanHold),
-        "plan_check" => Ok(DeliveryKind::PlanCheck),
-        _ => Err(rusqlite::Error::InvalidColumnType(
-            0,
-            "kind".into(),
-            rusqlite::types::Type::Text,
-        )),
-    }
-}
-
-fn state_to_str(s: DeliveryState) -> &'static str {
-    match s {
-        DeliveryState::Pending => "pending",
-        DeliveryState::Claimed => "claimed",
-        DeliveryState::Delivered => "delivered",
-        DeliveryState::Failed => "failed",
-        DeliveryState::Withdrawn => "withdrawn",
-    }
-}
-
-fn str_to_state(s: &str) -> rusqlite::Result<DeliveryState> {
-    match s {
-        "pending" => Ok(DeliveryState::Pending),
-        "claimed" => Ok(DeliveryState::Claimed),
-        "delivered" => Ok(DeliveryState::Delivered),
-        "failed" => Ok(DeliveryState::Failed),
-        "withdrawn" => Ok(DeliveryState::Withdrawn),
-        _ => Err(rusqlite::Error::InvalidColumnType(
-            0,
-            "state".into(),
-            rusqlite::types::Type::Text,
-        )),
-    }
-}
-
-fn ack_to_str(m: AckMode) -> &'static str {
-    match m {
-        AckMode::IdleStarted => "idle_started",
-        AckMode::QueuedAside => "queued_aside",
-        AckMode::Failed => "failed",
-    }
-}
-
-fn str_to_ack(s: &str) -> rusqlite::Result<AckMode> {
-    match s {
-        "idle_started" => Ok(AckMode::IdleStarted),
-        "queued_aside" => Ok(AckMode::QueuedAside),
-        "failed" => Ok(AckMode::Failed),
-        _ => Err(rusqlite::Error::InvalidColumnType(
-            0,
-            "ack_mode".into(),
-            rusqlite::types::Type::Text,
-        )),
-    }
-}
-
-const SELECT_COLS: &str = "id, tower_id, terminal_key, kind, sender, nonce, payload_json, state, ack_mode, expect_report, created_at, expires_at, sender_token_id, claimed_at";
+const SELECT_FROM: &str = "
+    SELECT d.id, ra.tower_id, d.recipient_agent_id, d.kind, d.sender_kind, d.sender_agent_id,
+           f.callsign, d.nonce, d.payload_json, d.state, d.ack_mode, d.expect_report,
+           d.created_at, d.expires_at, d.claimed_at, sa.flight_id
+    FROM deliveries d
+    JOIN agents ra ON ra.id = d.recipient_agent_id
+    LEFT JOIN agents sa ON sa.id = d.sender_agent_id
+    LEFT JOIN flights f ON f.id = sa.flight_id
+";
 
 fn row_to_delivery_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DeliveryRow> {
-    let payload_s: String = r.get(6)?;
+    let sender_kind = str_to_sender_kind(&r.get::<_, String>(4)?)?;
+    let sender_agent_id = r.get::<_, Option<String>>(5)?.map(AgentId::new);
+    let callsign: Option<String> = r.get(6)?;
+    let payload_s: String = r.get(8)?;
     let payload = serde_json::from_str(&payload_s).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(e))
+        rusqlite::Error::FromSqlConversionFailure(8, rusqlite::types::Type::Text, Box::new(e))
     })?;
     let ack_mode = r
-        .get::<_, Option<String>>(8)?
+        .get::<_, Option<String>>(10)?
         .map(|s| str_to_ack(&s))
         .transpose()?;
     Ok(DeliveryRow {
         delivery: Delivery {
             id: r.get(0)?,
             tower_id: r.get(1)?,
-            terminal_key: r.get(2)?,
+            recipient_agent_id: AgentId::new(r.get::<_, String>(2)?),
             kind: str_to_kind(&r.get::<_, String>(3)?)?,
-            sender: r.get(4)?,
-            nonce: r.get(5)?,
+            sender_kind,
+            sender_agent_id,
+            sender_flight_id: r.get::<_, Option<String>>(15)?.map(FlightId::new),
+            sender: project_sender(sender_kind, callsign),
+            nonce: r.get(7)?,
             payload,
-            state: str_to_state(&r.get::<_, String>(7)?)?,
+            state: str_to_state(&r.get::<_, String>(9)?)?,
             ack_mode,
-            expect_report: r.get::<_, i64>(9)? != 0,
-            created_at: r.get(10)?,
-            expires_at: r.get(11)?,
+            expect_report: r.get::<_, i64>(11)? != 0,
+            created_at: r.get(12)?,
+            expires_at: r.get(13)?,
         },
-        sender_token_id: r.get(12)?,
-        claimed_at: r.get(13)?,
+        claimed_at: r.get(14)?,
+    })
+}
+
+/// Resolves the recipient pilot agent and sender actor for a ticket assignment from the ticket's
+/// stored `assigned_flight_id` (one lookup by flight ID, never a second lookup by text).
+pub(crate) fn resolve_assignment_delivery_actors(
+    store: &Store,
+    tower_id: &str,
+    ticket_id: i64,
+    role: crate::auth::TokenRole,
+) -> Result<(AgentId, DeliverySenderKind, Option<AgentId>), StoreError> {
+    use crate::agents::identities::store::controller_agent_id_conn;
+    use crate::auth::TokenRole;
+    store.with_conn(|conn| {
+        let pilot_id: Option<String> = conn
+            .query_row(
+                "SELECT pa.id
+                 FROM tickets t
+                 JOIN agents pa ON pa.flight_id = t.assigned_flight_id AND pa.kind = 'pilot'
+                 WHERE t.id = ?1",
+                params![ticket_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(internal)?;
+        let pilot_id = pilot_id.ok_or_else(|| {
+            StoreError::NotFound(format!(
+                "pilot agent for assigned flight of ticket {ticket_id} not found in tower '{tower_id}'"
+            ))
+        })?;
+        let (sk, sa) = if role == TokenRole::Human {
+            (DeliverySenderKind::Human, None)
+        } else {
+            let ctrl = controller_agent_id_conn(conn, tower_id)?.ok_or_else(|| {
+                StoreError::NotFound(format!("controller agent not found for tower '{tower_id}'"))
+            })?;
+            (DeliverySenderKind::Controller, Some(ctrl))
+        };
+        Ok((AgentId::new(pilot_id), sk, sa))
     })
 }
 
 pub fn fetch_delivery(store: &Store, id: i64) -> Result<Option<DeliveryRow>, StoreError> {
     store.with_conn(|conn| {
         conn.query_row(
-            &format!("SELECT {SELECT_COLS} FROM deliveries WHERE id = ?1"),
+            &format!("{SELECT_FROM} WHERE d.id = ?1"),
             params![id],
             row_to_delivery_row,
         )
@@ -166,20 +156,60 @@ pub fn fetch_delivery(store: &Store, id: i64) -> Result<Option<DeliveryRow>, Sto
 pub fn create_delivery_tx(
     tx: &Transaction<'_>,
     cfg: StoreConfig,
-    input: CreateDeliveryInput<'_>,
+    input: CreateDeliveryInput,
 ) -> Result<(Delivery, ServerEvent), StoreError> {
     crate::agents::towers::store::require_tower_not_ended(tx, &input.tower_id)?;
+    let needs_sender_agent = matches!(
+        input.sender_kind,
+        DeliverySenderKind::Controller | DeliverySenderKind::Pilot
+    );
+    if needs_sender_agent != input.sender_agent_id.is_some() {
+        return Err(StoreError::BadRequest(
+            "controller and pilot deliveries require sender_agent_id; program and human deliveries must omit it"
+                .into(),
+        ));
+    }
+    let _ = crate::agents::identities::store::load_agent_in_tower_conn(
+        tx,
+        &input.tower_id,
+        &input.recipient_agent_id,
+        "recipient",
+    )?;
+    let (sender_display, sender_flight_id) = match &input.sender_agent_id {
+        Some(sid) => {
+            let agent = crate::agents::identities::store::load_agent_in_tower_conn(
+                tx,
+                &input.tower_id,
+                sid,
+                "sender",
+            )?;
+            let expected = match input.sender_kind {
+                DeliverySenderKind::Controller => AgentKind::Controller,
+                DeliverySenderKind::Pilot => AgentKind::Pilot,
+                _ => unreachable!(),
+            };
+            if agent.kind != expected {
+                return Err(StoreError::BadRequest(
+                    "sender_agent_id kind does not match sender_kind".into(),
+                ));
+            }
+            (
+                project_sender(input.sender_kind, agent.callsign),
+                agent.flight_id,
+            )
+        }
+        None => (project_sender(input.sender_kind, None), None),
+    };
     let nonce = random_hex(6).map_err(internal)?;
     let payload_json = serde_json::to_string(&input.payload).map_err(internal)?;
     tx.execute(
-        "INSERT INTO deliveries (tower_id, terminal_key, kind, sender, sender_token_id, nonce, payload_json, state, expect_report, created_at, expires_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8, ?9, ?10)",
+        "INSERT INTO deliveries (recipient_agent_id, kind, sender_kind, sender_agent_id, nonce, payload_json, state, expect_report, created_at, expires_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7, ?8, ?9)",
         params![
-            input.tower_id,
-            input.terminal_key,
+            input.recipient_agent_id.as_str(),
             kind_to_str(input.kind),
-            input.sender,
-            input.sender_token_id,
+            sender_kind_to_str(input.sender_kind),
+            input.sender_agent_id.as_ref().map(AgentId::as_str),
             nonce,
             payload_json,
             i64::from(input.expect_report),
@@ -197,7 +227,8 @@ pub fn create_delivery_tx(
         input.now,
         ServerEventData::DeliveryCreated(DeliveryCreatedData {
             delivery_id: id,
-            terminal_key: input.terminal_key.clone(),
+            recipient_agent_id: input.recipient_agent_id.clone(),
+            sender_agent_id: input.sender_agent_id.clone(),
             kind: input.kind,
         }),
     )?;
@@ -205,9 +236,12 @@ pub fn create_delivery_tx(
         Delivery {
             id,
             tower_id: input.tower_id,
-            terminal_key: input.terminal_key,
+            recipient_agent_id: input.recipient_agent_id,
             kind: input.kind,
-            sender: input.sender,
+            sender_kind: input.sender_kind,
+            sender_agent_id: input.sender_agent_id,
+            sender_flight_id,
+            sender: sender_display,
             nonce,
             payload: input.payload,
             state: DeliveryState::Pending,
@@ -223,7 +257,7 @@ pub fn create_delivery_tx(
 pub fn create_delivery(
     store: &Store,
     events_tx: &broadcast::Sender<ServerEvent>,
-    input: CreateDeliveryInput<'_>,
+    input: CreateDeliveryInput,
 ) -> Result<Delivery, StoreError> {
     let cfg = store.cfg();
     let (delivery, event) = store.with_conn(|conn| {
@@ -238,16 +272,22 @@ pub fn create_delivery(
 
 pub fn list_deliveries(
     store: &Store,
-    terminal_key: &str,
+    recipient_agent_id: &AgentId,
     tower_filter: Option<&str>,
     state_filter: Option<DeliveryState>,
 ) -> Result<Vec<Delivery>, StoreError> {
-    list_deliveries_at(store, terminal_key, tower_filter, state_filter, now_ms())
+    list_deliveries_at(
+        store,
+        recipient_agent_id,
+        tower_filter,
+        state_filter,
+        now_ms(),
+    )
 }
 
 fn list_deliveries_at(
     store: &Store,
-    terminal_key: &str,
+    recipient_agent_id: &AgentId,
     tower_filter: Option<&str>,
     state_filter: Option<DeliveryState>,
     now: i64,
@@ -256,18 +296,19 @@ fn list_deliveries_at(
     store.with_conn(|conn| {
         let mut stmt = conn
             .prepare(&format!(
-                "SELECT {SELECT_COLS} FROM deliveries
-                 WHERE terminal_key = ?1
-                   AND (?2 IS NULL OR tower_id = ?2)
-                   AND (?3 IS NULL OR state = ?3)
-                   AND (?3 IS NOT 'pending' OR expires_at > ?4)
-                 ORDER BY id ASC"
+                "{SELECT_FROM}
+                 WHERE d.recipient_agent_id = ?1
+                  AND (?2 IS NULL OR ra.tower_id = ?2)
+                   AND (?3 IS NULL OR d.state = ?3)
+                   AND (?3 IS NOT 'pending' OR d.expires_at > ?4)
+                 ORDER BY d.id ASC"
             ))
             .map_err(internal)?;
         let rows = stmt
-            .query_map(params![terminal_key, tower_filter, state_s, now], |r| {
-                Ok(row_to_delivery_row(r)?.delivery)
-            })
+            .query_map(
+                params![recipient_agent_id.as_str(), tower_filter, state_s, now],
+                |r| Ok(row_to_delivery_row(r)?.delivery),
+            )
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
@@ -304,7 +345,7 @@ fn claim_delivery_at(
         }
         let updated = tx
             .query_row(
-                &format!("SELECT {SELECT_COLS} FROM deliveries WHERE id = ?1"),
+                &format!("{SELECT_FROM} WHERE d.id = ?1"),
                 params![id],
                 row_to_delivery_row,
             )
@@ -354,7 +395,7 @@ pub fn ack_delivery(
         }
         let updated = tx
             .query_row(
-                &format!("SELECT {SELECT_COLS} FROM deliveries WHERE id = ?1"),
+                &format!("{SELECT_FROM} WHERE d.id = ?1"),
                 params![id],
                 row_to_delivery_row,
             )
@@ -398,7 +439,7 @@ pub fn try_withdraw(
         }
         let row = tx
             .query_row(
-                &format!("SELECT {SELECT_COLS} FROM deliveries WHERE id = ?1"),
+                &format!("{SELECT_FROM} WHERE d.id = ?1"),
                 params![id],
                 row_to_delivery_row,
             )
@@ -422,104 +463,5 @@ pub fn try_withdraw(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    struct TempHome(PathBuf);
-
-    impl TempHome {
-        fn new(label: &str) -> Self {
-            static SEQ: AtomicU64 = AtomicU64::new(0);
-            let n = SEQ.fetch_add(1, Ordering::Relaxed);
-            let dir = std::env::temp_dir().join(format!(
-                "airport-deliveries-{label}-{}-{}-{n}",
-                std::process::id(),
-                now_ms()
-            ));
-            std::fs::create_dir_all(&dir).expect("create temp dir");
-            Self(dir)
-        }
-
-        fn open_store(&self) -> Store {
-            Store::open_for_test(&self.0.join("airport.db"), &self.0, StoreConfig::default())
-                .expect("open store")
-        }
-    }
-
-    impl Drop for TempHome {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    #[test]
-    fn exact_expiry_cutoff_excludes_equal_timestamp_and_allows_plus_one() {
-        let home = TempHome::new("expiry-cutoff");
-        let store = home.open_store();
-        let (events_tx, _) = broadcast::channel(16);
-        let now = 1_700_000_000_000_i64;
-
-        let at_cutoff = create_delivery(
-            &store,
-            &events_tx,
-            CreateDeliveryInput {
-                tower_id: "t1".into(),
-                terminal_key: "p1".into(),
-                kind: DeliveryKind::Direct,
-                sender: "controller".into(),
-                sender_token_id: None,
-                payload: json!({ "case": "at-cutoff" }),
-                expect_report: false,
-                now: now - 100,
-                expires_at: now,
-            },
-        )
-        .expect("create at_cutoff");
-
-        let just_alive = create_delivery(
-            &store,
-            &events_tx,
-            CreateDeliveryInput {
-                tower_id: "t1".into(),
-                terminal_key: "p1".into(),
-                kind: DeliveryKind::Direct,
-                sender: "controller".into(),
-                sender_token_id: None,
-                payload: json!({ "case": "plus-one" }),
-                expect_report: false,
-                now: now - 100,
-                expires_at: now + 1,
-            },
-        )
-        .expect("create just_alive");
-
-        let listed =
-            list_deliveries_at(&store, "p1", Some("t1"), Some(DeliveryState::Pending), now)
-                .expect("list pending");
-        assert_eq!(
-            listed.iter().map(|d| d.id).collect::<Vec<_>>(),
-            vec![just_alive.id]
-        );
-
-        let claim_equal =
-            claim_delivery_at(&store, &events_tx, at_cutoff.id, now).expect("claim at_cutoff");
-        assert!(claim_equal.is_none());
-        assert_eq!(
-            fetch_delivery(&store, at_cutoff.id)
-                .expect("fetch at_cutoff")
-                .expect("row present")
-                .delivery
-                .state,
-            DeliveryState::Pending
-        );
-
-        let claim_alive =
-            claim_delivery_at(&store, &events_tx, just_alive.id, now).expect("claim just_alive");
-        let claimed = claim_alive.expect("expires_at == now + 1 must be claimable");
-        assert_eq!(claimed.id, just_alive.id);
-        assert_eq!(claimed.state, DeliveryState::Claimed);
-    }
-}
+#[path = "store_tests.rs"]
+mod tests;

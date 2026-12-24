@@ -23,20 +23,14 @@ pub struct ErrorResponse {
 
 pub const API_VERSION: u32 = 1;
 
-fn unknown_commit() -> String {
-    "unknown".into()
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct HealthResponse {
     pub status: String,
     /// The commit the server was compiled from, or `unknown` when the build did not say.
-    #[serde(default = "unknown_commit")]
     #[cfg_attr(feature = "openapi", schema(required = true))]
     pub commit: String,
     /// Monotonic HTTP API version, incremented when callers need a new server capability.
-    #[serde(default)]
     #[cfg_attr(feature = "openapi", schema(required = true))]
     pub api_version: u32,
 }
@@ -181,7 +175,11 @@ pub struct Ticket {
     pub rank: Option<i64>,
     pub filed_by: String,
     pub holder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holding_flight_id: Option<FlightId>,
     pub assigned_to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assigned_flight_id: Option<FlightId>,
     pub claimed_at: Option<i64>,
     pub branch: Option<String>,
     #[cfg_attr(feature = "openapi", schema(max_length = 300))]
@@ -327,11 +325,15 @@ pub enum TokenRole {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
 pub struct MintTokenRequest {
     pub role: TokenRole,
+    #[serde(default)]
+    pub agent_id: Option<AgentId>,
+    #[serde(default)]
     pub tower_id: Option<String>,
-    pub flight_id: Option<String>,
-    pub terminal_key: Option<String>,
+    #[serde(default)]
+    pub flight_id: Option<FlightId>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -340,13 +342,18 @@ pub struct MintTokenResponse {
     pub token_id: String,
     pub token_file: String,
     pub role: TokenRole,
+    pub agent_id: Option<AgentId>,
     pub terminal_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ReleaseAllTicketsRequest {
-    pub holder: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flight_id: Option<FlightId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<AgentId>,
     #[cfg_attr(feature = "openapi", schema(min_length = 1, max_length = 8000))]
     pub reason: String,
 }
@@ -358,9 +365,10 @@ pub struct ReleaseAllTicketsResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct AssignTicketRequest {
-    pub terminal_key: String,
+    pub flight_id: FlightId,
     #[serde(default)]
     #[cfg_attr(feature = "openapi", schema(max_length = 2000))]
     pub text: Option<String>,
@@ -376,18 +384,4 @@ pub struct AssignTicketResponse {
     pub ticket: Ticket,
     pub delivery_id: Option<i64>,
     pub delivery_outcome: Option<WaitOutcome>,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn health_response_decodes_older_body_without_commit_or_api_version() {
-        let parsed: HealthResponse =
-            serde_json::from_str(r#"{"status":"ok"}"#).expect("decode legacy health body");
-        assert_eq!(parsed.status, "ok");
-        assert_eq!(parsed.commit, "unknown");
-        assert_eq!(parsed.api_version, 0);
-    }
 }

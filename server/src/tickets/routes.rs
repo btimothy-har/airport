@@ -75,9 +75,21 @@ fn parse_list_query(pairs: Vec<(String, String)>) -> Result<ListTicketsFilter, R
                 }
             },
             "holder" => filter.holder = Some(v),
-            "assigned_to" => filter.assigned_to = Some(v),
+            "assigned_flight_id" => {
+                let trimmed = v.trim();
+                if !trimmed.is_empty() {
+                    let fid = crate::identifiers::parse_flight_id(trimmed).map_err(map_err)?;
+                    filter.assigned_flight_id = Some(fid);
+                }
+            }
             "label" => filter.label = Some(v),
-            _ => {}
+            _ => {
+                return Err(api_error(
+                    StatusCode::BAD_REQUEST,
+                    "bad_request",
+                    format!("unknown query parameter '{k}'"),
+                ));
+            }
         }
     }
     Ok(filter)
@@ -88,7 +100,7 @@ async fn list_tickets(
     auth: AuthUser,
     ApiQuery(pairs): ApiQuery<Vec<(String, String)>>,
 ) -> Response {
-    let caller = match store::resolve_caller(&state.store, &auth.identity) {
+    let caller = match store::resolve_caller(&state.store, &auth.token_id, &auth.identity) {
         Ok(c) => c,
         Err(e) => return map_err(e),
     };
@@ -107,7 +119,7 @@ async fn create_ticket(
     auth: AuthUser,
     ApiJson(req): ApiJson<CreateTicketRequest>,
 ) -> Response {
-    let caller = match store::resolve_caller(&state.store, &auth.identity) {
+    let caller = match store::resolve_caller(&state.store, &auth.token_id, &auth.identity) {
         Ok(c) => c,
         Err(e) => return map_err(e),
     };
@@ -127,7 +139,7 @@ async fn list_ticket_places(
     auth: AuthUser,
     ApiQuery(q): ApiQuery<PlacesQuery>,
 ) -> Response {
-    let caller = match store::resolve_caller(&state.store, &auth.identity) {
+    let caller = match store::resolve_caller(&state.store, &auth.token_id, &auth.identity) {
         Ok(c) => c,
         Err(e) => return map_err(e),
     };
@@ -142,7 +154,7 @@ async fn get_ticket(
     auth: AuthUser,
     ApiPath(ticket_id): ApiPath<i64>,
 ) -> Response {
-    if let Err(e) = store::resolve_caller(&state.store, &auth.identity) {
+    if let Err(e) = store::resolve_caller(&state.store, &auth.token_id, &auth.identity) {
         return map_err(e);
     }
     match store::get_ticket(&state.store, ticket_id) {
@@ -157,7 +169,7 @@ async fn post_ticket_update(
     ApiPath(ticket_id): ApiPath<i64>,
     ApiJson(req): ApiJson<PostTicketUpdateRequest>,
 ) -> Response {
-    let caller = match store::resolve_caller(&state.store, &auth.identity) {
+    let caller = match store::resolve_caller(&state.store, &auth.token_id, &auth.identity) {
         Ok(c) => c,
         Err(e) => return map_err(e),
     };
@@ -172,7 +184,7 @@ async fn release_all_tickets(
     auth: AuthUser,
     ApiJson(req): ApiJson<ReleaseAllTicketsRequest>,
 ) -> Response {
-    let caller = match store::resolve_caller(&state.store, &auth.identity) {
+    let caller = match store::resolve_caller(&state.store, &auth.token_id, &auth.identity) {
         Ok(c) => c,
         Err(e) => return map_err(e),
     };
@@ -190,7 +202,7 @@ async fn update_ticket_metadata(
     ApiPath(ticket_id): ApiPath<i64>,
     ApiJson(req): ApiJson<TicketMetadataUpdateRequest>,
 ) -> Response {
-    let caller = match store::resolve_caller(&state.store, &auth.identity) {
+    let caller = match store::resolve_caller(&state.store, &auth.token_id, &auth.identity) {
         Ok(c) => c,
         Err(e) => return map_err(e),
     };
@@ -212,7 +224,8 @@ pub(crate) async fn assign_ticket_op(
     req: AssignTicketRequest,
     wait: bool,
 ) -> Result<AssignTicketResponse, Response> {
-    let caller = store::resolve_caller(&state.store, &auth.identity).map_err(map_err)?;
+    let caller =
+        store::resolve_caller(&state.store, &auth.token_id, &auth.identity).map_err(map_err)?;
     let rec = store::record_assignment(
         &state.store,
         &state.events_tx,
@@ -242,19 +255,6 @@ pub(crate) async fn assign_ticket_op(
         });
     };
 
-    let deliv_req = CreateDeliveryRequest {
-        tower_id,
-        terminal_key: rec.terminal_key.clone(),
-        kind: DeliveryKind::Assignment,
-        sender: caller.actor.clone(),
-        payload: json!({
-            "ticket_id": ticket_id,
-            "sent_back": rec.sent_back,
-            "text": rec.text,
-        }),
-        ttl_ms: None,
-        expect_report: Some(true),
-    };
     struct RollbackAssignmentOnDrop<'a> {
         state: &'a AppState,
         caller: &'a CallerScope,
@@ -285,7 +285,29 @@ pub(crate) async fn assign_ticket_op(
         armed: true,
     });
 
-    let deliv_resp = create_delivery_op(state, Some(&auth.token_id), deliv_req, wait).await?;
+    let (recipient_agent_id, sender_kind, sender_agent_id) =
+        crate::deliveries::store::resolve_assignment_delivery_actors(
+            &state.store,
+            &tower_id,
+            ticket_id,
+            caller.role,
+        )
+        .map_err(map_err)?;
+    let deliv_req = CreateDeliveryRequest {
+        tower_id,
+        recipient_agent_id,
+        kind: DeliveryKind::Assignment,
+        sender_kind,
+        sender_agent_id,
+        payload: json!({
+            "ticket_id": ticket_id,
+            "sent_back": rec.sent_back,
+            "text": rec.text,
+        }),
+        ttl_ms: None,
+        expect_report: Some(true),
+    };
+    let deliv_resp = create_delivery_op(state, deliv_req, wait).await?;
 
     if wait
         && matches!(
@@ -342,7 +364,7 @@ async fn withdraw_ticket_assignment(
     auth: AuthUser,
     ApiPath(ticket_id): ApiPath<i64>,
 ) -> Response {
-    let caller = match store::resolve_caller(&state.store, &auth.identity) {
+    let caller = match store::resolve_caller(&state.store, &auth.token_id, &auth.identity) {
         Ok(c) => c,
         Err(e) => return map_err(e),
     };
@@ -362,7 +384,7 @@ async fn list_labels(
     auth: AuthUser,
     ApiQuery(q): ApiQuery<ListLabelsQuery>,
 ) -> Response {
-    let caller = match store::resolve_caller(&state.store, &auth.identity) {
+    let caller = match store::resolve_caller(&state.store, &auth.token_id, &auth.identity) {
         Ok(c) => c,
         Err(e) => return map_err(e),
     };
@@ -378,7 +400,7 @@ async fn update_label_colour(
     ApiPath(name): ApiPath<String>,
     ApiJson(req): ApiJson<UpdateLabelColourRequest>,
 ) -> Response {
-    let caller = match store::resolve_caller(&state.store, &auth.identity) {
+    let caller = match store::resolve_caller(&state.store, &auth.token_id, &auth.identity) {
         Ok(c) => c,
         Err(e) => return map_err(e),
     };

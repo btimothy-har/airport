@@ -32,8 +32,7 @@ use serde::Deserialize;
 use std::collections::HashSet;
 use std::convert::Infallible;
 use std::sync::Arc;
-use std::time::Duration;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc, watch};
 
 #[derive(Clone)]
@@ -148,6 +147,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .merge(agents::towers::routes::routes())
         .merge(agents::flights::routes::routes())
+        .merge(agents::identities::routes::routes())
         .merge(agents::sessions::routes::routes())
         .merge(tickets::routes::routes())
         .merge(scratchpad::routes::routes())
@@ -238,11 +238,12 @@ fn matches_event_for_caller(
     store: &Store,
     ev: &ServerEvent,
     id: &crate::auth::AuthIdentity,
+    caller_agent_id: Option<&airport_protocol::AgentId>,
     own_place: Option<&str>,
     tower_id: Option<&str>,
     scope: Option<&HashSet<String>>,
 ) -> bool {
-    let visible = auth::event_visible_to(ev, id)
+    let visible = auth::event_visible_to(ev, id, caller_agent_id)
         || (own_place.is_some()
             && crate::tickets::ticket_place_for_event(store, ev)
                 .ok()
@@ -356,7 +357,7 @@ async fn stream_events(
             }
             None => match (
                 auth.identity.tower_id.as_deref(),
-                auth.identity.flight_id.as_deref(),
+                auth.identity.callsign(),
                 auth.identity.terminal_key.as_deref(),
             ) {
                 (Some(t), Some(f), Some(k)) => Some(format!("{t}/{f}@{k}")),
@@ -447,6 +448,9 @@ async fn stream_events(
         (!set.is_empty()).then_some(set)
     });
     let tower_id = query.tower_id;
+    let caller_agent_id = (auth.identity.role == TokenRole::Pilot)
+        .then(|| auth.identity.agent_id.clone())
+        .flatten();
     let identity = auth.identity;
     let own_place = if identity.role == TokenRole::Controller {
         identity.tower_id.as_deref().and_then(|tid| {
@@ -497,6 +501,17 @@ async fn stream_events(
         let _close_guard = close_guard;
         let _conn_guard = conn_guard;
         let mut last_sent_id = plan.latest_id;
+        let matches = |ev: &ServerEvent| {
+            matches_event_for_caller(
+                &store,
+                ev,
+                &identity,
+                caller_agent_id.as_ref(),
+                own_place.as_deref(),
+                tower_id.as_deref(),
+                scope.as_ref(),
+            )
+        };
         if let Some(reason) = plan.resync {
             if !send_or_shutdown(
                 &tx,
@@ -510,15 +525,8 @@ async fn stream_events(
             }
         } else {
             for ev in plan.rows {
-                if matches_event_for_caller(
-                    &store,
-                    &ev,
-                    &identity,
-                    own_place.as_deref(),
-                    tower_id.as_deref(),
-                    scope.as_ref(),
-                ) && !send_or_shutdown(&tx, &mut shutdown_rx, &mut close_rx, sse_frame(&ev))
-                    .await
+                if matches(&ev)
+                    && !send_or_shutdown(&tx, &mut shutdown_rx, &mut close_rx, sse_frame(&ev)).await
                 {
                     return;
                 }
@@ -530,14 +538,7 @@ async fn stream_events(
                 crate::agents::towers::notifier::InboxNotifier::initial_inbox_unread_event(
                     &store, ctrl_tower, clock, &herdr,
                 )
-            && matches_event_for_caller(
-                &store,
-                &ev,
-                &identity,
-                own_place.as_deref(),
-                tower_id.as_deref(),
-                scope.as_ref(),
-            )
+            && matches(&ev)
             && !send_or_shutdown(&tx, &mut shutdown_rx, &mut close_rx, sse_frame(&ev)).await
         {
             return;
@@ -559,15 +560,7 @@ async fn stream_events(
                             }
                             last_sent_id = ev.id;
                         }
-                        if matches_event_for_caller(
-                            &store,
-                            &ev,
-                            &identity,
-                            own_place.as_deref(),
-                            tower_id.as_deref(),
-                            scope.as_ref(),
-                        ) && !send_or_shutdown(&tx, &mut shutdown_rx, &mut close_rx, sse_frame(&ev)).await
-                        {
+                        if matches(&ev) && !send_or_shutdown(&tx, &mut shutdown_rx, &mut close_rx, sse_frame(&ev)).await {
                             break;
                         }
                     }
@@ -680,10 +673,8 @@ mod tests {
                 .create_tower(
                     CreateTowerRequest {
                         place_key: format!("/tmp/repo-{i}"),
-                        folder: Some(format!("/tmp/repo-{i}")),
                         label: None,
                         reports_enabled: None,
-                        controller_terminal_key: None,
                         workspace_id: None,
                         space_folder: None,
                         repo: None,

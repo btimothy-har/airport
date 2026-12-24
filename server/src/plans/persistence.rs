@@ -23,13 +23,14 @@ fn write_step_tx(
     let criteria_json = serde_json::to_string(&step.criteria).map_err(internal)?;
     let patch_json = to_opt_json(step.patch.as_ref())?;
     let check_state_json = to_opt_json(step.check_state.as_ref())?;
+    let checker_agent_id = step.checker_agent_id.as_ref().map(|a| a.as_str());
     if exists {
         tx.execute(
             "UPDATE steps SET position = ?1, state = ?2, goal = ?3, criteria_json = ?4,
                 spec = ?5, result = ?6, dropped_reason = ?7, start_tree = ?8, estimate_lines = ?9,
                 size_noticed = ?10, looks = ?11, patch_json = ?12, check_state_json = ?13,
-                started_at = ?14, finished_at = ?15
-             WHERE plan_id = ?16 AND id = ?17",
+                checker_agent_id = ?14, started_at = ?15, finished_at = ?16
+             WHERE plan_id = ?17 AND id = ?18",
             params![
                 position,
                 step_state_to_str(step.state),
@@ -44,6 +45,7 @@ fn write_step_tx(
                 step.looks,
                 patch_json,
                 check_state_json,
+                checker_agent_id,
                 step.started,
                 step.finished,
                 plan_id,
@@ -55,8 +57,8 @@ fn write_step_tx(
         tx.execute(
             "INSERT INTO steps (plan_id, id, position, kind, state, goal, criteria_json,
                 spec, result, dropped_reason, start_tree, estimate_lines, size_noticed,
-                looks, patch_json, check_state_json, started_at, finished_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                looks, patch_json, check_state_json, checker_agent_id, started_at, finished_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
             params![
                 plan_id,
                 step.id,
@@ -74,6 +76,7 @@ fn write_step_tx(
                 step.looks,
                 patch_json,
                 check_state_json,
+                checker_agent_id,
                 step.started,
                 step.finished,
             ],
@@ -176,14 +179,9 @@ pub(super) fn insert_plan_tx(
     plan: &mut Plan,
     owner: &PlanOwner,
 ) -> Result<(), StoreError> {
-    let tower_id = owner.tower_id.as_deref().ok_or_else(|| {
-        StoreError::BadRequest("tower_id is required to file a flight plan".into())
+    let flight_id = owner.flight_id.as_ref().ok_or_else(|| {
+        StoreError::BadRequest("flight_id is required to file a flight plan".into())
     })?;
-    let flight_id = plan
-        .flight_id
-        .as_deref()
-        .ok_or_else(|| StoreError::BadRequest("flight_id must be non-empty".into()))?;
-
     // Verify every ticket exists before inserting into `plans` so missing tickets map to 404
     // rather than colliding with the open-plan UNIQUE constraint (409).
     let mut seen = HashSet::with_capacity(plan.tickets.len());
@@ -212,18 +210,16 @@ pub(super) fn insert_plan_tx(
     };
     let insert_res: rusqlite::Result<(i64, i64)> = tx.query_row(
         "INSERT INTO plans (
-            tower_id, flight_id, terminal_key, state, base, objectives_json, holds,
+            flight_id, state, base, objectives_json, holds,
             hold_reason, hold_step_id, hold_text, hold_value_json, hold_since,
             ended_by, ended_reason, filed_at, closed_at
          ) VALUES (
-            ?1, ?2, ?3, ?4, ?5, ?6,
-            (SELECT COALESCE(MAX(holds), 0) FROM plans WHERE tower_id = ?1 AND flight_id = ?2),
-            ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15
+            ?1, ?2, ?3, ?4,
+            (SELECT COALESCE(MAX(holds), 0) FROM plans WHERE flight_id = ?1),
+            ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13
          ) RETURNING id, holds",
         params![
-            tower_id,
-            flight_id,
-            owner.terminal_key,
+            flight_id.as_str(),
             state_to_str(plan.state),
             plan.base,
             objectives_json,

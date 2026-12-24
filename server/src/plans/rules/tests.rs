@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 #[test]
 fn single_build_plan_files_without_review_step() {
     let req = CreateFlightPlanRequest {
-        flight_id: "bird-1".into(),
+        flight_id: airport_protocol::FlightId::new("fl_0000000000000001"),
         base: "main".into(),
         objectives: vec![PlanText("Ship single build".into())],
         tickets: vec![],
@@ -72,7 +72,7 @@ fn suggestions_only_closes_step_without_second_look() {
 #[test]
 fn start_on_open_or_held_step_is_idempotent() {
     let req = CreateFlightPlanRequest {
-        flight_id: "bird-1".into(),
+        flight_id: airport_protocol::FlightId::new("fl_0000000000000001"),
         base: "main".into(),
         objectives: vec![PlanText("Obj".into())],
         tickets: vec![],
@@ -114,7 +114,7 @@ fn start_on_open_or_held_step_is_idempotent() {
 #[test]
 fn move_flight_step_reorders_pending_steps() {
     let req = CreateFlightPlanRequest {
-        flight_id: "bird-1".into(),
+        flight_id: airport_protocol::FlightId::new("fl_0000000000000001"),
         base: "main".into(),
         objectives: vec![PlanText("Obj".into())],
         tickets: vec![],
@@ -134,7 +134,7 @@ fn move_flight_step_reorders_pending_steps() {
 #[test]
 fn drop_open_step_holds_for_controller_approve() {
     let req = CreateFlightPlanRequest {
-        flight_id: "bird-1".into(),
+        flight_id: airport_protocol::FlightId::new("fl_0000000000000001"),
         base: "main".into(),
         objectives: vec![PlanText("Obj".into())],
         tickets: vec![],
@@ -226,7 +226,7 @@ fn answer_flight_items_rejects_wrong_plan_and_step_states_and_unchecked_steps() 
     let mut r = build_step("r", None);
     (r.kind, r.criteria) = (PlanStepKind::Research, vec![]);
     let req = CreateFlightPlanRequest {
-        flight_id: "bird-1".into(),
+        flight_id: airport_protocol::FlightId::new("fl_0000000000000001"),
         base: "main".into(),
         objectives: vec![PlanText("Obj".into())],
         tickets: vec![],

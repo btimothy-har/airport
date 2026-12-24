@@ -50,7 +50,7 @@ describe("the controller's session", () => {
 
 	test("a controller registers with a process run_id, binds its live SSE connection to run_id, stays live across session_switch, and restarts in place as a new live run", async () => {
 		const sessionRow = async (rig: Rig) =>
-			(await rig.server!.admin.agents.listSessions(rig.space, `controller:${rig.space}`)).find(r => r.key === `controller:${rig.space}`);
+			(await rig.server!.admin.agents.listSessions(rig.space, `controller:${rig.space}`)).filter(r => r.key === `controller:${rig.space}`).at(-1);
 		const sseCalls: Array<{ url: string; status: number }> = [];
 		const realFetch = globalThis.fetch;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -70,8 +70,11 @@ describe("the controller's session", () => {
 
 			first.sessionId = "omp-2";
 			await first.fire("session_switch");
-			expect(await sessionRow(first)).toMatchObject({ run_id: r1!.run_id, presence: "live", ended_reason: null, omp_session_id: "omp-2" });
-
+			const switchedRows = (await first.server!.admin.agents.listSessions(first.space, `controller:${first.space}`)).filter(r => r.key === `controller:${first.space}`);
+			expect(switchedRows).toHaveLength(2);
+			expect(switchedRows[0]).toMatchObject({ id: r1!.id, run_id: r1!.run_id, presence: "ended", ended_reason: "switched", omp_session_id: "omp-1" });
+			expect(switchedRows[1]).toMatchObject({ run_id: r1!.run_id, presence: "live", ended_reason: null, omp_session_id: "omp-2" });
+			expect(switchedRows[1]!.id).not.toBe(r1!.id);
 			await first.fire("session_shutdown");
 
 			// Restarted in place (no HC_TERMINAL_ID falls back to controller:<space>): new run_id, live again.
@@ -92,7 +95,7 @@ describe("the controller's session", () => {
 
 	test("a controller whose run was marked ended while still alive registers a new live run at its next turn, while a replaced run stays quiet", async () => {
 		const sessionRow = async (rig: Rig) =>
-			(await rig.server!.admin.agents.listSessions(rig.space, `controller:${rig.space}`)).find(r => r.key === `controller:${rig.space}`);
+			(await rig.server!.admin.agents.listSessions(rig.space, `controller:${rig.space}`)).filter(r => r.key === `controller:${rig.space}`).at(-1);
 		const waitFor = async (rig: Rig, pred: (row: { run_id: string; presence: string } | undefined) => boolean) => {
 			for (let i = 0; i < 80; i++) {
 				if (pred(await sessionRow(rig))) return;
@@ -136,7 +139,7 @@ describe("the controller's session", () => {
 
 	test("a non-tui controller registers without opening an event stream, retries when its tower appears, and subagents do not register", async () => {
 		const sessionRow = async (rig: Rig) =>
-			(await rig.server!.admin.agents.listSessions(rig.space, `controller:${rig.space}`)).find(r => r.key === `controller:${rig.space}`);
+			(await rig.server!.admin.agents.listSessions(rig.space, `controller:${rig.space}`)).findLast(r => r.key === `controller:${rig.space}`);
 		const subOnly = await boot(CONTROLLER_ENV);
 		await subOnly.fire("session_start", {}, subOnly.ctx({ agent: { kind: "sub" } }));
 		expect(await sessionRow(subOnly)).toBeUndefined();
@@ -171,7 +174,7 @@ describe("the controller's standing rules", () => {
 	const heads = (entry: { id: number; at: number }): string => `S${entry.id} · ${stamp(entry.at)}`;
 	const ONE_PLAIN = "1 other entry stands: read it with `scratchpad search` before you act on what you remember.";
 	const padFor = async (rig: Rig, towerId = rig.space) => {
-		const { token } = await mintTokenFile(rig.server!.running, { role: "controller", tower_id: towerId, terminal_key: "t1" });
+		const { token } = await mintTokenFile(rig.server!.running, { role: "controller", tower_id: towerId });
 		return createClient({ baseUrl: rig.server!.running.url, token }).scratchpad;
 	};
 
@@ -205,7 +208,7 @@ describe("the controller's standing rules", () => {
 
 	test("a rule of another tower does not show", async () => {
 		const rig = await boot(CONTROLLER_ENV);
-		const otherTower = (await rig.server!.admin.agents.createTower({ place_key: BRAVO.main, folder: BRAVO.main, label: BRAVO.label })).id;
+		const otherTower = (await rig.server!.admin.agents.createTower({ place_key: BRAVO.main, label: BRAVO.label })).id;
 		await (await padFor(rig, otherTower)).create(otherTower, { text: "Rule of another tower.", standing_rule: true });
 		expect(await turn(rig)).toEqual({ systemPrompt: ["omp's prompt", NO_RULES] });
 	});

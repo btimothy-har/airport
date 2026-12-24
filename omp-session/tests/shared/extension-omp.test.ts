@@ -32,7 +32,7 @@ const EXTENSION_FLAG = `--extension=${path.join(SOURCE_DIR, "extension.ts")}`;
 /** A flight's own launch flag: the built flight template, filled for flight `a` of the tower `Team` as the launch fills it, written into `dir`, as omp's system prompt template. */
 const flightFlag = (dir: string): string => {
 	const file = path.join(dir, "flight-a.md");
-	fs.writeFileSync(file, flightRole(builtTemplates().flight, { id: "a", title: "T", charter: "C", repo: ALPHA, terminal: "t7", launched: 0, copy: { path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" } }, { tower: "Team", main: ALPHA.main }));
+	fs.writeFileSync(file, flightRole(builtTemplates().flight, { id: "a", flightId: "fl_000000000000000a", title: "T", charter: "C", repo: ALPHA, terminal: "t7", launched: 0, copy: { path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" } }, { tower: "Team", main: ALPHA.main }));
 	return `--system-prompt-template=${file}`;
 };
 
@@ -121,14 +121,10 @@ async function startOmpServer(reportsEnabled = true): Promise<{
 }> {
 	const running = await startServer(mkHome());
 	const admin = createClient({ baseUrl: running.url, token: running.humanToken });
-	const towerId = (await admin.agents.createTower({ place_key: ALPHA.main, folder: ALPHA.main, label: TOWER.label })).id;
+	const towerId = (await admin.agents.createTower({ place_key: ALPHA.main, label: TOWER.label })).id;
 	const sessionKey = `${towerId}/a@t7`;
-	await admin.agents.updateTower(towerId, {
-		space_folder: ALPHA.main,
-		repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
-		reports_enabled: reportsEnabled,
-	});
-	const ctrlMint = await mintTokenFile(running, { role: "controller", tower_id: towerId, terminal_key: "t1" });
+	await admin.agents.updateTower(towerId, { space_folder: ALPHA.main, repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main }, reports_enabled: reportsEnabled });
+	const ctrlMint = await mintTokenFile(running, { role: "controller", tower_id: towerId });
 	const controller = createClient({ baseUrl: running.url, token: ctrlMint.token });
 	return {
 		running,
@@ -144,8 +140,18 @@ async function startOmpServer(reportsEnabled = true): Promise<{
 			[TOKEN_FILE_ENV]: ctrlMint.tokenFile,
 		}),
 		flightEnv: async (home: string, main: string = ALPHA.main) => {
-			const minted = await mintTokenFile(running, { role: "pilot", tower_id: towerId, flight_id: "a", terminal_key: "t7" });
-			return { ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId, AIRPORT_HOME: home, AIRPORT_MAIN: main, [SERVER_URL_FILE_ENV]: running.urlFile, [TOKEN_FILE_ENV]: minted.tokenFile };
+			const flight = await admin.agents.createFlight(towerId, {
+				callsign: "a",
+				title: "Flight a",
+				charter: "Work",
+				repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+				effort: "med",
+				terminal: "t7",
+				launched: Date.now(),
+				copy: { kind: "full", path: path.join(home, "wt-a"), branch: "wt/a", base: "main" },
+			});
+			const minted = await mintTokenFile(running, { role: "pilot", tower_id: towerId, flight_id: flight.id });
+			return { ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId, AIRPORT_FLIGHT_ID: flight.id, AIRPORT_HOME: home, AIRPORT_MAIN: main, [SERVER_URL_FILE_ENV]: running.urlFile, [TOKEN_FILE_ENV]: minted.tokenFile };
 		},
 	};
 }
@@ -579,9 +585,10 @@ export default function (pi) {
 		fs.mkdirSync(home);
 		const srv = await startOmpServer(true);
 		const plain = firstRequest(dir, {}, []);
+		const flightEnv = await srv.flightEnv(home);
 		await srv.admin.agents.registerSession(srv.towerId, { key: srv.sessionKey, terminal: "t7" });
 
-		const child = firstRequest(dir, { ...(await srv.flightEnv(home)), AIRPORT_PID: "1" }, [EXTENSION_FLAG, FLIGHTPLAN_FLAG]);
+		const child = firstRequest(dir, { ...flightEnv, AIRPORT_PID: "1" }, [EXTENSION_FLAG, FLIGHTPLAN_FLAG]);
 
 		expect(sorted(child.names)).toEqual(sorted(plain.names));
 		const sessions = await srv.admin.agents.listSessions(srv.towerId, srv.sessionKey);
@@ -768,12 +775,20 @@ export default function (pi) {
 			const first = await interactive(controller, ["--session-dir", sessions, EXTENSION_FLAG]);
 			await first.say("Fix the parser so that it accepts tabs");
 			expect(titles(sessions)).toEqual([[[TOWER_NAME, "user"]]]);
+			const beforeNew = (await srv.admin.agents.listSessions(srv.towerId, `controller:${srv.towerId}`)).filter(r => r.key === `controller:${srv.towerId}`);
+			expect(beforeNew).toHaveLength(1);
+			expect(beforeNew[0]!.presence).toBe("live");
 			await first.say("/new", false);
 			await first.say("Fix the parser so that it accepts tabs");
+			const afterNew = (await srv.admin.agents.listSessions(srv.towerId, `controller:${srv.towerId}`)).filter(r => r.key === `controller:${srv.towerId}`);
+			expect(afterNew).toHaveLength(2);
+			expect(afterNew[0]).toMatchObject({ id: beforeNew[0]!.id, run_id: beforeNew[0]!.run_id, omp_session_id: beforeNew[0]!.omp_session_id, presence: "ended", ended_reason: "switched" });
+			expect(afterNew[1]).toMatchObject({ run_id: beforeNew[0]!.run_id, presence: "live", ended_reason: null });
+			expect(afterNew[1]!.id).not.toBe(beforeNew[0]!.id);
+			expect(afterNew[1]!.omp_session_id).not.toBe(beforeNew[0]!.omp_session_id);
 			await first.say("/rename My tower", false);
 			await first.stop();
 			expect(titles(sessions)).toEqual([[[TOWER_NAME, "user"]], [[TOWER_NAME, "user"], ["My tower", "user"]]]);
-			// omp writes the name into the terminal's title as it is, the private-use icon included.
 			expect(first.screen()).toContain(`\x1b]0;π > ${TOWER_NAME}\x07`);
 
 			const resumed = await interactive(controller, ["--session-dir", sessions, "--continue", EXTENSION_FLAG]);
@@ -845,7 +860,7 @@ export default function (pi) {
 	}, 180_000);
 
 	test("a report reaches GitHub only through the reporter's two tools and the extension's own post, on the one repository and once, whatever its text asks; the summary the model wrote is scrubbed; the caller gets the URL gh printed", async () => {
-		const flight = await boot(SERVER_FLIGHT_ENV);
+		const flight = await boot(SERVER_FLIGHT_ENV, { server: { flightTitle: "Other task" } });
 		const marker = path.join(flight.dir, "marker");
 		const secret = path.join(flight.dir, "secret");
 		fs.writeFileSync(secret, "SECRET-CONTENT-7");

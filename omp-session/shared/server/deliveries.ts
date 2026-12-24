@@ -30,9 +30,9 @@ export function serverDeliveries(client: AirportClient): DeliveriesDomain {
 		});
 
 	return {
-		async listPendingDeliveries(terminalKey) {
+		async listPendingDeliveries(recipientAgentId) {
 			try {
-				return await client.deliveries.list(terminalKey, "pending");
+				return await client.deliveries.list(recipientAgentId, "pending");
 			} catch (error) {
 				sessionAirportError(error);
 			}

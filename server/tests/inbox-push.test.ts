@@ -97,7 +97,7 @@ async function req<T>(url: string, token: string, init: RequestInit = {}): Promi
 async function createTower(baseUrl: string, humanToken: string, place_key: string): Promise<string> {
 	const res = await req<{ id: string }>(`${baseUrl}/api/v1/towers`, humanToken, {
 		method: "POST",
-		body: JSON.stringify({ place_key, folder: place_key }),
+		body: JSON.stringify({ place_key}),
 	});
 	expect(res.status).toBe(201);
 	return res.body.id;
@@ -109,14 +109,18 @@ async function mintToken(
 	role: "controller" | "pilot",
 	tower_id: string,
 	flight_id?: string,
+	flightOpts?: { title?: string; terminal?: string },
 ): Promise<string> {
+	let resolvedFlightId: string | null = flight_id ?? null;
+	if (role === "pilot" && flight_id) {
+		resolvedFlightId = await putTestFlight(baseUrl, humanToken, tower_id, flight_id, flightOpts);
+	}
 	const res = await req<{ token_file: string }>(`${baseUrl}/api/v1/tokens`, humanToken, {
 		method: "POST",
 		body: JSON.stringify({
 			role,
 			tower_id,
-			flight_id: flight_id ?? null,
-			terminal_key: role === "controller" ? `controller:${tower_id}` : "p1",
+			flight_id: resolvedFlightId,
 		}),
 	});
 	expect(res.status).toBe(201);
@@ -185,26 +189,23 @@ describe("pushed controller inbox unread count", () => {
 		const t2 = await createTower(url, humanToken, "/work/p2");
 		const ctrl1 = await mintToken(url, humanToken, "controller", t1);
 		const ctrl2 = await mintToken(url, humanToken, "controller", t2);
-		const pilot1 = await mintToken(url, humanToken, "pilot", t1, "f1");
+		const MARKER = "MARKER-SECRET-99999";
+		const pilot1 = await mintToken(url, humanToken, "pilot", t1, "f1", { title: MARKER, terminal: "p1" });
 
 		const sCtrl1 = await openSseFrames(`${url}/api/v1/events?tower_id=${t1}&scope=inbox_unread_updated`, ctrl1);
 		const sCtrl2 = await openSseFrames(`${url}/api/v1/events?tower_id=${t2}&scope=inbox_unread_updated`, ctrl2);
 		const sPilot1 = await openSseFrames(`${url}/api/v1/events?tower_id=${t1}&scope=inbox_unread_updated`, pilot1);
-
-		const MARKER = "MARKER-SECRET-99999";
-
 		// 1. Ticket update
 		expect(
 			(
 				await req(`${url}/api/v1/tickets`, pilot1, {
 					method: "POST",
-					body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: MARKER, body: MARKER }),
+					body: JSON.stringify({ place_key: "/work/p1", title: MARKER, body: MARKER }),
 				})
 			).status,
 		).toBe(201);
 
 		// 2. Pilot direct message to controller
-		await putTestFlight(url, humanToken, t1, "f1", { title: MARKER, terminal: "p1" });
 		await sendDirectMessage(url, pilot1, t1, "controller", MARKER);
 
 		// 3. Flight ended condition
@@ -245,7 +246,6 @@ describe("pushed controller inbox unread count", () => {
 		const t1 = await createTower(url, humanToken, "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", t1);
 		const pilot = await mintToken(url, humanToken, "pilot", t1, "f1");
-		await putTestFlight(url, humanToken, t1, "f1");
 		const sse = await openSseFrames(`${url}/api/v1/events?tower_id=${t1}&scope=inbox_unread_updated`, ctrl);
 
 		await sendDirectMessage(url, pilot, t1, "controller", "hi");
@@ -321,7 +321,7 @@ describe("pushed controller inbox unread count", () => {
 			(
 				await req(`${url}/api/v1/tickets`, pilot1, {
 					method: "POST",
-					body: JSON.stringify({ place_key: "/work/shared", place_label: "Shared", title: "shared item", body: "d" }),
+					body: JSON.stringify({ place_key: "/work/shared", title: "shared item", body: "d" }),
 				})
 			).status,
 		).toBe(201);
@@ -345,7 +345,6 @@ describe("pushed controller inbox unread count", () => {
 		const ctrl = await mintToken(first.url, first.humanToken, "controller", t1);
 		const pilot = await mintToken(first.url, first.humanToken, "pilot", t1, "f1");
 		const marker = "SECRET_RESTART_MARKER_7391";
-		await putTestFlight(first.url, first.humanToken, t1, "f1");
 		await sendDirectMessage(first.url, pilot, t1, "controller", `unread ${marker}`);
 		first.proc.kill("SIGTERM");
 		await first.proc.exited;
@@ -398,7 +397,6 @@ describe("pushed controller inbox unread count", () => {
 		const t1 = await createTower(url, humanToken, "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", t1);
 		const pilot = await mintToken(url, humanToken, "pilot", t1, "f1");
-		await putTestFlight(url, humanToken, t1, "f1");
 
 		// Zero unread: connecting controller gets nothing.
 		const sZero = await openSseFrames(`${url}/api/v1/events?tower_id=${t1}&scope=inbox_unread_updated`, ctrl);
@@ -411,7 +409,7 @@ describe("pushed controller inbox unread count", () => {
 		const markerMsg = "SECRET_OFFLINE_MSG_9932";
 		const filed = await req<{ id: number }>(`${url}/api/v1/tickets`, pilot, {
 			method: "POST",
-			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: markerTicket, body: markerTicket }),
+			body: JSON.stringify({ place_key: "/work/p1", title: markerTicket, body: markerTicket }),
 		});
 		expect(filed.status).toBe(201);
 		await sendDirectMessage(url, pilot, t1, "controller", markerMsg);

@@ -259,7 +259,7 @@ impl PlanCheckCoordinator {
 
     pub(crate) fn flight_worktree(&self, owner: &PlanOwner) -> Result<PathBuf, StoreError> {
         let (Some(tower_id), Some(flight_id)) =
-            (owner.tower_id.as_deref(), owner.flight_id.as_deref())
+            (owner.tower_id.as_deref(), owner.flight_id.as_ref())
         else {
             return Err(StoreError::Internal(
                 "plan missing tower or flight scope".into(),
@@ -268,7 +268,7 @@ impl PlanCheckCoordinator {
         let flights = flights_store::list_flights(&self.store, tower_id)?;
         let flight = flights
             .into_iter()
-            .find(|f| f.callsign.as_str() == flight_id)
+            .find(|f| f.id == *flight_id)
             .ok_or_else(|| {
                 StoreError::NotFound(format!("flight {flight_id} not found in tower {tower_id}"))
             })?;

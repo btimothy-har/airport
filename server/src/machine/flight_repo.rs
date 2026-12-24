@@ -35,7 +35,7 @@ fn place_of(tower: &Tower, label: &str) -> PlaceRef {
     if let Some(repo) = &tower.repo {
         return repo.clone();
     }
-    let folder = tower.folder.as_str();
+    let folder = tower.place_key.as_str();
     PlaceRef {
         key: format!("folder:{folder}"),
         label: label.to_string(),
@@ -216,9 +216,7 @@ mod tests {
         Tower {
             id: "tw_home".into(),
             place_key: s.clone(),
-            folder: s.clone(),
             label: "home".into(),
-            controller_terminal_key: None,
             ended_at: None,
             reports_enabled: false,
             created_at: 1,

@@ -192,7 +192,6 @@ export async function createCliFixture(options: { server?: boolean } = {}): Prom
 								role: "controller",
 								tower_id: space,
 								flight_id: null,
-								terminal_key: env.HC_TERMINAL_ID ?? `controller:${space}`,
 							});
 							tok = minted.token_file;
 							ctrlTokens.set(space, tok);

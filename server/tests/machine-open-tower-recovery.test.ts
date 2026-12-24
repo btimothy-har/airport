@@ -38,7 +38,7 @@ describe("POST /api/v1/machine/towers/open — adoption, relaunch, rollback, loc
 		});
 		await standIn.waitConnected();
 
-		const adoptRes = await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: repo, folder: repo });
+		const adoptRes = await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: repo });
 		expect(adoptRes.status).toBe(201);
 		const adoptId = (await readJson<{ id: string }>(adoptRes)).id;
 		const rolePath = path.join(airportHome, "spaces", adoptId, "controller.md");
@@ -160,7 +160,7 @@ describe("POST /api/v1/machine/towers/open — adoption, relaunch, rollback, loc
 		expect(await listCtrlTokens(twId)).toEqual([]);
 
 		// 3. Reused token whose claim is taken in this call: tab.new fails -> claim released, symlink & token kept.
-		const reused = await mintTokenFile(srv, { role: "controller", tower_id: twId, flight_id: null, terminal_key: `controller:${twId}` });
+		const reused = await mintTokenFile(srv, { role: "controller", tower_id: twId, flight_id: null });
 		fs.mkdirSync(path.dirname(tokenLink), { recursive: true });
 		fs.symlinkSync(reused.tokenFile, tokenLink);
 		expect((await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {})).status).toBe(502);

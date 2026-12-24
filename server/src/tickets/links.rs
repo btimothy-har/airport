@@ -1,4 +1,5 @@
 use crate::store::{StoreError, internal};
+use crate::tickets::actors::{ActorRef, actor_display_sql};
 use crate::tickets::contract::{TicketLink, TicketLinkKind};
 use rusqlite::{Connection, params};
 
@@ -8,13 +9,16 @@ CREATE TABLE IF NOT EXISTS ticket_links (
     ticket_id INTEGER NOT NULL REFERENCES tickets(id),
     kind TEXT NOT NULL CHECK (kind IN ('branch', 'pull')),
     value TEXT NOT NULL CHECK (length(trim(value)) > 0),
-    author TEXT NOT NULL,
+    author_kind TEXT NOT NULL CHECK (author_kind IN ('agent', 'human', 'program')),
+    author_agent_id TEXT REFERENCES agents(id) ON DELETE RESTRICT,
     update_id INTEGER REFERENCES ticket_updates(id),
-    at INTEGER NOT NULL
+    at INTEGER NOT NULL,
+    CHECK (
+        (author_kind = 'agent' AND author_agent_id IS NOT NULL)
+        OR (author_kind IN ('human', 'program') AND author_agent_id IS NULL)
+    )
 );
 CREATE INDEX IF NOT EXISTS idx_ticket_links_ticket ON ticket_links (ticket_id, kind, id);";
-
-pub(crate) const TICKET_SELECT: &str = "t.id, t.place_key, t.place_label, t.title, t.body, t.state, t.rank, t.filed_by, t.holder, t.holder_flight, t.assigned_to, t.claimed_at, (SELECT l.value FROM ticket_links l WHERE l.ticket_id = t.id AND l.kind = 'branch' ORDER BY l.id DESC LIMIT 1), (SELECT l.value FROM ticket_links l WHERE l.ticket_id = t.id AND l.kind = 'pull' ORDER BY l.id DESC LIMIT 1), t.closed_as, t.parent, t.created_at, t.updated_at";
 
 pub fn link_kind_to_str(k: TicketLinkKind) -> &'static str {
     match k {
@@ -40,53 +44,65 @@ pub(crate) fn insert_link_tx(
     ticket_id: i64,
     kind: TicketLinkKind,
     value: &str,
-    author: &str,
+    author: &ActorRef,
     update_id: Option<i64>,
     at: i64,
 ) -> Result<TicketLink, StoreError> {
     conn.execute(
-        "INSERT INTO ticket_links (ticket_id, kind, value, author, update_id, at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO ticket_links (ticket_id, kind, value, author_kind, author_agent_id, update_id, at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             ticket_id,
             link_kind_to_str(kind),
             value,
-            author,
+            author.kind_str(),
+            author.agent_id(),
             update_id,
             at
         ],
     )
     .map_err(internal)?;
+    let id = conn.last_insert_rowid();
+    conn.query_row(
+        &format!("SELECT {LINK_SELECT} {LINK_FROM} WHERE l.id = ?1"),
+        params![id],
+        row_to_link,
+    )
+    .map_err(internal)
+}
+
+const LINK_SELECT: &str = concat!(
+    "l.id, l.ticket_id, l.kind, l.value, ",
+    actor_display_sql!("l.author_kind", "la", "lf", "last"),
+    ", l.update_id, l.at"
+);
+
+const LINK_FROM: &str = "
+    FROM ticket_links l
+    LEFT JOIN agents la ON la.id = l.author_agent_id
+    LEFT JOIN agent_state last ON last.agent_id = la.id
+    LEFT JOIN flights lf ON lf.id = la.flight_id";
+
+fn row_to_link(r: &rusqlite::Row<'_>) -> rusqlite::Result<TicketLink> {
     Ok(TicketLink {
-        id: conn.last_insert_rowid(),
-        ticket_id,
-        kind,
-        value: value.to_string(),
-        author: author.to_string(),
-        update_id,
-        at,
+        id: r.get(0)?,
+        ticket_id: r.get(1)?,
+        kind: str_to_link_kind(&r.get::<_, String>(2)?)?,
+        value: r.get(3)?,
+        author: r.get(4)?,
+        update_id: r.get(5)?,
+        at: r.get(6)?,
     })
 }
 
 pub(crate) fn links_of(conn: &Connection, ticket_id: i64) -> Result<Vec<TicketLink>, StoreError> {
     let mut stmt = conn
-        .prepare(
-            "SELECT id, ticket_id, kind, value, author, update_id, at
-             FROM ticket_links WHERE ticket_id = ?1 ORDER BY id ASC",
-        )
+        .prepare(&format!(
+            "SELECT {LINK_SELECT} {LINK_FROM} WHERE l.ticket_id = ?1 ORDER BY l.id ASC"
+        ))
         .map_err(internal)?;
-    stmt.query_map(params![ticket_id], |r| {
-        Ok(TicketLink {
-            id: r.get(0)?,
-            ticket_id: r.get(1)?,
-            kind: str_to_link_kind(&r.get::<_, String>(2)?)?,
-            value: r.get(3)?,
-            author: r.get(4)?,
-            update_id: r.get(5)?,
-            at: r.get(6)?,
-        })
-    })
-    .map_err(internal)?
-    .collect::<Result<Vec<_>, _>>()
-    .map_err(internal)
+    stmt.query_map(params![ticket_id], row_to_link)
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)
 }

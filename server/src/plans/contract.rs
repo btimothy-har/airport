@@ -25,7 +25,7 @@ pub struct NewFlightPlanStep {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CreateFlightPlanRequest {
-    pub flight_id: String,
+    pub flight_id: airport_protocol::FlightId,
     #[schema(max_length = 4000)]
     pub base: String,
     #[schema(min_items = 1)]
@@ -40,7 +40,9 @@ pub struct CreateFlightPlanRequest {
 pub struct PlanEventData {
     pub plan_id: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub flight_id: Option<String>,
+    pub flight_id: Option<airport_protocol::FlightId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callsign: Option<airport_protocol::Callsign>,
     pub state: PlanState,
     pub holds: i64,
 }

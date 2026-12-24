@@ -33,20 +33,22 @@ export function renderDelivery(delivery: Delivery): RenderResult {
 		}
 		case "direct":
 		case "plan_hold": {
-			const badSender =
-				typeof delivery.sender !== "string" ||
-				(delivery.kind === "plan_hold" ? delivery.sender !== CONTROLLER_SENDER : unfitSender(delivery.sender));
+			const { sender, sender_flight_id } = delivery;
+			if (typeof sender !== "string") return { ok: false, reason: "with a sender it does not know" };
+			const label = delivery.kind === "direct" && delivery.sender_kind === "pilot" && sender_flight_id
+				? `${sender} (${sender_flight_id})`
+				: sender;
+			const badSender = delivery.kind === "plan_hold" ? label !== CONTROLLER_SENDER : unfitSender(label);
 			if (badSender) return { ok: false, reason: "with a sender it does not know" };
 			if (typeof delivery.payload !== "string") {
 				return { ok: false, reason: "with a payload it does not understand" };
 			}
 			const fault = textFault(delivery.payload);
 			if (fault) return { ok: false, reason: fault };
-			return { ok: true, message: envelope(delivery.sender, delivery.nonce, delivery.payload) };
+			return { ok: true, message: envelope(label, delivery.nonce, delivery.payload) };
 		}
 		case "assignment": {
-			// The server's ticket-assign route sets sender to `controller:<tower_id>`, whereas direct controller creates use `"controller"`.
-			if (delivery.sender !== CONTROLLER_SENDER && delivery.sender !== `${CONTROLLER_SENDER}:${delivery.tower_id}`) {
+			if (delivery.sender !== CONTROLLER_SENDER) {
 				return { ok: false, reason: "with a sender it does not know" };
 			}
 			if (typeof delivery.payload !== "object" || delivery.payload === null || Array.isArray(delivery.payload)) {
@@ -73,7 +75,7 @@ export function renderDelivery(delivery: Delivery): RenderResult {
 const isConflict = (error: unknown): boolean => error instanceof AirportError && error.kind === "conflict";
 
 export function createServerMailbox(s: AirportSession, hooks?: { onRunEnded?: () => void }) {
-	const { pi, space, terminal, store } = s;
+	const { pi, space, store } = s;
 	let session: ExtensionContext | undefined;
 	let stream: EventStream | undefined;
 	let generation = 0;
@@ -82,7 +84,8 @@ export function createServerMailbox(s: AirportSession, hooks?: { onRunEnded?: ()
 	let drainAgain = false;
 	// Entries waiting on omp's `message_start` for an idle hand-off; drain claims no new row while non-empty so two plain sends never race.
 	const waiting = new Map<string, (mode?: AckMode) => void>();
-
+	// Delivery IDs already handed to omp in this process, preventing double delivery if a same-process run rotation resets a claimed plan_check before message_start.
+	const handed = new Set<number>();
 	const told = (error: unknown): void => {
 		session?.ui.notify(scrub(`the airport's mailbox: ${error instanceof Error ? error.message : String(error)}`), "error");
 	};
@@ -123,10 +126,10 @@ export function createServerMailbox(s: AirportSession, hooks?: { onRunEnded?: ()
 			else finish();
 		};
 		waiting.set(closing, end);
+		handed.add(id);
 		try {
 			pi.sendUserMessage(message, { attribution: "agent" }).catch(() => end("failed"));
 		} catch {
-			// Synchronous throw, like rejection, means omp did not take the message: ack `failed`.
 			end("failed");
 		}
 		return promise;
@@ -159,10 +162,16 @@ export function createServerMailbox(s: AirportSession, hooks?: { onRunEnded?: ()
 		draining = true;
 		try {
 			while (session && waiting.size === 0) {
-				const pending = await store.listPendingDeliveries(terminal);
+				const agentId = s.agentId;
+				if (!agentId) break;
+				const pending = await store.listPendingDeliveries(agentId);
 				if (!session) break;
 				const claimed = await claimNext(pending);
 				if (!claimed) break;
+				if (handed.has(claimed.id)) {
+					await safeAck(claimed.id, "idle_started");
+					continue;
+				}
 				const rendered = renderDelivery(claimed);
 				if (!rendered.ok) {
 					await safeAck(claimed.id, "failed");
@@ -202,8 +211,8 @@ export function createServerMailbox(s: AirportSession, hooks?: { onRunEnded?: ()
 					if (gen !== generation) return;
 					streamErrored = false;
 					if (event.type !== "delivery_created") return;
-					const data = event.data as { terminal_key?: string } | undefined;
-					if (data?.terminal_key === terminal) requestDrain();
+					const data = event.data as { recipient_agent_id?: string } | undefined;
+					if (s.agentId && data?.recipient_agent_id === s.agentId) requestDrain();
 				},
 				onResync: () => {
 					if (gen !== generation) return;

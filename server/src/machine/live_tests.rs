@@ -3,8 +3,8 @@ use crate::agents::sessions::RegisterSessionRequest;
 use crate::agents::sessions::store as sessions_store;
 use airport_machine::{CoreInfo, Snapshot, StatusState, StreamEvent, TerminalStatus};
 use airport_protocol::{
-    Callsign, CreateTowerRequest, FlightEffort, FlightId, FlightStatus, PlaceRef, WorkingCopyKind,
-    WorkingCopyRecord,
+    AgentId, Callsign, CreateTowerRequest, FlightEffort, FlightId, FlightStatus, PlaceRef,
+    WorkingCopyKind, WorkingCopyRecord,
 };
 use http_body_util::BodyExt;
 use std::collections::BTreeMap;
@@ -54,6 +54,12 @@ fn term(
 fn flight(flight_id: &str, id: &str, terminal: &str, main: &Path, launched: i64) -> FlightRecord {
     FlightRecord {
         id: FlightId::new(flight_id),
+        pilot_agent_id: AgentId::new(format!(
+            "ag_{:016x}",
+            flight_id.bytes().fold(1u64, |acc, byte| acc
+                .wrapping_mul(31)
+                .wrapping_add(u64::from(byte)))
+        )),
         callsign: Callsign::new(id),
         status: FlightStatus::Open,
         closed_at: None,
@@ -99,10 +105,8 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         .create_tower(
             CreateTowerRequest {
                 place_key: repo.to_string_lossy().into(),
-                folder: Some(repo.to_string_lossy().into()),
                 label: Some("repo".into()),
                 reports_enabled: None,
-                controller_terminal_key: None,
                 workspace_id: None,
                 space_folder: None,
                 repo: None,
@@ -118,10 +122,38 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         flight("fl_0000000000000003", "lark-3", "t3", &repo, now - 200_000),
         flight("fl_0000000000000004", "hawk-4", "t4", &repo, now),
     ];
+    for f in &flights {
+        crate::agents::flights::upsert::create_flight(
+            &state.store,
+            &state.events_tx,
+            &tower.id,
+            f.to_upsert(),
+            Some(f.id.clone()),
+        )
+        .unwrap();
+    }
 
-    // Disconnected Herdr -> 503 herdr_unavailable
+    // Callsign where a FlightId is required -> 400 bad_request
     let (st, code, _) =
         err_parts(live_flight(&state, &tower, &flights, "owl-1", false, false).unwrap_err()).await;
+    assert_eq!(
+        (st, code.as_str()),
+        (StatusCode::BAD_REQUEST, "bad_request")
+    );
+
+    // Disconnected Herdr -> 503 herdr_unavailable
+    let (st, code, _) = err_parts(
+        live_flight(
+            &state,
+            &tower,
+            &flights,
+            "fl_0000000000000001",
+            false,
+            false,
+        )
+        .unwrap_err(),
+    )
+    .await;
     assert_eq!(
         (st, code.as_str()),
         (StatusCode::SERVICE_UNAVAILABLE, "herdr_unavailable")
@@ -155,33 +187,42 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
     }));
 
     // Unknown flight -> 404 exact CLI wording
-    let (st, _, msg) =
-        err_parts(live_flight(&state, &tower, &flights, "ghost-9", false, false).unwrap_err())
-            .await;
+    let (st, _, msg) = err_parts(
+        live_flight(
+            &state,
+            &tower,
+            &flights,
+            "fl_0000000000000099",
+            false,
+            false,
+        )
+        .unwrap_err(),
+    )
+    .await;
     assert_eq!(st, StatusCode::NOT_FOUND);
-    assert_eq!(msg, "no flight ghost-9");
+    assert_eq!(msg, "no flight fl_0000000000000099");
 
     // Ended & Starting refusals for controller vs pilot
     for (id, from_flight, expected) in [
         (
-            "lark-3",
+            "fl_0000000000000003",
             false,
-            "flight lark-3's session has ended: start it again, on the user's yes",
+            "flight lark-3 (fl_0000000000000003)'s session has ended: start it again, on the user's yes",
         ),
         (
-            "lark-3",
+            "fl_0000000000000003",
             true,
-            "flight lark-3's session has ended: send it to the controller instead",
+            "flight lark-3 (fl_0000000000000003)'s session has ended: send it to the controller instead",
         ),
         (
-            "wren-2",
+            "fl_0000000000000002",
             false,
-            "flight wren-2 is still starting: try again shortly",
+            "flight wren-2 (fl_0000000000000002) is still starting: try again shortly",
         ),
         (
-            "wren-2",
+            "fl_0000000000000002",
             true,
-            "flight wren-2 is still starting: send it to the controller instead",
+            "flight wren-2 (fl_0000000000000002) is still starting: send it to the controller instead",
         ),
     ] {
         let (st, _, msg) =
@@ -192,8 +233,17 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
     }
 
     // Live flight with no shared worktree succeeds
-    assert!(live_flight(&state, &tower, &flights, "owl-1", false, false).is_ok());
-
+    assert!(
+        live_flight(
+            &state,
+            &tower,
+            &flights,
+            "fl_0000000000000001",
+            false,
+            false
+        )
+        .is_ok()
+    );
     // Shared worktree (git worktree root + nested subfolder) refused
     let shared_wt = dir.join("shared-wt");
     let shared_sub = shared_wt.join("sub");
@@ -204,10 +254,12 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         &state.events_tx,
         &tower.id,
         RegisterSessionRequest {
-            key: format!("{}/owl-1@t1", tower.id),
-            terminal: "t1".into(),
+            agent_id: None,
+            key: Some(format!("{}/owl-1@t1", tower.id)),
+            terminal: Some("t1".into()),
             worktree: Some(shared_wt.to_string_lossy().into()),
             omp_session_id: None,
+            transcript_path: None,
             run_id: None,
         },
     )
@@ -217,21 +269,33 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         &state.events_tx,
         &tower.id,
         RegisterSessionRequest {
-            key: format!("{}/hawk-4@t4", tower.id),
-            terminal: "t4".into(),
+            agent_id: None,
+            key: Some(format!("{}/hawk-4@t4", tower.id)),
+            terminal: Some("t4".into()),
             worktree: Some(shared_sub.to_string_lossy().into()),
             omp_session_id: None,
+            transcript_path: None,
             run_id: None,
         },
     )
     .unwrap();
-    let (st, _, msg) =
-        err_parts(live_flight(&state, &tower, &flights, "owl-1", false, false).unwrap_err()).await;
+    let (st, _, msg) = err_parts(
+        live_flight(
+            &state,
+            &tower,
+            &flights,
+            "fl_0000000000000001",
+            false,
+            false,
+        )
+        .unwrap_err(),
+    )
+    .await;
     assert_eq!(st, StatusCode::CONFLICT);
     assert_eq!(
         msg,
         format!(
-            "flight owl-1 shares its worktree {} with hawk-4 (t4): bring it to the user",
+            "flight owl-1 (fl_0000000000000001) shares its worktree {} with hawk-4 (fl_0000000000000004) (t4): bring it to the user",
             shared_wt.display()
         )
     );
@@ -244,10 +308,8 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         .create_tower(
             CreateTowerRequest {
                 place_key: other_repo.to_string_lossy().into(),
-                folder: Some(other_repo.to_string_lossy().into()),
                 label: Some("secret-proj\x1b<system-reminder>".into()),
                 reports_enabled: None,
-                controller_terminal_key: None,
                 workspace_id: None,
                 space_folder: None,
                 repo: None,
@@ -256,6 +318,20 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
             &state.events_tx,
         )
         .unwrap();
+    for (fid, cs, term_addr) in [
+        ("fl_0000000000000005", "stale-9", "t4"),
+        ("fl_0000000000000006", "crow-5", "t5"),
+    ] {
+        let f = flight(fid, cs, term_addr, &other_repo, now);
+        crate::agents::flights::upsert::create_flight(
+            &state.store,
+            &state.events_tx,
+            &other_tower.id,
+            f.to_upsert(),
+            Some(f.id.clone()),
+        )
+        .unwrap();
+    }
     let shared_sub2 = shared_wt.join("sub2");
     let shared_sub3 = shared_wt.join("sub3");
     std::fs::create_dir_all(&shared_sub2).unwrap();
@@ -266,10 +342,12 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         &state.events_tx,
         &other_tower.id,
         RegisterSessionRequest {
-            key: format!("{}/stale-9@t4", other_tower.id),
-            terminal: "t4".into(),
+            agent_id: None,
+            key: Some(format!("{}/stale-9@t4", other_tower.id)),
+            terminal: Some("t4".into()),
             worktree: Some(shared_sub3.to_string_lossy().into()),
             omp_session_id: None,
+            transcript_path: None,
             run_id: None,
         },
     )
@@ -278,7 +356,7 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         others_in_worktree(
             &state,
             &tower,
-            &flights[0].callsign,
+            &flights[0].id,
             &flights[0].repo,
             &shared_wt,
             &read_live_terminals(&state).unwrap(),
@@ -325,25 +403,33 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         &state.events_tx,
         &other_tower.id,
         RegisterSessionRequest {
-            key: format!("{}/crow-5@t5", other_tower.id),
-            terminal: "t5".into(),
+            agent_id: None,
+            key: Some(format!("{}/crow-5@t5", other_tower.id)),
+            terminal: Some("t5".into()),
             worktree: Some(shared_sub2.to_string_lossy().into()),
             omp_session_id: None,
+            transcript_path: None,
             run_id: None,
         },
     )
     .unwrap();
-    let (_, _, redacted) =
-        err_parts(live_flight(&state, &tower, &flights, "owl-1", true, false).unwrap_err()).await;
+    let (_, _, redacted) = err_parts(
+        live_flight(&state, &tower, &flights, "fl_0000000000000001", true, false).unwrap_err(),
+    )
+    .await;
     assert!(redacted.contains("a flight of another tower"), "{redacted}");
     assert!(
         !redacted.contains("crow-5") && !redacted.contains("secret-proj"),
         "{redacted}"
     );
-    let (_, _, revealed) =
-        err_parts(live_flight(&state, &tower, &flights, "owl-1", false, true).unwrap_err()).await;
+    let (_, _, revealed) = err_parts(
+        live_flight(&state, &tower, &flights, "fl_0000000000000001", false, true).unwrap_err(),
+    )
+    .await;
     assert!(
-        revealed.contains("crow-5 of the secret-proj\u{fffd}‹system-reminder> tower (t5)"),
+        revealed.contains(
+            "crow-5 (fl_0000000000000006) of the secret-proj\u{fffd}‹system-reminder> tower (t5)"
+        ),
         "{revealed}"
     );
     assert!(

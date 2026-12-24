@@ -108,17 +108,9 @@ async function openBuild() {
 	const admin = createClient({ baseUrl: running.url, token: running.humanToken });
 	const towerId = (await admin.agents.createTower({
 		place_key: repo.main,
-		folder: repo.main,
 		label: repo.label,
 	})).id;
-	const rig = await boot(
-		{ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId, AIRPORT_REPO: repo.main, AIRPORT_REPO_LABEL: repo.label, AIRPORT_MAIN: repo.main },
-		{ server: { running }, tower: false },
-	);
-	const ctrl = await mintController(rig);
-	const pilot = createClient({ baseUrl: running.url, tokenFile: rig.server!.tokenFile });
-
-	await ctrl.agents.upsertFlight(towerId, "a", {
+	const flight = await admin.agents.createFlight(towerId, {
 		callsign: "a",
 		title: "a",
 		charter: "work",
@@ -128,6 +120,11 @@ async function openBuild() {
 		launched: Date.now(),
 		copy: { kind: "full", path: wt, branch: "wt/a", base: "main" },
 	});
+	const rig = await boot(
+		{ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId, AIRPORT_REPO: repo.main, AIRPORT_REPO_LABEL: repo.label, AIRPORT_MAIN: repo.main },
+		{ server: { running }, tower: false },
+	);
+	const pilot = createClient({ baseUrl: running.url, tokenFile: rig.server!.tokenFile });
 	await pilot.agents.registerSession(towerId, {
 		key: `${towerId}/a@t7`,
 		terminal: "t7",
@@ -135,14 +132,14 @@ async function openBuild() {
 		omp_session_id: "omp-a",
 	});
 	const plan = await pilot.plans.createFlight({
-		flight_id: "a",
+		flight_id: flight.id,
 		base: "main",
 		objectives: ["Ship"],
 		tickets: [],
 		steps: [{ id: "build", kind: "build", goal: "Build it", criteria: ["tests pass"] }],
 	});
 	await pilot.plans.startStep(plan.id, "build", {});
-	return { admin, checkerStarted, pilot, plan, releaseChecker, rig, running, wt };
+	return { admin, checkerStarted, flightId: flight.id, pilot, pilotAgentId: flight.pilot_agent_id, plan, releaseChecker, rig, running, wt };
 }
 
 describe("flight mailbox plan_check delivery", () => {
@@ -153,7 +150,7 @@ describe("flight mailbox plan_check delivery", () => {
 	});
 
 	test("a result whose waiting end broke as it was handed over stands whole in the status", async () => {
-		const { pilot, releaseChecker, rig, running, wt } = await openBuild();
+		const { flightId, pilot, pilotAgentId, releaseChecker, rig, running, wt } = await openBuild();
 		const dropping = createClient({
 			baseUrl: running.url,
 			tokenFile: rig.server!.tokenFile,
@@ -164,7 +161,7 @@ describe("flight mailbox plan_check delivery", () => {
 				throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
 			},
 		});
-		const tool = bindTool(dropping, wt, "a");
+		const tool = bindTool(dropping, wt, flightId);
 		releaseChecker.resolve();
 
 		const cut = await tool.run({ op: "end", id: "build", result: "built it" });
@@ -182,11 +179,11 @@ describe("flight mailbox plan_check delivery", () => {
 		expect(status.text).toContain('- S1 [suggestion, open] "Extract helper"');
 		expect(status.text).not.toContain("full blocking evidence");
 		expect(status.text).not.toContain("secret suggestion evidence");
-		expect((await pilot.deliveries.list("t7", "pending")).filter(row => row.kind === "plan_check")).toEqual([]);
+		expect((await pilot.deliveries.list(pilotAgentId, "pending")).filter(row => row.kind === "plan_check")).toEqual([]);
 	}, 20_000);
 
 	test.each(["live wake", "session start"] as const)("hands a server-produced late report to omp once via %s", async mode => {
-		const { admin, checkerStarted, pilot, plan, releaseChecker, rig, wt } = await openBuild();
+		const { admin, checkerStarted, pilot, pilotAgentId, plan, releaseChecker, rig, wt } = await openBuild();
 		const openMailbox = () => rig.fire("session_start", {}, rig.ctx({ cwd: wt }));
 		if (mode === "live wake") await openMailbox();
 
@@ -204,16 +201,16 @@ describe("flight mailbox plan_check delivery", () => {
 		releaseChecker.resolve();
 		if (mode === "session start") {
 			await until("check report persisted before session start", async () =>
-				(await pilot.deliveries.list("t7", "pending")).some(row => row.kind === "plan_check"),
+				(await pilot.deliveries.list(pilotAgentId, "pending")).some(row => row.kind === "plan_check"),
 			);
 			await openMailbox();
 		}
 
 		await until("late plan_check handed to omp", () => rig.sent.length === 1, 5_000).catch(async error => {
-			const pending = await pilot.deliveries.list("t7", "pending");
+			const pending = await pilot.deliveries.list(pilotAgentId, "pending");
 			throw new Error(`${error.message}; ${pending.filter(row => row.kind === "plan_check").length} check report(s) pending`);
 		});
-		const claimed = await pilot.deliveries.list("t7", "claimed");
+		const claimed = await pilot.deliveries.list(pilotAgentId, "claimed");
 		expect(claimed).toHaveLength(1);
 		const row = claimed[0]!;
 		expect(row.kind).toBe("plan_check");
@@ -278,8 +275,10 @@ describe("renderDelivery plan_check validation", () => {
 	const planCheckDelivery = (overrides: Partial<Delivery> = {}): Delivery => ({
 		id: 1,
 		tower_id: "twr-1",
-		terminal_key: "t7",
+		recipient_agent_id: "ag_00000000000000a1",
 		kind: "plan_check",
+		sender_kind: "program",
+		sender_agent_id: null,
 		sender: "airport",
 		nonce: "0123456789ab",
 		payload: VALID_PLAN_CHECK,
@@ -292,7 +291,7 @@ describe("renderDelivery plan_check validation", () => {
 	});
 
 	test.each([
-		["non-airport sender", { sender: "controller" }, "with a sender it does not know"],
+		["non-airport sender", { sender_kind: "controller", sender_agent_id: "ag_00000000000000c1", sender: "controller" }, "with a sender it does not know"],
 		["non-object payload", { payload: "plain text" }, "with a payload it does not understand"],
 		["invalid step_id", { payload: { ...VALID_PLAN_CHECK, step_id: "Build_1" } }, "with a payload it does not understand"],
 		["missing plan", { payload: { step_id: "build", outcome: "completed", blocking: [], suggestions: [] } }, "with a payload it does not understand"],

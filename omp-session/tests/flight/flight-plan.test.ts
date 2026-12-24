@@ -128,9 +128,9 @@ async function rig(withChecker = false) {
 	const admin = createClient({ baseUrl: server.url, tokenFile: server.humanTokenFile });
 
 	const place = { key: repo, label: "alpha", main: repo };
-	const towerId = (await admin.agents.createTower({ place_key: place.key, folder: repo, label: "alpha" })).id;
+	const towerId = (await admin.agents.createTower({ place_key: place.key, label: "alpha" })).id;
 	const session = `${towerId}/a@t1`;
-	await admin.agents.upsertFlight(towerId, "a", {
+	const flight = await admin.agents.createFlight(towerId, {
 		callsign: "a",
 		title: "Nightly export",
 		charter: "Build the nightly export.",
@@ -139,7 +139,7 @@ async function rig(withChecker = false) {
 		launched: Date.now(),
 		copy: { kind: "full", path: worktree, branch: "side", base: "main" },
 	});
-	const pilotTokenFile = (await mintTokenFile(server, { role: "pilot", tower_id: towerId, flight_id: "a", terminal_key: "t1" })).tokenFile;
+	const pilotTokenFile = (await mintTokenFile(server, { role: "pilot", tower_id: towerId, flight_id: flight.id })).tokenFile;
 
 	const baseEnv: Record<string, string> = cleanHostEnv({
 		GIT_CONFIG_NOSYSTEM: "1",
@@ -158,7 +158,7 @@ async function rig(withChecker = false) {
 		rolePath,
 		flightRole(
 			builtTemplates().flight,
-			{ id: "a", title: "Nightly export", charter: "Build the nightly export.", repo: place, terminal: "t1", launched: Date.now(), copy: { path: worktree, branch: "side", base: "main" } },
+			{ id: "a", flightId: "fl_000000000000000a", title: "Nightly export", charter: "Build the nightly export.", repo: place, terminal: "t1", launched: Date.now(), copy: { path: worktree, branch: "side", base: "main" } },
 			{ tower: "alpha", main: repo },
 		),
 	);
@@ -175,7 +175,7 @@ async function rig(withChecker = false) {
 			[ompBinary, "-p", "--no-session", "--no-title", "--config", overlay, "--system-prompt-template", rolePath, "--extension", path.join(REPO_ROOT, "omp-session", "shared", "extension.ts"), "--extension", path.join(REPO_ROOT, "omp-session", "flight", "index.ts"), "--plugin-dir", path.join(REPO_ROOT, "prompts"), "Build the nightly export."],
 			{
 				cwd: worktree,
-				env: { ...baseEnv, ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: provider.url, AIRPORT_ROLE: "flight", AIRPORT_HOME: state, AIRPORT_SPACE: towerId, AIRPORT_FLIGHT: "a", AIRPORT_REPO: place.key, AIRPORT_REPO_LABEL: "alpha", AIRPORT_MAIN: repo, HC_TERMINAL_ID: "t1", [SERVER_URL_FILE_ENV]: server.urlFile, [TOKEN_FILE_ENV]: pilotTokenFile },
+				env: { ...baseEnv, ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: provider.url, AIRPORT_ROLE: "flight", AIRPORT_HOME: state, AIRPORT_SPACE: towerId, AIRPORT_FLIGHT: "a", AIRPORT_FLIGHT_ID: flight.id, AIRPORT_REPO: place.key, AIRPORT_REPO_LABEL: "alpha", AIRPORT_MAIN: repo, HC_TERMINAL_ID: "t1", [SERVER_URL_FILE_ENV]: server.urlFile, [TOKEN_FILE_ENV]: pilotTokenFile },
 				stdout: "pipe",
 				stderr: "pipe",
 			},
@@ -198,6 +198,7 @@ async function rig(withChecker = false) {
 
 	return {
 		towerId,
+		flightId: flight.id,
 		session,
 		worktree,
 		admin,
@@ -245,7 +246,7 @@ describe("a flight plan, end to end", () => {
 	}, 180_000);
 
 	test("end waits for a live checker, reports marked findings, and refuses a missing answer after restart", async () => {
-		const { worktree, admin, fly, gate, restartServer } = await rig(true);
+		const { flightId, worktree, admin, fly, gate, restartServer } = await rig(true);
 		fs.writeFileSync(path.join(worktree, "export.txt"), "nightly report\n");
 		const end = { op: "end", id: "build", result: "Wrote the nightly export." };
 		const flight = fly([
@@ -260,7 +261,7 @@ describe("a flight plan, end to end", () => {
 				throw new Error(`omp finished before the checker was polled: ${JSON.stringify(toolResultsOf(flight.provider.requests))}`);
 			}),
 		]);
-		const checking = await admin.plans.getByFlight("a");
+		const checking = await admin.plans.getByFlight(flightId);
 		expect(checking?.steps[0]?.state).toBe("checking");
 		expect(toolResultsOf(flight.provider.requests)).toHaveLength(2);
 
@@ -295,7 +296,7 @@ describe("a flight plan, end to end", () => {
 	}, 180_000);
 
 	test("a repeat end during a live check is refused 409 and a person's stop refuses the waiting end", async () => {
-		const { worktree, admin, fly, gate } = await rig(true);
+		const { flightId, worktree, admin, fly, gate } = await rig(true);
 		fs.writeFileSync(path.join(worktree, "export.txt"), "nightly report\n");
 		const end = { op: "end", id: "build", result: "Wrote the nightly export." };
 		const flight = fly([
@@ -310,7 +311,7 @@ describe("a flight plan, end to end", () => {
 				throw new Error(`omp finished before the checker was polled: ${JSON.stringify(toolResultsOf(flight.provider.requests))}`);
 			}),
 		]);
-		const checking = await admin.plans.getByFlight("a");
+		const checking = await admin.plans.getByFlight(flightId);
 		expect(checking?.steps[0]?.state).toBe("checking");
 
 		const repeat = fly([
@@ -337,14 +338,14 @@ describe("a flight plan, end to end", () => {
 	}, 180_000);
 
 	test("a suggestions-only report with a missing start tree surfaces the base note and closes on answer without re-checking", async () => {
-		const { worktree, admin, fly, gate, serverHome } = await rig(true);
+		const { flightId, worktree, admin, fly, gate, serverHome } = await rig(true);
 		fs.writeFileSync(path.join(worktree, "export.txt"), "nightly report\n");
 		const end = { op: "end", id: "build", result: "Wrote the nightly export." };
 		const flight = fly([
 			{ tool: "flightplan", input: { op: "file", base: "main", objectives: ["Ship the export"], steps: [{ step: "build", goal: "Write the export", criteria: ["Write the nightly report"] }] } },
 			{ tool: "flightplan", input: { op: "start", id: "build" } },
 			async () => {
-				const plan = await admin.plans.getByFlight("a");
+				const plan = await admin.plans.getByFlight(flightId);
 				setStepStartTree(serverHome, plan!.id, "0000000000000000000000000000000000000000");
 				return { tool: "flightplan", input: end };
 			},
