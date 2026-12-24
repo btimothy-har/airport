@@ -27,15 +27,6 @@ fn holder_of(deps: &super::ReconcileDeps, tw: &str, cs: &str, term: &str) -> Orp
 #[test]
 fn orphan_holder_guards_and_release() {
     let (dir, deps, _rx) = setup();
-    let tk_other_tower = seed_ticket(&deps, "t2/f1@p9", Some("p9"));
-
-    // Cross-tower holder cannot release under t1.
-    assert!(
-        release_orphan_holder(&deps, "t1", &holder_of(&deps, "t2", "f1", "p9"), None)
-            .unwrap()
-            .is_empty()
-    );
-    assert_eq!(ticket_state(&deps, tk_other_tower).0, "claimed");
 
     // Disconnected, live holder term, and newer-session skip refuse; gone settles.
     reg(&deps, "t1/f2@p2", "p2", "r2");

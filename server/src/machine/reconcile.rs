@@ -273,8 +273,8 @@ pub(crate) fn end_session_and_release(
     Ok(Some(released_ids))
 }
 
-/// Releases `claimed`/`blocked` tickets for an own-tower holder whose terminal is gone and which
-/// has no live or newer-than-snapshot non-ended session in `tower_id`.
+/// Releases `claimed`/`blocked` tickets for a holder selected by `find_orphan_holders` in
+/// `tower_id` whose terminal is gone and which has no live or newer-than-snapshot session.
 pub(crate) fn release_orphan_holder(
     deps: &ReconcileDeps,
     tower_id: &str,
@@ -290,17 +290,7 @@ pub(crate) fn release_orphan_holder(
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
-        let owns_flight: bool = tx
-            .query_row(
-                "SELECT 1 FROM flights WHERE id = ?1 AND tower_id = ?2",
-                params![holder.flight_id.as_str(), tower_id],
-                |_| Ok(()),
-            )
-            .optional()
-            .map_err(internal)?
-            .is_some();
-        if !owns_flight
-            || !tower_is_active(&tx, tower_id)?
+        if !tower_is_active(&tx, tower_id)?
             || deps.machine.is_settling_terminal(&holder.terminal)
             || !deps.feed.is_session_terminal_gone(
                 tower_id,

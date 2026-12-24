@@ -45,10 +45,8 @@ impl CommandRunner for SandboxRunner {
         env.push(("GIT_CONFIG_NOSYSTEM", "1".into()));
         env.push(("GIT_CONFIG_GLOBAL", "/dev/null".into()));
         let opts = RunOptions {
-            cwd: options.cwd,
             env: &env,
-            timeout: options.timeout,
-            stdin_file: options.stdin_file,
+            ..options
         };
         SystemRunner.run(program, args, opts)
     }

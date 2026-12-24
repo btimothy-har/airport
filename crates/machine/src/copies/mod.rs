@@ -241,6 +241,7 @@ pub(crate) fn git_exec(
         RunOptions {
             cwd: None,
             env: &env,
+            env_remove: &[],
             timeout,
             stdin_file,
         },
@@ -459,6 +460,12 @@ pub use remove::{PATCH_DAYS, RemoveResult, drop_fresh, remove_copy};
 
 #[cfg(test)]
 mod remove_tests;
+
+mod controller;
+pub use controller::{
+    ControllerCheckout, ControllerCheckoutState, check_controller_checkout,
+    controller_checkout_path, make_controller_checkout, remove_controller_checkout_on_abort,
+};
 
 mod partial;
 pub use partial::{PlaceSettings, ServerCopyOptions, make_copy};

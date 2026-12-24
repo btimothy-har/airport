@@ -69,55 +69,56 @@ export async function registerSession(
 	ompSessionId: string | null = null,
 	runId?: string,
 ) {
-	const { res } = await postJson(srv.url, `/api/v1/towers/${towerId}/sessions`, tok, {
+	const { res, body } = await postJson<{ id: string; agent_id: string }>(srv.url, `/api/v1/towers/${towerId}/sessions`, tok, {
 		terminal,
 		omp_session_id: ompSessionId,
 		...(runId ? { run_id: runId } : {}),
 	});
 	expect(res.status).toBe(201);
+	return body;
 }
 
 export async function mintPilot(
 	srv: RunningServer,
 	towerId: string,
-	flightId: string,
+	callsign: string,
 	terminalKey: string,
 	register = true,
 	ompSessionId: string | null = null,
-): Promise<{ token: string; key: string; flightId: string }> {
-	const key = `${towerId}/${flightId}@${terminalKey}`;
+): Promise<{ token: string; key: string; flightId: string; agentId: string; sessionId: string | null }> {
+	const key = `${towerId}/${callsign}@${terminalKey}`;
 	const putFlight = await fetch(`${srv.url}/api/v1/towers/${towerId}/flights`, {
 		method: "POST",
 		headers: { ...bearer(srv.humanToken), "content-type": "application/json" },
 		body: JSON.stringify({
-			callsign: flightId,
-			title: flightId,
+			callsign,
+			title: callsign,
 			charter: "Work",
 			terminal: terminalKey,
 			launched: 1,
 			repo: { key: "/work/project-a", label: "project-a", main: "/work/project-a" },
-			copy: { kind: "full", path: `/tmp/wt-${flightId}`, branch: `wt/${flightId}`, base: "main" },
+			copy: { kind: "full", path: `/tmp/wt-${callsign}`, branch: `wt/${callsign}`, base: "main" },
 		}),
 	});
 	expect(putFlight.status).toBe(201);
-	const fl = (await putFlight.json()) as { id: string };
+	const fl = (await putFlight.json()) as { id: string; pilot_agent_id: string };
 	const minted = await mintTokenFile(srv, {
 		role: "pilot",
 		tower_id: towerId,
 		flight_id: fl.id,
 	});
+	let sessionId: string | null = null;
 	if (register) {
-		await registerSession(srv, towerId, minted.token, terminalKey, ompSessionId);
+		const sess = await registerSession(srv, towerId, minted.token, terminalKey, ompSessionId);
+		sessionId = sess.id;
 	}
-	return { token: minted.token, key, flightId: fl.id };
+	return { token: minted.token, key, flightId: fl.id, agentId: fl.pilot_agent_id, sessionId };
 }
 
 export function checkpointPayload(
-	sessionKey: string,
 	overrides: Record<string, unknown> = {},
 ): Record<string, unknown> {
 	return {
-		session_key: sessionKey,
 		compaction_entry_id: "entry-1",
 		reason: "threshold",
 		tokens_before: 25000,
@@ -137,6 +138,6 @@ export async function setupTower(placeKey = "/work/project-a") {
 		tower_id: towerId,
 		flight_id: null,
 	});
-	await registerSession(srv, towerId, ctrl.token, ctrlTerminal, "omp-row-initial");
-	return { home, srv, towerId, ctrlKey, ctrl: ctrl.token };
+	const sess = await registerSession(srv, towerId, ctrl.token, ctrlTerminal, "omp-row-initial");
+	return { home, srv, towerId, ctrlKey, ctrl: ctrl.token, ctrlAgentId: sess.agent_id, ctrlSessionId: sess.id };
 }

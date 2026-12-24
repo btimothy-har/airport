@@ -153,9 +153,7 @@ describe("session conversation switch and set-once identity fields", () => {
 			method: "POST",
 			headers: jh(pilotTok),
 			body: JSON.stringify({
-				session_key: `${tower.id}/falcon-11@t1`,
 				flight_id: f1.id,
-				omp_session_id: "omp-1",
 				compaction_entry_id: "c-entry-1",
 				reason: "threshold",
 				tokens_before: 1000,
@@ -233,9 +231,7 @@ describe("session conversation switch and set-once identity fields", () => {
 			method: "POST",
 			headers: jh(pilotTok),
 			body: JSON.stringify({
-				session_key: `${tower.id}/falcon-11@t1`,
 				flight_id: f1.id,
-				omp_session_id: "omp-2",
 				compaction_entry_id: "c-entry-2",
 				reason: "threshold",
 				tokens_before: 2000,

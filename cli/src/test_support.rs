@@ -85,12 +85,7 @@ pub(crate) fn run_git_isolated(
     full.push("-c");
     full.push("commit.gpgsign=false");
     full.extend_from_slice(args);
-    let isolated = airport_machine::run::RunOptions {
-        cwd: opts.cwd,
-        env: &env,
-        timeout: opts.timeout,
-        stdin_file: opts.stdin_file,
-    };
+    let isolated = airport_machine::run::RunOptions { env: &env, ..opts };
     airport_machine::run::CommandRunner::run(
         &airport_machine::run::SystemRunner,
         "git",
