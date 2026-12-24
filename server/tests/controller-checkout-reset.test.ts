@@ -214,61 +214,79 @@ describe("POST /api/v1/machine/towers/{tower_id}/checkout/reset", () => {
 		expect(revoked.body.error).toBe("unauthorized");
 	});
 
-	test("returns 409 checkout_missing when checkout is absent or replaced by a non-worktree directory, failing closed", async () => {
+	test.each<{
+		name: string;
+		files: Record<string, string>;
+		sub?: string;
+		status: number;
+		code: string;
+		breakWorld: (checkout: string, repo: { origin: string; seed: string }) => void;
+		verifyUntouched: (checkout: string, headSha: string) => void;
+	}>([
+		{
+			name: "409 checkout_missing when checkout is absent",
+			files: { "README.md": "v1\n" },
+			status: 409,
+			code: "checkout_missing",
+			breakWorld: (checkout: string) => fs.rmSync(checkout, { recursive: true, force: true }),
+			verifyUntouched: (checkout: string) => expect(fs.existsSync(checkout)).toBe(false),
+		},
+		{
+			name: "409 checkout_missing when checkout is replaced by a non-worktree directory",
+			files: { "README.md": "v1\n" },
+			status: 409,
+			code: "checkout_missing",
+			breakWorld: (checkout: string) => {
+				fs.rmSync(checkout, { recursive: true, force: true });
+				fs.mkdirSync(checkout, { recursive: true });
+				fs.writeFileSync(path.join(checkout, "keep.txt"), "safe");
+			},
+			verifyUntouched: (checkout: string) => expect(fs.readFileSync(path.join(checkout, "keep.txt"), "utf8")).toBe("safe"),
+		},
+		{
+			name: "409 subfolder_missing when a nested tower subfolder disappears in the target commit",
+			files: { "web/index.txt": "v1\n", "README.md": "root\n" },
+			sub: "web",
+			status: 409,
+			code: "subfolder_missing",
+			breakWorld: (checkout: string, repo: { seed: string }) => {
+				fs.writeFileSync(path.join(checkout, "web", "index.txt"), "dirty\n");
+				commitToOrigin(
+					repo.seed,
+					() => fs.rmSync(path.join(repo.seed, "web"), { recursive: true, force: true }),
+					"remove web subfolder",
+				);
+			},
+			verifyUntouched: (checkout: string, headSha: string) => {
+				expect(git(checkout, ["rev-parse", "HEAD"])).toBe(headSha);
+				expect(fs.readFileSync(path.join(checkout, "web", "index.txt"), "utf8")).toBe("dirty\n");
+			},
+		},
+		{
+			name: "502 fetch_failed when git fetch fails",
+			files: { "README.md": "v1\n" },
+			status: 502,
+			code: "fetch_failed",
+			breakWorld: (checkout: string, repo: { origin: string }) => {
+				fs.writeFileSync(path.join(checkout, "README.md"), "dirty\n");
+				fs.rmSync(repo.origin, { recursive: true, force: true });
+			},
+			verifyUntouched: (checkout: string, headSha: string) => {
+				expect(git(checkout, ["rev-parse", "HEAD"])).toBe(headSha);
+				expect(fs.readFileSync(path.join(checkout, "README.md"), "utf8")).toBe("dirty\n");
+			},
+		},
+	])("fails closed with $name", async row => {
 		const world = await startWorldWithFolder(baseDir => {
-			const r = makeOriginRepo(baseDir, "app", { "README.md": "v1\n" });
-			return { folder: r.main, ...r };
+			const r = makeOriginRepo(baseDir, "app", row.files);
+			return { folder: row.sub ? path.join(r.main, row.sub) : r.main, ...r };
 		});
 		const checkout = world.tower.controller_checkout_path!;
-		fs.rmSync(checkout, { recursive: true, force: true });
-
-		const missing = await callReset(world.srv.url, world.towerId, world.ctrlToken);
-		expect(missing.status).toBe(409);
-		expect(missing.body.error).toBe("checkout_missing");
-
-		// Replace with an unrecognized non-worktree directory; must fail closed without touching it.
-		fs.mkdirSync(checkout, { recursive: true });
-		fs.writeFileSync(path.join(checkout, "keep.txt"), "safe");
-		const invalid = await callReset(world.srv.url, world.towerId, world.ctrlToken);
-		expect(invalid.status).toBe(409);
-		expect(invalid.body.error).toBe("checkout_missing");
-		expect(fs.readFileSync(path.join(checkout, "keep.txt"), "utf8")).toBe("safe");
-	});
-
-	test("returns 409 subfolder_missing before mutating when a nested-folder tower's subfolder disappears in target commit", async () => {
-		const world = await startWorldWithFolder(baseDir => {
-			const r = makeOriginRepo(baseDir, "app", { "web/index.txt": "v1\n", "README.md": "root\n" });
-			return { folder: path.join(r.main, "web"), ...r };
-		});
-		const checkout = world.tower.controller_checkout_path!;
-		fs.writeFileSync(path.join(checkout, "web", "index.txt"), "dirty\n");
-
-		commitToOrigin(
-			world.repo.seed!,
-			() => fs.rmSync(path.join(world.repo.seed!, "web"), { recursive: true, force: true }),
-			"remove web subfolder",
-		);
+		row.breakWorld(checkout, { origin: world.repo.origin!, seed: world.repo.seed! });
 
 		const res = await callReset(world.srv.url, world.towerId, world.ctrlToken);
-		expect(res.status).toBe(409);
-		expect(res.body.error).toBe("subfolder_missing");
-		expect(git(checkout, ["rev-parse", "HEAD"])).toBe(world.repo.headSha!);
-		expect(fs.readFileSync(path.join(checkout, "web", "index.txt"), "utf8")).toBe("dirty\n");
-	});
-
-	test("returns 502 fetch_failed and leaves checkout untouched when git fetch fails", async () => {
-		const world = await startWorldWithFolder(baseDir => {
-			const r = makeOriginRepo(baseDir, "app", { "README.md": "v1\n" });
-			return { folder: r.main, ...r };
-		});
-		const checkout = world.tower.controller_checkout_path!;
-		fs.writeFileSync(path.join(checkout, "README.md"), "dirty\n");
-		fs.rmSync(world.repo.origin!, { recursive: true, force: true });
-
-		const res = await callReset(world.srv.url, world.towerId, world.ctrlToken);
-		expect(res.status).toBe(502);
-		expect(res.body.error).toBe("fetch_failed");
-		expect(git(checkout, ["rev-parse", "HEAD"])).toBe(world.repo.headSha!);
-		expect(fs.readFileSync(path.join(checkout, "README.md"), "utf8")).toBe("dirty\n");
+		expect(res.status).toBe(row.status);
+		expect(res.body.error).toBe(row.code);
+		row.verifyUntouched(checkout, world.repo.headSha!);
 	});
 });
