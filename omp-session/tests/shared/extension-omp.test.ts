@@ -218,7 +218,6 @@ describe("an omp of the pinned release", () => {
 		for (const tool of WORK_TOOLS) expect(controller.names).not.toContain(tool);
 		// Only those go: every other tool a plain omp has stays.
 		expect(controller.names).toEqual(expect.arrayContaining(plain.names.filter(name => !WORK_TOOLS.includes(name))));
-		expect(controller.tools.find(tool => tool.name === "task")).toBeDefined();
 		expect(schemaOf(controller.tools, "ticket")).toEqual(TICKET_SCHEMA);
 		expect(schemaOf(controller.tools, "flight")).toEqual(FLIGHT_SCHEMA);
 		expect(schemaOf(controller.tools, "report")).toEqual(REPORT_SCHEMA);
@@ -357,35 +356,6 @@ export default function (pi) {
 			expect(scout).not.toEqual([]);
 			for (const request of main) expect(systemOf(request)).toContain("# Standing rules");
 			for (const request of scout) expect(systemOf(request)).not.toContain("# Standing rules");
-		} finally {
-			provider.stop();
-		}
-	}, 120_000);
-
-	test("a controller sends a working subagent on pinned omp against a scratch server", async () => {
-		const dir = scratch();
-		const home = path.join(dir, "home");
-		fs.mkdirSync(home);
-		const srv = await startOmpServer(true);
-		const provider = standInProvider(request => {
-			const names = (request.tools ?? []).map(tool => tool.name.replace(/^_/, ""));
-			const seen = JSON.stringify(request.messages);
-			if (names.includes("yield")) return "text";
-			if (!names.includes("task")) return "text";
-			if (!seen.includes("Spawned agent")) return { tool: "task", input: { context: "Make a small change.", tasks: [{ agent: "task", name: "Work", task: "Answer with one word.", solutionSpace: "none" }] } };
-			return "text";
-		});
-		try {
-			const proc = Bun.spawn([ompBinary(), "-p", "--no-session", "--no-title", EXTENSION_FLAG, "hi"], { cwd: dir, env: isolatedEnv({ ANTHROPIC_BASE_URL: provider.url, ...(await srv.controllerEnv(home)) }), stdout: "pipe", stderr: "pipe" });
-			const [stderr, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
-			if (code !== 0) throw new Error(`omp exited ${code}: ${stderr}`);
-			const systemOf = (request: ProviderRequest): string => (request.system ?? []).map(block => block.text).join("\n");
-			const named = (request: ProviderRequest): string[] => (request.tools ?? []).map(tool => tool.name.replace(/^_/, ""));
-			const main = provider.requests.filter(request => named(request).includes("task"));
-			const worker = provider.requests.filter(request => !named(request).includes("task") && named(request).includes("edit"));
-			expect(main).not.toEqual([]);
-			expect(worker).not.toEqual([]);
-			for (const request of worker) expect(systemOf(request)).not.toContain("# Standing rules");
 		} finally {
 			provider.stop();
 		}

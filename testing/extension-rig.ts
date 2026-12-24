@@ -548,7 +548,6 @@ export async function boot(
 		},
 		registerTool: (tool: Tool) => rig.tools.push(tool),
 		registerCommand: (name: string, command: Command) => rig.commands.set(name, command),
-		getAllTools: () => [],
 		getActiveTools: () => [...rig.active],
 		setActiveTools: async (names: string[]) => {
 			rig.active = [...names];

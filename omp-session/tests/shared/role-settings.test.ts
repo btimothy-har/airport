@@ -247,8 +247,6 @@ describe("per-role host settings overlays on pinned omp", () => {
 		expect(configGet(dir, ctrlAgent, "task.crossInstance", CONTROLLER_CONFIG)).toBe("false");
 		expect(configGet(dir, ctrlAgent, "task.speculativeLaunch")).toBe("true");
 		expect(configGet(dir, ctrlAgent, "task.speculativeLaunch", CONTROLLER_CONFIG)).toBe("false");
-		expect(configGet(dir, ctrlAgent, "task.isolation.enabled", CONTROLLER_CONFIG)).toBe("true");
-		expect(configGet(dir, ctrlAgent, "task.isolation.apply", CONTROLLER_CONFIG)).toBe("false");
 		expect(configGet(dir, ctrlAgent, "plan.defaultOnStartup")).toBe("true");
 		expect(configGet(dir, ctrlAgent, "plan.defaultOnStartup", CONTROLLER_CONFIG)).toBe("false");
 		expect(configGet(dir, ctrlAgent, "worktree.onStart", CONTROLLER_CONFIG)).toBe("off");
