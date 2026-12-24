@@ -195,8 +195,9 @@ describe("POST /api/v1/machine/towers/open — adoption, relaunch, rollback, loc
 		const endRes = await endPromise;
 		expect(endRes.status).toBe(200);
 		expect(await listClaims()).toEqual([]);
-		// The detached open task finished saving controller and splitting panes before end_tower acquired the lock.
-		expect(shim.readLog().some(l => l.startsWith("do pane.split"))).toBe(true);
+		// The detached open task finished saving controller and moving the tab before end_tower acquired the lock.
+		expect(shim.readLog().some(l => l.startsWith("do tab.move"))).toBe(true);
+		expect(shim.readLog().some(l => l.startsWith("do pane.split"))).toBe(false);
 
 		// 5. Already-held claim preserved when ownShell relaunch fails at write_role.
 		shim.setBlock(null, null, null);

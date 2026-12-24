@@ -341,7 +341,6 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		shim.setNextTerm("t11");
 		await standIn.syncSnapshot(
 			[
-				{ address: "t-companion", state: "live", labels: {}, argv: ["zsh"], cwd: repo },
 				{ address: "t10", state: "live", labels: {}, pid: 42, status: null, foreground: { pid: 42, name: "zsh", argv: ["zsh"], cwd: repo } },
 			],
 			3,

@@ -1,6 +1,6 @@
 # Airport
 
-The airport is for people who run several coding agents at once and want one of them to coordinate the rest. It extends Herdr (a terminal workspace manager): where you ask for it, a workspace gets a `tower` tab with a controller agent on top and a shell below. You tell the controller what you want. It writes the work down as tickets and hands them to flights, agents that each work in a copy of your repository of their own.
+The airport is for people who run several coding agents at once and want one of them to coordinate the rest. It extends Herdr (a terminal workspace manager): where you ask for it, a workspace gets a `tower` tab with a controller agent. You tell the controller what you want. It writes the work down as tickets and hands them to flights, agents that each work in a copy of your repository of their own.
 
 - **Controller**: the agent that coordinates a tower. It does not do the work itself.
 - **Flight**: an agent that works one assigned scope in a working copy of its own, on its own branch.

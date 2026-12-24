@@ -142,7 +142,7 @@ describe("POST /api/v1/machine/towers/open — auth, validation, plain omp, and 
 		expect(JSON.parse(homeTabNew!.slice("do tab.new ".length)).argv).toEqual(["omp", "--allow-home"]);
 	});
 
-	test("opens a fresh git repo tower with tw_<16 hex> id, matching folder claim, role, labels, split panes, and focus", async () => {
+	test("opens a fresh git repo tower with tw_<16 hex> id, matching folder claim, role, labels, single pane, and focus", async () => {
 		const home = mkHome();
 		const repo = initGitRepo(path.join(home, "repo"));
 		const airportHome = path.join(home, "ap");
@@ -183,13 +183,19 @@ describe("POST /api/v1/machine/towers/open — auth, validation, plain omp, and 
 		const log = shim.readLog();
 		const tabNewIdx = log.findIndex(l => l.startsWith("do tab.new"));
 		const tabMoveIdx = log.findIndex(l => l.startsWith("do tab.move"));
-		const splitIdx = log.findIndex(l => l.startsWith("do pane.split"));
 		const focusIdx = log.findIndex(l => l.startsWith("do pane.focus"));
 		expect(tabNewIdx).toBeGreaterThanOrEqual(0);
 		expect(tabMoveIdx).toBeGreaterThan(tabNewIdx);
-		expect(splitIdx).toBeGreaterThan(tabMoveIdx);
-		expect(focusIdx).toBeGreaterThan(splitIdx);
+		expect(log.some(l => l.startsWith("do pane.split"))).toBe(false);
+		expect(focusIdx).toBeGreaterThan(tabMoveIdx);
 
+		const state = JSON.parse(await Bun.file(shim.statePath).text()) as {
+			spaces: Array<{ id: string; tabs: Array<{ name: string; terminals: Array<{ terminal: string; pane: string }> }> }>;
+		};
+		const sp1 = state.spaces.find(s => s.id === "sp1");
+		expect(sp1?.tabs).toHaveLength(1);
+		expect(sp1?.tabs[0]?.name).toBe("tower");
+		expect(sp1?.tabs[0]?.terminals).toEqual([{ terminal: "t10", pane: "p-t10" }]);
 		const labelCall = standIn.rpcLog.find(c => c.method === "terminal.label");
 		expect(labelCall?.params).toEqual({ terminal: "t10", labels: { "airport.tower": twId, "airport.role": "controller" } });
 	});

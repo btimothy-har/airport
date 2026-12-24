@@ -63,7 +63,6 @@ describe("POST /api/v1/machine/towers/open — relaunch errors/claims, argv/env,
 			headers: { ...auth, "content-type": "application/json" },
 			body: JSON.stringify({ workspace_id: "sp-rival", controller: { terminal: "t-rival", tab: "tb-r", since: backdated, launched: backdated } }),
 		})).status).toBe(200);
-		standIn.setTerminal({ address: "t-companion", state: "live", pid: 43, status: null, foreground: { pid: 43, name: "zsh", argv: ["zsh"], cwd: repo } });
 		standIn.setTerminal({ address: "t-rival", state: "live", labels: { "airport.tower": twId, "airport.role": "controller" } });
 		await Bun.sleep(100);
 		const claimsBefore = await readJson<{ claims: Array<{ tower_id: string; token_id: string }> }>(

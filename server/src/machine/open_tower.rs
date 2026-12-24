@@ -7,8 +7,8 @@ use crate::machine::controller_checkout::{ensure_checkout_on_disk, remove_checko
 use crate::machine::live::read_live_terminals;
 use crate::machine::open_tower_claims::{OpenError, ensure_folder_available};
 use crate::machine::open_tower_tab::{
-    EnsureOutcome, ensure_controller, ensure_tower_panes, fresh_space, resolve_space_folder,
-    run_blocking_app, tower_tab,
+    EnsureOutcome, ensure_controller, fresh_space, resolve_space_folder, run_blocking_app,
+    tower_tab,
 };
 use crate::routes::AppState;
 use crate::store::now_ms;
@@ -301,9 +301,6 @@ async fn run_open_in_space(
         }));
     };
 
-    if outcome != EnsureOutcome::Created && restore {
-        ensure_tower_panes(state, ctrl, space).await?;
-    }
     let shown = if outcome == EnsureOutcome::Created {
         fresh_space(state, &space.id).await?
     } else {
