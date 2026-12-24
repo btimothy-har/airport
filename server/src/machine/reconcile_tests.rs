@@ -349,7 +349,7 @@ fn settle_and_guard_cases() {
             .is_none()
     );
     assert_eq!(
-        list_sessions(&deps.store, "t2", Some("t2/f1@p9")).unwrap()[0].presence,
+        list_sessions_for_agent(&deps.store, "t2", &t2_f1_aid).unwrap()[0].presence,
         SessionPresence::Live
     );
     assert!(

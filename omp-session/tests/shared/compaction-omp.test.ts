@@ -221,7 +221,7 @@ describe("live pinned omp automatic compaction checkpoint capture", () => {
 		await rpc.waitForFrame("auto_compaction_end frame", () => rpc.frames.some(f => f.type === "auto_compaction_end"));
 		await until("checkpoint C1 stored on server", async () => (await human.checkpoints.list(tower.id)).checkpoints.length >= 1);
 
-		const sessions = await human.agents.listSessions(tower.id, `controller:${tower.id}`);
+		const sessions = await human.agents.listSessions(tower.id);
 		const controllerSession = sessions.find(row => row.key === `controller:${tower.id}`);
 		expect((controllerSession?.omp_session_id ?? "").length).toBeGreaterThan(0);
 

@@ -71,8 +71,7 @@ fn flight(flight_id: &str, id: &str, terminal: &str, launched: i64) -> FlightRec
         },
     }
 }
-
-fn ticket(state: TicketState, holder: Option<&str>) -> Ticket {
+fn ticket(state: TicketState, holder: Option<&str>, holding_flight_id: Option<&str>) -> Ticket {
     Ticket {
         id: 7,
         place_key: "/repo".into(),
@@ -84,7 +83,7 @@ fn ticket(state: TicketState, holder: Option<&str>) -> Ticket {
         filed_by: "controller".into(),
         holder: holder.map(Into::into),
         assigned_to: None,
-        holding_flight_id: None,
+        holding_flight_id: holding_flight_id.map(FlightId::new),
         assigned_flight_id: None,
         claimed_at: None,
         branch: None,
@@ -93,6 +92,14 @@ fn ticket(state: TicketState, holder: Option<&str>) -> Ticket {
         parent: None,
         created_at: 0,
         updated_at: 0,
+    }
+}
+
+fn holding(tower_id: &str, callsign: &str, terminal: &str) -> HoldingFlight {
+    HoldingFlight {
+        tower_id: tower_id.into(),
+        callsign: Callsign::new(callsign),
+        terminal: terminal.into(),
     }
 }
 
@@ -193,115 +200,140 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
     .into_iter()
     .collect();
 
-    for (label, tk) in [
-        ("unheld", ticket(TicketState::Ready, None)),
+    for (label, tk, holder_info) in [
+        ("unheld", ticket(TicketState::Ready, None, None), None),
         (
             "done live",
-            ticket(TicketState::Done, Some("tw_1/wren-2@t2")),
+            ticket(TicketState::Done, None, Some("fl_0000000000000002")),
+            None,
         ),
         (
             "done ended",
-            ticket(TicketState::Done, Some("tw_1/lark-3@t3")),
+            ticket(TicketState::Done, None, Some("fl_0000000000000003")),
+            None,
         ),
         (
             "done closed live",
-            ticket(TicketState::Done, Some("tw_1/gone-9@t9")),
+            ticket(TicketState::Done, None, Some("fl_0000000000000009")),
+            Some(holding("tw_1", "gone-9", "t9")),
         ),
         (
             "own flight",
-            ticket(TicketState::Claimed, Some("tw_1/owl-1@t1")),
-        ),
-        (
-            "own earlier",
-            ticket(TicketState::Claimed, Some("tw_1/owl-1@t0")),
+            ticket(TicketState::Claimed, None, Some("fl_0000000000000001")),
+            None,
         ),
         (
             "ended claimed",
-            ticket(TicketState::Claimed, Some("tw_1/lark-3@t3")),
+            ticket(TicketState::Claimed, None, Some("fl_0000000000000003")),
+            None,
         ),
         (
             "ended blocked",
-            ticket(TicketState::Blocked, Some("tw_1/lark-3@t3")),
+            ticket(TicketState::Blocked, None, Some("fl_0000000000000003")),
+            None,
         ),
         (
             "unlisted finished",
-            ticket(TicketState::Claimed, Some("tw_1/gone-8@t-closed-done")),
+            ticket(TicketState::Claimed, None, Some("fl_0000000000000008")),
+            Some(holding("tw_1", "gone-8", "t-closed-done")),
         ),
         (
             "unlisted gone",
-            ticket(TicketState::Claimed, Some("tw_1/gone-8@t-missing")),
+            ticket(TicketState::Claimed, None, Some("fl_0000000000000008")),
+            Some(holding("tw_1", "gone-8", "t-missing")),
         ),
         (
             "other tower finished",
-            ticket(TicketState::Claimed, Some("tw_2/crow-5@t-other-done")),
+            ticket(TicketState::Claimed, None, Some("fl_0000000000000010")),
+            Some(holding("tw_2", "crow-5", "t-other-done")),
         ),
         (
             "other tower gone",
-            ticket(TicketState::Claimed, Some("tw_2/crow-5@t-missing")),
+            ticket(TicketState::Claimed, None, Some("fl_0000000000000010")),
+            Some(holding("tw_2", "crow-5", "t-missing")),
         ),
         (
             "unlisted foreign labels",
-            ticket(TicketState::Claimed, Some("tw_1/gone-8@t-foreign-unlisted")),
+            ticket(TicketState::Claimed, None, Some("fl_0000000000000008")),
+            Some(holding("tw_1", "gone-8", "t-foreign-unlisted")),
         ),
     ] {
         assert!(
-            check_ticket_holder("tw_1", &flights, owl, &tk, &live, now).is_ok(),
+            check_ticket_holder("tw_1", &flights, owl, &tk, holder_info.as_ref(), &live, now)
+                .is_ok(),
             "{label}"
         );
     }
 
-    for (label, tk, needle) in [
+    for (label, tk, holder_info, needle) in [
         (
             "live holder",
-            ticket(TicketState::Claimed, Some("tw_1/wren-2@t2")),
+            ticket(TicketState::Claimed, None, Some("fl_0000000000000002")),
+            None,
             "is held by wren-2 (fl_0000000000000002) via t2: ask its pilot to let it go",
         ),
         (
             "claimed starting",
-            ticket(TicketState::Claimed, Some("tw_1/hawk-4@t4")),
+            ticket(TicketState::Claimed, None, Some("fl_0000000000000004")),
+            None,
             "ask its pilot to let it go",
         ),
         (
             "ready foreign owner labels",
-            ticket(TicketState::Ready, Some("tw_1/finch-5@t-foreign-owner")),
+            ticket(TicketState::Ready, None, Some("fl_0000000000000005")),
+            None,
             "the session of flight finch-5 (fl_0000000000000005) has ended: close that flight, or start it again on the user's yes",
         ),
         (
             "blocked live",
-            ticket(TicketState::Blocked, Some("tw_1/wren-2@t2")),
+            ticket(TicketState::Blocked, None, Some("fl_0000000000000002")),
+            None,
             "ask its pilot to let it go",
         ),
         (
             "blocked starting",
-            ticket(TicketState::Blocked, Some("tw_1/hawk-4@t4")),
+            ticket(TicketState::Blocked, None, Some("fl_0000000000000004")),
+            None,
             "ask its pilot to let it go",
         ),
         (
             "ready ended listed",
-            ticket(TicketState::Ready, Some("tw_1/lark-3@t3")),
+            ticket(TicketState::Ready, None, Some("fl_0000000000000003")),
+            None,
             "the session of flight lark-3 (fl_0000000000000003) has ended: close that flight, or start it again on the user's yes",
         ),
         (
-            "other listed earlier",
-            ticket(TicketState::Claimed, Some("tw_1/wren-2@t-earlier")),
-            "ask its pilot to let it go",
-        ),
-        (
             "unlisted live terminal",
-            ticket(TicketState::Claimed, Some("tw_1/gone-9@t9")),
+            ticket(TicketState::Claimed, None, Some("fl_0000000000000009")),
+            Some(holding("tw_1", "gone-9", "t9")),
             "may still run: end it in Herdr",
         ),
         (
             "foreign tower live",
-            ticket(TicketState::Claimed, Some("tw_2/crow-5@t10")),
+            ticket(TicketState::Claimed, None, Some("fl_0000000000000010")),
+            Some(holding("tw_2", "crow-5", "t10")),
             "a flight of another tower",
         ),
+        (
+            "non-flight human holder",
+            ticket(TicketState::Claimed, Some("human"), None),
+            None,
+            "is held by human",
+        ),
+        (
+            "non-flight controller holder",
+            ticket(TicketState::Claimed, Some("controller:tw_1"), None),
+            None,
+            "is held by controller:tw_1",
+        ),
     ] {
-        let msg =
-            err_msg(check_ticket_holder("tw_1", &flights, owl, &tk, &live, now).unwrap_err()).await;
+        let msg = err_msg(
+            check_ticket_holder("tw_1", &flights, owl, &tk, holder_info.as_ref(), &live, now)
+                .unwrap_err(),
+        )
+        .await;
         assert!(msg.contains(needle), "{label}: {msg}");
     }
-
     assert_eq!(
         rival_warning_suffix("tw_1", &flights, owl, None, &live, now),
         ""
@@ -359,18 +391,26 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
 
 #[tokio::test]
 async fn format_assign_response_reports_unrecorded_closed_and_claimed_races() {
-    let mut held = ticket(TicketState::Claimed, Some("tw_1/wren-2@t2"));
-    held.holding_flight_id = Some(FlightId::new("fl_0000000000000002"));
-    for (label, tk, expected) in [
+    let held = ticket(TicketState::Claimed, None, Some("fl_0000000000000002"));
+    let wren = Callsign::new("wren-2");
+    for (label, tk, callsign, expected) in [
         (
             "closed meanwhile",
-            ticket(TicketState::Closed, None),
+            ticket(TicketState::Closed, None, None),
+            None,
             "#99999 was not assigned to owl-1 (fl_0000000000000001) and nothing was sent: it was closed meanwhile",
         ),
         (
-            "claimed by another",
+            "claimed by another flight",
             held,
+            Some(&wren),
             "#99999 was not assigned to owl-1 (fl_0000000000000001) and nothing was sent: wren-2 (fl_0000000000000002) holds it now",
+        ),
+        (
+            "claimed by human",
+            ticket(TicketState::Claimed, Some("human"), None),
+            None,
+            "#99999 was not assigned to owl-1 (fl_0000000000000001) and nothing was sent: human holds it now",
         ),
     ] {
         let res = AssignTicketResponse {
@@ -381,7 +421,8 @@ async fn format_assign_response_reports_unrecorded_closed_and_claimed_races() {
             delivery_outcome: None,
         };
         let msg = err_msg(
-            format_assign_response(&res, "owl-1 (fl_0000000000000001)", 99999, "").unwrap_err(),
+            format_assign_response(&res, "owl-1 (fl_0000000000000001)", 99999, "", callsign)
+                .unwrap_err(),
         )
         .await;
         assert_eq!(msg, expected, "{label}");

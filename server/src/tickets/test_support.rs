@@ -25,7 +25,7 @@ pub(crate) fn seed_flight_with_agent(
         seq += 1;
     }
     let fid = format!("fl_{seq:016x}");
-    let aid = format!("ag_p{seq:015x}");
+    let aid = format!("ag_f{seq:015x}");
     let status = if open { "open" } else { "closed" };
     let closed_at: Option<i64> = (!open).then_some(1500);
     conn.execute(

@@ -8,110 +8,124 @@ use crate::machine::live::{
     conflict, flight_terminal, live_flight, load_active_tower, session_state_of_terminal,
 };
 use crate::routes::{AppState, map_err};
-use crate::store::now_ms;
+use crate::store::{Store, StoreError, internal, now_ms};
 use crate::tickets::routes::assign_ticket_op;
 use crate::tickets::store as tickets_store;
-use airport_machine::flight_state::{
-    STARTING_MS, SessionState, flight_of_session, flight_session_key, flight_session_prefix,
-    is_main, may_take, terminal_of_session, tower_session_prefix, wait_outcome_error,
-};
+use airport_machine::flight_state::{STARTING_MS, SessionState, is_main, wait_outcome_error};
 use airport_machine::text::check_text;
 use airport_machine::{Terminal, TerminalState};
 use airport_protocol::{
-    AssignFlightRequest, AssignFlightResponse, AssignTicketRequest, AssignTicketResponse,
-    FlightRecord, Ticket, TicketState,
+    AssignFlightRequest, AssignFlightResponse, AssignTicketRequest, AssignTicketResponse, Callsign,
+    FlightId, FlightRecord, Ticket, TicketState,
 };
 use axum::Json;
 use axum::extract::{Path, State, rejection::JsonRejection};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use rusqlite::OptionalExtension;
 use std::collections::HashMap;
 use std::path::Path as FsPath;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HoldingFlight {
+    tower_id: String,
+    callsign: Callsign,
+    terminal: String,
+}
+
+fn lookup_holding_flight(
+    store: &Store,
+    flight_id: &FlightId,
+) -> Result<Option<HoldingFlight>, StoreError> {
+    store.with_conn(|conn| {
+        conn.query_row(
+            "SELECT f.tower_id, f.callsign, past.terminal
+             FROM flights f
+             JOIN agents pa ON pa.flight_id = f.id AND pa.kind = 'pilot'
+             JOIN agent_state past ON past.agent_id = pa.id
+             WHERE f.id = ?1",
+            [flight_id.as_str()],
+            |r| {
+                Ok(HoldingFlight {
+                    tower_id: r.get(0)?,
+                    callsign: Callsign::new(r.get::<_, String>(1)?),
+                    terminal: r.get(2)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(internal)
+    })
+}
 
 fn check_ticket_holder(
     tower_id: &str,
     flights: &[FlightRecord],
     flight: &FlightRecord,
     ticket: &Ticket,
+    holder_flight: Option<&HoldingFlight>,
     live: &HashMap<String, Terminal>,
     now: i64,
 ) -> Result<(), Response> {
-    let Some(by) = ticket
-        .holder
-        .as_deref()
-        .filter(|_| ticket.state != TicketState::Done)
-    else {
-        return Ok(());
-    };
-    let name = flight_session_key(tower_id, &flight.callsign, &flight.terminal);
-    let own_space = tower_session_prefix(tower_id);
-    let own_flight = flight_session_prefix(tower_id, &flight.callsign);
-    let owner_of = |session: &str| -> Option<&FlightRecord> {
-        session
-            .starts_with(&own_space)
-            .then(|| {
-                flights
-                    .iter()
-                    .find(|o| o.callsign.as_str() == flight_of_session(session))
-            })
-            .flatten()
-    };
-    let runs = by
-        .split_once('/')
-        .and_then(|(tw, _)| {
-            terminal_of_session(by).and_then(|t| {
-                flight_terminal(
-                    live,
-                    tw,
-                    &airport_machine::flight_state::callsign_of_session(by),
-                    t,
-                )
-            })
-        })
-        .is_some_and(|i| i.state == TerminalState::Live);
-    let ended_holder = owner_of(by).is_some_and(|owner| {
-        flight_session_key(tower_id, &owner.callsign, &owner.terminal) == by
-            && session_state_of_terminal(
-                flight_terminal(live, tower_id, &owner.callsign, &owner.terminal),
-                owner.launched,
-                now,
-            ) == SessionState::Ended
-    });
-    let flight_ids: Vec<&str> = flights.iter().map(|f| f.callsign.as_str()).collect();
-    let is_free = by.starts_with(&own_flight)
-        || (matches!(ticket.state, TicketState::Claimed | TicketState::Blocked) && ended_holder)
-        || (!runs && (may_take(&name, by, &flight_ids) || !by.starts_with(&own_space)));
-    if is_free {
+    if ticket.state == TicketState::Done {
         return Ok(());
     }
-    let msg = match owner_of(by) {
-        None if by.starts_with(&own_space) => format!(
-            "ticket #{} is held by a session whose terminal {} may still run: end it in Herdr",
-            ticket.id,
-            terminal_of_session(by).unwrap_or("")
-        ),
-        None => format!(
+    let Some(holder_fid) = ticket.holding_flight_id.as_ref() else {
+        return match ticket.holder.as_deref() {
+            None => Ok(()),
+            Some(holder) => Err(conflict(format!(
+                "ticket #{} is held by {holder}",
+                ticket.id
+            ))),
+        };
+    };
+    if holder_fid == &flight.id {
+        return Ok(());
+    }
+    if let Some(owner) = flights.iter().find(|o| &o.id == holder_fid) {
+        let ended = session_state_of_terminal(
+            flight_terminal(live, tower_id, &owner.callsign, &owner.terminal),
+            owner.launched,
+            now,
+        ) == SessionState::Ended;
+        if ended && matches!(ticket.state, TicketState::Claimed | TicketState::Blocked) {
+            return Ok(());
+        }
+        let label = format_flight_label(&owner.callsign, &owner.id);
+        let did = format!(
+            "ticket #{} is held by {label} via {}",
+            ticket.id, owner.terminal
+        );
+        let msg = if ended {
+            format!(
+                "{did}: the session of flight {label} has ended: close that flight, or start it again on the user's yes"
+            )
+        } else {
+            format!("{did}: ask its pilot to let it go")
+        };
+        return Err(conflict(msg));
+    }
+    let Some(other) = holder_flight else {
+        return Err(conflict(format!(
             "ticket #{} is held by a flight of another tower: bring it to the user",
             ticket.id
-        ),
-        Some(owner) => {
-            let id = ticket.holding_flight_id.as_ref().unwrap_or(&owner.id);
-            let label = format_flight_label(&owner.callsign, id);
-            let terminal = terminal_of_session(by).unwrap_or("");
-            let did = format!("ticket #{} is held by {label} via {terminal}", ticket.id);
-            if session_state_of_terminal(
-                flight_terminal(live, tower_id, &owner.callsign, &owner.terminal),
-                owner.launched,
-                now,
-            ) == SessionState::Ended
-            {
-                format!(
-                    "{did}: the session of flight {label} has ended: close that flight, or start it again on the user's yes"
-                )
-            } else {
-                format!("{did}: ask its pilot to let it go")
-            }
-        }
+        )));
+    };
+    let runs = flight_terminal(live, &other.tower_id, &other.callsign, &other.terminal)
+        .is_some_and(|i| i.state == TerminalState::Live);
+    if !runs {
+        return Ok(());
+    }
+    let msg = if other.tower_id == tower_id {
+        format!(
+            "ticket #{} is held by a session whose terminal {} may still run: end it in Herdr",
+            ticket.id, other.terminal
+        )
+    } else {
+        format!(
+            "ticket #{} is held by a flight of another tower: bring it to the user",
+            ticket.id
+        )
     };
     Err(conflict(msg))
 }
@@ -152,6 +166,7 @@ fn format_assign_response(
     flight_label: &str,
     ticket: i64,
     also: &str,
+    holder_callsign: Option<&Callsign>,
 ) -> Result<String, Response> {
     if let Some(outcome) = res.delivery_outcome
         && let Err(msg) = wait_outcome_error(Some(outcome), flight_label, false)
@@ -161,14 +176,14 @@ fn format_assign_response(
     if !res.recorded {
         let why = if res.ticket.state == TicketState::Closed {
             "it was closed meanwhile".to_string()
+        } else if let Some(id) = &res.ticket.holding_flight_id {
+            match holder_callsign {
+                Some(callsign) => format!("{} holds it now", format_flight_label(callsign, id)),
+                None => format!("{id} holds it now"),
+            }
         } else {
             let holder = res.ticket.holder.as_deref().unwrap_or("");
-            if let Some(id) = &res.ticket.holding_flight_id {
-                let callsign = airport_machine::flight_state::callsign_of_session(holder);
-                format!("{} holds it now", format_flight_label(&callsign, id))
-            } else {
-                format!("{holder} holds it now")
-            }
+            format!("{holder} holds it now")
         };
         return Err(conflict(format!(
             "#{ticket} was not assigned to {flight_label} and nothing was sent: {why}"
@@ -268,7 +283,28 @@ pub async fn assign_flight(
     if view.ticket.state == TicketState::Closed {
         return conflict(format!("ticket #{} is closed", req.ticket));
     }
-    if let Err(resp) = check_ticket_holder(&tower_id, &flights, flight, &view.ticket, &live, now) {
+    let holder_flight = match view.ticket.holding_flight_id.as_ref() {
+        Some(fid)
+            if view.ticket.state != TicketState::Done
+                && fid != &flight.id
+                && !flights.iter().any(|o| &o.id == fid) =>
+        {
+            match lookup_holding_flight(&state.store, fid) {
+                Ok(info) => info,
+                Err(e) => return map_err(e),
+            }
+        }
+        _ => None,
+    };
+    if let Err(resp) = check_ticket_holder(
+        &tower_id,
+        &flights,
+        flight,
+        &view.ticket,
+        holder_flight.as_ref(),
+        &live,
+        now,
+    ) {
         return resp;
     }
     let also = rival_warning_suffix(
@@ -288,7 +324,27 @@ pub async fn assign_flight(
         Ok(r) => r,
         Err(resp) => return resp,
     };
-    let formatted = match format_assign_response(&res, &flight_label, req.ticket, &also) {
+    let race_callsign = if !res.recorded && res.ticket.state != TicketState::Closed {
+        match res.ticket.holding_flight_id.as_ref() {
+            Some(fid) => match flights.iter().find(|f| &f.id == fid) {
+                Some(f) => Some(f.callsign.clone()),
+                None => match lookup_holding_flight(&state.store, fid) {
+                    Ok(info) => info.map(|h| h.callsign),
+                    Err(e) => return map_err(e),
+                },
+            },
+            None => None,
+        }
+    } else {
+        None
+    };
+    let formatted = match format_assign_response(
+        &res,
+        &flight_label,
+        req.ticket,
+        &also,
+        race_callsign.as_ref(),
+    ) {
         Ok(t) => t,
         Err(resp) => return resp,
     };
