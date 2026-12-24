@@ -66,6 +66,14 @@ describe("POST /api/v1/machine/towers/open — relaunch errors/claims, argv/env,
 		standIn.setTerminal({ address: "t-companion", state: "live", pid: 43, status: null, foreground: { pid: 43, name: "zsh", argv: ["zsh"], cwd: repo } });
 		standIn.setTerminal({ address: "t-rival", state: "live", labels: { "airport.tower": twId, "airport.role": "controller" } });
 		await Bun.sleep(100);
+		const claimsBefore = await readJson<{ claims: Array<{ tower_id: string; token_id: string }> }>(
+			await fetch(`${srv.url}/api/v1/folder-claims?place_key=${encodeURIComponent(repo)}`, { headers: auth }),
+		);
+		const tokensBefore = await readJson<{ tokens: Array<{ token_id: string; tower_id?: string | null }> }>(
+			await fetch(`${srv.url}/api/v1/tokens`, { headers: auth }),
+		);
+		const tokenLink = path.join(home, "ap", "spaces", twId, "controller.token");
+		fs.rmSync(tokenLink, { force: true });
 		const sendsBefore = standIn.rpcLog.filter(c => c.method === "terminal.send").length;
 		const refused = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, { restore: true });
 		const refBody = await readJson<{ error: string; message: string }>(refused);
@@ -73,6 +81,9 @@ describe("POST /api/v1/machine/towers/open — relaunch errors/claims, argv/env,
 		expect(refBody.error).toBe("folder_claimed");
 		expect(refBody.message).toContain("workspace sp-rival");
 		expect(standIn.rpcLog.filter(c => c.method === "terminal.send").length).toBe(sendsBefore);
+		expect(await readJson(await fetch(`${srv.url}/api/v1/folder-claims?place_key=${encodeURIComponent(repo)}`, { headers: auth }))).toEqual(claimsBefore);
+		expect(await readJson(await fetch(`${srv.url}/api/v1/tokens`, { headers: auth }))).toEqual(tokensBefore);
+		expect(fs.existsSync(tokenLink)).toBe(false);
 		// Once the rival workspace's terminal finishes and its claim ages past the in-flight window,
 		// open tower releases the stale claim and reattaches the tower to sp1 with a fresh tab
 		// (the tower's recorded controller was t-rival in sp-rival, not t10, so it opens a tab rather than relaunching via terminal.send).
