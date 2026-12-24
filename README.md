@@ -11,7 +11,7 @@ The airport is for people who run several coding agents at once and want one of 
 On `PATH`:
 
 - [Herdr](https://github.com/herdrdev/herdr-app) 0.1.16 or newer, running (it provides `herdr-app` and `hc`; it is never installed for you).
-- `omp` ([oh-my-pi](https://github.com/can1357/oh-my-pi), the npm package `@oh-my-pi/pi-coding-agent`), the coding agent every controller and flight runs. Nothing checks its version; the airport is tested with omp 19.7.1.
+- `omp` ([oh-my-pi](https://github.com/can1357/oh-my-pi), the npm package `@oh-my-pi/pi-coding-agent`), the coding agent every controller and flight runs. Nothing checks its version; the airport is tested with omp 19.7.1 and relies on omp's isolated subagents (`task.isolation.enabled`, turned on for airport sessions by the role launch settings without modifying your own config).
 - [bun](https://bun.sh), which omp runs on, and [git](https://git-scm.com).
 - `make`, the Rust toolchain specified in [`rust-toolchain.toml`](rust-toolchain.toml), and `podman` (or another container runtime set via `CONTAINER`) to build and install from a checkout.
 - A POSIX login shell such as zsh or bash (not fish).

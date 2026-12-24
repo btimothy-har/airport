@@ -111,6 +111,7 @@ describe("per-role host settings overlays on pinned omp", () => {
 				"  isolation:",
 				"    enabled: false",
 				"    apply: true",
+				"  speculativeLaunch: true",
 				"  enableEffort: false",
 				"  crossInstance: true",
 				"skills:",
@@ -136,6 +137,7 @@ describe("per-role host settings overlays on pinned omp", () => {
 				"  isolation:",
 				"    enabled: false",
 				"    apply: false",
+				"  speculativeLaunch: true",
 				"  enableEffort: false",
 				"  crossInstance: true",
 				"skills:",
@@ -244,11 +246,15 @@ describe("per-role host settings overlays on pinned omp", () => {
 		// Resolved config checks for interactive-only / non-prompt settings.
 		expect(configGet(dir, ctrlAgent, "task.crossInstance")).toBe("true");
 		expect(configGet(dir, ctrlAgent, "task.crossInstance", CONTROLLER_CONFIG)).toBe("false");
+		expect(configGet(dir, ctrlAgent, "task.speculativeLaunch")).toBe("true");
+		expect(configGet(dir, ctrlAgent, "task.speculativeLaunch", CONTROLLER_CONFIG)).toBe("false");
 		expect(configGet(dir, ctrlAgent, "plan.defaultOnStartup")).toBe("true");
 		expect(configGet(dir, ctrlAgent, "plan.defaultOnStartup", CONTROLLER_CONFIG)).toBe("false");
 		expect(configGet(dir, ctrlAgent, "worktree.onStart", CONTROLLER_CONFIG)).toBe("off");
 
 		expect(configGet(dir, flightAgent, "worktree.onStart")).toBe("create");
+		expect(configGet(dir, flightAgent, "task.speculativeLaunch")).toBe("true");
+		expect(configGet(dir, flightAgent, "task.speculativeLaunch", FLIGHT_CONFIG)).toBe("true");
 		expect(configGet(dir, flightAgent, "worktree.onStart", FLIGHT_CONFIG)).toBe("off");
 		expect(configGet(dir, flightAgent, "plan.defaultOnStartup", FLIGHT_CONFIG)).toBe("false");
 		expect(configGet(dir, flightAgent, "terminal.programStatus")).toBe("false");

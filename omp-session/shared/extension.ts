@@ -7,7 +7,7 @@
  * scrubs that summary and posts it in the airport's repository (`publish.ts`). Both also get a footer notice, checked every minute, when the
  * airport has been installed again since the session loaded it. The controller is also told, at each look of its timer, how many updates
  * from its flights (a pilot's message to it is one) are unread, when any are, and reads them with `flight updates`; it keeps each tool omp and the user's plugins give it except
- * the ones that change things in its own session, lets it send only agents that cannot edit and, by name, `flight-reviewer`, and loses the block omp
+ * the ones that change things in its own session, and loses the block omp
  * closes every prompt with. A flight's session registers itself, records where its worktree is, and is stopped when it is not in the working copy the airport made for it (in the main checkout, for a repository flight; outside its folder, for a folder flight); its prompt gets nothing from this extension (the airport writes it a template of its own at launch). `omp --tools` cannot switch single tools off: it
  * takes the tools to keep and stops omp at start when one of them is not installed.
  * A flight's interactive session listens to the server's delivery stream, hands pending messages to omp as user messages and acknowledges them.
