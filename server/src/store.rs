@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
 /// Schema version stored in `PRAGMA user_version`. Raise by 1 on any schema change.
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 const CORE_DDL: &str = "
 CREATE TABLE towers (
@@ -24,6 +24,7 @@ CREATE TABLE tower_state (
     workspace_id TEXT,
     space_folder TEXT,
     repo_json TEXT,
+    controller_checkout_path TEXT,
     reports_enabled INTEGER NOT NULL DEFAULT 0,
     ended_at INTEGER
 );
@@ -418,7 +419,7 @@ pub(crate) fn workspace_conflict(
     }
 }
 
-pub(crate) const TOWER_SELECT: &str = "SELECT t.id, t.place_key, t.label, t.created_at, ts.ended_at, ts.workspace_id, ts.space_folder, ts.repo_json, ts.reports_enabled, ca.id, cs.terminal, cs.tab, cs.since, cs.launched FROM towers t JOIN tower_state ts ON ts.tower_id = t.id LEFT JOIN agents ca ON ca.tower_id = t.id AND ca.kind = 'controller' LEFT JOIN agent_state cs ON cs.agent_id = ca.id";
+pub(crate) const TOWER_SELECT: &str = "SELECT t.id, t.place_key, t.label, t.created_at, ts.ended_at, ts.workspace_id, ts.space_folder, ts.repo_json, ts.reports_enabled, ca.id, cs.terminal, cs.tab, cs.since, cs.launched, ts.controller_checkout_path FROM towers t JOIN tower_state ts ON ts.tower_id = t.id LEFT JOIN agents ca ON ca.tower_id = t.id AND ca.kind = 'controller' LEFT JOIN agent_state cs ON cs.agent_id = ca.id";
 
 pub(crate) fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
     let repo = r
@@ -459,6 +460,7 @@ pub(crate) fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
         space_folder: r.get(6)?,
         repo,
         reports_enabled: r.get::<_, i64>(8)? != 0,
+        controller_checkout_path: r.get(14)?,
         controller,
     })
 }

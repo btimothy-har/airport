@@ -2190,6 +2190,7 @@ export interface components {
         TokenRole: "human" | "controller" | "pilot";
         Tower: {
             controller?: null | components["schemas"]["ControllerRecord"];
+            controller_checkout_path?: string | null;
             /** Format: int64 */
             created_at: number;
             /** Format: int64 */

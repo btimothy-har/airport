@@ -161,6 +161,8 @@ pub struct Tower {
     pub repo: Option<PlaceRef>,
     pub reports_enabled: bool,
     #[serde(default)]
+    pub controller_checkout_path: Option<String>,
+    #[serde(default)]
     pub controller: Option<ControllerRecord>,
 }
 

@@ -395,7 +395,7 @@ describe("airport HTTP server", () => {
 			const ev = await replay.nextEvent();
 			expect(ev.id).toBe("2");
 			expect(ev.event).toBe("tower_created");
-			const { id: _id, created_at: _at, ...expectedData } = t1;
+			const { id: _id, created_at: _at, controller_checkout_path: _checkout, ...expectedData } = t1;
 			expect({ tower_id: ev.data?.tower_id, at: ev.data?.at, data: ev.data?.data }).toEqual({ tower_id: t1.id, at: t1.created_at, data: expectedData });
 		} finally {
 			replay.close();

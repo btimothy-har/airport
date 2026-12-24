@@ -10244,6 +10244,12 @@
               }
             ]
           },
+          "controller_checkout_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "created_at": {
             "type": "integer",
             "format": "int64"
