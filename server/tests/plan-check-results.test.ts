@@ -59,6 +59,22 @@ function expectProgramSizeNotice(msgs: Inbox["messages"], towerId: string, ctrlA
 
 const checkState = (doc: Record<string, unknown>): CheckState => (doc.steps as Array<{ check_state: CheckState }>)[0]!.check_state;
 
+async function waitCheckerRecorded(home: string, planId: number) {
+	const deadline = Date.now() + 5000;
+	while (Date.now() < deadline) {
+		const db = new Database(path.join(home, "airport.db"), { readonly: true });
+		try {
+			const row = db.query("SELECT check_state_json FROM steps WHERE plan_id = ? AND id = 'build'").get(planId) as { check_state_json: string | null } | null;
+			const cs = row?.check_state_json ? JSON.parse(row.check_state_json) as CheckState : null;
+			if (typeof cs?.result_file === "string" && cs.result_file.length > 0) return;
+		} finally {
+			db.close();
+		}
+		await Bun.sleep(15); // polling live airport-server until record_check_started persists
+	}
+	throw new Error("checker start was not recorded in time");
+}
+
 describe("results of program-run checks", () => {
 	test.each([
 		["Herdr is back", false],
@@ -71,8 +87,7 @@ describe("results of program-run checks", () => {
 		});
 		const planId = await startBuild(ctx);
 		const cut = endBuild(ctx, planId).catch(() => null); // the wait breaks when the server stops
-		while (ctx.herdr.runs.length === 0) await Bun.sleep(15);
-		await Bun.sleep(50); // the server records the terminal right after the run
+		await waitCheckerRecorded(ctx.home, planId);
 		await ctx.srv.stop();
 		await cut;
 
@@ -122,14 +137,19 @@ describe("results of program-run checks", () => {
 		let finishChecker!: () => void;
 		const { promise: refused, resolve: onRefusedEnd } = Promise.withResolvers<void>();
 		const ctx = await setupFlight(run => { finishChecker = () => void reportOf(PASS)(run); }, {
-			timeoutMs: 1000,
+			timeoutMs: 60_000,
 			herdrOpts: { refuseEnd: () => refusing, onRefusedEnd },
 		});
 		const planId = await startBuild(ctx);
 		const cut = endBuild(ctx, planId).catch(() => null); // the wait breaks when the server stops
-		await refused;
+		await waitCheckerRecorded(ctx.home, planId);
 		await ctx.srv.stop();
 		await cut;
+
+		mutatePlanDoc(ctx.home, planId, doc => { checkState(doc).started_at = Date.now() - 120_000; });
+		const expiring = await startServer(ctx.home, ctx.env);
+		await refused;
+		await expiring.stop();
 
 		expect(fs.existsSync(ctx.herdr.runs[0]!.resultFile.replace("result.json", "prompt.txt"))).toBe(true);
 		refusing = false;
