@@ -6819,6 +6819,16 @@
           "summary"
         ],
         "properties": {
+          "agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
           "compaction_entry_id": {
             "type": "string",
             "maxLength": 128,
@@ -6842,14 +6852,6 @@
               }
             ]
           },
-          "omp_session_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "maxLength": 128,
-            "minLength": 1
-          },
           "reason": {
             "$ref": "#/components/schemas/CompactionReason"
           },
@@ -6862,14 +6864,6 @@
                 "$ref": "#/components/schemas/SessionId"
               }
             ]
-          },
-          "session_key": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "maxLength": 128,
-            "minLength": 1
           },
           "short_summary": {
             "type": [

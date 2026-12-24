@@ -1304,13 +1304,12 @@ export interface components {
             terminal?: string | null;
         };
         CreateCompactionCheckpointRequest: {
+            agent_id?: null | components["schemas"]["AgentId"];
             compaction_entry_id: string;
             first_kept_entry_id?: string | null;
             flight_id?: null | components["schemas"]["FlightId"];
-            omp_session_id?: string | null;
             reason: components["schemas"]["CompactionReason"];
             session_id?: null | components["schemas"]["SessionId"];
-            session_key?: string | null;
             short_summary?: string | null;
             summary: string;
             summary_truncated?: boolean;
