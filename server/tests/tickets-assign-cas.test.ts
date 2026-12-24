@@ -51,7 +51,7 @@ describe("ID-based seen-holder CAS on ticket assignment", () => {
 
 		type Row = [label: string, ticketId: number, targetFlightId: string, seen: Record<string, unknown>, expected: 400 | boolean];
 		const rows: Row[] = [
-			["legacy seen_holder rejected", tFlight.id, f2Id, { seen_holder: `${w.t1}/f1@term1` }, 400],
+			["removed seen_holder field refused with 400", tFlight.id, f2Id, { seen_holder: `${w.t1}/f1@term1` }, 400],
 			["malformed seen_holding_flight_id", tFlight.id, f2Id, { seen_holding_flight_id: "not-a-flight-id" }, 400],
 			["malformed seen_holding_agent_id", tFlight.id, f2Id, { seen_holding_agent_id: "not-an-agent-id" }, 400],
 			["flight holder: wrong kind with right flight id", tFlight.id, f2Id, { seen_holder_kind: "controller", seen_holding_flight_id: f1Id }, false],

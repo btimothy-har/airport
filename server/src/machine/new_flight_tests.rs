@@ -65,7 +65,8 @@ async fn callsign_pick_avoids_other_tower_flights_and_open_ticket_reserved_names
             Ok(())
         })
         .unwrap();
-    h.seed_claimed_ticket(1, "tw_1/heron-13@t0");
+    let heron_fid = h.seed_closed_flight("tw_1", "heron-13", "t0");
+    h.seed_claimed_ticket(1, &heron_fid);
     let resp = handle_new_flight(
         h.state.clone(),
         "tw_1".into(),
@@ -348,7 +349,7 @@ async fn excluded_callsigns_keeps_open_and_ticket_reserved_but_not_unreserved_cl
             .map_err(internal)
         })
         .unwrap();
-    h.seed_claimed_ticket(1, "tw_1/heron-13@t2");
+    h.seed_claimed_ticket(1, &airport_protocol::FlightId::new("fl_0000000000000002"));
     let reserved = reserved_callsigns_in_tower(&h.state.store, "tw_1").unwrap();
     let taken = excluded_callsigns(&h.state.store, &reserved).unwrap();
     assert!(taken.contains("falcon-10"));

@@ -4,7 +4,7 @@ use rusqlite::{OptionalExtension, params};
 use std::collections::HashSet;
 
 pub const PLACES_DDL: &str = "
-CREATE TABLE IF NOT EXISTS folder_settings (
+CREATE TABLE folder_settings (
     folder TEXT PRIMARY KEY,
     worktree_folder TEXT,
     extra_paths_json TEXT NOT NULL DEFAULT '[]',

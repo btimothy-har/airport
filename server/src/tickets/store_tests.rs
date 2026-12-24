@@ -110,28 +110,24 @@ impl Drop for TestDb {
 fn human_caller() -> CallerScope {
     CallerScope {
         role: TokenRole::Human,
-        actor: "human".into(),
         agent_id: None,
         flight_id: None,
         tower_id: None,
         place_key: None,
-        terminal_key: None,
     }
 }
 
-fn controller_caller(tower: &str, terminal: &str) -> CallerScope {
+fn controller_caller(tower: &str) -> CallerScope {
     let idx = if tower == "t1" { 1 } else { 2 };
     CallerScope {
         role: TokenRole::Controller,
-        actor: format!("controller:{tower}"),
         agent_id: Some(airport_protocol::AgentId::new(format!("ag_c{idx:015x}"))),
         tower_id: Some(tower.into()),
-        terminal_key: Some(terminal.into()),
         ..human_caller()
     }
 }
 
-fn pilot_caller(tower: &str, place: &str, flight: &str, terminal: &str) -> CallerScope {
+fn pilot_caller(tower: &str, place: &str, flight: &str) -> CallerScope {
     let idx = match (tower, flight) {
         ("t1", "f1") => 1,
         ("t1", "f2") => 2,
@@ -140,12 +136,10 @@ fn pilot_caller(tower: &str, place: &str, flight: &str, terminal: &str) -> Calle
     };
     CallerScope {
         role: TokenRole::Pilot,
-        actor: format!("{tower}/{flight}@{terminal}"),
         agent_id: Some(airport_protocol::AgentId::new(format!("ag_f{idx:015x}"))),
         flight_id: Some(airport_protocol::FlightId::new(format!("fl_{idx:016x}"))),
         tower_id: Some(tower.into()),
         place_key: Some(place.into()),
-        terminal_key: Some(terminal.into()),
     }
 }
 
@@ -193,15 +187,7 @@ struct DbSnapshot {
 }
 
 fn db_snapshot(store: &Store) -> DbSnapshot {
-    let h = CallerScope {
-        role: TokenRole::Human,
-        actor: "human".into(),
-        agent_id: None,
-        flight_id: None,
-        tower_id: None,
-        place_key: None,
-        terminal_key: None,
-    };
+    let h = human_caller();
     let listed = list_tickets(store, &h, ListTicketsFilter::default()).expect("list tickets");
     let views = listed
         .iter()
@@ -278,8 +264,8 @@ fn claim_ticket(db: &TestDb, caller: &CallerScope, id: i64) {
 }
 
 fn setup_claimed(db: &TestDb, count: usize) -> Vec<i64> {
-    let ctrl = controller_caller("t1", "ctrl-1");
-    let pilot = pilot_caller("t1", PLACE_A, "f1", "p1");
+    let ctrl = controller_caller("t1");
+    let pilot = pilot_caller("t1", PLACE_A, "f1");
     (1..=count)
         .map(|idx| {
             let id = file_basic(db, &ctrl, PLACE_A, &format!("task {idx}"));
@@ -297,7 +283,7 @@ fn setup_claimed(db: &TestDb, count: usize) -> Vec<i64> {
 #[test]
 fn create_ticket_with_labels_and_waits_rolls_back_on_trigger_failures() {
     let db = TestDb::new("rb-create");
-    let ctrl = controller_caller("t1", "ctrl-1");
+    let ctrl = controller_caller("t1");
     let t1 = file_basic(&db, &ctrl, PLACE_A, "first");
     let t2 = file_basic(&db, &ctrl, PLACE_A, "second");
     let before = db_snapshot(&db.store);
@@ -340,8 +326,8 @@ fn create_ticket_with_labels_and_waits_rolls_back_on_trigger_failures() {
 #[test]
 fn post_ticket_update_claim_rolls_back_on_updates_and_ticket_trigger_failures() {
     let db = TestDb::new("rb-claim");
-    let ctrl = controller_caller("t1", "ctrl-1");
-    let pilot = pilot_caller("t1", PLACE_A, "f1", "p1");
+    let ctrl = controller_caller("t1");
+    let pilot = pilot_caller("t1", PLACE_A, "f1");
     let id = file_basic(&db, &ctrl, PLACE_A, "claimable");
     promote_ticket(&db, &ctrl, id, None);
     let before = db_snapshot(&db.store);
@@ -356,8 +342,8 @@ fn post_ticket_update_claim_rolls_back_on_updates_and_ticket_trigger_failures() 
 #[test]
 fn post_ticket_update_note_rolls_back_on_updates_and_ticket_trigger_failures() {
     let db = TestDb::new("rb-note");
-    let ctrl = controller_caller("t1", "ctrl-1");
-    let pilot = pilot_caller("t1", PLACE_A, "f1", "p1");
+    let ctrl = controller_caller("t1");
+    let pilot = pilot_caller("t1", PLACE_A, "f1");
     let id = setup_claimed(&db, 1)[0];
     let before = db_snapshot(&db.store);
 
@@ -377,7 +363,7 @@ fn post_ticket_update_note_rolls_back_on_updates_and_ticket_trigger_failures() {
 #[test]
 fn post_ticket_update_done_rolls_back_on_updates_and_ticket_trigger_failures() {
     let db = TestDb::new("rb-done");
-    let pilot = pilot_caller("t1", PLACE_A, "f1", "p1");
+    let pilot = pilot_caller("t1", PLACE_A, "f1");
     let id = setup_claimed(&db, 1)[0];
     let before = db_snapshot(&db.store);
 
@@ -392,8 +378,8 @@ fn post_ticket_update_done_rolls_back_on_updates_and_ticket_trigger_failures() {
 #[test]
 fn post_ticket_update_single_release_rolls_back_on_updates_and_ticket_trigger_failures() {
     let db = TestDb::new("rb-release");
-    let ctrl = controller_caller("t1", "ctrl-1");
-    let pilot = pilot_caller("t1", PLACE_A, "f1", "p1");
+    let ctrl = controller_caller("t1");
+    let pilot = pilot_caller("t1", PLACE_A, "f1");
     let claimed_id = file_basic(&db, &ctrl, PLACE_A, "held");
     promote_ticket(&db, &ctrl, claimed_id, None);
     claim_ticket(&db, &pilot, claimed_id);
@@ -413,7 +399,7 @@ fn post_ticket_update_single_release_rolls_back_on_updates_and_ticket_trigger_fa
 #[test]
 fn post_ticket_update_promote_and_rerank_roll_back_all_ranks_on_trigger_failures() {
     let db = TestDb::new("rb-promote-rerank");
-    let ctrl = controller_caller("t1", "ctrl-1");
+    let ctrl = controller_caller("t1");
     let t1 = file_basic(&db, &ctrl, PLACE_A, "first");
     let t2 = file_basic(&db, &ctrl, PLACE_A, "second");
     let t3 = file_basic(&db, &ctrl, PLACE_A, "third");
@@ -441,7 +427,7 @@ fn post_ticket_update_promote_and_rerank_roll_back_all_ranks_on_trigger_failures
 #[test]
 fn post_ticket_update_close_rolls_back_on_updates_and_ticket_trigger_failures() {
     let db = TestDb::new("rb-close");
-    let ctrl = controller_caller("t1", "ctrl-1");
+    let ctrl = controller_caller("t1");
     let id = setup_claimed(&db, 1)[0];
     let before = db_snapshot(&db.store);
 
@@ -455,7 +441,7 @@ fn post_ticket_update_close_rolls_back_on_updates_and_ticket_trigger_failures() 
 #[test]
 fn release_all_failing_on_second_ticket_rolls_back_first_ticket_too() {
     let db = TestDb::new("rb-release-all");
-    let ctrl = controller_caller("t1", "ctrl-1");
+    let ctrl = controller_caller("t1");
     let second = setup_claimed(&db, 3)[1];
     let before = db_snapshot(&db.store);
 
@@ -485,7 +471,7 @@ fn release_all_failing_on_second_ticket_rolls_back_first_ticket_too() {
 #[test]
 fn update_ticket_metadata_waits_for_rolls_back_on_waits_and_ticket_trigger_failures() {
     let db = TestDb::new("rb-meta-waits");
-    let ctrl = controller_caller("t1", "ctrl-1");
+    let ctrl = controller_caller("t1");
     let t1 = file_basic(&db, &ctrl, PLACE_A, "one");
     let t2 = file_basic(&db, &ctrl, PLACE_A, "two");
     let t3 = file_basic(&db, &ctrl, PLACE_A, "three");
@@ -516,7 +502,7 @@ fn update_ticket_metadata_waits_for_rolls_back_on_waits_and_ticket_trigger_failu
 #[test]
 fn update_ticket_metadata_labels_rolls_back_tags_and_new_colours_on_trigger_failures() {
     let db = TestDb::new("rb-meta-labels");
-    let ctrl = controller_caller("t1", "ctrl-1");
+    let ctrl = controller_caller("t1");
     let t1 = file_basic(&db, &ctrl, PLACE_A, "labelled");
     let mut seed = meta_req();
     seed.labels = Some(label_names(&["discuss"]));
@@ -548,7 +534,7 @@ fn update_ticket_metadata_labels_rolls_back_tags_and_new_colours_on_trigger_fail
 #[test]
 fn update_ticket_metadata_parent_rolls_back_on_follow_up_write_failures() {
     let db = TestDb::new("rb-meta-parent");
-    let ctrl = controller_caller("t1", "ctrl-1");
+    let ctrl = controller_caller("t1");
     let parent = file_basic(&db, &ctrl, PLACE_A, "parent");
     let child = file_basic(&db, &ctrl, PLACE_A, "child");
     let wait_on = file_basic(&db, &ctrl, PLACE_A, "blocker");
@@ -778,12 +764,12 @@ fn rand_labels(rng: &mut Rng, n: usize, pool: &[&str]) -> Vec<LabelName> {
 #[test]
 fn seeded_randomized_ticket_operations_preserve_all_invariants() {
     let human = human_caller();
-    let ctrl_a = controller_caller("t1", "ctrl-1");
-    let ctrl_b = controller_caller("t2", "ctrl-2");
-    let pilot_a1 = pilot_caller("t1", PLACE_A, "f1", "p1");
-    let pilot_a2 = pilot_caller("t1", PLACE_A, "f2", "p2");
-    let pilot_b1 = pilot_caller("t2", PLACE_B, "f1", "p3");
-    let pilot_b2 = pilot_caller("t2", PLACE_B, "f2", "p4");
+    let ctrl_a = controller_caller("t1");
+    let ctrl_b = controller_caller("t2");
+    let pilot_a1 = pilot_caller("t1", PLACE_A, "f1");
+    let pilot_a2 = pilot_caller("t1", PLACE_A, "f2");
+    let pilot_b1 = pilot_caller("t2", PLACE_B, "f1");
+    let pilot_b2 = pilot_caller("t2", PLACE_B, "f2");
     let all = [
         &human, &ctrl_a, &ctrl_b, &pilot_a1, &pilot_a2, &pilot_b1, &pilot_b2,
     ];
@@ -796,7 +782,19 @@ fn seeded_randomized_ticket_operations_preserve_all_invariants() {
     ];
     let ctrl_for = |p: &str| if p == PLACE_A { &ctrl_a } else { &ctrl_b };
     let pilot_for = |p: &str| if p == PLACE_A { &pilot_a1 } else { &pilot_b1 };
-    let holder_of = |h: Option<&str>| h.and_then(|a| all.iter().copied().find(|c| c.actor == a));
+    let holder_of = |t: &crate::tickets::contract::Ticket| match t.holder_kind {
+        Some(crate::tickets::actors::HolderKind::Human) => {
+            all.iter().copied().find(|c| c.role == TokenRole::Human)
+        }
+        Some(
+            crate::tickets::actors::HolderKind::Controller
+            | crate::tickets::actors::HolderKind::Flight,
+        ) => all
+            .iter()
+            .copied()
+            .find(|c| c.agent_id == t.holding_agent_id),
+        None => None,
+    };
 
     let mut op_ok = [0usize; 12];
 
@@ -851,7 +849,7 @@ fn seeded_randomized_ticket_operations_preserve_all_invariants() {
                 let id = rng.ticket_id(count);
                 let view = get_ticket(&db.store, id).expect("read target");
                 let place = place_str(&view.ticket.place_key);
-                let holder = holder_of(view.ticket.holder.as_deref());
+                let holder = holder_of(&view.ticket);
 
                 if matches!(op, 1..=6 | 8) {
                     let (caller, req, reranked) = match op {

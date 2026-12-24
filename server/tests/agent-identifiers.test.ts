@@ -126,13 +126,6 @@ const FORBIDDEN_IDS: [string, string][] = [
 	["a trailing tab", "x\t"],
 ];
 
-const RESERVED_TOWER_IDS: [string, string][] = [
-	["the controller: prefix", "controller:demo"],
-	["padded controller: prefix", " controller:demo "],
-	["the exact reserved name human", "human"],
-	["padded human", " human "],
-];
-
 const FORBIDDEN_TERMINAL_KEYS: [string, string][] = [
 	["a slash", "p/1"],
 	["an at-sign", "p@1"],
@@ -157,7 +150,7 @@ describe("tower registration identifiers", () => {
 });
 
 describe("flight registration identifiers", () => {
-	test.each([...FORBIDDEN_IDS, ...RESERVED_TOWER_IDS])(
+	test.each(FORBIDDEN_IDS)(
 		"rejects invalid tower path in flight registration (%s) with 400 bad_request",
 		async (_label, badTowerId) => {
 			const { url, auth } = await startServer(mkHome());
@@ -225,7 +218,7 @@ describe("flight registration identifiers", () => {
 });
 
 describe("token minting identifiers", () => {
-	test.each([...FORBIDDEN_IDS, ...RESERVED_TOWER_IDS])(
+	test.each(FORBIDDEN_IDS)(
 		"rejects invalid tower_id in pilot mint (%s) with 400 bad_request",
 		async (_label, badTowerId) => {
 			const { url, auth } = await startServer(mkHome());
@@ -238,15 +231,18 @@ describe("token minting identifiers", () => {
 		},
 	);
 
-	test("accepts human-demo as valid tower_id in pilot token mint (reaches 404 lookup rather than 400)", async () => {
-		const { url, auth } = await startServer(mkHome());
-		const mintRes = await jsonReq("POST", `${url}/api/v1/tokens`, auth, {
-			role: "pilot",
-			tower_id: "human-demo",
-			flight_id: "fl_000000000000dead",
-		});
-		await expectError(mintRes, 404, "not_found");
-	});
+	test.each(["human", "controller:demo", "human-demo"])(
+		"accepts %s as valid tower_id in pilot token mint (reaches 404 lookup rather than 400)",
+		async (towerId) => {
+			const { url, auth } = await startServer(mkHome());
+			const mintRes = await jsonReq("POST", `${url}/api/v1/tokens`, auth, {
+				role: "pilot",
+				tower_id: towerId,
+				flight_id: "fl_000000000000dead",
+			});
+			await expectError(mintRes, 404, "not_found");
+		},
+	);
 
 	test.each(FORBIDDEN_IDS)(
 		"rejects pilot token mint when flight_id contains %s with 400 bad_request",

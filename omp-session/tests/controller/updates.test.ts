@@ -108,7 +108,8 @@ describe("server-backed flight updates", () => {
 						messages: [],
 						conditions: allConditions.map((condition, i) => ({
 							flight_id: `fl_${String(i).padStart(16, "0")}`,
-							flight_terminal: `f${i}@t${i}`,
+							callsign: `f${i}`,
+							terminal: `t${i}`,
 							condition,
 							...(condition === "held" ? { hold_number: 2 } : {}),
 						})),
@@ -137,7 +138,8 @@ describe("server-backed flight updates", () => {
 			expect(markedBody).toMatchObject({
 				conditions: allConditions.map((condition, i) => ({
 					flight_id: `fl_${String(i).padStart(16, "0")}`,
-					flight_terminal: `f${i}@t${i}`,
+					callsign: `f${i}`,
+					terminal: `t${i}`,
 					condition,
 					...(condition === "held" ? { hold_number: 2 } : {}),
 				})),

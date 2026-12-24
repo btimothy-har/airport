@@ -240,6 +240,6 @@ describe("tickets close and done transitions", () => {
 
 		const listed = await api<TicketListResponse>(w.url, "/api/v1/tickets", "GET", bearer(w.ctrl1));
 		expect(listed.status).toBe(200);
-		expect(listed.body.tickets.find(item => item.ticket.id === t.id)?.done_by).toBe(`${w.t1}/f1@term1`);
+		expect(listed.body.tickets.find(item => item.ticket.id === t.id)?.done_by).toBe("f1");
 	});
 });

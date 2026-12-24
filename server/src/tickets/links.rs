@@ -4,7 +4,7 @@ use crate::tickets::contract::{TicketLink, TicketLinkKind};
 use rusqlite::{Connection, params};
 
 pub const TICKET_LINKS_DDL: &str = "
-CREATE TABLE IF NOT EXISTS ticket_links (
+CREATE TABLE ticket_links (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ticket_id INTEGER NOT NULL REFERENCES tickets(id),
     kind TEXT NOT NULL CHECK (kind IN ('branch', 'pull')),
@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS ticket_links (
         OR (author_kind IN ('human', 'program') AND author_agent_id IS NULL)
     )
 );
-CREATE INDEX IF NOT EXISTS idx_ticket_links_ticket ON ticket_links (ticket_id, kind, id);";
+CREATE INDEX idx_ticket_links_ticket ON ticket_links (ticket_id, kind, id);";
 
 pub fn link_kind_to_str(k: TicketLinkKind) -> &'static str {
     match k {

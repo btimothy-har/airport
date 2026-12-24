@@ -18,7 +18,8 @@ export interface InboxUnreadCounts {
 }
 
 export interface ConditionEntry {
-	flight_terminal: string;
+	callsign: string;
+	terminal: string;
 	condition: string;
 	hold_number?: number;
 }

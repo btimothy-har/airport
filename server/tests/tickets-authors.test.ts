@@ -170,7 +170,7 @@ describe("tickets filer and authors by agent id", () => {
 
 		// Listed done_by still credits first flight after controller note, and assigning to first is sent_back: true.
 		const listed = await api<TicketListResponse>(s.url, "/api/v1/tickets", "GET", bearer(ctrl));
-		expect(listed.body.tickets[0]?.done_by).toBe(`${t1}/merlin-2@term-m2`);
+		expect(listed.body.tickets[0]?.done_by).toBe("merlin-2");
 		const backToFirst = await api<AssignTicketResponse>(s.url, `/api/v1/tickets/${tk.id}/assignment`, "PUT", bearer(ctrl), {
 			flight_id: first.id,
 		});

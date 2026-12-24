@@ -17,7 +17,7 @@ pub const MAX_LIMIT: i64 = 200;
 const PREVIEW_MAX_CHARS: usize = 120;
 
 pub const CHECKPOINTS_DDL: &str = "
-CREATE TABLE IF NOT EXISTS checkpoints (
+CREATE TABLE checkpoints (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     seq INTEGER NOT NULL,
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE RESTRICT,
@@ -31,8 +31,8 @@ CREATE TABLE IF NOT EXISTS checkpoints (
     summary TEXT NOT NULL,
     summary_truncated INTEGER NOT NULL DEFAULT 0
 );
-CREATE INDEX IF NOT EXISTS idx_checkpoints_session ON checkpoints (session_id, at, id);
-CREATE INDEX IF NOT EXISTS idx_checkpoints_session_seq ON checkpoints (session_id, seq);";
+CREATE INDEX idx_checkpoints_session ON checkpoints (session_id, at, id);
+CREATE INDEX idx_checkpoints_session_seq ON checkpoints (session_id, seq);";
 
 const SELECT_COLS: &str = "
     a.tower_id, c.seq, c.session_id, a.id, a.kind, f.id, f.callsign, s.terminal,

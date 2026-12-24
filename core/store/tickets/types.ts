@@ -78,6 +78,7 @@ export interface LogEntry<K extends LogKind = HistoryLogKind> {
 	kind: K;
 	author: string;
 	authorFlightId?: string;
+	authorCallsign?: string;
 	authorTowerId?: string;
 	/** `given` and `sent back`: the controller's text, when it gave one; `released` and `let go`: the reason, and the branch when there was one; `closed`: how it closed, one of `CLOSE_REASONS`; else empty. */
 	text: string;
@@ -95,7 +96,6 @@ export interface FileTicketInput {
 	repoLabel: string;
 	title: string;
 	body: string;
-	by: string;
 	parent?: number;
 	after?: number[];
 	labels?: string[];

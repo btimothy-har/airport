@@ -5,19 +5,23 @@ use std::collections::HashSet;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::store::{Store, StoreError, internal};
-use crate::tickets::actors::actor_display_sql;
 
-/// SQL returning the latest `kind = 'done'` update author display text for a ticket.
-pub(crate) const DONE_BY_SQL: &str = concat!(
-    "SELECT ",
-    actor_display_sql!("u.author_kind", "ua", "uf", "uast"),
-    " FROM ticket_updates u
-     LEFT JOIN agents ua ON ua.id = u.author_agent_id
-     LEFT JOIN agent_state uast ON uast.agent_id = ua.id
-     LEFT JOIN flights uf ON uf.id = ua.flight_id
-     WHERE u.ticket_id = ?1 AND u.kind = 'done'
-     ORDER BY u.id DESC LIMIT 1"
-);
+/// SQL returning the latest `kind = 'done'` update author (the flight's callsign for pilots,
+/// else `"human"`, `"program"`, or `"controller:<tower>"`).
+pub(crate) const DONE_BY_SQL: &str = "
+    SELECT CASE u.author_kind
+        WHEN 'human' THEN 'human'
+        WHEN 'program' THEN 'program'
+        ELSE CASE ua.kind
+            WHEN 'controller' THEN 'controller:' || ua.tower_id
+            ELSE uf.callsign
+        END
+    END
+    FROM ticket_updates u
+    LEFT JOIN agents ua ON ua.id = u.author_agent_id
+    LEFT JOIN flights uf ON uf.id = ua.flight_id
+    WHERE u.ticket_id = ?1 AND u.kind = 'done'
+    ORDER BY u.id DESC LIMIT 1";
 
 pub(crate) fn latest_done_author(
     conn: &Connection,

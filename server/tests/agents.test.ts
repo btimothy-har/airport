@@ -792,9 +792,9 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			(
 				await postJson(`/api/v1/towers/${towerId}/inbox/read`, {
 					cleared_conditions: [
-						{ flight_id: f2Id, flight_terminal: "f2@t2", condition: "idle" }, // wrong condition: must stay
-						{ flight_id: f1Id, flight_terminal: "f1@t1", condition: "error" }, // exact match: must delete
-						{ flight_id: f3Id, flight_terminal: "f3@t3", condition: "held", hold_number: 2 }, // wrong hold_number: must stay
+						{ flight_id: f2Id, callsign: "f2", terminal: "t2", condition: "idle" }, // wrong condition: must stay
+						{ flight_id: f1Id, callsign: "f1", terminal: "t1", condition: "error" }, // exact match: must delete
+						{ flight_id: f3Id, callsign: "f3", terminal: "t3", condition: "held", hold_number: 2 }, // wrong hold_number: must stay
 					],
 				})
 			).status,
@@ -804,30 +804,30 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			log_cursor: 2,
 			message_cursor: messageId,
 			conditions: [
-				{ flight_id: f2Id, flight_terminal: "f2@t2", condition: "ended" },
-				{ flight_id: f3Id, flight_terminal: "f3@t3", condition: "held", hold_number: 1 },
+				{ flight_id: f2Id, callsign: "f2", terminal: "t2", condition: "ended" },
+				{ flight_id: f3Id, callsign: "f3", terminal: "t3", condition: "held", hold_number: 1 },
 			],
 		});
 		expect(
 			(
 				await postJson(`/api/v1/towers/${towerId}/inbox/read`, {
-					cleared_conditions: [{ flight_id: f3Id, flight_terminal: "f3@t3", condition: "held", hold_number: 1 }],
+					cleared_conditions: [{ flight_id: f3Id, callsign: "f3", terminal: "t3", condition: "held", hold_number: 1 }],
 				})
 			).status,
 		).toBe(200);
 		const t1AfterClear: ControllerState = await (
 			await fetch(`${url}/api/v1/towers/${towerId}/controller`, { headers: auth })
 		).json();
-		expect(t1AfterClear.conditions).toEqual([{ flight_id: f2Id, flight_terminal: "f2@t2", condition: "ended" }]);
+		expect(t1AfterClear.conditions).toEqual([{ flight_id: f2Id, callsign: "f2", terminal: "t2", condition: "ended" }]);
 
 		// Invalid cursor, blank or missing flight_id, negative message_cursor, hold_number on non-held, and hold_number < 1 return 400.
 		for (const badBody of [
 			{ cursor: -1 },
-			{ conditions: [{ flight_id: "   ", flight_terminal: "f1@t1", condition: "idle" }] },
-			{ conditions: [{ flight_terminal: "f1@t1", condition: "idle" }] },
+			{ conditions: [{ flight_id: "   ", callsign: "f1", terminal: "t1", condition: "idle" }] },
+			{ conditions: [{ callsign: "f1", terminal: "t1", condition: "idle" }] },
 			{ message_cursor: -1 },
-			{ conditions: [{ flight_id: f1Id, flight_terminal: "f1@t1", condition: "idle", hold_number: 1 }] },
-			{ conditions: [{ flight_id: f1Id, flight_terminal: "f1@t1", condition: "held", hold_number: 0 }] },
+			{ conditions: [{ flight_id: f1Id, callsign: "f1", terminal: "t1", condition: "idle", hold_number: 1 }] },
+			{ conditions: [{ flight_id: f1Id, callsign: "f1", terminal: "t1", condition: "held", hold_number: 0 }] },
 		]) {
 			expect((await postJson(`/api/v1/towers/${towerId}/inbox/read`, badBody)).status).toBe(400);
 		}
@@ -844,7 +844,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 			watch_seconds: 45,
 			log_cursor: 2,
 			message_cursor: messageId,
-			conditions: [{ flight_id: f2Id, flight_terminal: "f2@t2", condition: "ended" }],
+			conditions: [{ flight_id: f2Id, callsign: "f2", terminal: "t2", condition: "ended" }],
 		});
 		const t1InboxAfter: ControllerInboxResponse = await (
 			await fetch(`${second.url}/api/v1/towers/${towerId}/inbox`, { headers: second.auth })

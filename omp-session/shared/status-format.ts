@@ -4,7 +4,6 @@ import type { TowerStatusFlight, TowerStatusPlanSummary, TowerStatusResponse } f
 import { type FlightView, scrub, statusText } from "../../core/format/text.ts";
 import { shortCommit } from "../../core/host/build.ts";
 import { type Plan, planLine } from "../../core/store/plans.ts";
-import { flightOfSession } from "../../core/store/tickets/names.ts";
 
 const statusLabel = (status: TowerStatusResponse): string => status.label?.trim() || path.basename(status.place_path) || status.place_path;
 
@@ -81,7 +80,7 @@ export function formatControllerStatus(
 				label,
 				ready: status.queue.ready.map(t => t.id),
 				fresh: status.queue.fresh.map(t => t.id),
-				done: status.queue.done.map(t => ({ id: t.id, flight: t.done_by ? flightOfSession(t.done_by) : "" })),
+				done: status.queue.done.map(t => ({ id: t.id, flight: t.done_by ?? "" })),
 			},
 		],
 		unreadable: false,

@@ -879,7 +879,7 @@ describe("controller news, state, and session rows", () => {
 			db.close();
 		}
 		expect(
-			(await markRead(w.url, w.ctrl2, { cleared_conditions: [{ flight_id: f1T2, flight_terminal: "f1@term1", condition: "blocked" }] }, w.t2))
+			(await markRead(w.url, w.ctrl2, { cleared_conditions: [{ flight_id: f1T2, callsign: "f1", terminal: "term1", condition: "blocked" }] }, w.t2))
 				.status,
 		).toBe(200);
 		expect((await getCtrl(w.url, w.ctrl1, w.t1)).body.conditions).toHaveLength(2);
@@ -888,8 +888,8 @@ describe("controller news, state, and session rows", () => {
 		await stopServer(w.proc);
 		const restarted = await startAt(w.home);
 		expect((await getCtrl(restarted.url, w.ctrl1, w.t1)).body.conditions).toEqual([
-			{ flight_id: w.f1Id, flight_terminal: "f1@term1", condition: "blocked" },
-			{ flight_id: w.f2Id, flight_terminal: "f2@term2", condition: "ended" },
+			{ flight_id: w.f1Id, callsign: "f1", terminal: "term1", condition: "blocked" },
+			{ flight_id: w.f2Id, callsign: "f2", terminal: "term2", condition: "ended" },
 		]);
 		expect((await getCtrl(restarted.url, w.ctrl2, w.t2)).body.conditions).toEqual([]);
 	});

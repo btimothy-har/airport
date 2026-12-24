@@ -16,7 +16,7 @@ use serde_json::Value;
 use tokio::sync::broadcast;
 
 pub const DELIVERIES_DDL: &str = "
-CREATE TABLE IF NOT EXISTS deliveries (
+CREATE TABLE deliveries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     recipient_agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE RESTRICT,
     kind TEXT NOT NULL CHECK (kind IN ('assignment', 'direct', 'workspace_send_now', 'plan_hold', 'plan_check')),
@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
         OR (sender_kind IN ('controller', 'pilot') AND sender_agent_id IS NOT NULL)
     )
 );
-CREATE INDEX IF NOT EXISTS idx_deliveries_recipient_state ON deliveries (recipient_agent_id, state, id);";
+CREATE INDEX idx_deliveries_recipient_state ON deliveries (recipient_agent_id, state, id);";
 
 pub struct DeliveryRow {
     pub delivery: Delivery,

@@ -32,7 +32,7 @@ use std::collections::BTreeSet;
 use tokio::sync::broadcast;
 
 pub const TICKETS_DDL: &str = "
-CREATE TABLE IF NOT EXISTS tickets (
+CREATE TABLE tickets (
     id INTEGER PRIMARY KEY,
     place_key TEXT NOT NULL,
     title TEXT NOT NULL,
@@ -59,16 +59,16 @@ CREATE TABLE IF NOT EXISTS tickets (
         OR (holder_kind = 'human' AND holding_agent_id IS NULL)
     )
 );
-CREATE INDEX IF NOT EXISTS idx_tickets_place_state_rank ON tickets (place_key, state, rank, id);
-CREATE INDEX IF NOT EXISTS idx_tickets_parent ON tickets (parent);
-CREATE INDEX IF NOT EXISTS idx_tickets_filed_by_agent
+CREATE INDEX idx_tickets_place_state_rank ON tickets (place_key, state, rank, id);
+CREATE INDEX idx_tickets_parent ON tickets (parent);
+CREATE INDEX idx_tickets_filed_by_agent
     ON tickets (filed_by_agent_id) WHERE filed_by_agent_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_tickets_holding_agent
+CREATE INDEX idx_tickets_holding_agent
     ON tickets (holding_agent_id) WHERE holding_agent_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_tickets_assigned_flight
+CREATE INDEX idx_tickets_assigned_flight
     ON tickets (assigned_flight_id) WHERE assigned_flight_id IS NOT NULL;
 
-CREATE TABLE IF NOT EXISTS ticket_updates (
+CREATE TABLE ticket_updates (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ticket_id INTEGER NOT NULL REFERENCES tickets(id),
     state TEXT,
@@ -91,28 +91,28 @@ CREATE TABLE IF NOT EXISTS ticket_updates (
         OR (kind != 'note' AND state IN ('new', 'ready', 'claimed', 'blocked', 'done', 'closed'))
     )
 );
-CREATE INDEX IF NOT EXISTS idx_ticket_updates_ticket ON ticket_updates (ticket_id, id);
-CREATE INDEX IF NOT EXISTS idx_ticket_updates_author_agent
+CREATE INDEX idx_ticket_updates_ticket ON ticket_updates (ticket_id, id);
+CREATE INDEX idx_ticket_updates_author_agent
     ON ticket_updates (author_agent_id) WHERE author_agent_id IS NOT NULL;
 
-CREATE TABLE IF NOT EXISTS ticket_waits (
+CREATE TABLE ticket_waits (
     ticket_id INTEGER NOT NULL REFERENCES tickets(id),
     waits_for INTEGER NOT NULL REFERENCES tickets(id),
     PRIMARY KEY (ticket_id, waits_for)
 );
 
-CREATE TABLE IF NOT EXISTS labels (
+CREATE TABLE labels (
     name TEXT PRIMARY KEY,
     colour TEXT NOT NULL CHECK (colour IN ('red', 'green', 'yellow', 'blue', 'magenta', 'cyan'))
 );
 
-CREATE TABLE IF NOT EXISTS ticket_labels (
+CREATE TABLE ticket_labels (
     ticket_id INTEGER NOT NULL REFERENCES tickets(id),
     label TEXT NOT NULL REFERENCES labels(name),
     PRIMARY KEY (ticket_id, label)
 );
 
-CREATE TABLE IF NOT EXISTS ticket_withdrawals (
+CREATE TABLE ticket_withdrawals (
     ticket_id INTEGER NOT NULL REFERENCES tickets(id),
     flight_id TEXT NOT NULL REFERENCES flights(id) ON DELETE RESTRICT,
     withdrawn_at INTEGER NOT NULL,
@@ -210,7 +210,7 @@ pub(super) fn row_to_update(r: &rusqlite::Row<'_>) -> rusqlite::Result<TicketUpd
         .map(|s| str_to_state(&s))
         .transpose()?;
     let closed_as = r
-        .get::<_, Option<String>>(9)?
+        .get::<_, Option<String>>(10)?
         .map(|s| str_to_close(&s))
         .transpose()?;
     Ok(TicketUpdate {
@@ -226,9 +226,12 @@ pub(super) fn row_to_update(r: &rusqlite::Row<'_>) -> rusqlite::Result<TicketUpd
             .get::<_, Option<String>>(6)?
             .map(airport_protocol::AgentId::new),
         author_tower_id: r.get(7)?,
-        text: r.get(8)?,
+        author_callsign: r
+            .get::<_, Option<String>>(8)?
+            .map(airport_protocol::Callsign::new),
+        text: r.get(9)?,
         closed_as,
-        at: r.get(10)?,
+        at: r.get(11)?,
     })
 }
 
