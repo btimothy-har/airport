@@ -209,6 +209,8 @@ describe("report", () => {
 		await admin.tickets.create({ place_key: folder, title: "Fix login/logout flow", body: "b" });
 		const shut = (await admin.tickets.create({ place_key: folder, title: "Retire old exporter", body: "b" })).id;
 		await admin.tickets.postUpdate(shut, { state: "closed", closed_as: "dropped", text: "" });
+		const checker = (await (await fetch(`${rig.server!.running.url}/api/v1/towers/${rig.space}/agents`, { method: "POST", headers: { Authorization: `Bearer ${rig.server!.running.humanToken}`, "Content-Type": "application/json" }, body: JSON.stringify({ kind: "checker", flight_id: invoicing.id }) })).json()) as { id: string };
+		await admin.agents.registerSession(rig.space, { agent_id: checker.id, terminal: "tc", omp_session_id: "01JXCHECKERSESSION" });
 		await admin.agents.registerSession(rig.space, { agent_id: invoicing.pilot_agent_id, terminal: "t3", omp_session_id: "01JXFLIGHTSESSION" });
 		rig.sessionId = "01JXCONTROLLERSESSION";
 		// Bun's `os.homedir()` is the process's own: the rig's `HOME` does not change it.

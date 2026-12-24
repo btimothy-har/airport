@@ -53,7 +53,7 @@ export function registerReportTool(s: AirportSession): void {
 		// A pilot's token can list tickets only in its own place.
 		const ticketPlaces = controller ? places.map(place => place.key) : [value("AIRPORT_REPO")];
 		titles.push(...(await store.listTickets(space, ticketPlaces)).map(found => found.title));
-		for (const flight of flights) sessions.push((await store.sessionRow(space, { flightId: flight.flightId }))?.omp ?? "");
+		for (const flight of flights) sessions.push((await store.sessionRow(space, flight.pilotAgentId ? { agentId: flight.pilotAgentId } : { flightId: flight.flightId }))?.omp ?? "");
 		const users = [os.userInfo().username, value("USER")];
 		const hostname = os.hostname();
 		const hosts = [hostname, hostname.split(".")[0]];
