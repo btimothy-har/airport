@@ -229,22 +229,22 @@ pub(crate) fn register_session_at(
                         live_id.as_str()
                     )));
                 }
-                let conflict_wt = if live_worktree.is_none() {
-                    req.worktree.as_deref()
-                } else {
-                    None
-                };
-                check_session_conflicts(
-                    &tx,
-                    tower_id,
-                    &agent.id,
-                    conflict_wt,
-                    req.omp_session_id.as_deref(),
-                )?;
                 let is_conversation_switch = live_omp.is_some()
                     && req.omp_session_id.is_some()
                     && req.omp_session_id != live_omp;
                 if is_conversation_switch {
+                    let conflict_wt = if live_worktree.is_none() {
+                        req.worktree.as_deref()
+                    } else {
+                        None
+                    };
+                    check_session_conflicts(
+                        &tx,
+                        tower_id,
+                        &agent.id,
+                        conflict_wt,
+                        req.omp_session_id.as_deref(),
+                    )?;
                     // Conversation switch in the same process: end current row with 'switched'
                     // (preserving its omp_session_id and home worktree) and open a brand-new row with unbroken presence.
                     tx.execute(
@@ -274,20 +274,7 @@ pub(crate) fn register_session_at(
                     let evs = vec![insert_presence_event(&tx, cfg, tower_id, &view, now)?];
                     (view, None, evs)
                 } else {
-                    // Same conversation: a session's home worktree is fixed once set; leave already-set fields untouched.
-                    tx.execute(
-                        "UPDATE sessions SET worktree = COALESCE(worktree, ?2),
-                         omp_session_id = COALESCE(omp_session_id, ?3),
-                         transcript_path = COALESCE(transcript_path, ?4)
-                         WHERE id = ?1",
-                        params![
-                            live_id.as_str(),
-                            req.worktree,
-                            req.omp_session_id,
-                            req.transcript_path
-                        ],
-                    )
-                    .map_err(map_session_write_err)?;
+                    // Same conversation: session facts are insert-only, so return the live row unchanged.
                     (load_session_view_conn(&tx, &live_id)?, None, Vec::new())
                 }
             }
