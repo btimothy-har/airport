@@ -23,6 +23,13 @@ fn make_checkout(s: &Scratch, tower_id: &str) -> std::path::PathBuf {
     .path
 }
 
+fn fetch_default_branch(
+    ctx: &CopyContext<'_>,
+    place: &Repo,
+) -> Result<DefaultBranchTarget, CopyError> {
+    try_fetch_default_branch(ctx, place).map(|opt| opt.expect("fetch lock should be free"))
+}
+
 #[test]
 fn origin_fetch_uses_timeout_and_batch_mode_and_leaves_checkout_untouched() {
     let s = Scratch::new("ctrl-fetch-origin");
