@@ -128,7 +128,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/park", () =
 		expect(shim.readLog()).toEqual([]);
 	});
 
-	test("rejects ended terminal, missing herdr.tab, and ended tower without invoking herdr-app", async () => {
+	test("rejects ended terminal and missing herdr.tab without invoking herdr-app", async () => {
 		const home = mkHome();
 		const standIn = await startStandIn(home, [
 			{ address: "t1", state: "live", labels: {} },
@@ -152,14 +152,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/park", () =
 		expect((await readJson<{ message: string }>(emptyTab)).message).toBe("t3 is in no tab: nothing to park");
 		expect((await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/${flightIds["owl-2"]!}/park`, human)).status).toBe(409);
 		expect((await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/${flightIds["wren-4"]!}/park`, human)).status).toBe(409);
-		const emptyPlace = fs.mkdtempSync(path.join(srv.home, "ended-"));
-		const tw2Res = await post(`${srv.url}/api/v1/towers`, human, { place_key: emptyPlace });
-		expect(tw2Res.status).toBe(201);
-		const tw2 = (await readJson<{ id: string }>(tw2Res)).id;
-		expect((await post(`${srv.url}/api/v1/towers/${tw2}/end`, human, {})).status).toBe(200);
-		const endedTower = await post(`${srv.url}/api/v1/machine/towers/${tw2}/flights/${flightIds["hawk-1"]!}/park`, human);
-		expect(endedTower.status).toBe(409);
-		expect((await readJson<{ message: string }>(endedTower)).message).toBe(`tower '${tw2}' has ended`);
 		expect(shim.readLog()).toEqual([]);
 	});
 

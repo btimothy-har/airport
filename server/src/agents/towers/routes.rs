@@ -28,7 +28,6 @@ pub fn routes() -> Router<AppState> {
             "/api/v1/towers/{tower_id}",
             get(get_tower).patch(update_tower),
         )
-        .route("/api/v1/towers/{tower_id}/end", post(end_tower))
         .route(
             "/api/v1/towers/{tower_id}/claim",
             post(claim_folder).delete(release_folder_claim),
@@ -170,86 +169,6 @@ pub async fn update_tower(
             Ok(view) => (StatusCode::OK, Json(view)).into_response(),
             Err(e) => map_err(e),
         },
-        Err(e) => map_err(e),
-    }
-}
-
-pub async fn end_tower(
-    State(state): State<AppState>,
-    auth: AuthUser,
-    Path(tower_id): Path<String>,
-) -> Response {
-    if auth.identity.role != TokenRole::Human {
-        return api_error(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "only human tokens can end towers",
-        );
-    }
-    let guard = state.machine.open_tower_lock().lock_owned().await;
-    match super::end_store::end_tower(&state.store, &state.events_tx, &tower_id) {
-        Ok(mut res) => {
-            for (token_id, token_file) in res.revoked_tokens {
-                state.connections.close_token(&token_id);
-                if let Some(path) = token_file {
-                    let _ = std::fs::remove_file(path);
-                }
-            }
-            drop(guard);
-            if let Some((repo, path)) = res.ended_checkout {
-                let live_keep = res.controller_terminal.as_deref().and_then(|ctrl| {
-                    match crate::machine::live::read_live_terminals(&state) {
-                        Ok(live)
-                            if crate::machine::live::controller_terminal(&live, &tower_id, ctrl)
-                                .is_some_and(|t| t.state == airport_machine::TerminalState::Live) =>
-                        {
-                            Some(format!(
-                                "Its working copy stays at {path}: the controller's terminal ({ctrl}) is still live"
-                            ))
-                        }
-                        Err(_) if state.machine.herdr_socket.is_some() => Some(format!(
-                            "Its working copy stays at {path}: cannot reach Herdr core to check whether the controller's terminal ({ctrl}) is still live"
-                        )),
-                        _ => None,
-                    }
-                });
-                if let Some(keep_line) = live_keep {
-                    res.response.checkout_line = Some(keep_line);
-                } else {
-                    let state_for_task = state.clone();
-                    let tid = tower_id.clone();
-                    // Finish saving the checkout even if the caller disconnects after the DB commit.
-                    let removed = tokio::spawn(async move {
-                        crate::machine::controller_checkout::remove_checkout(
-                            &state_for_task,
-                            &tid,
-                            repo,
-                            path.into(),
-                        )
-                        .await
-                    })
-                    .await
-                    .unwrap_or_else(|e| {
-                        airport_machine::copies::RemoveResult {
-                            line: format!("Its working copy could not be removed: {e}"),
-                            kept: true,
-                            patch_path: None,
-                        }
-                    });
-                    if !removed.kept
-                        && let Ok(updated) = super::checkout_store::clear_controller_checkout_path(
-                            &state.store,
-                            &tower_id,
-                        )
-                    {
-                        res.response.tower = updated;
-                    }
-                    res.response.checkout_line = Some(removed.line);
-                    res.response.patch_path = removed.patch_path.map(|p| p.display().to_string());
-                }
-            }
-            (StatusCode::OK, Json(res.response)).into_response()
-        }
         Err(e) => map_err(e),
     }
 }

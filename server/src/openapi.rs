@@ -158,9 +158,6 @@ mod paths {
     #[utoipa::path(patch, path = "/api/v1/towers/{tower_id}", params(("tower_id" = String, Path)), request_body = UpdateTowerRequest, responses((status = 200, body = TowerView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
     pub async fn update_tower() {}
 
-    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/end", params(("tower_id" = String, Path)), responses((status = 200, body = EndTowerResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
-    pub async fn end_tower() {}
-
     #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/flights", params(("tower_id" = String, Path), ("include_closed" = Option<bool>, Query)), responses((status = 200, body = FlightViewListResponse)))]
     pub async fn list_flights() {}
     #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/flights", params(("tower_id" = String, Path)), request_body = UpsertFlightRequest, responses((status = 201, body = FlightView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
@@ -315,7 +312,7 @@ impl Modify for SecurityAddon {
         paths::assign_ticket, paths::withdraw_ticket_assignment, paths::list_labels, paths::update_label_colour,
         paths::list_scratchpad, paths::create_scratchpad_entry, paths::strike_scratchpad_entry,
         paths::list_checkpoints, paths::create_checkpoint, paths::get_checkpoint,
-        paths::update_tower, paths::end_tower, paths::list_flights, paths::create_flight, paths::upsert_flight, paths::delete_flight,
+        paths::update_tower, paths::list_flights, paths::create_flight, paths::upsert_flight, paths::delete_flight,
         paths::list_agents, paths::create_agent, paths::list_sessions, paths::register_session,
         paths::get_controller_state, paths::update_controller_state,
         paths::get_controller_inbox, paths::mark_inbox_read, paths::get_tower_status, paths::get_scrub_context,
@@ -331,7 +328,7 @@ impl Modify for SecurityAddon {
         paths::machine_answer_plan,
     ),
     components(schemas(
-        ErrorResponse, HealthResponse, Tower, TowerCreatedEventData, TowerView, CreateTowerRequest, EndTowerResponse, TowerListResponse, TowerViewListResponse,
+        ErrorResponse, HealthResponse, Tower, TowerCreatedEventData, TowerView, CreateTowerRequest, TowerListResponse, TowerViewListResponse,
         EventType, ResyncReason, ResyncData, DeliveryCreatedData, DeliveryUpdatedData,
         WorkspaceMessageEventData, WorkspaceChannelUpdatedData, WorkspaceUnreadEventData,
         TicketCreatedEventData, TicketUpdatedEventData, TicketMetadataUpdatedEventData,

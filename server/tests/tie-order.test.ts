@@ -117,19 +117,18 @@ describe("same-millisecond tie-breaking by insertion rowid", () => {
 			"POST /api/v1/tickets attributes a human filing to the newest tower by rowid on same-millisecond tie",
 			async (ctx: { home: string; url: string; humanToken: string }) => {
 				const placeKey = "/repo/tie-event-tower";
+				const created: string[] = [];
 				let pair: [string, string] | undefined;
-				let prev = await mkTower(ctx.url, ctx.humanToken, placeKey);
 				for (let i = 0; i < 32 && !pair; i++) {
-					expect((await api(ctx.url, `/api/v1/towers/${prev}/end`, "POST", bearer(ctx.humanToken))).status).toBe(200);
-					const next = await mkTower(ctx.url, ctx.humanToken, placeKey);
-					if (prev > next) pair = [prev, next];
-					prev = next;
+					const id = await mkTower(ctx.url, ctx.humanToken, `/repo/tie-ev-${i}`);
+					const earlier = created.find(prev => prev > id);
+					if (earlier) pair = [earlier, id];
+					created.push(id);
 				}
 				expect(pair).toBeDefined();
 				const [first, second] = pair!;
 				const db = new Database(path.join(ctx.home, "airport.db"));
-				db.run("UPDATE towers SET created_at = 1000 WHERE id IN (?, ?)", [first, second]);
-				db.run("UPDATE towers SET created_at = 500 WHERE place_key = ? AND id NOT IN (?, ?)", [placeKey, first, second]);
+				db.run("UPDATE towers SET place_key = ?, created_at = 1000 WHERE id IN (?, ?)", [placeKey, first, second]);
 				db.close(true);
 
 				const ev = await readFirstSseEvent(ctx.url, ctx.humanToken, async () => {

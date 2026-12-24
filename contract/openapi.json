@@ -3832,66 +3832,6 @@
         }
       }
     },
-    "/api/v1/towers/{tower_id}/end": {
-      "post": {
-        "tags": [
-          "paths"
-        ],
-        "operationId": "end_tower",
-        "parameters": [
-          {
-            "name": "tower_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EndTowerResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/towers/{tower_id}/flights": {
       "get": {
         "tags": [
@@ -6838,41 +6778,6 @@
           "held_for_pilot",
           "held_for_controller"
         ]
-      },
-      "EndTowerResponse": {
-        "type": "object",
-        "required": [
-          "tower",
-          "ended",
-          "released_tickets"
-        ],
-        "properties": {
-          "checkout_line": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "ended": {
-            "type": "boolean"
-          },
-          "patch_path": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "released_tickets": {
-            "type": "array",
-            "items": {
-              "type": "integer",
-              "format": "int64"
-            }
-          },
-          "tower": {
-            "$ref": "#/components/schemas/Tower"
-          }
-        }
       },
       "ErrorResponse": {
         "type": "object",

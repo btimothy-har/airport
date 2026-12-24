@@ -4,7 +4,7 @@ use airport_machine::run::CommandRunner;
 use airport_machine::{Clock, Env};
 use std::path::Path;
 
-pub const USAGE: &str = "usage: airport open <yazi|lazygit|tower> | tower release|end|flights [<folder>] | place set|list|show|remove ... | install <herdr home> [--server <path>] | server-agent <on|off|restart|status> | version";
+pub const USAGE: &str = "usage: airport open <yazi|lazygit|tower> | tower release|flights [<folder>] | place set|list|show|remove ... | install <herdr home> [--server <path>] | server-agent <on|off|restart|status> | version";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CliOutput {

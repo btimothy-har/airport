@@ -27,7 +27,7 @@ async function waitForTowerControllerEnded(url: string, tok: string, towerId: st
 }
 
 describe("ended controller session presence", () => {
-	test("ended controller session reads as ended on tower view and status and leaves controller since unchanged on tower end", async () => {
+	test("ended controller session reads as ended on tower view and status and leaves controller since unchanged", async () => {
 		const home = mkHome("airport-ctrl-ended-");
 		const standIn = await attachHerdr(home, "ctrl-1");
 		const { url, humanToken } = await startServer(home, { AIRPORT_HERDR_SOCKET: standIn.sockPath });
@@ -63,11 +63,6 @@ describe("ended controller session presence", () => {
 		const status = (await statusRes.json()) as { controller_presence?: string };
 		expect(status.controller_presence).toBe("ended");
 
-		const endRes = await fetch(`${url}/api/v1/towers/${towerId}/end`, {
-			method: "POST",
-			headers: bearer(humanToken),
-		});
-		expect(endRes.status).toBe(200);
 		const agentsRes = await fetch(`${url}/api/v1/towers/${towerId}/agents`, { headers: bearer(humanToken) });
 		expect(agentsRes.status).toBe(200);
 		const agents = (await agentsRes.json()) as {

@@ -205,7 +205,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/checkout/reset", () => {
 		}
 	});
 
-	test("returns 409 no_checkout for a non-repository tower and 401 unauthorized once the tower ends and revokes its token", async () => {
+	test("returns 409 no_checkout for a non-repository tower and 401 unauthorized once its token is revoked", async () => {
 		const home = mkHome();
 		const plain = path.join(fs.realpathSync(home), "plain-folder");
 		fs.mkdirSync(plain, { recursive: true });
@@ -219,8 +219,11 @@ describe("POST /api/v1/machine/towers/{tower_id}/checkout/reset", () => {
 		expect(noCheckout.status).toBe(409);
 		expect(noCheckout.body.error).toBe("no_checkout");
 
-		const ended = await postJson(`${srv.url}/api/v1/towers/${encodeURIComponent(created.id)}/end`, srv.humanToken, {});
-		expect(ended.status).toBe(200);
+		const del = await fetch(`${srv.url}/api/v1/tokens/${encodeURIComponent(ctrl.tokenId)}`, {
+			method: "DELETE",
+			headers: { authorization: `Bearer ${srv.humanToken}` },
+		});
+		expect(del.status).toBe(204);
 
 		const revoked = await callReset(srv.url, created.id, ctrl.token);
 		expect(revoked.status).toBe(401);

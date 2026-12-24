@@ -3,7 +3,7 @@
 use crate::agents::towers::checkout_store::set_controller_checkout_path;
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
-use crate::machine::controller_checkout::{ensure_checkout_on_disk, remove_checkout};
+use crate::machine::controller_checkout::ensure_checkout_on_disk;
 use crate::machine::live::read_live_terminals;
 use crate::machine::open_tower_claims::{OpenError, ensure_folder_available};
 use crate::machine::open_tower_tab::{
@@ -134,22 +134,7 @@ async fn run_open_tower(
             let _tower = state.machine.tower_lock(&tower.id).lock_owned().await;
             ensure_checkout_on_disk(state, &tower).await?
         };
-        let open = state.machine.open_tower_lock().lock_owned().await;
-        if !state
-            .store
-            .get_tower(&tower.id)?
-            .is_some_and(|t| t.ended_at.is_none())
-        {
-            drop(open);
-            if let Some((path, true)) = checkout
-                && let Some(repo) = tower.repo
-            {
-                remove_checkout(state, &tower.id, repo, path).await;
-            }
-            return Err(OpenError::Conflict(
-                "tower was ended while preparing its checkout".into(),
-            ));
-        }
+        let _open = state.machine.open_tower_lock().lock_owned().await;
         if let Some((path, _)) = checkout {
             let path = path.to_string_lossy();
             if tower.controller_checkout_path.as_deref() != Some(&path) {

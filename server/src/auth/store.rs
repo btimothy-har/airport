@@ -421,26 +421,3 @@ pub(crate) fn revoke_flight_tokens_tx(
         .map_err(internal)?;
     Ok(rows)
 }
-
-/// Revokes every active token minted for agents of `tower_id` inside `tx` and returns
-/// `(token_id, token_file)` pairs for post-commit stream shutdown and file unlinking.
-pub(crate) fn revoke_tower_tokens_tx(
-    tx: &rusqlite::Transaction<'_>,
-    tower_id: &str,
-    now: i64,
-) -> Result<Vec<(String, Option<String>)>, StoreError> {
-    let mut stmt = tx
-        .prepare(
-            "UPDATE tokens SET revoked_at = ?1
-             WHERE agent_id IN (SELECT id FROM agents WHERE tower_id = ?2)
-               AND revoked_at IS NULL
-             RETURNING token_id, token_file",
-        )
-        .map_err(internal)?;
-    let rows = stmt
-        .query_map(params![now, tower_id], |r| Ok((r.get(0)?, r.get(1)?)))
-        .map_err(internal)?
-        .collect::<Result<Vec<(String, Option<String>)>, _>>()
-        .map_err(internal)?;
-    Ok(rows)
-}
