@@ -977,22 +977,6 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch: operations["update_workspace_channel"];
-        trace?: never;
-    };
-    "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/archive": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["archive_workspace_channel"];
-        delete?: never;
-        options?: never;
-        head?: never;
         patch?: never;
         trace?: never;
     };
@@ -1006,22 +990,6 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["post_workspace_message"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/towers/{tower_id}/workspace/messages/{message_id}/move": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["move_workspace_message"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1119,11 +1087,6 @@ export interface components {
             outcome?: null | components["schemas"]["WaitOutcome"];
             plan: components["schemas"]["Plan"];
             text: string;
-        };
-        ArchiveWorkspaceChannelResponse: {
-            stays: boolean;
-            /** Format: int64 */
-            through: number;
         };
         AssignFlightRequest: {
             text?: string | null;
@@ -1391,7 +1354,6 @@ export interface components {
             workspace_id?: string | null;
         };
         CreateWorkspaceChannelRequest: {
-            sent_now?: boolean | null;
             subject: string;
             text: string;
             /** Format: int64 */
@@ -1644,13 +1606,6 @@ export interface components {
             terminal_key?: string | null;
             token_file: string;
             token_id: string;
-        };
-        MoveWorkspaceMessageRequest: {
-            subject: string;
-        };
-        MoveWorkspaceMessageResponse: {
-            /** Format: int64 */
-            channel_id: number;
         };
         NewFlightPlanStep: {
             criteria: components["schemas"]["PlanText"][];
@@ -1939,7 +1894,6 @@ export interface components {
             update: components["schemas"]["TicketUpdate"];
         };
         PostWorkspaceMessageRequest: {
-            sent_now?: boolean | null;
             text: string;
         };
         PutPlaceSettingsRequest: {
@@ -2354,12 +2308,6 @@ export interface components {
             space_folder?: string | null;
             workspace_id?: string | null;
         };
-        UpdateWorkspaceChannelRequest: {
-            answered?: boolean | null;
-            /** Format: int64 */
-            archive_through?: number | null;
-            labels?: string[] | null;
-        };
         UpsertFlightRequest: {
             callsign: components["schemas"]["Callsign"];
             charter: string;
@@ -2438,7 +2386,6 @@ export interface components {
             id: number;
             moved_from?: null | components["schemas"]["WorkspaceMovedFrom"];
             seen: boolean;
-            sent_now: boolean;
             text: string;
         };
         WorkspaceMessageEventData: {
@@ -2462,8 +2409,6 @@ export interface components {
             to_channel_id: number;
             to_subject: string;
         };
-        /** @enum {string} */
-        WorkspaceShowFilter: "inbox" | "archived" | "all";
         WorkspaceUnreadEventData: {
             tower_id: string;
             /** Format: int64 */
@@ -2489,7 +2434,6 @@ export interface components {
             channel_id: number;
             /** Format: int64 */
             id: number;
-            sent_now: boolean;
         };
         WriteWorkspaceMessageResponse: {
             /** Format: int64 */
@@ -6139,9 +6083,7 @@ export interface operations {
     list_workspace_channels: {
         parameters: {
             query?: {
-                show?: components["schemas"]["WorkspaceShowFilter"];
                 word?: string;
-                label?: string;
             };
             header?: never;
             path: {
@@ -6157,14 +6099,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkspaceChannelListResponse"];
-                };
-            };
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -6200,14 +6134,6 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
         };
     };
     get_workspace_channel: {
@@ -6231,110 +6157,6 @@ export interface operations {
                 };
             };
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    update_workspace_channel: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                tower_id: string;
-                channel_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateWorkspaceChannelRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkspaceChannelView"];
-                };
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    archive_workspace_channel: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                tower_id: string;
-                channel_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ArchiveWorkspaceChannelResponse"];
-                };
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6384,64 +6206,6 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    move_workspace_message: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                tower_id: string;
-                message_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MoveWorkspaceMessageRequest"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MoveWorkspaceMessageResponse"];
-                };
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
         };
     };
     mark_workspace_seen: {
@@ -6473,14 +6237,6 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
         };
     };
     get_workspace_unread: {
@@ -6500,14 +6256,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkspaceUnreadResponse"];
-                };
-            };
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };

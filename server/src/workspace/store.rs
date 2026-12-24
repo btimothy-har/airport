@@ -1,3 +1,8 @@
+//! Workspace channel and message state store.
+//!
+//! Both `workspace_channels` and `workspace_messages` are mutable state tables:
+//! `workspace_messages.seen` is updated in place as messages are marked seen.
+
 use crate::agents::towers::store::require_tower;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::events::insert_event_tx;
@@ -26,7 +31,6 @@ CREATE TABLE workspace_messages (
     author_kind TEXT NOT NULL CHECK (author_kind IN ('human', 'controller')),
     text TEXT NOT NULL,
     at INTEGER NOT NULL,
-    sent_now INTEGER NOT NULL DEFAULT 0,
     seen INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX idx_workspace_messages_channel ON workspace_messages (channel_id);
@@ -241,7 +245,6 @@ impl Store {
                 author_kind: author,
                 text: scrub_output(&body),
                 at,
-                sent_now: false,
                 seen: false,
                 moved_from: None,
             };
@@ -284,7 +287,6 @@ impl Store {
                         author_kind: parse_author(&r.get::<_, String>(2)?),
                         text: scrub_output(&r.get::<_, String>(3)?),
                         at: r.get(4)?,
-                        sent_now: false,
                         seen: r.get::<_, i64>(5)? != 0,
                         moved_from: None,
                     })
@@ -430,7 +432,7 @@ impl Store {
             require_tower(conn, tower_id)?;
             let items = qvec(
                 conn,
-                "SELECT m.id, m.channel_id, m.at, m.sent_now FROM workspace_messages m
+                "SELECT m.id, m.channel_id, m.at FROM workspace_messages m
              JOIN workspace_channels c ON c.id = m.channel_id
              WHERE c.tower_id = ?1 AND m.author_kind <> ?2 AND m.seen = 0 ORDER BY m.id ASC",
                 params![tower_id, author_str(caller)],
@@ -439,7 +441,6 @@ impl Store {
                         id: r.get(0)?,
                         channel_id: r.get(1)?,
                         at: r.get(2)?,
-                        sent_now: r.get::<_, i64>(3)? != 0,
                     })
                 },
             )?;

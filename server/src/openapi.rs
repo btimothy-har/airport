@@ -78,31 +78,22 @@ mod paths {
     #[utoipa::path(post, path = "/api/v1/deliveries/{delivery_id}/withdraw", params(("delivery_id" = i64, Path)), responses((status = 200, body = Delivery), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn withdraw_delivery() {}
 
-    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/workspace/channels", params(("tower_id" = String, Path), ("show" = Option<WorkspaceShowFilter>, Query), ("word" = Option<String>, Query), ("label" = Option<String>, Query)), responses((status = 200, body = WorkspaceChannelListResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/workspace/channels", params(("tower_id" = String, Path), ("word" = Option<String>, Query)), responses((status = 200, body = WorkspaceChannelListResponse)))]
     pub async fn list_workspace_channels() {}
 
-    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/workspace/channels", params(("tower_id" = String, Path)), request_body = CreateWorkspaceChannelRequest, responses((status = 201, body = WriteWorkspaceMessageResponse), (status = 400, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/workspace/channels", params(("tower_id" = String, Path)), request_body = CreateWorkspaceChannelRequest, responses((status = 201, body = WriteWorkspaceMessageResponse), (status = 400, body = ErrorResponse)))]
     pub async fn create_workspace_channel() {}
 
-    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}", params(("tower_id" = String, Path), ("channel_id" = i64, Path)), responses((status = 200, body = WorkspaceChannelView), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}", params(("tower_id" = String, Path), ("channel_id" = i64, Path)), responses((status = 200, body = WorkspaceChannelView), (status = 404, body = ErrorResponse)))]
     pub async fn get_workspace_channel() {}
 
-    #[utoipa::path(patch, path = "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}", params(("tower_id" = String, Path), ("channel_id" = i64, Path)), request_body = UpdateWorkspaceChannelRequest, responses((status = 200, body = WorkspaceChannelView), (status = 400, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn update_workspace_channel() {}
-
-    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/messages", params(("tower_id" = String, Path), ("channel_id" = i64, Path)), request_body = PostWorkspaceMessageRequest, responses((status = 201, body = WriteWorkspaceMessageResponse), (status = 400, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/messages", params(("tower_id" = String, Path), ("channel_id" = i64, Path)), request_body = PostWorkspaceMessageRequest, responses((status = 201, body = WriteWorkspaceMessageResponse), (status = 400, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
     pub async fn post_workspace_message() {}
 
-    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/archive", params(("tower_id" = String, Path), ("channel_id" = i64, Path)), responses((status = 200, body = ArchiveWorkspaceChannelResponse), (status = 400, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn archive_workspace_channel() {}
-
-    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/workspace/messages/{message_id}/move", params(("tower_id" = String, Path), ("message_id" = i64, Path)), request_body = MoveWorkspaceMessageRequest, responses((status = 201, body = MoveWorkspaceMessageResponse), (status = 400, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn move_workspace_message() {}
-
-    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/workspace/seen", params(("tower_id" = String, Path)), request_body = MarkWorkspaceSeenRequest, responses((status = 204), (status = 400, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/workspace/seen", params(("tower_id" = String, Path)), request_body = MarkWorkspaceSeenRequest, responses((status = 204), (status = 400, body = ErrorResponse)))]
     pub async fn mark_workspace_seen() {}
 
-    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/workspace/unread", params(("tower_id" = String, Path)), responses((status = 200, body = WorkspaceUnreadResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/workspace/unread", params(("tower_id" = String, Path)), responses((status = 200, body = WorkspaceUnreadResponse)))]
     pub async fn get_workspace_unread() {}
 
     // --- Tickets & Labels ---
@@ -318,8 +309,7 @@ impl Modify for SecurityAddon {
         paths::revoke_token, paths::list_deliveries, paths::create_delivery, paths::get_delivery,
         paths::claim_delivery, paths::ack_delivery, paths::withdraw_delivery,
         paths::list_workspace_channels, paths::create_workspace_channel, paths::get_workspace_channel,
-        paths::update_workspace_channel, paths::post_workspace_message, paths::archive_workspace_channel,
-        paths::move_workspace_message, paths::mark_workspace_seen, paths::get_workspace_unread,
+        paths::post_workspace_message, paths::mark_workspace_seen, paths::get_workspace_unread,
         paths::list_tickets, paths::create_ticket, paths::release_all_tickets, paths::list_ticket_places,
         paths::get_ticket, paths::post_ticket_update, paths::update_ticket_metadata,
         paths::assign_ticket, paths::withdraw_ticket_assignment, paths::list_labels, paths::update_label_colour,
@@ -350,12 +340,11 @@ impl Modify for SecurityAddon {
         ServerEventData, ServerEvent, TokenRole, AuthIdentity, TokenRecord, TokenListResponse,
         MintTokenRequest, MintTokenResponse, DeliveryKind, DeliverySenderKind, DeliveryState, AckMode, WaitOutcome,
         Delivery, CreateDeliveryRequest, CreateDeliveryResponse, DeliveryListResponse,
-        AckDeliveryRequest, WorkspaceAuthor, WorkspaceShowFilter,
+        AckDeliveryRequest, WorkspaceAuthor,
         WorkspaceMovedFrom, WorkspaceMovedOut, WorkspaceMessage, WorkspaceLastMessage,
         WorkspaceChannelSummary, WorkspaceChannelListResponse, WorkspaceChannelView,
         CreateWorkspaceChannelRequest, PostWorkspaceMessageRequest, WriteWorkspaceMessageResponse,
-        UpdateWorkspaceChannelRequest, ArchiveWorkspaceChannelResponse, MoveWorkspaceMessageRequest,
-        MoveWorkspaceMessageResponse, MarkWorkspaceSeenRequest, WorkspaceUnseenItem,
+        MarkWorkspaceSeenRequest, WorkspaceUnseenItem,
         WorkspaceUnreadResponse,
         TicketState, TicketUpdateKind, CloseReason, LabelColour, LabelName, TicketLabel,
         LabelInUse, LabelListResponse, UpdateLabelColourRequest, Ticket, TicketLinkKind,
@@ -409,13 +398,6 @@ pub fn openapi_json() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{
-        body::Body,
-        http::{Method, Request, StatusCode},
-    };
-    use http_body_util::BodyExt;
-    use tower::ServiceExt;
-
     #[test]
     fn checked_in_openapi_matches_generated_and_declares_schemes_and_events() {
         let generated = openapi_json();
@@ -435,54 +417,12 @@ mod tests {
             .values()
             .map(|item| item.as_object().expect("path item").len())
             .sum();
-        assert_eq!(op_count, 86);
+        assert_eq!(op_count, 83);
     }
 
-    #[tokio::test]
-    async fn every_unimplemented_contract_operation_returns_501_in_build_router() {
+    #[test]
+    fn every_contract_operation_is_implemented() {
         let doc: serde_json::Value = serde_json::from_str(&openapi_json()).expect("valid json");
-        let home = std::env::temp_dir().join(format!(
-            "airport-openapi-501-{}-{}",
-            std::process::id(),
-            crate::store::now_ms()
-        ));
-        std::fs::create_dir_all(&home).expect("create temp dir");
-        let store = std::sync::Arc::new(
-            crate::store::Store::open_for_test(
-                &home.join("airport.db"),
-                &home,
-                crate::store::StoreConfig::default(),
-            )
-            .expect("open store"),
-        );
-        let (events_tx, _) = tokio::sync::broadcast::channel(16);
-        let (shutdown_tx, _) = tokio::sync::watch::channel(false);
-        let inbox_notifier = std::sync::Arc::new(crate::agents::towers::InboxNotifier::new(
-            std::sync::Arc::clone(&store),
-            events_tx.clone(),
-            crate::agents::towers::store::ClockConfig::default(),
-            crate::machine::HerdrFeed::new(),
-        ));
-        let router = crate::routes::build_router(crate::routes::AppState {
-            store: std::sync::Arc::clone(&store),
-            events_tx: events_tx.clone(),
-            shutdown_tx: shutdown_tx.clone(),
-            on_delivery_acked: None,
-            request_log: crate::log::RequestLog::noop(),
-            in_flight: crate::restart::InFlightTracker::new(),
-            connections: crate::connections::ConnectionRegistry::new(),
-            inbox_notifier,
-            clock: crate::agents::towers::store::ClockConfig::default(),
-            herdr: crate::machine::HerdrFeed::new(),
-            machine: std::sync::Arc::new(crate::machine::MachineRuntime::for_tests()),
-            plan_checks: crate::machine::plan_checks::PlanCheckCoordinator::new(
-                std::sync::Arc::clone(&store),
-                events_tx.clone(),
-                shutdown_tx.clone(),
-                crate::machine::HerdrFeed::new(),
-                std::sync::Arc::new(crate::machine::MachineRuntime::for_tests()),
-            ),
-        });
         let implemented: &[(&str, &str)] = &[
             ("get", "/api/v1/health"),
             ("get", "/api/v1/towers"),
@@ -592,66 +532,17 @@ mod tests {
             ),
             ("post", "/api/v1/towers/{tower_id}/flights"),
         ];
-        let mut tested = 0;
+        let mut count = 0;
         for (template, item) in doc["paths"].as_object().expect("paths") {
-            let concrete = template
-                .replace("{tower_id}", "t1")
-                .replace("{token_id}", "tok1")
-                .replace("{delivery_id}", "1")
-                .replace("{channel_id}", "1")
-                .replace("{message_id}", "1")
-                .replace("{ticket_id}", "1")
-                .replace("{name}", "bug")
-                .replace("{entry_id}", "1")
-                .replace("{flight_id}", "falcon-10")
-                .replace("{session_key}", "s1")
-                .replace("{plan_id}", "1")
-                .replace("{step_id}", "build")
-                .replace("{item_id}", "B1")
-                .replace("{seq}", "1");
             for method_name in item.as_object().expect("path item").keys() {
-                if implemented.contains(&(method_name.as_str(), template.as_str())) {
-                    continue;
-                }
-                let method =
-                    Method::from_bytes(method_name.to_uppercase().as_bytes()).expect("method");
-                let human_token = std::fs::read_to_string(home.join("human-token"))
-                    .expect("read human-token")
-                    .trim()
-                    .to_string();
-                let unauth = Request::builder()
-                    .method(method.clone())
-                    .uri(&concrete)
-                    .body(Body::empty())
-                    .unwrap();
-                let unauth_resp = router.clone().oneshot(unauth).await.unwrap();
-                assert_eq!(
-                    unauth_resp.status(),
-                    StatusCode::UNAUTHORIZED,
-                    "unauth {method_name} {concrete}"
+                assert!(
+                    implemented.contains(&(method_name.as_str(), template.as_str())),
+                    "unimplemented contract operation: {method_name} {template}"
                 );
-                let auth_token = &human_token;
-                let req = Request::builder()
-                    .method(method)
-                    .uri(&concrete)
-                    .header("authorization", format!("Bearer {auth_token}"))
-                    .body(Body::empty())
-                    .unwrap();
-                let resp = router.clone().oneshot(req).await.unwrap();
-                assert_eq!(
-                    resp.status(),
-                    StatusCode::NOT_IMPLEMENTED,
-                    "{method_name} {concrete}"
-                );
-                let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-                let err: ErrorResponse = serde_json::from_slice(&bytes).expect("error json");
-                assert_eq!(err.error, "not_implemented");
-                assert_eq!(err.message, "not implemented in this stage");
-                tested += 1;
+                count += 1;
             }
         }
-        assert_eq!(tested, 3);
-        let _ = std::fs::remove_dir_all(&home);
+        assert_eq!(count, implemented.len());
     }
 
     #[test]
