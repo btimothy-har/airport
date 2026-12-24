@@ -2,6 +2,7 @@ import { TicketError } from "./errors.ts";
 import { encodeSegment, type HttpClient } from "./http.ts";
 import type { components, operations } from "./schema.d.ts";
 
+export type HolderKind = components["schemas"]["HolderKind"];
 export type Ticket = components["schemas"]["Ticket"];
 export type TicketState = components["schemas"]["TicketState"];
 export type TicketUpdateKind = components["schemas"]["TicketUpdateKind"];

@@ -103,7 +103,7 @@ describe("tickets close and done transitions", () => {
 		await postUpdate(w.url, w.pilot1a, t1.id, { state: "claimed", text: "start" });
 		const f1Id = await flightId(w.url, w.ctrl1, w.t1, "f1");
 		const f2Id = await flightId(w.url, w.ctrl1, w.t1, "f2");
-		const preDoneAssign = await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), { flight_id: f2Id, seen_holder: `${w.t1}/f1@term1`, text: "handover" });
+		const preDoneAssign = await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), { flight_id: f2Id, seen_holding_flight_id: f1Id, text: "handover" });
 		expect(preDoneAssign.status).toBe(200);
 		expect(preDoneAssign.body).toMatchObject({ recorded: true, ticket: { assigned_to: "f2", assigned_flight_id: f2Id } });
 
@@ -151,7 +151,7 @@ describe("tickets close and done transitions", () => {
 		// Closing a claimed ticket clears holder, claimed_at, and assigned_to.
 		const preCloseAssign = await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "PUT", bearer(w.ctrl1), {
 			flight_id: f1Id,
-			seen_holder: `${w.t1}/f2@term2`,
+			seen_holding_flight_id: f2Id,
 			text: "queued handover",
 		});
 		expect(preCloseAssign.status).toBe(200);
@@ -227,8 +227,9 @@ describe("tickets close and done transitions", () => {
 		await postUpdate(w.url, w.ctrl1, t.id, { state: "ready", text: "" });
 		await postUpdate(w.url, w.pilot1a, t.id, { state: "claimed", text: "" });
 		await postUpdate(w.url, w.pilot1a, t.id, { state: "blocked", text: "waiting" });
+		const f1Id = await flightId(w.url, w.ctrl1, w.t1, "f1");
 		const f2Id = await flightId(w.url, w.ctrl1, w.t1, "f2");
-		const preAssign = await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), { flight_id: f2Id, seen_holder: `${w.t1}/f1@term1` });
+		const preAssign = await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), { flight_id: f2Id, seen_holding_flight_id: f1Id });
 		expect(preAssign.status).toBe(200);
 		expect(preAssign.body).toMatchObject({ recorded: true, ticket: { assigned_to: "f2", assigned_flight_id: f2Id } });
 
