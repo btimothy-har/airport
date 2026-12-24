@@ -128,14 +128,14 @@ async fn run_open_tower(
             OpenStep::Done(response) => return Ok(response),
             OpenStep::Checkout(workspace, tower) => (workspace, tower),
         };
-        // Keep the place reserved, but let other places open and let this tower end during setup.
+        // Keep the place reserved, but let other places open during setup.
         drop(open);
         let checkout = {
             let _tower = state.machine.tower_lock(&tower.id).lock_owned().await;
             ensure_checkout_on_disk(state, &tower).await?
         };
         let _open = state.machine.open_tower_lock().lock_owned().await;
-        if let Some((path, _)) = checkout {
+        if let Some(path) = checkout {
             let path = path.to_string_lossy();
             if tower.controller_checkout_path.as_deref() != Some(&path) {
                 set_controller_checkout_path(&state.store, &tower.id, &path)?;

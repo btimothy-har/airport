@@ -69,8 +69,17 @@ mod tests {
         set_controller_checkout_path(&store, &tower.id, path).unwrap();
         let loaded = store.get_tower(&tower.id).unwrap().unwrap();
         assert_eq!(loaded.controller_checkout_path.as_deref(), Some(path));
+        store
+            .with_conn(|c| {
+                c.execute(
+                    "UPDATE tower_state SET ended_at = 1 WHERE tower_id = ?1",
+                    params![tower.id],
+                )
+                .map_err(internal)
+            })
+            .unwrap();
         assert!(matches!(
-            set_controller_checkout_path(&store, "tw_missing", "/wt/elsewhere"),
+            set_controller_checkout_path(&store, &tower.id, "/wt/elsewhere"),
             Err(StoreError::NotFound(_))
         ));
         drop(store);

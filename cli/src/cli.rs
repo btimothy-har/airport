@@ -102,7 +102,7 @@ fn dispatch(
             crate::install::run_install(args, env, runner, &airport_machine::SystemClock, io)
         }
         "place" => places::run_place(args, env, io.cwd, io.user_home),
-        "tower" => tower::run_tower(args, env, io.cwd, clock),
+        "tower" => tower::run_tower(args, env, io.cwd),
         "open" => tower::open::run_open(args, env, install_dir, runner, clock, io.user_home),
         "choose" => tower::open::run_choose(args, env, runner, io.cwd, io.user_home),
         _ => return None,

@@ -70,11 +70,11 @@ pub(super) fn controller_launch_dir(tower: &Tower) -> PathBuf {
     PathBuf::from(&tower.place_key)
 }
 
-/// Returns the ready checkout and whether this call created it. Refuses unrecognized paths.
+/// Returns the ready checkout path. Refuses unrecognized paths.
 pub(super) async fn ensure_checkout_on_disk(
     state: &AppState,
     tower: &Tower,
-) -> Result<Option<(PathBuf, bool)>, OpenError> {
+) -> Result<Option<PathBuf>, OpenError> {
     let Some(place_ref) = tower.repo.as_ref() else {
         return Ok(None);
     };
@@ -107,16 +107,16 @@ pub(super) async fn ensure_checkout_on_disk(
                 && check_controller_checkout(ctx, &copy_repo, p).map_err(fail)?
                     == ControllerCheckoutState::Complete
             {
-                return Ok(Some((p.to_path_buf(), false)));
+                return Ok(Some(p.to_path_buf()));
             }
             let candidate =
                 controller_checkout_path(ctx, &copy_repo, &tower_id, &server_opts).map_err(fail)?;
             match check_controller_checkout(ctx, &copy_repo, &candidate).map_err(fail)? {
-                ControllerCheckoutState::Complete => Ok(Some((candidate, false))),
+                ControllerCheckoutState::Complete => Ok(Some(candidate)),
                 ControllerCheckoutState::Missing | ControllerCheckoutState::Incomplete => {
                     let made = make_controller_checkout(ctx, &copy_repo, &tower_id, server_opts)
                         .map_err(fail)?;
-                    Ok(Some((made.path, true)))
+                    Ok(Some(made.path))
                 }
             }
         })

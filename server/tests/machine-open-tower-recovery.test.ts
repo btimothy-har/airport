@@ -181,10 +181,11 @@ describe("POST /api/v1/machine/towers/open — adoption, relaunch, rollback, loc
 		for (let i = 0; i < 200 && !fs.existsSync(entered); i++) Atomics.wait(sab, 0, 0, 10);
 		expect(fs.existsSync(entered)).toBe(true);
 		expect((await listClaims()).some(c => c.tower_id === twId)).toBe(true);
-		// Abort HTTP client while tab.new is still running; a concurrent open must STILL wait on open_tower_lock.
+		// Abort HTTP client while tab.new is still running; a concurrent open for another folder must STILL wait on open_tower_lock.
 		ac.abort();
 		await openPromise;
-		const secondOpen = postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
+		const otherRepo = initGitRepo(path.join(home, "other-repo"));
+		const secondOpen = postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, { folder: otherRepo, restore: false });
 		expect(
 			await Promise.race([
 				secondOpen.then(() => "done"),

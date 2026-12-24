@@ -5,10 +5,11 @@ use crate::auth::airport_home;
 use crate::guards;
 use crate::http::{ClientError, HttpClient, ServerConfig, Transport};
 use crate::places::SERVER_OLDER_MESSAGE;
+use airport_machine::Clock;
+use airport_machine::Env;
 use airport_machine::claims::{folder_place_key, lexical_abs};
 use airport_machine::controller::is_local_space_id;
 use airport_machine::text::encode_segment;
-use airport_machine::{Clock, Env};
 use airport_protocol::{
     FlightListResponse, FolderClaim, FolderClaimListResponse, TowerListResponse,
 };
@@ -231,7 +232,6 @@ pub fn run_tower(
     args: &[String],
     env: &dyn Env,
     cwd: Option<&Path>,
-    _clock: &dyn Clock,
 ) -> Result<Vec<String>, AirportError> {
     let folder = args.get(1).map(String::as_str);
     match (args.first().map(String::as_str), args.len()) {

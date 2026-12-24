@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import * as path from "node:path";
-import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../testing/server.ts";
+import { cleanupTestServers, markLegacyEndedTower, mintTokenFile, mkHome, startServer } from "../../testing/server.ts";
 import {
 	bearer,
 	type CompactionCheckpoint,
@@ -204,12 +204,7 @@ describe("compaction checkpoints auth and scoping", () => {
 			checkpointPayload({ compaction_entry_id: "tw2-e1", summary: "Before end" }),
 		);
 		expect(tw2Seed.res.status).toBe(201);
-		const db = new Database(path.join(home, "airport.db"));
-		try {
-			db.run("UPDATE tower_state SET ended_at = 1 WHERE tower_id = ?", [tw2]);
-		} finally {
-			db.close();
-		}
+		markLegacyEndedTower(home, tw2);
 
 		const missingSession = await postCheckpoint<ErrorResponse>(
 			srv,

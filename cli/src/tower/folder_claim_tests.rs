@@ -4,7 +4,7 @@ use super::folder_claim::{
 use crate::http::RawResponse;
 use crate::places::SERVER_OLDER_MESSAGE;
 use crate::test_support::FakeHttp;
-use airport_machine::{SystemClock, env_of};
+use airport_machine::env_of;
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -74,7 +74,7 @@ fn run_tower_enforces_plain_terminal_and_server_url_guards() {
     ];
     for (args, pairs, exp) in cases {
         let owned: Vec<String> = args.iter().map(|s| (*s).into()).collect();
-        let err = run_tower(&owned, &env_of(pairs), None, &SystemClock).unwrap_err();
+        let err = run_tower(&owned, &env_of(pairs), None).unwrap_err();
         assert_eq!(err.message, *exp);
     }
 }
