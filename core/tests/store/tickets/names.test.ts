@@ -1,24 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { linesOf, logLine, timeline } from "../../../store/tickets/entries.ts";
-import { controllerName, flightOfSession, sessionName, sessionPrefix, terminalOfSession } from "../../../store/tickets/names.ts";
+import { controllerName, flightOfSession, sessionName } from "../../../store/tickets/names.ts";
 import type { LogEntry, Note } from "../../../store/tickets/types.ts";
 
 describe("session and controller names", () => {
-	test("builds a session name from the space, the flight and the terminal, and its prefixes", () => {
+	test("builds a session name from the space, the flight and the terminal, and a controller name", () => {
 		expect(sessionName("sp1", "fix-build", "t7")).toBe("sp1/fix-build@t7");
-		expect(sessionPrefix("sp1")).toBe("sp1/");
-		expect(sessionPrefix("sp1", "fix-build")).toBe("sp1/fix-build@");
-		expect(sessionName("sp1", "a", "t7").startsWith(sessionPrefix("sp1", "a"))).toBe(true);
 		expect(controllerName("sp1")).toBe("controller:sp1");
 	});
 
-	test("reads the flight and the terminal back from a session name", () => {
+	test("reads the flight back from a session name, and returns a name of another shape whole", () => {
 		expect(flightOfSession("sp1/fix-build@t7")).toBe("fix-build");
-		expect(terminalOfSession("sp1/fix-build@t7")).toBe("t7");
-	});
-
-	test("has no terminal in a controller's name and returns a name of another shape whole", () => {
-		expect(terminalOfSession(controllerName("sp1"))).toBeUndefined();
 		expect(flightOfSession(controllerName("sp1"))).toBe("controller:sp1");
 		expect(flightOfSession("flight")).toBe("flight");
 	});

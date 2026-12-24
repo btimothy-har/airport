@@ -122,7 +122,7 @@ export interface SessionStore {
 	fileTicket(space: string, input: FileTicketInput): Promise<Ticket>;
 	claimTicket(space: string, id: number, text?: string): Promise<Ticket>;
 	blockTicket(space: string, id: number, text: string, branch: string | undefined): Promise<Ticket>;
-	noteTicket(space: string, id: number, by: string, text: string, branch?: string, explicitBranch?: boolean): Promise<Note>;
+	noteTicket(space: string, id: number, caller: { flightId?: string; agentId?: string }, text: string, branch?: string, explicitBranch?: boolean): Promise<Note>;
 	doneTickets(space: string, ids: number[], text: string, opts: { pull?: string; branch?: string }): Promise<Ticket[]>;
 	releaseTicket(space: string, id: number, text: string, branch: string | undefined, explicitBranch: boolean): Promise<Ticket>;
 	readyTickets(space: string, repo: string, ids: number[], text?: string): Promise<Ticket[]>;

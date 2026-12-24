@@ -194,13 +194,13 @@ describe("tickets claims, notes, takeover, and explicit update kinds", () => {
 		await post(w.pilot1a, { state: "claimed", text: "" }, "claim");
 		await post(w.pilot1a, { state: "claimed", text: "progress" }, "note");
 		const f2Id = await flightId(w.url, w.ctrl1, w.t1, "f2");
-		expect((await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), { flight_id: f2Id, seen_holder: `${w.t1}/f1@term1` })).status).toBe(200);
+		expect((await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), { flight_id: f2Id, seen_holding_flight_id: f1Id })).status).toBe(200);
 		await post(w.pilot1b, { state: "claimed", text: "taking over" }, "takeover");
 		await post(w.pilot1b, { state: "claimed", text: "note right after takeover" }, "note");
 		await post(w.pilot1b, { state: "blocked", text: "waiting" }, "block");
 		await post(w.pilot1b, { state: "claimed", text: "resumed" }, "claim");
 		await post(w.pilot1b, { state: "blocked", text: "waiting again" }, "block");
-		expect((await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), { flight_id: f1Id, seen_holder: `${w.t1}/f2@term2` })).status).toBe(200);
+		expect((await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), { flight_id: f1Id, seen_holding_flight_id: f2Id })).status).toBe(200);
 		await post(w.pilot1a, { state: "claimed", text: "takeover blocked" }, "takeover");
 		await post(w.pilot1a, { state: "done", text: "finished" }, "done");
 		await post(w.ctrl1, { state: "ready", text: "reopen" }, "return");
@@ -239,7 +239,7 @@ describe("tickets claims, notes, takeover, and explicit update kinds", () => {
 		expect(sameFlightNoop.body.ticket.holder).toBe(`${w.t1}/f1@term1`);
 		expect(sameFlightNoop.body.update.id).toBe(claimed.body.update.id);
 		// A different assigned flight claiming with empty text is a real takeover.
-		expect((await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), { flight_id: await flightId(w.url, w.ctrl1, w.t1, "f2"), seen_holder: `${w.t1}/f1@term1` })).status).toBe(200);
+		expect((await api(w.url, `/api/v1/tickets/${t.id}/assignment`, "PUT", bearer(w.ctrl1), { flight_id: await flightId(w.url, w.ctrl1, w.t1, "f2"), seen_holding_flight_id: await flightId(w.url, w.ctrl1, w.t1, "f1") })).status).toBe(200);
 		const takeover = await postUpdate(w.url, w.pilot1b, t.id, { state: "claimed", text: "  " });
 		expect(takeover.status).toBe(201);
 		expect(takeover.body.ticket.holder).toBe(`${w.t1}/f2@term2`);

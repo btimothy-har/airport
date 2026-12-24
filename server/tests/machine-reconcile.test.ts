@@ -100,7 +100,7 @@ async function holdTicket(
 	pilot: string,
 	place: string,
 	state: "claimed" | "blocked",
-	assignAfter?: { flight_id: string; seen_holder: string },
+	assignAfter?: { flight_id: string; seen_holding_flight_id: string },
 ): Promise<Ticket> {
 	const tk = (await (await post(`${url}/api/v1/tickets`, human, { place_key: place, title: "w", body: "b" })).json()) as Ticket;
 	await post(`${url}/api/v1/tickets/${tk.id}/updates`, human, { state: "ready", text: "go" });
@@ -156,11 +156,11 @@ describe("Herdr feed automatic reconciliation", () => {
 		await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { agent_id: f2.pilot_agent_id, terminal: "p2", run_id: "r2" });
 		await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { agent_id: f3.pilot_agent_id, terminal: "p3", run_id: "r3" });
 
-		const tk1 = await holdTicket(srv.url, tok, pilot1, "/tmp/p1", "claimed", { flight_id: f1.id, seen_holder: `${t1}/f1@p1` });
-		const tk2 = await holdTicket(srv.url, tok, pilot1, "/tmp/p1", "blocked", { flight_id: f2.id, seen_holder: `${t1}/f1@p1` });
+		const tk1 = await holdTicket(srv.url, tok, pilot1, "/tmp/p1", "claimed", { flight_id: f1.id, seen_holding_flight_id: f1.id });
+		const tk2 = await holdTicket(srv.url, tok, pilot1, "/tmp/p1", "blocked", { flight_id: f2.id, seen_holding_flight_id: f1.id });
 		await putFlight(srv.url, tok, t1, "fo", "p1", fo.id);
 		const tkOrphan = await holdTicket(srv.url, tok, pilotOrphan, "/tmp/p1", "blocked");
-		const tk3 = await holdTicket(srv.url, tok, pilot2, "/tmp/p1", "claimed", { flight_id: f2.id, seen_holder: `${t1}/f2@p2` });
+		const tk3 = await holdTicket(srv.url, tok, pilot2, "/tmp/p1", "claimed", { flight_id: f2.id, seen_holding_flight_id: f2.id });
 		const tk4 = await holdTicket(srv.url, tok, pilot3, "/tmp/p1", "claimed");
 
 		const pilotAc = new AbortController();

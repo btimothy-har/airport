@@ -88,7 +88,7 @@ pub fn reconcile_snapshot(deps: &ReconcileDeps) -> Result<(), StoreError> {
         !deps.machine.is_settling_terminal(t)
             && deps
                 .feed
-                .is_session_terminal_gone(tower_id, kind, callsign, t)
+                .is_session_terminal_gone(tower_id, kind, callsign, Some(t))
     })
 }
 
@@ -233,7 +233,7 @@ pub(crate) fn end_session_and_release(
             || deps.machine.is_settling_terminal(terminal)
             || !deps
                 .feed
-                .is_session_terminal_gone(tower_id, kind, callsign, terminal)
+                .is_session_terminal_gone(tower_id, kind, callsign, Some(terminal))
         {
             return Ok(None);
         }
@@ -296,7 +296,7 @@ pub(crate) fn release_orphan_holder(
                 tower_id,
                 AgentKind::Pilot,
                 Some(&holder.callsign),
-                &holder.terminal,
+                Some(&holder.terminal),
             )
         {
             return Ok(None);
@@ -315,14 +315,12 @@ pub(crate) fn release_orphan_holder(
             .optional()
             .map_err(internal)?;
         if let Some((active_term, started_at)) = live {
-            let term_live = active_term.as_deref().is_none_or(|t| {
-                !deps.feed.is_session_terminal_gone(
-                    tower_id,
-                    AgentKind::Pilot,
-                    Some(&holder.callsign),
-                    t,
-                )
-            });
+            let term_live = !deps.feed.is_session_terminal_gone(
+                tower_id,
+                AgentKind::Pilot,
+                Some(&holder.callsign),
+                active_term.as_deref(),
+            );
             if term_live || snapshot_at.is_some_and(|snap| started_at > snap) {
                 return Ok(None);
             }

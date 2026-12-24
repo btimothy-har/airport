@@ -1103,7 +1103,9 @@ export interface components {
         };
         AssignTicketRequest: {
             flight_id: components["schemas"]["FlightId"];
-            seen_holder?: string | null;
+            seen_holder_kind?: null | components["schemas"]["HolderKind"];
+            seen_holding_agent_id?: null | components["schemas"]["AgentId"];
+            seen_holding_flight_id?: null | components["schemas"]["FlightId"];
             text?: string | null;
         };
         AssignTicketResponse: {
@@ -1510,6 +1512,8 @@ export interface components {
             commit: string;
             status: string;
         };
+        /** @enum {string} */
+        HolderKind: "flight" | "controller" | "human";
         /** @enum {string} */
         InboxCondition: "ended" | "blocked" | "error" | "unregistered" | "held" | "idle";
         InboxConditionEntry: {
@@ -2070,6 +2074,8 @@ export interface components {
             created_at: number;
             filed_by: string;
             holder?: string | null;
+            holder_kind?: null | components["schemas"]["HolderKind"];
+            holding_agent_id?: null | components["schemas"]["AgentId"];
             holding_flight_id?: null | components["schemas"]["FlightId"];
             /** Format: int64 */
             id: number;
@@ -2160,6 +2166,7 @@ export interface components {
             /** Format: int64 */
             at: number;
             author: string;
+            author_agent_id?: null | components["schemas"]["AgentId"];
             author_flight_id?: null | components["schemas"]["FlightId"];
             author_tower_id?: string | null;
             closed_as?: null | components["schemas"]["CloseReason"];

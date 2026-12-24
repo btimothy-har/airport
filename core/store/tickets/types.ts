@@ -32,6 +32,8 @@ export interface Ticket {
 	rank: number | null;
 	filedBy: string;
 	holder: string | null;
+	holdingFlightId?: string;
+	holdingAgentId?: string;
 	claimedAt: number | null;
 	branch: string | null;
 	pull: string | null;
