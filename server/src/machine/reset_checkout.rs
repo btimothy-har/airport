@@ -2,6 +2,7 @@
 
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
+use crate::log::classify_store_error;
 use crate::machine::contract::ResetControllerCheckoutResponse;
 use crate::machine::controller_checkout::{controller_launch_dir, with_copy_ctx};
 use crate::routes::AppState;
