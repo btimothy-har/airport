@@ -341,7 +341,7 @@ impl Modify for SecurityAddon {
         paths::machine_answer_plan,
     ),
     components(schemas(
-        ErrorResponse, HealthResponse, Tower, TowerView, CreateTowerRequest, EndTowerResponse, TowerListResponse, TowerViewListResponse,
+        ErrorResponse, HealthResponse, Tower, TowerCreatedEventData, TowerView, CreateTowerRequest, EndTowerResponse, TowerListResponse, TowerViewListResponse,
         EventType, ResyncReason, ResyncData, DeliveryCreatedData, DeliveryUpdatedData,
         WorkspaceMessageEventData, WorkspaceChannelUpdatedData, WorkspaceUnreadEventData,
         TicketCreatedEventData, TicketUpdatedEventData, TicketMetadataUpdatedEventData,

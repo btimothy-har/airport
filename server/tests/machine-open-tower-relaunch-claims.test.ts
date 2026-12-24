@@ -58,21 +58,22 @@ describe("POST /api/v1/machine/towers/open — relaunch errors/claims, argv/env,
 		standIn.setFailSend(false);
 
 		// Row e: another live workspace holds the folder -> relaunch refused with 409 folder_claimed and zero new terminal.send.
-		const rival = await readJson<{ id: string }>(
-			await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: "/other", workspace_id: "sp-rival" }),
-		);
-		const rivalTok = await mintTokenFile(srv, { role: "controller", tower_id: rival.id, flight_id: null });
-		expect((await fetch(`${srv.url}/api/v1/towers/${rival.id}`, {
+		expect((await fetch(`${srv.url}/api/v1/towers/${twId}`, {
 			method: "PATCH",
 			headers: { ...auth, "content-type": "application/json" },
-			body: JSON.stringify({ controller: { terminal: "t-rival", tab: "tb-r", since: backdated, launched: backdated } }),
+			body: JSON.stringify({ workspace_id: "sp-rival", controller: { terminal: "t-rival", tab: "tb-r", since: backdated, launched: backdated } }),
 		})).status).toBe(200);
-		standIn.setTerminal({ address: "t-rival", state: "live", labels: { "airport.tower": rival.id, "airport.role": "controller" } });
-		const db = new Database(path.join(home, "airport.db"));
-		db.run("DELETE FROM folder_claims WHERE tower_id = ?", [twId]);
-		db.run("INSERT INTO folder_claims (place_key, tower_id, token_id, claimed_at) VALUES (?, ?, ?, ?)", [repo, rival.id, rivalTok.tokenId, Date.now()]);
-		db.close();
+		standIn.setTerminal({ address: "t-companion", state: "live", pid: 43, status: null, foreground: { pid: 43, name: "zsh", argv: ["zsh"], cwd: repo } });
+		standIn.setTerminal({ address: "t-rival", state: "live", labels: { "airport.tower": twId, "airport.role": "controller" } });
 		await Bun.sleep(100);
+		const claimsBefore = await readJson<{ claims: Array<{ tower_id: string; token_id: string }> }>(
+			await fetch(`${srv.url}/api/v1/folder-claims?place_key=${encodeURIComponent(repo)}`, { headers: auth }),
+		);
+		const tokensBefore = await readJson<{ tokens: Array<{ token_id: string; tower_id?: string | null }> }>(
+			await fetch(`${srv.url}/api/v1/tokens`, { headers: auth }),
+		);
+		const tokenLink = path.join(home, "ap", "spaces", twId, "controller.token");
+		fs.rmSync(tokenLink, { force: true });
 		const sendsBefore = standIn.rpcLog.filter(c => c.method === "terminal.send").length;
 		const refused = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, { restore: true });
 		const refBody = await readJson<{ error: string; message: string }>(refused);
@@ -80,15 +81,21 @@ describe("POST /api/v1/machine/towers/open — relaunch errors/claims, argv/env,
 		expect(refBody.error).toBe("folder_claimed");
 		expect(refBody.message).toContain("workspace sp-rival");
 		expect(standIn.rpcLog.filter(c => c.method === "terminal.send").length).toBe(sendsBefore);
-		// Once the rival terminal finishes and its claim ages past the in-flight window, relaunch releases the stale claim and sends the command.
+		expect(await readJson(await fetch(`${srv.url}/api/v1/folder-claims?place_key=${encodeURIComponent(repo)}`, { headers: auth }))).toEqual(claimsBefore);
+		expect(await readJson(await fetch(`${srv.url}/api/v1/tokens`, { headers: auth }))).toEqual(tokensBefore);
+		expect(fs.existsSync(tokenLink)).toBe(false);
+		// Once the rival workspace's terminal finishes and its claim ages past the in-flight window,
+		// open tower releases the stale claim and reattaches the tower to sp1 with a fresh tab
+		// (the tower's recorded controller was t-rival in sp-rival, not t10, so it opens a tab rather than relaunching via terminal.send).
 		standIn.setTerminal({ address: "t-rival", state: "finished" });
 		const db2 = new Database(path.join(home, "airport.db"));
-		db2.run("UPDATE folder_claims SET claimed_at = ? WHERE tower_id = ?", [Date.now() - 120_000, rival.id]);
+		db2.run("UPDATE folder_claims SET claimed_at = ? WHERE tower_id = ?", [Date.now() - 120_000, twId]);
 		db2.close();
 		await Bun.sleep(100);
-		const relaunched = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, { restore: true });
-		expect(relaunched.status).toBe(200);
-		expect(standIn.rpcLog.filter(c => c.method === "terminal.send").length).toBe(sendsBefore + 1);
+		const reattached = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, { restore: true });
+		expect(reattached.status).toBe(200);
+		expect(await readJson<OpenTowerResponse>(reattached)).toMatchObject({ tower_id: twId, created: true, terminal: "t10" });
+		expect(standIn.rpcLog.filter(c => c.method === "terminal.send").length).toBe(sendsBefore);
 	});
 	test("verifies tab.new controller argv/env, --allow-home on symlinked home, reattach folder/repo refill, and terminal cwd preference (rows g, j, k)", async () => {
 		const home = mkHome();

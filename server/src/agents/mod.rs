@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     ended_at INTEGER,
     ended_reason TEXT CHECK (ended_reason IS NULL OR ended_reason IN ('process_gone', 'replaced', 'closed', 'tower_ended', 'switched'))
 );
-CREATE INDEX IF NOT EXISTS idx_sessions_agent_started ON sessions (agent_id, started_at, id);
+CREATE INDEX IF NOT EXISTS idx_sessions_agent_started ON sessions (agent_id, started_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_live_agent ON sessions (agent_id) WHERE ended_at IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_live_omp_id
     ON sessions (omp_session_id) WHERE omp_session_id IS NOT NULL AND ended_at IS NULL;
@@ -81,8 +81,7 @@ CREATE TABLE IF NOT EXISTS controller_condition_acks (
     PRIMARY KEY (agent_id, flight_id, condition)
 );
 CREATE TABLE IF NOT EXISTS folder_claims (
-    place_key TEXT PRIMARY KEY,
-    tower_id TEXT NOT NULL UNIQUE REFERENCES towers(id) ON DELETE CASCADE,
+    tower_id TEXT PRIMARY KEY REFERENCES towers(id) ON DELETE CASCADE,
     token_id TEXT NOT NULL REFERENCES tokens(token_id) ON DELETE CASCADE,
     claimed_at INTEGER NOT NULL
 );

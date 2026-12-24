@@ -212,7 +212,7 @@ describe("airport HTTP server", () => {
 		const stderr = await new Response(proc.stderr as ReadableStream).text();
 		expect(stdout).toBe("");
 		expect(stderr).toContain(
-			"this database was made by another build of the airport (schema version 99, this build uses 2): move it and its person token aside to start fresh",
+			"this database was made by another build of the airport (schema version 99, this build uses 3): move it and its person token aside to start fresh",
 		);
 		expect(fs.statSync(home).mode & 0o777).toBe(0o755);
 		expect(fs.statSync(dbPath).mode & 0o777).toBe(0o644);
@@ -397,8 +397,8 @@ describe("airport HTTP server", () => {
 			const ev = await replay.nextEvent();
 			expect(ev.id).toBe("2");
 			expect(ev.event).toBe("tower_created");
-			expect(ev.data?.tower_id).toBe(t1.id);
-			expect(ev.data?.data).toEqual(t1);
+			const { id: _id, created_at: _at, ...expectedData } = t1;
+			expect({ tower_id: ev.data?.tower_id, at: ev.data?.at, data: ev.data?.data }).toEqual({ tower_id: t1.id, at: t1.created_at, data: expectedData });
 		} finally {
 			replay.close();
 		}

@@ -53,10 +53,10 @@ pub fn apply_check_failure(
     let mut next = plan.clone();
     if current_attempt < 2 {
         let next_attempt = current_attempt + 1;
+        next.steps[idx].checker_agent_id = None;
         let cs = next.steps[idx].check_state.as_mut().expect("checked above");
         cs.failure_notes.push(note);
         cs.attempt = next_attempt;
-        cs.terminal = None;
         cs.result_file = None;
         cs.tree = None;
         cs.started_at = at;
@@ -123,17 +123,13 @@ pub fn check_start_info(plan: &Plan, step_id: &str) -> Result<CheckStartInfo, St
 pub fn record_check_started(
     plan: &Plan,
     step_id: &str,
-    terminal: String,
     result_file: String,
-    checker_agent_id: Option<airport_protocol::AgentId>,
+    checker_agent_id: airport_protocol::AgentId,
 ) -> Result<Plan, StoreError> {
     let idx = checking_step_index(plan, step_id)?;
     let mut next = plan.clone();
-    if let Some(aid) = checker_agent_id {
-        next.steps[idx].checker_agent_id = Some(aid);
-    }
+    next.steps[idx].checker_agent_id = Some(checker_agent_id);
     let cs = next.steps[idx].check_state.as_mut().expect("checked");
-    cs.terminal = Some(terminal);
     cs.result_file = Some(result_file);
     // cs.started_at stays: taking up a running checker again never extends its limit.
     Ok(next)
@@ -244,7 +240,6 @@ pub(crate) fn begin_check_state(plan: &mut Plan, idx: usize, at: i64) -> CheckSt
     step.looks = Some(next_look);
     step.check_state = Some(PlanStepCheckState {
         look: next_look,
-        terminal: None,
         result_file: None,
         attempt: 1,
         patch_id: None,

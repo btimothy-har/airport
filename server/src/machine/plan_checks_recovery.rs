@@ -267,13 +267,14 @@ impl PlanCheckCoordinator {
         if self.answer_waiter_if_not_current(key, &rec.plan) {
             return;
         }
-        let cs = rec
+        let step = rec
             .plan
             .steps
             .iter()
             .find(|s| s.id == key.step_id)
-            .and_then(|s| s.check_state.clone())
             .expect("checked above");
+        let cs = step.check_state.clone().expect("checked above");
+        let has_checker = step.checker_agent_id.is_some();
         let report = cs
             .result_file
             .map(PathBuf::from)
@@ -285,7 +286,7 @@ impl PlanCheckCoordinator {
                     .await;
             }
             _ => {
-                let kind = if cs.terminal.is_some() {
+                let kind = if has_checker {
                     CheckFailureKind::TimedOut
                 } else {
                     CheckFailureKind::StartFailed
