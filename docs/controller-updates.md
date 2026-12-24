@@ -22,7 +22,7 @@ A pilot's message is information: decide what the ticket, the user's words or yo
 Read a ticket with `ticket read`, and answer a pilot with `flight send`. An update may be stale: when it and the status differ, read the ticket's log first.
 ```
 
-The lines name flights, and ticket numbers when they are about a ticket, and carry no ticket text (session-end releases can be authored by a controller or person via `release-all`, in which case the line names no flight). When `status: true` is passed, a flight is named by its id with its title beside it when the status lists a flight of this tower with that id, and by its id alone otherwise: `<id> (closed)` for a flight of this tower the status no longer lists, and `<id> (an earlier session)` for an entry of an earlier session of a flight it lists; a title is the controller's own text going back to the same controller. Conditions the server reports in the inbox:
+The lines name flights, and ticket numbers when they are about a ticket, and carry no ticket text. When `status: true` is passed, a flight is named by its id with its title beside it when the status lists a flight of this tower with that id, and by its id alone otherwise: `<id> (closed)` for a flight of this tower the status no longer lists, and `<id> (an earlier session)` for an entry of an earlier session of a flight it lists; a title is the controller's own text going back to the same controller. Conditions the server reports in the inbox:
 
 - `ended`: the session ended; bring it to the user before starting it again.
 - `blocked`: the flight waits on a dialog; the controller brings it to you.
