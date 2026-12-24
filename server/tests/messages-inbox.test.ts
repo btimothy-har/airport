@@ -57,7 +57,7 @@ describe("controller inbox message_cursor, scrubbing, and schema", () => {
 		expect(sendCtrl.status).toBe(200);
 
 		const db = new Database(path.join(home, "airport.db"), { readonly: true });
-		const maxId = db.query<{ max_id: number }, [string]>("SELECT MAX(id) AS max_id FROM messages WHERE tower_id = ?").get(towerId)!.max_id;
+		const maxId = db.query<{ max_id: number }, [string]>("SELECT MAX(m.id) AS max_id FROM messages m JOIN agents ra ON ra.id = m.recipient_agent_id WHERE ra.tower_id = ?").get(towerId)!.max_id;
 		db.close();
 		expect(maxId).toBeGreaterThan(pilotMsgId);
 

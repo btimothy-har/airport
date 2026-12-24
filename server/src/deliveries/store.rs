@@ -18,7 +18,6 @@ use tokio::sync::broadcast;
 pub const DELIVERIES_DDL: &str = "
 CREATE TABLE IF NOT EXISTS deliveries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE RESTRICT,
     recipient_agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE RESTRICT,
     kind TEXT NOT NULL CHECK (kind IN ('assignment', 'direct', 'workspace_send_now', 'plan_hold', 'plan_check')),
     sender_kind TEXT NOT NULL CHECK (sender_kind IN ('controller', 'pilot', 'program', 'human')),
@@ -36,8 +35,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
         OR (sender_kind IN ('controller', 'pilot') AND sender_agent_id IS NOT NULL)
     )
 );
-CREATE INDEX IF NOT EXISTS idx_deliveries_recipient_state ON deliveries (recipient_agent_id, state, id);
-CREATE INDEX IF NOT EXISTS idx_deliveries_tower ON deliveries (tower_id, id);";
+CREATE INDEX IF NOT EXISTS idx_deliveries_recipient_state ON deliveries (recipient_agent_id, state, id);";
 
 pub struct DeliveryRow {
     pub delivery: Delivery,
@@ -61,10 +59,11 @@ fn internal(e: impl std::fmt::Display) -> StoreError {
 }
 
 const SELECT_FROM: &str = "
-    SELECT d.id, d.tower_id, d.recipient_agent_id, d.kind, d.sender_kind, d.sender_agent_id,
+    SELECT d.id, ra.tower_id, d.recipient_agent_id, d.kind, d.sender_kind, d.sender_agent_id,
            f.callsign, d.nonce, d.payload_json, d.state, d.ack_mode, d.expect_report,
            d.created_at, d.expires_at, d.claimed_at
     FROM deliveries d
+    JOIN agents ra ON ra.id = d.recipient_agent_id
     LEFT JOIN agents sa ON sa.id = d.sender_agent_id
     LEFT JOIN flights f ON f.id = sa.flight_id
 ";
@@ -200,10 +199,9 @@ pub fn create_delivery_tx(
     let nonce = random_hex(6).map_err(internal)?;
     let payload_json = serde_json::to_string(&input.payload).map_err(internal)?;
     tx.execute(
-        "INSERT INTO deliveries (tower_id, recipient_agent_id, kind, sender_kind, sender_agent_id, nonce, payload_json, state, expect_report, created_at, expires_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8, ?9, ?10)",
+        "INSERT INTO deliveries (recipient_agent_id, kind, sender_kind, sender_agent_id, nonce, payload_json, state, expect_report, created_at, expires_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7, ?8, ?9)",
         params![
-            input.tower_id,
             input.recipient_agent_id.as_str(),
             kind_to_str(input.kind),
             sender_kind_to_str(input.sender_kind),
@@ -295,7 +293,7 @@ fn list_deliveries_at(
             .prepare(&format!(
                 "{SELECT_FROM}
                  WHERE d.recipient_agent_id = ?1
-                   AND (?2 IS NULL OR d.tower_id = ?2)
+                  AND (?2 IS NULL OR ra.tower_id = ?2)
                    AND (?3 IS NULL OR d.state = ?3)
                    AND (?3 IS NOT 'pending' OR d.expires_at > ?4)
                  ORDER BY d.id ASC"

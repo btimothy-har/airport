@@ -103,7 +103,7 @@ describe("compaction checkpoints auth and scoping", () => {
 		expect((await postCheckpoint(srv, towerId, ctrl, checkpointPayload(ctrlKey, { compaction_entry_id: "c2" }))).res.status).toBe(201);
 		const db = new Database(path.join(home, "airport.db"));
 		try {
-			db.run("UPDATE checkpoints SET at = CASE seq WHEN 1 THEN 3000 WHEN 2 THEN 2000 ELSE 1000 END WHERE tower_id = ?", [towerId]);
+			db.run("UPDATE checkpoints SET at = CASE seq WHEN 1 THEN 3000 WHEN 2 THEN 2000 ELSE 1000 END WHERE session_id IN (SELECT s.id FROM sessions s JOIN agents a ON a.id = s.agent_id WHERE a.tower_id = ?)", [towerId]);
 		} finally {
 			db.close();
 		}
