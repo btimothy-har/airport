@@ -40,7 +40,6 @@ function formatMoved(data: ControllerCheckoutUpdatedData): string {
 
 export function registerCheckoutNotice(s: AirportSession): CheckoutNotice {
 	const { pi, space } = s;
-	let lastSeq: number | undefined;
 	let lastMovedKey: string | undefined;
 	let lastKnown: PendingNotice | undefined;
 	let failedNotified = false;
@@ -100,9 +99,6 @@ export function registerCheckoutNotice(s: AirportSession): CheckoutNotice {
 
 	const onCheckoutUpdated = (ctx: ExtensionContext, data: ControllerCheckoutUpdatedData): void => {
 		if (data.tower_id !== space) return;
-		// Drop only an equal seq; a lower seq means the server restarted and its counter began again.
-		if (data.seq === lastSeq) return;
-		lastSeq = data.seq;
 
 		let notice: PendingNotice;
 		if (data.error_kind != null) {
@@ -160,10 +156,8 @@ export function registerCheckoutNotice(s: AirportSession): CheckoutNotice {
 		pending = undefined;
 		deliver(ctx, next);
 	};
-
 	const stop = (ctx: ExtensionContext): void => {
 		lastKnown = undefined;
-		lastSeq = undefined;
 		postTurn = false;
 		clearNoticeState(ctx);
 	};

@@ -171,7 +171,7 @@ describe("controller checkout notice", () => {
 		});
 	});
 
-	test("drops equal seq, accepts lower seq after server restart with content dedup, and keeps lastSeq across reset", async () => {
+	test("same state restated sends nothing; after a server restart (equal or lower seq) a changed state announces; reset clears dedup", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const resetResp = {
 			checkout_path: "/work/controller-checkout",
@@ -186,30 +186,27 @@ describe("controller checkout notice", () => {
 		} satisfies ResetControllerCheckoutResponse;
 
 		await withCheckoutSse(controller, async ({ push }) => {
-			await push(makeEvent(controller.space, { seq: 10, behind: 1, head: HEAD_A, target: HEAD_B }));
-			expect(checkoutNotices(controller)).toHaveLength(1);
-
-			// Restated snapshot with equal seq is dropped.
-			await push(makeEvent(controller.space, { seq: 10, behind: 2, head: HEAD_A, target: HEAD_C }));
-			expect(checkoutNotices(controller)).toHaveLength(1);
-
-			// Lower seq means server restarted: same (head, target) is content-deduped, new (head, target) announces.
 			await push(makeEvent(controller.space, { seq: 1, behind: 1, head: HEAD_A, target: HEAD_B }));
 			expect(checkoutNotices(controller)).toHaveLength(1);
-			await push(makeEvent(controller.space, { seq: 2, behind: 2, head: HEAD_A, target: HEAD_C }));
+
+			// Same state restated (reconnect/resync/restart) sends nothing.
+			await push(makeEvent(controller.space, { seq: 1, behind: 1, head: HEAD_A, target: HEAD_B }));
+			await push(makeEvent(controller.space, { seq: 2, behind: 1, head: HEAD_A, target: HEAD_B }));
+			expect(checkoutNotices(controller)).toHaveLength(1);
+
+			// After a server restart (equal or lower seq), a changed state is announced.
+			await push(makeEvent(controller.space, { seq: 1, behind: 2, head: HEAD_A, target: HEAD_C }));
 			expect(checkoutNotices(controller)).toHaveLength(2);
 
-			// Reset clears moved dedup while keeping lastSeq; equal seq stays dropped, newer seq announces.
+			// Reset clears moved dedup so a subsequent move announces again.
 			const res = await controller.run("flight", { op: "reset" });
 			expect(res.isError).toBeFalsy();
-			await push(makeEvent(controller.space, { seq: 2, behind: 2, head: HEAD_A, target: HEAD_C }));
-			expect(checkoutNotices(controller)).toHaveLength(2);
-			await push(makeEvent(controller.space, { seq: 3, behind: 2, head: HEAD_A, target: HEAD_C }));
+			await push(makeEvent(controller.space, { seq: 1, behind: 2, head: HEAD_A, target: HEAD_C }));
 			expect(checkoutNotices(controller)).toHaveLength(3);
 		}, resetResp);
 	});
 
-	test("/new (session_switch) re-announces the last known state once without clearing lastSeq", async () => {
+	test("/new (session_switch) re-announces the last known state once", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		await withCheckoutSse(controller, async ({ push }) => {
 			await push(makeEvent(controller.space, { seq: 5, behind: 2, head: HEAD_A, target: HEAD_B }));
@@ -218,8 +215,8 @@ describe("controller checkout notice", () => {
 			await controller.fire("session_switch");
 			expect(checkoutNotices(controller)).toHaveLength(2);
 
-			// Equal seq is still dropped after switch.
-			await push(makeEvent(controller.space, { seq: 5, behind: 3, head: HEAD_A, target: HEAD_C }));
+			// Same state restated after switch still sends nothing.
+			await push(makeEvent(controller.space, { seq: 5, behind: 2, head: HEAD_A, target: HEAD_B }));
 			expect(checkoutNotices(controller)).toHaveLength(2);
 		});
 	});
