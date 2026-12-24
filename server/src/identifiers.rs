@@ -32,7 +32,6 @@ pub fn validate_tower_identifier(label: &str, raw: &str) -> Result<(), String> {
     Ok(())
 }
 
-
 /// Validates a canonical folder `place_key`: rejects control characters, empty input,
 /// leading or trailing whitespace, relative paths, trailing slashes, unnormalised segments
 /// (`//`, `.`, `..`), and any `.git` path segment.
@@ -262,8 +261,17 @@ mod tests {
     }
 
     #[test]
-    fn validates_tower_identifiers_against_traversal_and_reserved_names() {
-        for ok in ["tw_0123456789abcdef", "sp1", "tw.1", "a..b", "..a", "a.."] {
+    fn validates_tower_identifiers_against_traversal() {
+        for ok in [
+            "tw_0123456789abcdef",
+            "sp1",
+            "tw.1",
+            "a..b",
+            "..a",
+            "a..",
+            "human",
+            "controller:tw1",
+        ] {
             assert_eq!(
                 validate_tower_identifier("tower id", ok),
                 Ok(()),

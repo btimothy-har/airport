@@ -212,7 +212,9 @@ pub(crate) fn unread_conditions_conn(
         match controller_agent_id_conn(conn, tower_id)? {
             Some(agent_id) => read_ack_rows(conn, &agent_id)?
                 .into_iter()
-                .map(|(flight_id, _, condition, hold_number)| (flight_id, condition, hold_number))
+                .map(|(flight_id, _, _, condition, hold_number)| {
+                    (flight_id, condition, hold_number)
+                })
                 .collect(),
             None => Vec::new(),
         };
