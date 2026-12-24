@@ -775,12 +775,20 @@ export default function (pi) {
 			const first = await interactive(controller, ["--session-dir", sessions, EXTENSION_FLAG]);
 			await first.say("Fix the parser so that it accepts tabs");
 			expect(titles(sessions)).toEqual([[[TOWER_NAME, "user"]]]);
+			const beforeNew = (await srv.admin.agents.listSessions(srv.towerId, `controller:${srv.towerId}`)).filter(r => r.key === `controller:${srv.towerId}`);
+			expect(beforeNew).toHaveLength(1);
+			expect(beforeNew[0]!.presence).toBe("live");
 			await first.say("/new", false);
 			await first.say("Fix the parser so that it accepts tabs");
+			const afterNew = (await srv.admin.agents.listSessions(srv.towerId, `controller:${srv.towerId}`)).filter(r => r.key === `controller:${srv.towerId}`);
+			expect(afterNew).toHaveLength(2);
+			expect(afterNew[0]).toMatchObject({ id: beforeNew[0]!.id, run_id: beforeNew[0]!.run_id, omp_session_id: beforeNew[0]!.omp_session_id, presence: "ended", ended_reason: "switched" });
+			expect(afterNew[1]).toMatchObject({ run_id: beforeNew[0]!.run_id, presence: "live", ended_reason: null });
+			expect(afterNew[1]!.id).not.toBe(beforeNew[0]!.id);
+			expect(afterNew[1]!.omp_session_id).not.toBe(beforeNew[0]!.omp_session_id);
 			await first.say("/rename My tower", false);
 			await first.stop();
 			expect(titles(sessions)).toEqual([[[TOWER_NAME, "user"]], [[TOWER_NAME, "user"], ["My tower", "user"]]]);
-			// omp writes the name into the terminal's title as it is, the private-use icon included.
 			expect(first.screen()).toContain(`\x1b]0;π > ${TOWER_NAME}\x07`);
 
 			const resumed = await interactive(controller, ["--session-dir", sessions, "--continue", EXTENSION_FLAG]);

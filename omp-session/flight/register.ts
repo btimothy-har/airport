@@ -34,17 +34,18 @@ export function registerFlight(s: AirportSession): void {
 	let refusedReason: string | undefined;
 	let placed: string | undefined;
 	let identified: string | undefined;
-	const ensureRegistered = async (): Promise<void> => {
-		if (registered) return;
+	let lastRegisterOpts: { ompSessionId?: string; worktree?: string; transcriptPath?: string } = {};
+	const registerWith = async (opts: { ompSessionId?: string; worktree?: string; transcriptPath?: string }): Promise<void> => {
 		let agentId: string | void;
+		const payload = { key: self, terminal, runId: s.runId, ...opts };
 		try {
-			agentId = await store.registerSession(space, { key: self, terminal, runId: s.runId });
+			agentId = await store.registerSession(space, payload);
 		} catch (error) {
 			if (error instanceof AirportError && error.kind === "conflict" && error.message === "session run has ended") {
 				s.runId = newRunId();
 				identified = undefined;
 				placed = undefined;
-				agentId = await store.registerSession(space, { key: self, terminal, runId: s.runId });
+				agentId = await store.registerSession(space, { ...payload, runId: s.runId });
 			} else {
 				throw error;
 			}
@@ -52,19 +53,28 @@ export function registerFlight(s: AirportSession): void {
 		if (typeof agentId === "string" && agentId.length > 0) s.agentId = agentId;
 		registered = true;
 	};
-	/** Records its omp session id first (regardless of working copy), then where the session works when changed since this process last did. */
-	const record = async (ctx: { cwd: string; sessionManager: { getSessionId(): string } }, placeWorktree = true): Promise<void> => {
-		await ensureRegistered();
+	/** Registers a session row with its omp session id and working copy at start and on conversation switch; fills worktree later only if deferred from main. */
+	const record = async (
+		ctx: { cwd: string; sessionManager: { getSessionId(): string; getSessionFile?: () => string | undefined } },
+		placeWorktree = true,
+	): Promise<void> => {
 		// omp gives a new id after `/new`; a flight started again with `--continue` gets its old one.
 		const id = ctx.sessionManager.getSessionId();
-		if (identified !== id) {
-			await store.identifySession(space, self, terminal, id);
-			identified = id;
-		}
-		if (!placeWorktree) return;
+		const transcriptPath = ctx.sessionManager.getSessionFile?.()?.trim() || undefined;
 		// Resolve to the Git worktree root so nested-folder flights align with `flight.copy.path`, `isMain` and `othersInWorktree`.
-		const folder = worktreeRoot(ctx.cwd);
-		if (placed !== folder) {
+		const folder = placeWorktree ? worktreeRoot(ctx.cwd) : undefined;
+		if (!registered || identified !== id || (folder && placed !== undefined && placed !== folder)) {
+			lastRegisterOpts = {
+				...(id ? { ompSessionId: id } : {}),
+				...(folder ? { worktree: folder } : {}),
+				...(transcriptPath ? { transcriptPath } : {}),
+			};
+			await registerWith(lastRegisterOpts);
+			identified = id;
+			if (folder) placed = folder;
+			return;
+		}
+		if (folder && placed === undefined) {
 			await store.placeSession(space, self, terminal, folder);
 			placed = folder;
 		}
@@ -92,8 +102,12 @@ export function registerFlight(s: AirportSession): void {
 	const baseRepair = s.repairMailbox;
 	s.repairMailbox = () => {
 		if (!registered && refusedReason === undefined) {
-			void ensureRegistered().then(
-				() => baseRepair?.(),
+			void registerWith(lastRegisterOpts).then(
+				() => {
+					if (lastRegisterOpts.ompSessionId) identified = lastRegisterOpts.ompSessionId;
+					if (lastRegisterOpts.worktree) placed = lastRegisterOpts.worktree;
+					baseRepair?.();
+				},
 				() => baseRepair?.(),
 			);
 			return;

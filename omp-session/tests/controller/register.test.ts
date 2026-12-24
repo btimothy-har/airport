@@ -70,8 +70,11 @@ describe("the controller's session", () => {
 
 			first.sessionId = "omp-2";
 			await first.fire("session_switch");
-			expect(await sessionRow(first)).toMatchObject({ run_id: r1!.run_id, presence: "live", ended_reason: null, omp_session_id: "omp-2" });
-
+			const switchedRows = (await first.server!.admin.agents.listSessions(first.space, `controller:${first.space}`)).filter(r => r.key === `controller:${first.space}`);
+			expect(switchedRows).toHaveLength(2);
+			expect(switchedRows[0]).toMatchObject({ id: r1!.id, run_id: r1!.run_id, presence: "ended", ended_reason: "switched", omp_session_id: "omp-1" });
+			expect(switchedRows[1]).toMatchObject({ run_id: r1!.run_id, presence: "live", ended_reason: null, omp_session_id: "omp-2" });
+			expect(switchedRows[1]!.id).not.toBe(r1!.id);
 			await first.fire("session_shutdown");
 
 			// Restarted in place (no HC_TERMINAL_ID falls back to controller:<space>): new run_id, live again.

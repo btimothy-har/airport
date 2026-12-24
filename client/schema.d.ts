@@ -2025,7 +2025,7 @@ export interface components {
         /** @enum {string} */
         SessionActivity: "working" | "idle" | "blocked" | "error";
         /** @enum {string} */
-        SessionEndedReason: "process_gone" | "replaced" | "closed" | "tower_ended";
+        SessionEndedReason: "process_gone" | "replaced" | "closed" | "tower_ended" | "switched";
         SessionId: string;
         SessionListResponse: {
             sessions: components["schemas"]["SessionRecord"][];

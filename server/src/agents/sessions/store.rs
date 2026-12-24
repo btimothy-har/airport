@@ -39,6 +39,7 @@ pub(crate) fn reason_to_str(reason: SessionEndedReason) -> &'static str {
         SessionEndedReason::Replaced => "replaced",
         SessionEndedReason::Closed => "closed",
         SessionEndedReason::TowerEnded => "tower_ended",
+        SessionEndedReason::Switched => "switched",
     }
 }
 
@@ -48,6 +49,7 @@ pub(crate) fn str_to_reason(s: &str) -> rusqlite::Result<SessionEndedReason> {
         "replaced" => Ok(SessionEndedReason::Replaced),
         "closed" => Ok(SessionEndedReason::Closed),
         "tower_ended" => Ok(SessionEndedReason::TowerEnded),
+        "switched" => Ok(SessionEndedReason::Switched),
         _ => Err(rusqlite::Error::InvalidColumnType(
             12,
             "ended_reason".into(),

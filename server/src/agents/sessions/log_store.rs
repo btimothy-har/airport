@@ -197,23 +197,50 @@ pub fn update_session(
             req.worktree.as_deref(),
             req.omp_session_id.as_deref(),
         )?;
-        if let Some(req_term) = req.terminal.as_deref() {
-            let current_term: Option<String> = tx
-                .query_row(
-                    "SELECT terminal FROM sessions WHERE id = ?1",
-                    params![session_id.as_str()],
-                    |r| r.get(0),
-                )
-                .map_err(internal)?;
-            if current_term.as_deref() != Some(req_term) {
-                return Err(StoreError::NotFound(format!(
-                    "session '{session_ref}' terminal mismatch"
-                )));
-            }
+        let (current_term, current_wt, current_omp, current_tp): (
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        ) = tx
+            .query_row(
+                "SELECT terminal, worktree, omp_session_id, transcript_path FROM sessions WHERE id = ?1",
+                params![session_id.as_str()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .map_err(internal)?;
+        if let Some(req_term) = req.terminal.as_deref()
+            && current_term.as_deref() != Some(req_term)
+        {
+            return Err(StoreError::NotFound(format!(
+                "session '{session_ref}' terminal mismatch"
+            )));
+        }
+        if let (Some(req_omp), Some(cur_omp)) = (req.omp_session_id.as_deref(), current_omp.as_deref())
+            && req_omp != cur_omp
+        {
+            return Err(StoreError::Conflict(
+                "session omp_session_id cannot be overwritten; register a new session on conversation switch".into(),
+            ));
+        }
+        if let (Some(req_wt), Some(cur_wt)) = (req.worktree.as_deref(), current_wt.as_deref())
+            && req_wt != cur_wt
+        {
+            return Err(StoreError::Conflict(
+                "session worktree cannot be overwritten".into(),
+            ));
+        }
+        if let (Some(req_tp), Some(cur_tp)) = (req.transcript_path.as_deref(), current_tp.as_deref())
+            && req_tp != cur_tp
+        {
+            return Err(StoreError::Conflict(
+                "session transcript_path cannot be overwritten".into(),
+            ));
         }
         tx.execute(
-            "UPDATE sessions SET worktree = COALESCE(?2, worktree),
-             omp_session_id = COALESCE(?3, omp_session_id), transcript_path = COALESCE(?4, transcript_path)
+            "UPDATE sessions SET worktree = COALESCE(worktree, ?2),
+             omp_session_id = COALESCE(omp_session_id, ?3),
+             transcript_path = COALESCE(transcript_path, ?4)
              WHERE id = ?1",
             params![session_id.as_str(), req.worktree, req.omp_session_id, req.transcript_path],
         )
