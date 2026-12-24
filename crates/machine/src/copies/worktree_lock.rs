@@ -1,8 +1,14 @@
-//! Per-repository in-process serialization for `git worktree add` and rollback `git worktree remove`.
+//! Per-repository in-process locks for worktree mutations and fetches.
 //!
-//! Git's `worktree add` enumerates `.git/worktrees/*` and reads each entry's `commondir` without
-//! locking against concurrent `worktree add` or `worktree remove` calls on the same repository, so
-//! parallel calls can fail with `failed to read .git/worktrees/<other>/commondir`.
+//! - `with_repo_worktree_lock` serializes `git worktree add`, `git worktree prune`, and
+//!   `git worktree remove` per canonical repository path so concurrent calls do not race git's
+//!   `.git/worktrees/*` enumeration (`failed to read .git/worktrees/<other>/commondir`).
+//! - `with_repo_fetch_lock` serializes remote default-branch resolution and `git fetch` per
+//!   canonical repository path so concurrent fetches do not collide on ref updates.
+//!
+//! Lock ordering: `with_repo_fetch_lock` ranks before `with_repo_worktree_lock` (never acquire the
+//! fetch lock while holding the worktree lock), and neither lock is ever held across a
+//! `setup_command`.
 
 use super::real;
 use std::collections::HashMap;
