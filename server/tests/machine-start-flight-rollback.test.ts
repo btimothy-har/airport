@@ -40,15 +40,15 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start rollb
 		await standIn.waitConnected();
 		const human = srv.humanToken;
 		const tw1 = await createTower(srv, human, { place_key: repo });
+		const hawkId = await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
+		const owlId = await putFlight(srv, tw1, repo, "owl-2", "t2", goneWt);
 		standIn.standIn.setNextSnapshot([
-			{ address: "t1", state: "live", labels: { "airport.tower": tw1, "airport.flight": "hawk-1" }, status: { app: "omp", state: "idle" } },
-			{ address: "t2", state: "live", labels: { "airport.tower": tw1, "airport.flight": "owl-2" }, status: { app: "omp", state: "idle" } },
+			{ address: "t1", state: "live", labels: { "airport.tower": tw1, "airport.flight": hawkId }, status: { app: "omp", state: "idle" } },
+			{ address: "t2", state: "live", labels: { "airport.tower": tw1, "airport.flight": owlId }, status: { app: "omp", state: "idle" } },
 		]);
 		standIn.standIn.dropClient();
 		await standIn.standIn.waitConnected(2);
-		const hawkId = await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
 		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { agent_id: await flightAgentId(srv, tw1, hawkId), terminal: "t1", run_id: "r1", worktree: repo });
-		const owlId = await putFlight(srv, tw1, repo, "owl-2", "t2", goneWt);
 		const owlTok = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: owlId })).token;
 		const tk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, title: "held", body: "b" }));
 		await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, human, { state: "ready", text: "go" });
@@ -269,14 +269,14 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start rollb
 		const h3 = srv3.humanToken;
 		tw3a = await createTower(srv3, h3, { place_key: repo3 });
 		const tw3b = await createTower(srv3, h3, { place_key: otherRepo, label: "secret-tower" });
+		hawkId3 = await putFlight(srv3, tw3a, repo3, "hawk-1", "t1", wt3);
+		const jayId3 = await putFlight(srv3, tw3b, otherRepo, "jay-2", "t2", sharedLink);
 		standIn3.standIn.setNextSnapshot([
-			{ address: "t1", state: "finished", labels: { "airport.tower": tw3a, "airport.flight": "hawk-1" } },
-			{ address: "t2", state: "live", labels: { "airport.tower": tw3b, "airport.flight": "jay-2" }, status: { app: "omp", state: "idle" } },
+			{ address: "t1", state: "finished", labels: { "airport.tower": tw3a, "airport.flight": hawkId3 } },
+			{ address: "t2", state: "live", labels: { "airport.tower": tw3b, "airport.flight": jayId3 }, status: { app: "omp", state: "idle" } },
 		]);
 		standIn3.standIn.dropClient();
 		await standIn3.standIn.waitConnected(2);
-		hawkId3 = await putFlight(srv3, tw3a, repo3, "hawk-1", "t1", wt3);
-		const jayId3 = await putFlight(srv3, tw3b, otherRepo, "jay-2", "t2", sharedLink);
 		expect((await post(`${srv3.url}/api/v1/towers/${tw3b}/sessions`, h3, { agent_id: await flightAgentId(srv3, tw3b, jayId3), terminal: "t2", run_id: "r2", worktree: sharedLink })).status).toBe(201);
 		const ctrl3 = (await mintTokenFile(srv3, { role: "controller", tower_id: tw3a, flight_id: null })).token;
 		const postWaitRes = await post(`${srv3.url}/api/v1/machine/towers/${tw3a}/flights/${hawkId3}/start`, ctrl3);

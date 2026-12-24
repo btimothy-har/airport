@@ -62,7 +62,7 @@ pub async fn park_flight(
             format_flight_label(&flight.callsign, &flight.id)
         ))
     };
-    let Some(term) = flight_terminal(&live, &tower.id, &flight.callsign, &flight.terminal) else {
+    let Some(term) = flight_terminal(&live, &tower.id, &flight.id, &flight.terminal) else {
         return ended();
     };
     if term.state != TerminalState::Live {

@@ -1072,12 +1072,6 @@ describe("omp-session against the server", () => {
 			await standIn.waitConnected();
 			const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
 			const towerId = (await admin.agents.createTower({ place_key: ALPHA.main, label: ALPHA.label })).id;
-			standIn.setNextSnapshot([
-				{ address: "t7", state: "live", labels: { "herdr.tab": "tab-7", "airport.tower": towerId, "airport.flight": "a" } },
-				{ address: "t8", state: "live", labels: { "airport.tower": towerId, "airport.flight": "b" } },
-			]);
-			standIn.dropClient();
-			await standIn.waitConnected(2);
 			const controller = await boot({ ...CONTROLLER_ENV, AIRPORT_SPACE: towerId }, { server: { running: srv } });
 			const wtPath = path.join(home, "wt-a");
 			fs.mkdirSync(wtPath, { recursive: true });
@@ -1090,7 +1084,7 @@ describe("omp-session against the server", () => {
 				launched: 1_000,
 				copy: { kind: "full", path: wtPath, branch: "wt/a", base: "main" },
 			});
-			await admin.agents.createFlight(towerId, {
+			const createdB = await admin.agents.createFlight(towerId, {
 				callsign: "b",
 				title: "No tab",
 				charter: "Refuse park",
@@ -1099,6 +1093,12 @@ describe("omp-session against the server", () => {
 				launched: 1_000,
 				copy: { kind: "full", path: path.join(home, "wt-b"), branch: "wt/b", base: "main" },
 			});
+			standIn.setNextSnapshot([
+				{ address: "t7", state: "live", labels: { "herdr.tab": "tab-7", "airport.tower": towerId, "airport.flight": createdA.id } },
+				{ address: "t8", state: "live", labels: { "airport.tower": towerId, "airport.flight": createdB.id } },
+			]);
+			standIn.dropClient();
+			await standIn.waitConnected(2);
 
 			const flightA = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: towerId }, { server: { running: srv } });
 			await flightA.commands.get("park")!.handler("", flightA.ctx());

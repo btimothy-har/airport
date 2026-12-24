@@ -7,7 +7,7 @@ use crate::store::now_ms;
 use airport_machine::flight_state::{SessionState, is_main, session_state_of_parts};
 use airport_machine::text::prompt_line;
 use airport_machine::{Terminal, TerminalState};
-use airport_protocol::{AgentKind, Callsign, FlightId, FlightRecord, Tower};
+use airport_protocol::{AgentKind, FlightId, FlightRecord, Tower};
 use axum::http::StatusCode;
 use axum::response::Response;
 use std::collections::HashMap;
@@ -39,13 +39,9 @@ pub(crate) fn session_state_of_terminal(
 }
 
 /// True iff `term`'s labels name flight `(tower_id, flight_id)` (`airport.tower`, `airport.flight`).
-pub(crate) fn is_flight_terminal(
-    term: &Terminal,
-    tower_id: &str,
-    callsign: &airport_protocol::Callsign,
-) -> bool {
+pub(crate) fn is_flight_terminal(term: &Terminal, tower_id: &str, flight_id: &FlightId) -> bool {
     term.labels.get("airport.tower").map(String::as_str) == Some(tower_id)
-        && term.labels.get("airport.flight").map(String::as_str) == Some(callsign.as_str())
+        && term.labels.get("airport.flight").map(String::as_str) == Some(flight_id.as_str())
 }
 
 /// True iff `term`'s labels name `tower_id`'s controller (`airport.tower`, `airport.role = "controller"`).
@@ -55,16 +51,16 @@ pub(crate) fn is_controller_terminal(term: &Terminal, tower_id: &str) -> bool {
 }
 
 /// True iff `term`'s labels name the given agent role in `tower_id` (controller labels when
-/// `kind == AgentKind::Controller`, else flight labels for `callsign`).
+/// `kind == AgentKind::Controller`, else flight labels for `flight_id`).
 pub(crate) fn is_session_terminal(
     term: &Terminal,
     tower_id: &str,
     kind: AgentKind,
-    callsign: Option<&Callsign>,
+    flight_id: Option<&FlightId>,
 ) -> bool {
     match kind {
         AgentKind::Controller => is_controller_terminal(term, tower_id),
-        AgentKind::Pilot => callsign.is_some_and(|cs| is_flight_terminal(term, tower_id, cs)),
+        AgentKind::Pilot => flight_id.is_some_and(|fid| is_flight_terminal(term, tower_id, fid)),
         AgentKind::Checker => false,
     }
 }
@@ -75,11 +71,11 @@ pub(crate) fn is_session_terminal(
 pub(crate) fn flight_terminal<'a>(
     live: &'a HashMap<String, Terminal>,
     tower_id: &str,
-    callsign: &airport_protocol::Callsign,
+    flight_id: &FlightId,
     terminal: &str,
 ) -> Option<&'a Terminal> {
     live.get(terminal)
-        .filter(|t| is_flight_terminal(t, tower_id, callsign))
+        .filter(|t| is_flight_terminal(t, tower_id, flight_id))
 }
 
 /// Returns the live-table entry for `tower_id`'s controller terminal only when its labels still
@@ -176,7 +172,7 @@ pub(crate) fn others_in_worktree(
                     repo,
                     Path::new(&row.worktree),
                 ) != target
-                || !flight_terminal(live, &t.id, &row.callsign, &row.terminal)
+                || !flight_terminal(live, &t.id, &row.flight_id, &row.terminal)
                     .is_some_and(|i| i.state == TerminalState::Live)
             {
                 continue;
@@ -213,7 +209,7 @@ pub(crate) fn live_flight<'a>(
     let flight = flight_of(state, &tower.id, flights, id)?;
     let live = read_live_terminals(state)?;
     match session_state_of_terminal(
-        flight_terminal(&live, &tower.id, &flight.callsign, &flight.terminal),
+        flight_terminal(&live, &tower.id, &flight.id, &flight.terminal),
         flight.launched,
         now_ms(),
     ) {

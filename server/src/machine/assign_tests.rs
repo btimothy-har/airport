@@ -97,10 +97,11 @@ fn ticket(state: TicketState, holder: Option<&str>, holding_flight_id: Option<&s
     }
 }
 
-fn holding(tower_id: &str, callsign: &str, terminal: &str) -> HoldingFlight {
+fn holding(tower_id: &str, flight_id: &str, terminal: &str) -> HoldingFlight {
     HoldingFlight {
+        id: FlightId::new(flight_id),
         tower_id: tower_id.into(),
-        callsign: Callsign::new(callsign),
+        callsign: Callsign::new("gone"),
         terminal: terminal.into(),
     }
 }
@@ -129,7 +130,7 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
                 "t1",
                 TerminalState::Live,
                 Some(StatusState::Idle),
-                Some(("tw_1", "owl-1")),
+                Some(("tw_1", "fl_0000000000000001")),
             ),
         ),
         (
@@ -138,7 +139,7 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
                 "t2",
                 TerminalState::Live,
                 Some(StatusState::Working),
-                Some(("tw_1", "wren-2")),
+                Some(("tw_1", "fl_0000000000000002")),
             ),
         ),
         (
@@ -147,12 +148,17 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
                 "t3",
                 TerminalState::Finished,
                 None,
-                Some(("tw_1", "lark-3")),
+                Some(("tw_1", "fl_0000000000000003")),
             ),
         ),
         (
             "t4".into(),
-            term("t4", TerminalState::Live, None, Some(("tw_1", "hawk-4"))),
+            term(
+                "t4",
+                TerminalState::Live,
+                None,
+                Some(("tw_1", "fl_0000000000000004")),
+            ),
         ),
         (
             "t9".into(),
@@ -160,7 +166,7 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
                 "t9",
                 TerminalState::Live,
                 Some(StatusState::Idle),
-                Some(("tw_1", "gone-9")),
+                Some(("tw_1", "fl_0000000000000009")),
             ),
         ),
         (
@@ -169,7 +175,7 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
                 "t10",
                 TerminalState::Live,
                 Some(StatusState::Idle),
-                Some(("tw_2", "crow-5")),
+                Some(("tw_2", "fl_0000000000000010")),
             ),
         ),
         (
@@ -186,7 +192,7 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
                 "t-foreign-unlisted",
                 TerminalState::Live,
                 Some(StatusState::Idle),
-                Some(("tw_2", "other-1")),
+                Some(("tw_2", "fl_0000000000000099")),
             ),
         ),
         (
@@ -195,7 +201,7 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
                 "t-foreign-owner",
                 TerminalState::Live,
                 Some(StatusState::Idle),
-                Some(("tw_2", "other-1")),
+                Some(("tw_2", "fl_0000000000000099")),
             ),
         ),
     ]
@@ -217,7 +223,7 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
         (
             "done closed live",
             ticket(TicketState::Done, None, Some("fl_0000000000000009")),
-            Some(holding("tw_1", "gone-9", "t9")),
+            Some(holding("tw_1", "fl_0000000000000009", "t9")),
         ),
         (
             "own flight",
@@ -237,27 +243,27 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
         (
             "unlisted finished",
             ticket(TicketState::Claimed, None, Some("fl_0000000000000008")),
-            Some(holding("tw_1", "gone-8", "t-closed-done")),
+            Some(holding("tw_1", "fl_0000000000000008", "t-closed-done")),
         ),
         (
             "unlisted gone",
             ticket(TicketState::Claimed, None, Some("fl_0000000000000008")),
-            Some(holding("tw_1", "gone-8", "t-missing")),
+            Some(holding("tw_1", "fl_0000000000000008", "t-missing")),
         ),
         (
             "other tower finished",
             ticket(TicketState::Claimed, None, Some("fl_0000000000000010")),
-            Some(holding("tw_2", "crow-5", "t-other-done")),
+            Some(holding("tw_2", "fl_0000000000000010", "t-other-done")),
         ),
         (
             "other tower gone",
             ticket(TicketState::Claimed, None, Some("fl_0000000000000010")),
-            Some(holding("tw_2", "crow-5", "t-missing")),
+            Some(holding("tw_2", "fl_0000000000000010", "t-missing")),
         ),
         (
             "unlisted foreign labels",
             ticket(TicketState::Claimed, None, Some("fl_0000000000000008")),
-            Some(holding("tw_1", "gone-8", "t-foreign-unlisted")),
+            Some(holding("tw_1", "fl_0000000000000008", "t-foreign-unlisted")),
         ),
         (
             "non-flight human holder",
@@ -272,7 +278,7 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
         (
             "closed flight reusing live callsign",
             ticket(TicketState::Claimed, None, Some("fl_0000000000000011")),
-            Some(holding("tw_1", "wren-2", "t-closed-done")),
+            Some(holding("tw_1", "fl_0000000000000011", "t-closed-done")),
         ),
     ] {
         assert!(
@@ -322,13 +328,13 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
         (
             "unlisted live terminal",
             ticket(TicketState::Claimed, None, Some("fl_0000000000000009")),
-            Some(holding("tw_1", "gone-9", "t9")),
+            Some(holding("tw_1", "fl_0000000000000009", "t9")),
             "may still run: end it in Herdr",
         ),
         (
             "foreign tower live",
             ticket(TicketState::Claimed, None, Some("fl_0000000000000010")),
-            Some(holding("tw_2", "crow-5", "t10")),
+            Some(holding("tw_2", "fl_0000000000000010", "t10")),
             "a flight of another tower",
         ),
     ] {

@@ -103,7 +103,7 @@ pub async fn start_flight(
     };
 
     let flight_label = format_flight_label(&flight.callsign, &flight.id);
-    let own_term = flight_terminal(&live, &tower.id, &flight.callsign, &flight.terminal).cloned();
+    let own_term = flight_terminal(&live, &tower.id, &flight.id, &flight.terminal).cloned();
     let sess_state = session_state_of_terminal(own_term.as_ref(), flight.launched, now_ms());
     let session_row = match sessions_store::list_sessions_for_agent(
         &state.store,

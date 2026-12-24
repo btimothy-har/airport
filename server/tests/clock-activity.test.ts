@@ -151,7 +151,7 @@ async function putFlight(
 		? await req<{ id: string }>(`${baseUrl}/api/v1/towers/${towerId}/flights/${existing.id}`, token, { method: "PUT", body })
 		: await req<{ id: string }>(`${baseUrl}/api/v1/towers/${towerId}/flights`, token, { method: "POST", body });
 	expect(res.status).toBe(existing ? 200 : 201);
-	standIns.at(-1)?.sendLabels(terminal, { "airport.tower": towerId, "airport.flight": id });
+	standIns.at(-1)?.sendLabels(terminal, { "airport.tower": towerId, "airport.flight": res.body.id });
 	return res.body.id;
 }
 
@@ -374,8 +374,8 @@ describe("Herdr activity and server clock", () => {
 		const tIdle2 = Date.now();
 		standIn.sendStatus("p2", { state: "idle" }, tIdle2);
 		standIn.setNextSnapshot([
-			{ address: "p1", state: "live", labels: { "airport.tower": t1, "airport.flight": "f1" }, status: { state: "idle" }, status_ms: tIdle1 },
-			{ address: "p2", state: "live", labels: { "airport.tower": t1, "airport.flight": "f2" }, status: { state: "idle" }, status_ms: tIdle2 },
+			{ address: "p1", state: "live", labels: { "airport.tower": t1, "airport.flight": f1Id }, status: { state: "idle" }, status_ms: tIdle1 },
+			{ address: "p2", state: "live", labels: { "airport.tower": t1, "airport.flight": f2Id }, status: { state: "idle" }, status_ms: tIdle2 },
 		]);
 
 		first.proc.kill("SIGTERM");
@@ -590,7 +590,7 @@ describe("Herdr activity and server clock", () => {
 			method: "POST",
 			body: JSON.stringify({ conditions: [{ flight_id: f1Id, flight_terminal: "f1@p1", condition: "ended" }] }),
 		});
-		standIn.setNextSnapshot([{ address: "p1", state: "live", labels: { "airport.tower": t1, "airport.flight": "f1" }, status: { state: "blocked" }, status_ms: Date.now() }]);
+		standIn.setNextSnapshot([{ address: "p1", state: "live", labels: { "airport.tower": t1, "airport.flight": f1Id }, status: { state: "blocked" }, status_ms: Date.now() }]);
 		standIn.dropClient();
 		await standIn.waitConnected(2);
 		const r2 = await req(`${url}/api/v1/towers/${t1}/sessions`, pilot1, {

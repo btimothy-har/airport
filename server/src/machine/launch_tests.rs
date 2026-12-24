@@ -114,7 +114,7 @@ async fn happy_path_writes_role_spawns_mints_token_closes_stale_conn_and_records
     assert_eq!(run_p["no_notify"], true);
     assert_eq!(run_p["labels"]["airport.tower"], "tw_1");
     assert_eq!(run_p["labels"]["airport.role"], "flight");
-    assert_eq!(run_p["labels"]["airport.flight"], "falcon-10");
+    assert_eq!(run_p["labels"]["airport.flight"], fid.as_str());
     let argv: Vec<&str> = run_p["argv"]
         .as_array()
         .unwrap()
@@ -234,7 +234,7 @@ async fn continued_restart_rejects_sibling_worktree() {
                 state: TerminalState::Live,
                 labels: BTreeMap::from([
                     ("airport.tower".into(), "tw_1".into()),
-                    ("airport.flight".into(), "osprey-2".into()),
+                    ("airport.flight".into(), sibling.id.as_str().into()),
                 ]),
                 parent: None,
                 foreground: None,

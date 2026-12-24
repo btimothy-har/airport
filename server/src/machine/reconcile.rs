@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use airport_protocol::{AgentId, AgentKind, Callsign, FlightId};
+use airport_protocol::{AgentId, AgentKind, FlightId};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use tokio::sync::broadcast;
 
@@ -57,7 +57,7 @@ fn release_tx(
 struct SessionCandidate {
     agent_id: AgentId,
     kind: AgentKind,
-    callsign: Option<Callsign>,
+    flight_id: Option<FlightId>,
     terminal: String,
     run_id: String,
     started_at: i64,
@@ -65,7 +65,6 @@ struct SessionCandidate {
 
 pub(crate) struct OrphanHolder {
     pub(crate) flight_id: FlightId,
-    pub(crate) callsign: Callsign,
     pub(crate) terminal: String,
 }
 
@@ -75,7 +74,7 @@ pub fn reconcile_terminal_ended(deps: &ReconcileDeps, terminal: &str) -> Result<
     if deps.machine.is_settling_terminal(terminal) || !deps.feed.is_terminal_gone(terminal) {
         return Ok(());
     }
-    reconcile_matching(deps, |_tower, _kind, _callsign, t| t == terminal)
+    reconcile_matching(deps, |_tower, _kind, _flight_id, t| t == terminal)
 }
 
 /// Reconciles all active towers (`towers.ended_at IS NULL`) against the current connected
@@ -84,17 +83,17 @@ pub fn reconcile_snapshot(deps: &ReconcileDeps) -> Result<(), StoreError> {
     if !deps.feed.read_table(|t| t.is_connected()) {
         return Ok(());
     }
-    reconcile_matching(deps, |tower_id, kind, callsign, t| {
+    reconcile_matching(deps, |tower_id, kind, flight_id, t| {
         !deps.machine.is_settling_terminal(t)
             && deps
                 .feed
-                .is_session_terminal_gone(tower_id, kind, callsign, Some(t))
+                .is_session_terminal_gone(tower_id, kind, flight_id, Some(t))
     })
 }
 
 fn reconcile_matching(
     deps: &ReconcileDeps,
-    matches_term: impl Fn(&str, AgentKind, Option<&Callsign>, &str) -> bool,
+    matches_term: impl Fn(&str, AgentKind, Option<&FlightId>, &str) -> bool,
 ) -> Result<(), StoreError> {
     let cutoff_ms = now_ms();
     let mut first_err: Option<StoreError> = None;
@@ -102,10 +101,9 @@ fn reconcile_matching(
         let candidates = deps.store.with_conn(|conn| {
             let mut stmt = conn
                 .prepare(
-                    "SELECT s.agent_id, a.kind, f.callsign, s.terminal, s.run_id, s.started_at
+                    "SELECT s.agent_id, a.kind, a.flight_id, s.terminal, s.run_id, s.started_at
                      FROM sessions s
                      JOIN agents a ON a.id = s.agent_id
-                     LEFT JOIN flights f ON f.id = a.flight_id
                      WHERE a.tower_id = ?1 AND a.kind != 'checker' AND s.ended_at IS NULL AND s.terminal IS NOT NULL
                      ORDER BY s.started_at ASC, s.rowid ASC",
                 )
@@ -120,11 +118,11 @@ fn reconcile_matching(
                         rusqlite::types::Type::Text,
                     )
                 })?;
-                let callsign = r.get::<_, Option<String>>(2)?.map(Callsign::new);
+                let flight_id = r.get::<_, Option<String>>(2)?.map(FlightId::new);
                 Ok(SessionCandidate {
                     agent_id,
                     kind,
-                    callsign,
+                    flight_id,
                     terminal: r.get(3)?,
                     run_id: r.get(4)?,
                     started_at: r.get(5)?,
@@ -135,7 +133,7 @@ fn reconcile_matching(
             .map_err(internal)
         })?;
         for c in candidates {
-            if !matches_term(&tower_id, c.kind, c.callsign.as_ref(), &c.terminal)
+            if !matches_term(&tower_id, c.kind, c.flight_id.as_ref(), &c.terminal)
                 || c.started_at > cutoff_ms
             {
                 continue;
@@ -145,7 +143,7 @@ fn reconcile_matching(
                 &tower_id,
                 &c.agent_id,
                 c.kind,
-                c.callsign.as_ref(),
+                c.flight_id.as_ref(),
                 &c.terminal,
                 &c.run_id,
             ) && first_err.is_none()
@@ -179,12 +177,12 @@ fn active_tower_ids(store: &Store) -> Result<Vec<String>, StoreError> {
 fn find_orphan_holders(
     store: &Store,
     tower_id: &str,
-    mut term_matches: impl FnMut(&str, AgentKind, Option<&Callsign>, &str) -> bool,
+    mut term_matches: impl FnMut(&str, AgentKind, Option<&FlightId>, &str) -> bool,
 ) -> Result<Vec<OrphanHolder>, StoreError> {
     store.with_conn(|conn| {
         let mut stmt = conn
             .prepare(
-                "SELECT DISTINCT ha.flight_id, hf.callsign, COALESCE(hast.terminal, '')
+                "SELECT DISTINCT ha.flight_id, COALESCE(hast.terminal, '')
                  FROM tickets t
                  JOIN agents ha ON ha.id = t.holding_agent_id
                  JOIN flights hf ON hf.id = ha.flight_id
@@ -198,8 +196,7 @@ fn find_orphan_holders(
             .query_map(params![tower_id], |r| {
                 Ok(OrphanHolder {
                     flight_id: FlightId::new(r.get::<_, String>(0)?),
-                    callsign: Callsign::new(r.get::<_, String>(1)?),
-                    terminal: r.get(2)?,
+                    terminal: r.get(1)?,
                 })
             })
             .map_err(internal)?
@@ -207,7 +204,7 @@ fn find_orphan_holders(
             .map_err(internal)?;
         Ok(holders
             .into_iter()
-            .filter(|h| term_matches(tower_id, AgentKind::Pilot, Some(&h.callsign), &h.terminal))
+            .filter(|h| term_matches(tower_id, AgentKind::Pilot, Some(&h.flight_id), &h.terminal))
             .collect())
     })
 }
@@ -219,7 +216,7 @@ pub(crate) fn end_session_and_release(
     tower_id: &str,
     agent_id: &AgentId,
     kind: AgentKind,
-    callsign: Option<&Callsign>,
+    flight_id: Option<&FlightId>,
     terminal: &str,
     run_id: &str,
 ) -> Result<Option<Vec<i64>>, StoreError> {
@@ -233,7 +230,7 @@ pub(crate) fn end_session_and_release(
             || deps.machine.is_settling_terminal(terminal)
             || !deps
                 .feed
-                .is_session_terminal_gone(tower_id, kind, callsign, Some(terminal))
+                .is_session_terminal_gone(tower_id, kind, flight_id, Some(terminal))
         {
             return Ok(None);
         }
@@ -295,7 +292,7 @@ pub(crate) fn release_orphan_holder(
             || !deps.feed.is_session_terminal_gone(
                 tower_id,
                 AgentKind::Pilot,
-                Some(&holder.callsign),
+                Some(&holder.flight_id),
                 Some(&holder.terminal),
             )
         {
@@ -318,7 +315,7 @@ pub(crate) fn release_orphan_holder(
             let term_live = !deps.feed.is_session_terminal_gone(
                 tower_id,
                 AgentKind::Pilot,
-                Some(&holder.callsign),
+                Some(&holder.flight_id),
                 active_term.as_deref(),
             );
             if term_live || snapshot_at.is_some_and(|snap| started_at > snap) {

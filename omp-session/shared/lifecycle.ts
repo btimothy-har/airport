@@ -66,7 +66,7 @@ export function registerLifecycle(s: AirportSession): void {
 		const id = value("AIRPORT_FLIGHT");
 		const flightId = value("AIRPORT_FLIGHT_ID");
 		const title =
-			tower?.flights.find(found => (flightId ? found.flightId === flightId : found.id === id))?.title ??
+			(flightId ? tower?.flights.find(found => found.flightId === flightId)?.title : undefined) ??
 			(value("AIRPORT_FLIGHT_TITLE") || undefined);
 		const name = controller ? tower && SESSION_TITLES.controller(tower) : title !== undefined && SESSION_TITLES.flight({ id, title });
 		const current = pi.getSessionName();

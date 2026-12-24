@@ -83,7 +83,7 @@ describe("server session presence", () => {
 		expect(sameRun.body.run_id).toBe("r1");
 		standIn.sendFinished("p1");
 		await waitForSession(url, humanToken, towerId, pilot.flightId!, s => s.presence === "ended");
-		standIn.setNextSnapshot([{ address: "p1", state: "live", labels: { "airport.tower": towerId, "airport.flight": "f1" } }]);
+		standIn.setNextSnapshot([{ address: "p1", state: "live", labels: { "airport.tower": towerId, "airport.flight": pilot.flightId! } }]);
 		standIn.dropClient();
 		await standIn.waitConnected(2);
 		const fresh = await registerSession(url, pilot.raw, towerId, { terminal: "p1" });
