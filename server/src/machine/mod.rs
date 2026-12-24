@@ -4,6 +4,7 @@ pub(crate) mod checker_checkout;
 mod checker_config;
 mod checker_path;
 mod checkout_watcher;
+mod checkout_watcher_probe;
 mod checkout_watcher_state;
 #[cfg(test)]
 mod checkout_watcher_tests;
