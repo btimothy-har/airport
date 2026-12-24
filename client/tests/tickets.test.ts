@@ -88,7 +88,13 @@ describe("tickets client", () => {
 		expect(released.map(t => t.id)).toEqual([child.id]);
 		expect(released[0]!.state).toBe("ready");
 
-		const places = await human.tickets.listPlaces(`controller:${t1.id}`);
+		const ctrlAgentId = (
+			await human.http.request<{ agents: Array<{ id: string; kind: string }> }>({
+				method: "GET",
+				path: `/api/v1/towers/${t1.id}/agents`,
+			})
+		).agents.find(a => a.kind === "controller")!.id;
+		const places = await human.tickets.listPlaces(ctrlAgentId);
 		expect(places).toEqual([{ key: "/work/repo-a", label: "repo-a" }]);
 
 		const labels = await ctrl.tickets.listLabels("/work/repo-a");

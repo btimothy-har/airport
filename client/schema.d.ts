@@ -2192,6 +2192,8 @@ export interface components {
             /** Format: int64 */
             at: number;
             author: string;
+            author_flight_id?: null | components["schemas"]["FlightId"];
+            author_tower_id?: string | null;
             closed_as?: null | components["schemas"]["CloseReason"];
             /** Format: int64 */
             id: number;
@@ -4337,6 +4339,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TicketPlaceListResponse"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             501: {

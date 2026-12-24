@@ -2586,6 +2586,16 @@
               }
             }
           },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "501": {
             "description": "",
             "content": {
@@ -10859,6 +10869,22 @@
           },
           "author": {
             "type": "string"
+          },
+          "author_flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
+            ]
+          },
+          "author_tower_id": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "closed_as": {
             "oneOf": [

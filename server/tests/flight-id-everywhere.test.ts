@@ -185,6 +185,10 @@ describe("flight_id (fl_...) everywhere HTTP contract", () => {
 			["GET /checkpoints?extra=1", ctrl, "GET", `/api/v1/towers/${towerId}/checkpoints?extra=1`],
 			["GET /tickets?assigned_flight_id=callsign", ctrl, "GET", "/api/v1/tickets?assigned_flight_id=owl-1"],
 			["GET /tickets?assigned_to=callsign", ctrl, "GET", "/api/v1/tickets?assigned_to=owl-1"],
+			["GET /tickets?holder=callsign", ctrl, "GET", "/api/v1/tickets?holder=owl-1"],
+			["GET /tickets?holder=session_key", ctrl, "GET", `/api/v1/tickets?holder=${encodeURIComponent(`${towerId}/owl-1@t1`)}`],
+			["GET /tickets/places?filed_by=callsign", ctrl, "GET", "/api/v1/tickets/places?filed_by=owl-1"],
+			["GET /tickets/places?filed_by=session_key", ctrl, "GET", `/api/v1/tickets/places?filed_by=${encodeURIComponent(`${towerId}/owl-1@t1`)}`],
 			["GET /tickets?extra=1", ctrl, "GET", "/api/v1/tickets?extra=1"],
 			["GET /agents?flight_id=callsign", ctrl, "GET", `/api/v1/towers/${towerId}/agents?flight_id=owl-1`],
 			["POST /agents with callsign flight_id", ctrl, "POST", `/api/v1/towers/${towerId}/agents`, { kind: "pilot", flight_id: "owl-1", terminal: "t1" }],
@@ -197,6 +201,10 @@ describe("flight_id (fl_...) everywhere HTTP contract", () => {
 			const unknown = ["flight", "assigned_to", "extra"].find(key => param.has(key));
 			if (unknown) {
 				expect(res.body.message, label).toMatch(new RegExp(`unknown (?:query parameter '|field \`)${unknown}(?:'|\`)`));
+			} else if (param.has("holder")) {
+				expect(res.body.message, label).toContain("must be a flight id (fl_<16 hex>), agent id (ag_<16 hex>), or 'human'");
+			} else if (param.has("filed_by")) {
+				expect(res.body.message, label).toContain("must be an agent id (ag_<16 hex>), flight id (fl_<16 hex>), 'human', or 'program'");
 			} else {
 				expect(res.body.message, label).toBe("'owl-1' is not a flight id (fl_ and 16 hex digits): use the id shown in the status");
 			}
@@ -211,6 +219,10 @@ describe("flight_id (fl_...) everywhere HTTP contract", () => {
 			["GET /plans/by-flight/{flight_id}", human, "GET", `/api/v1/plans/by-flight/${owlId}`, 200],
 			["GET /checkpoints?flight_id=flight_id", ctrl, "GET", `/api/v1/towers/${towerId}/checkpoints?flight_id=${owlId}`, 200],
 			["GET /tickets?assigned_flight_id=flight_id", ctrl, "GET", `/api/v1/tickets?assigned_flight_id=${owlId}`, 200],
+			["GET /tickets?holder=flight_id", ctrl, "GET", `/api/v1/tickets?holder=${owlId}`, 200],
+			["GET /tickets?holder=agent_id", ctrl, "GET", `/api/v1/tickets?holder=${owlAgentId}`, 200],
+			["GET /tickets/places?filed_by=flight_id", ctrl, "GET", `/api/v1/tickets/places?filed_by=${owlId}`, 200],
+			["GET /tickets/places?filed_by=agent_id", ctrl, "GET", `/api/v1/tickets/places?filed_by=${owlAgentId}`, 200],
 			["GET /agents?flight_id=flight_id", ctrl, "GET", `/api/v1/towers/${towerId}/agents?flight_id=${owlId}`, 200],
 			["POST /agents with flight_id", ctrl, "POST", `/api/v1/towers/${towerId}/agents`, 201, { kind: "checker", flight_id: owlId, terminal: "chk-1" }],
 			["POST /machine/.../flights/{flight_id}/start", ctrl, "POST", `/api/v1/machine/towers/${towerId}/flights/${owlId}/start`, 200, undefined, false, () => {
