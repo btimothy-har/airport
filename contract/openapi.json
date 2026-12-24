@@ -6032,6 +6032,75 @@
           }
         }
       },
+      "ControllerCheckoutErrorKind": {
+        "type": "string",
+        "enum": [
+          "fetch_failed",
+          "no_default_branch",
+          "checkout_unreadable"
+        ]
+      },
+      "ControllerCheckoutUpdatedData": {
+        "type": "object",
+        "required": [
+          "tower_id",
+          "checkout_path",
+          "ahead",
+          "behind",
+          "seq"
+        ],
+        "properties": {
+          "ahead": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "behind": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checkout_path": {
+            "type": "string"
+          },
+          "error_kind": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ControllerCheckoutErrorKind"
+              }
+            ]
+          },
+          "head": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tower_id": {
+            "type": "string"
+          }
+        }
+      },
       "ControllerInboxResponse": {
         "type": "object",
         "required": [
@@ -6932,6 +7001,7 @@
           "plan_updated",
           "session_presence_updated",
           "inbox_unread_updated",
+          "controller_checkout_updated",
           "resync"
         ]
       },
@@ -9461,6 +9531,9 @@
           },
           {
             "$ref": "#/components/schemas/InboxUnreadEventData"
+          },
+          {
+            "$ref": "#/components/schemas/ControllerCheckoutUpdatedData"
           },
           {
             "$ref": "#/components/schemas/ResyncData"

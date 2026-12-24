@@ -83,12 +83,13 @@ pub(crate) fn build_test_app_state(
         herdr: HerdrFeed::new(),
         machine: Arc::clone(&machine),
         plan_checks: crate::machine::plan_checks::PlanCheckCoordinator::new(
-            store,
-            events_tx,
+            Arc::clone(&store),
+            events_tx.clone(),
             shutdown_tx,
             HerdrFeed::new(),
             machine,
         ),
+        checkout_watcher: crate::machine::CheckoutWatcher::for_tests(store, events_tx),
     }
 }
 
