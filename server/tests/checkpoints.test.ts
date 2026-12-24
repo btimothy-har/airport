@@ -151,6 +151,7 @@ describe("compaction checkpoints HTTP API", () => {
 		["session_id with callsign", { session_id: "kestrel-1" }],
 		["session_id with controller key", { session_id: "controller:tw_1" }],
 		["empty session_id", { session_id: "" }],
+		["short session_id", { session_id: "run_123" }],
 		["negative tokens_before", { tokens_before: -1 }],
 		["negative tokens_after", { tokens_after: -1 }],
 		["invalid reason", { reason: "manual" }],
@@ -224,6 +225,9 @@ describe("compaction checkpoints HTTP API", () => {
 		["session_id callsign", "?session_id=kestrel-1"],
 		["session_id session key", "?session_id=tw_1/kestrel-1@t1"],
 		["empty session_id", "?session_id="],
+		["short agent_id", "?agent_id=ag_123"],
+		["short flight_id", "?flight_id=fl_123"],
+		["short session_id", "?session_id=run_123"],
 		["padded agent_id", "?agent_id=%20ag_0000000000000000%20"],
 		["padded flight_id", "?flight_id=%20fl_0000000000000000%20"],
 		["padded session_id", "?session_id=%20run_0000000000000000%20"],
@@ -237,13 +241,11 @@ describe("compaction checkpoints HTTP API", () => {
 		expect(body.error).toBe("bad_request");
 	});
 
-	test("persists checkpoints and monotonic sequence across server restarts on schema v2 without checkpoints.omp_session_id", async () => {
+	test("persists checkpoints and monotonic sequence across server restarts on schema v2", async () => {
 		const { home, srv, towerId, ctrl } = await setupTower();
 		const db = new Database(path.join(home, "airport.db"), { readonly: true });
 		try {
 			expect(db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version).toBe(2);
-			const cols = db.query<{ name: string }, []>("PRAGMA table_info(checkpoints)").all().map(c => c.name);
-			expect(cols).not.toContain("omp_session_id");
 		} finally {
 			db.close();
 		}

@@ -170,6 +170,18 @@ pub fn is_agent_id_shape(raw: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// Validates that `raw` is a server-minted `AgentId` (`ag_` + 16 lowercase hex chars),
+/// returning `StoreError::BadRequest` otherwise.
+pub fn parse_agent_id(raw: &str) -> Result<airport_protocol::AgentId, crate::store::StoreError> {
+    if is_agent_id_shape(raw) {
+        Ok(airport_protocol::AgentId::new(raw))
+    } else {
+        Err(crate::store::StoreError::BadRequest(format!(
+            "'{raw}' is not an agent id (ag_ and 16 hex digits)"
+        )))
+    }
+}
+
 /// Mints a globally unique session run identity (`run_` + 16 lowercase hex digits).
 pub fn mint_session_id() -> Result<airport_protocol::SessionId, crate::store::StoreError> {
     let mut bytes = [0u8; 8];
@@ -188,6 +200,20 @@ pub fn is_session_id_shape(raw: &str) -> bool {
         && raw[4..]
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Validates that `raw` is a server-minted `SessionId` (`run_` + 16 lowercase hex chars),
+/// returning `StoreError::BadRequest` otherwise.
+pub fn parse_session_id(
+    raw: &str,
+) -> Result<airport_protocol::SessionId, crate::store::StoreError> {
+    if is_session_id_shape(raw) {
+        Ok(airport_protocol::SessionId::new(raw))
+    } else {
+        Err(crate::store::StoreError::BadRequest(format!(
+            "'{raw}' is not a session id (run_ and 16 hex digits)"
+        )))
+    }
 }
 
 #[cfg(test)]

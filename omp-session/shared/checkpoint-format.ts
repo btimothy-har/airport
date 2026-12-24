@@ -17,12 +17,13 @@ const ownerOf = (cp: { flight_id?: string | null; callsign?: string | null }): s
 export function formatCheckpointList(res: CompactionCheckpointListResponse): string {
 	if (res.checkpoints.length === 0) return "No compaction checkpoints recorded.";
 	const lines: string[] = [AGENT_TEXT_MARK];
-	let lastSessionId: string | undefined;
+	let lastGroup: string | undefined;
 	for (const cp of res.checkpoints) {
 		const ompId = cp.omp_session_id || "unknown";
-		if (cp.session_id !== lastSessionId) {
+		const group = `${ompId}\0${cp.session_key}`;
+		if (group !== lastGroup) {
 			lines.push(`Session ${promptLine(ompId)} (${ownerOf(cp)}, ${promptLine(cp.session_key)}):`);
-			lastSessionId = cp.session_id;
+			lastGroup = group;
 		}
 		lines.push(`  C${cp.seq} ${stamp(cp.at)} [${cp.reason}, ${cp.tokens_before}->${cp.tokens_after ?? "?"} tokens, entry ${promptLine(cp.compaction_entry_id)}${cp.summary_truncated ? ", truncated" : ""}]: ${promptLine(cp.summary_preview)}`);
 	}

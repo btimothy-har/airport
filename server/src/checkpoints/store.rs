@@ -59,6 +59,7 @@ pub enum CheckpointCaller<'a> {
 #[derive(Debug, Clone)]
 pub struct ValidatedCreateRequest {
     pub session_id: Option<SessionId>,
+    pub agent_id: Option<AgentId>,
     pub compaction_entry_id: String,
     pub first_kept_entry_id: Option<String>,
     pub reason: CompactionReason,
@@ -116,49 +117,18 @@ pub fn validate_create_request(
     req: &CreateCompactionCheckpointRequest,
     caller: CheckpointCaller<'_>,
 ) -> Result<ValidatedCreateRequest, StoreError> {
-    let session_id = match req.session_id.as_ref() {
-        Some(sid) => {
-            if !crate::identifiers::is_session_id_shape(sid.as_str()) {
-                return Err(StoreError::BadRequest(format!(
-                    "session_id '{}' must be a session id (run_<16 hex>)",
-                    sid.as_str()
-                )));
-            }
-            Some(sid.clone())
-        }
-        None => None,
-    };
-    if let Some(aid) = req.agent_id.as_ref() {
-        if !crate::identifiers::is_agent_id_shape(aid.as_str()) {
-            return Err(StoreError::BadRequest(format!(
-                "agent_id '{}' must be an agent id (ag_<16 hex>)",
-                aid.as_str()
-            )));
-        }
-        match caller {
-            CheckpointCaller::Controller(own_agent) if aid != own_agent => {
-                return Err(StoreError::Forbidden(
-                    "controller checkpoints must reference this tower's controller agent".into(),
-                ));
-            }
-            CheckpointCaller::Pilot {
-                agent_id: own_agent,
-                ..
-            } if aid != own_agent => {
-                return Err(StoreError::Forbidden(
-                    "pilots may only create checkpoints for their own flight".into(),
-                ));
-            }
-            _ => {}
-        }
-    }
-    if let Some(fid) = req.flight_id.as_ref()
-        && !crate::identifiers::is_flight_id_shape(fid.as_str())
-    {
-        return Err(StoreError::BadRequest(format!(
-            "flight_id '{}' must be a flight id (fl_<16 hex>)",
-            fid.as_str()
-        )));
+    let session_id = req
+        .session_id
+        .as_ref()
+        .map(|s| crate::identifiers::parse_session_id(s.as_str()))
+        .transpose()?;
+    let agent_id = req
+        .agent_id
+        .as_ref()
+        .map(|a| crate::identifiers::parse_agent_id(a.as_str()))
+        .transpose()?;
+    if let Some(fid) = req.flight_id.as_ref() {
+        crate::identifiers::parse_flight_id(fid.as_str())?;
     }
     match caller {
         CheckpointCaller::Controller(_) if req.flight_id.is_some() => {
@@ -213,6 +183,7 @@ pub fn validate_create_request(
 
     Ok(ValidatedCreateRequest {
         session_id,
+        agent_id,
         compaction_entry_id,
         first_kept_entry_id,
         reason: req.reason,

@@ -29,7 +29,6 @@ interface StubSession {
 	notifications: [string, string | undefined][];
 	messages: unknown[][];
 	sent: unknown[][];
-	setSessionId: (next: string) => void;
 	emitSync: (event: string, payload: object, kind?: "main" | "sub") => unknown[];
 	emit: (event: string, payload: object, kind?: "main" | "sub") => Promise<void>;
 	fireAutoSync: (cfg?: AutoCompactionConfig) => Promise<unknown[]>;
@@ -54,7 +53,6 @@ function makeStubSession(opts: {
 	role?: "controller" | "flight";
 	flight?: string;
 	space?: string;
-	sessionId?: string;
 	createCheckpoint?: SessionStore["createCheckpoint"];
 } = {}): StubSession {
 	const role = opts.role ?? "controller";
@@ -66,7 +64,6 @@ function makeStubSession(opts: {
 	const notifications: [string, string | undefined][] = [];
 	const messages: unknown[][] = [];
 	const sent: unknown[][] = [];
-	let sessionId = opts.sessionId ?? "omp-1";
 
 	const store = {
 		createCheckpoint:
@@ -100,7 +97,6 @@ function makeStubSession(opts: {
 
 	const ctx = (kind: "main" | "sub" = "main") => ({
 		agent: { kind },
-		sessionManager: { getSessionId: () => sessionId },
 		ui: { notify: (message: string, type?: string) => notifications.push([message, type]) },
 	});
 
@@ -140,9 +136,6 @@ function makeStubSession(opts: {
 		notifications,
 		messages,
 		sent,
-		setSessionId: next => {
-			sessionId = next;
-		},
 		emitSync,
 		emit,
 		fireAutoSync,
@@ -154,7 +147,7 @@ describe("automatic compaction capture", () => {
 		["controller", {}],
 		["flight", { flight_id: "fl_0123456789abcdef" }],
 	] as const)("captures %s automatic compaction on synchronous back-to-back unawaited emits without session_key or omp_session_id", async (role, extra) => {
-		const stub = makeStubSession({ role, space: "tw_sync", flight: "kestrel-1", sessionId: "omp-sync-1" });
+		const stub = makeStubSession({ role, space: "tw_sync", flight: "kestrel-1" });
 		await stub.fireAutoSync({ entry: { shortSummary: "Short", summary: "Full summary" } });
 
 		expect(stub.calls).toEqual([
@@ -179,7 +172,6 @@ describe("automatic compaction capture", () => {
 		const received: CreateCompactionCheckpointRequest[] = [];
 		const stub = makeStubSession({
 			space: "tw_race",
-			sessionId: "omp-first",
 			createCheckpoint: async (space, req) => {
 				received.push(req);
 				if (received.length === 1) await gate.promise;
@@ -188,7 +180,6 @@ describe("automatic compaction capture", () => {
 		});
 
 		const first = stub.fireAutoSync({ entry: { id: "e-first", summary: "First summary" } });
-		stub.setSessionId("omp-second");
 		stub.emitSync("session_switch", { type: "session_switch" });
 		const second = stub.fireAutoSync({ reason: "overflow", action: "handoff", entry: { id: "e-second", summary: "Second summary" } });
 
@@ -198,8 +189,6 @@ describe("automatic compaction capture", () => {
 		expect(received).toHaveLength(2);
 		expect(received[0]).toMatchObject({ compaction_entry_id: "e-first", reason: "threshold", summary: "First summary" });
 		expect(received[1]).toMatchObject({ compaction_entry_id: "e-second", reason: "overflow", summary: "Second summary" });
-		expect("session_key" in received[0]!).toBe(false);
-		expect("omp_session_id" in received[0]!).toBe(false);
 	});
 
 	test("never registers a session_before_compact listener", () => {

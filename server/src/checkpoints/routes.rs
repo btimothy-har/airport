@@ -5,7 +5,7 @@ use crate::checkpoints::store::{
 };
 use crate::contract::api_error;
 use crate::routes::{AppState, map_err};
-use airport_protocol::{AgentId, FlightId, SessionId};
+use airport_protocol::{AgentId, FlightId};
 use axum::{
     Json, Router,
     extract::{
@@ -188,29 +188,17 @@ async fn list_checkpoints(
         );
     }
     let session_id = match q.session_id.as_deref() {
-        Some(raw) => {
-            if !crate::identifiers::is_session_id_shape(raw) {
-                return api_error(
-                    StatusCode::BAD_REQUEST,
-                    "bad_request",
-                    format!("'{raw}' is not a session id (run_ and 16 hex digits)"),
-                );
-            }
-            Some(SessionId::new(raw.to_string()))
-        }
+        Some(raw) => match crate::identifiers::parse_session_id(raw) {
+            Ok(sid) => Some(sid),
+            Err(e) => return map_err(e),
+        },
         None => None,
     };
     let agent_id = match q.agent_id.as_deref() {
-        Some(raw) => {
-            if !crate::identifiers::is_agent_id_shape(raw) {
-                return api_error(
-                    StatusCode::BAD_REQUEST,
-                    "bad_request",
-                    format!("'{raw}' is not an agent id (ag_ and 16 hex digits)"),
-                );
-            }
-            Some(AgentId::new(raw.to_string()))
-        }
+        Some(raw) => match crate::identifiers::parse_agent_id(raw) {
+            Ok(aid) => Some(aid),
+            Err(e) => return map_err(e),
+        },
         None => None,
     };
     let requested_flight = match q.flight_id.as_deref() {

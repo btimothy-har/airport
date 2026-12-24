@@ -81,12 +81,38 @@ fn resolve_session_for_agent(
     .ok_or_else(|| StoreError::NotFound("agent has no session for checkpoint".into()))
 }
 
+fn check_caller_owns_agent(
+    caller: CheckpointCaller<'_>,
+    target: &AgentId,
+    controller_msg: &str,
+) -> Result<(), StoreError> {
+    match caller {
+        CheckpointCaller::Controller(own_agent) if target != own_agent => {
+            Err(StoreError::Forbidden(controller_msg.into()))
+        }
+        CheckpointCaller::Pilot {
+            agent_id: own_agent,
+            ..
+        } if target != own_agent => Err(StoreError::Forbidden(
+            "pilots may only create checkpoints for their own flight".into(),
+        )),
+        _ => Ok(()),
+    }
+}
+
 pub(crate) fn resolve_checkpoint_session(
     tx: &Transaction<'_>,
     tower_id: &str,
     caller: CheckpointCaller<'_>,
     req: &ValidatedCreateRequest,
 ) -> Result<ResolvedSession, StoreError> {
+    if let Some(aid) = &req.agent_id {
+        check_caller_owns_agent(
+            caller,
+            aid,
+            "controller checkpoints must reference this tower's controller agent",
+        )?;
+    }
     if let Some(sid) = &req.session_id {
         let resolved = fetch_session_by_id(tx, tower_id, sid)?.ok_or_else(|| {
             StoreError::NotFound(format!(
@@ -94,22 +120,11 @@ pub(crate) fn resolve_checkpoint_session(
                 sid.as_str()
             ))
         })?;
-        match caller {
-            CheckpointCaller::Controller(own_agent) if &resolved.agent_id != own_agent => {
-                return Err(StoreError::Forbidden(
-                    "controller checkpoints must reference this tower's controller session".into(),
-                ));
-            }
-            CheckpointCaller::Pilot {
-                agent_id: own_agent,
-                ..
-            } if &resolved.agent_id != own_agent => {
-                return Err(StoreError::Forbidden(
-                    "pilots may only create checkpoints for their own flight".into(),
-                ));
-            }
-            _ => {}
-        }
+        check_caller_owns_agent(
+            caller,
+            &resolved.agent_id,
+            "controller checkpoints must reference this tower's controller session",
+        )?;
         return Ok(resolved);
     }
     match caller {
