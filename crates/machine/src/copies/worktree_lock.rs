@@ -1,8 +1,8 @@
 //! Per-repository in-process locks for worktree mutations and fetches.
 //!
-//! - `with_repo_worktree_lock` serializes `git worktree add` and `git worktree remove` per
-//!   canonical repository path so concurrent calls do not race git's `.git/worktrees/*`
-//!   enumeration (`failed to read .git/worktrees/<other>/commondir`).
+//! - `with_repo_worktree_lock` serializes `git worktree add`, `git worktree prune`, and
+//!   `git worktree remove` per canonical repository path so concurrent calls do not race git's
+//!   `.git/worktrees/*` enumeration (`failed to read .git/worktrees/<other>/commondir`).
 //! - `with_repo_fetch_lock` serializes remote default-branch resolution and `git fetch` per
 //!   canonical repository path so concurrent fetches do not collide on ref updates.
 //!
@@ -107,6 +107,7 @@ mod tests {
                 RunOptions {
                     cwd: opts.cwd,
                     env: opts.env,
+                    env_remove: opts.env_remove,
                     timeout: opts.timeout,
                     stdin_file: opts.stdin_file,
                 },

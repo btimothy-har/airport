@@ -146,12 +146,12 @@ describe("workspace core API", () => {
 		const ctrlTok = await mintToken(url, humanToken, { role: "controller", tower_id: t1, terminal_key: `controller:${t1}` });
 
 		const c1 = await mkChan(url, t1, ctrlTok, { subject: "Release plan", text: "Which branch?", ticket_id: 42 });
-		expect(c1.message).toMatchObject({ channel_id: c1.channel_id, author_kind: "controller", text: "Which branch?", sent_now: false, seen: false, moved_from: null });
+		expect(c1.message).toMatchObject({ channel_id: c1.channel_id, author_kind: "controller", text: "Which branch?", seen: false });
 		const m2 = await mkMsg(url, t1, c1.channel_id, humanToken, { text: "main" });
-		expect(m2.message).toMatchObject({ author_kind: "human", text: "main", sent_now: false, seen: false });
+		expect(m2.message).toMatchObject({ author_kind: "human", text: "main", seen: false });
 		const v = await api<View>(url, `/api/v1/towers/${t1}/workspace/channels/${c1.channel_id}`, "GET", bearer(humanToken));
 		expect(v.status).toBe(200);
-		expect(v.body).toMatchObject({ id: c1.channel_id, tower_id: t1, subject: "Release plan", ticket_id: 42, labels: [], waits: false, archived: false, moved: [] });
+		expect(v.body).toMatchObject({ id: c1.channel_id, tower_id: t1, subject: "Release plan", ticket_id: 42 });
 		expect(v.body.messages.map(m => [m.author_kind, m.text])).toEqual([["controller", "Which branch?"], ["human", "main"]]);
 	});
 
@@ -243,8 +243,10 @@ describe("workspace core API", () => {
 		["malformed JSON on create", "POST", "/channels", true, "{not json"],
 		["missing content-type on seen", "POST", "/seen", false, JSON.stringify({ message_ids: [] })],
 		["malformed JSON on post message", "POST", "/channels/1/messages", true, "{bad"],
-		["invalid show enum query", "GET", "/channels?show=bogus", true, undefined],
 		["non-integer channel path id", "GET", "/channels/not-a-number", true, undefined],
+		["unknown query param on list channels", "GET", "/channels?show=archived", false, undefined],
+		["unknown field on create channel", "POST", "/channels", true, JSON.stringify({ subject: "S", text: "a", sent_now: true })],
+		["unknown field on post message", "POST", "/channels/1/messages", true, JSON.stringify({ text: "a", sent_now: true })],
 	])("returns JSON 400 ErrorResponse on extractor rejection: %s", async (_name, method, suffix, withCt, rawBody) => {
 		const { url, humanToken } = await startServer();
 		const t1 = await mkTower(url, humanToken, "t1");
@@ -269,10 +271,10 @@ describe("workspace core API", () => {
 
 		await api<View>(url, `/api/v1/towers/${t1}/workspace/channels/${c1.channel_id}`, "GET", bearer(humanToken));
 		const uHuman = (await api<UnreadResp>(url, `/api/v1/towers/${t1}/workspace/unread`, "GET", bearer(humanToken))).body;
-		expect(uHuman).toMatchObject({ unread_messages: 2, unread_channels: 1, waiting_channels: 0 });
+		expect(uHuman).toMatchObject({ unread_messages: 2, unread_channels: 1 });
 		expect(uHuman.items.map(i => i.id)).toEqual([c1.message.id, m2.message.id]);
 		const uCtrl = (await api<UnreadResp>(url, `/api/v1/towers/${t1}/workspace/unread`, "GET", bearer(ctrl1))).body;
-		expect(uCtrl).toMatchObject({ unread_messages: 1, unread_channels: 1, waiting_channels: 0 });
+		expect(uCtrl).toMatchObject({ unread_messages: 1, unread_channels: 1 });
 		expect(uCtrl.items.map(i => i.id)).toEqual([c2.message.id]);
 
 		expect((await api<ErrBody>(url, `/api/v1/towers/${t1}/workspace/seen`, "POST", bearer(humanToken), { message_ids: [c1.message.id, foreign.message.id] })).status).toBe(400);
@@ -330,12 +332,12 @@ describe("workspace core API", () => {
 			const [e1, e2] = [await sse.nextEvent(), await sse.nextEvent()];
 			expect([e1.event, e2.event]).toEqual(["workspace_message", "workspace_unread"]);
 			expect(e1.data?.data).toMatchObject({ channel_id: c1.channel_id, message: { author_kind: "controller", text: "ping\ufffd" } });
-			expect(e2.data?.data).toEqual({ tower_id: t1, unread_messages: 1, unread_channels: 1, waiting_channels: 0 });
+			expect(e2.data?.data).toEqual({ tower_id: t1, unread_messages: 1, unread_channels: 1 });
 
 			await api(url, `/api/v1/towers/${t1}/workspace/seen`, "POST", bearer(humanToken), { message_ids: [c1.message.id] });
 			const [e3, e4] = [await sse.nextEvent(), await sse.nextEvent()];
 			expect([e3.event, e4.event]).toEqual(["workspace_channel_updated", "workspace_unread"]);
-			expect(e4.data?.data).toEqual({ tower_id: t1, unread_messages: 0, unread_channels: 0, waiting_channels: 0 });
+			expect(e4.data?.data).toEqual({ tower_id: t1, unread_messages: 0, unread_channels: 0 });
 
 			const ids = [e1, e2, e3, e4].map(e => e.data!.id);
 			expect(ids).toEqual([...ids].sort((a, b) => a - b));
@@ -343,23 +345,5 @@ describe("workspace core API", () => {
 		} finally {
 			sse.close();
 		}
-	});
-
-	test("action parameters return 501 not_implemented without mutating state", async () => {
-		const { url, humanToken } = await startServer();
-		const t1 = await mkTower(url, humanToken, "t1");
-		const c1 = await mkChan(url, t1, humanToken, { subject: "Core", text: "ok" });
-		for (const [m, p, b] of [
-			["POST", `/api/v1/towers/${t1}/workspace/channels`, { subject: "S", text: "a", sent_now: true }],
-			["POST", `/api/v1/towers/${t1}/workspace/channels/${c1.channel_id}/messages`, { text: "a", sent_now: true }],
-			["GET", `/api/v1/towers/${t1}/workspace/channels?label=bug`, undefined],
-			["GET", `/api/v1/towers/${t1}/workspace/channels?show=archived`, undefined],
-			["GET", `/api/v1/towers/${t1}/workspace/channels?show=all`, undefined],
-		] as [string, string, unknown][]) {
-			const r = await api<ErrBody>(url, p, m, bearer(humanToken), b);
-			expect(r.status).toBe(501);
-			expect(r.body.error).toBe("not_implemented");
-		}
-		expect((await api<ListResp>(url, `/api/v1/towers/${t1}/workspace/channels`, "GET", bearer(humanToken))).body.channels.map(c => c.id)).toEqual([c1.channel_id]);
 	});
 });

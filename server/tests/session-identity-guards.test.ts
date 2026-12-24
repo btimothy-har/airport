@@ -118,7 +118,7 @@ describe("session, checkpoint, and plan identity guards", () => {
 		expect(f2.id).not.toBe(f1.id);
 		const pilot2 = (await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: f2.id })).token;
 
-		// Second flight cannot list or read first flight's checkpoint.
+		// Second flight cannot list, read, filter, or post into first flight's checkpoints.
 		const list2 = await fetch(`${srv.url}/api/v1/towers/${towerId}/checkpoints`, { headers: bearer(pilot2) });
 		expect(list2.status).toBe(200);
 		expect(((await list2.json()) as CompactionCheckpointListResponse).checkpoints).toEqual([]);
@@ -126,19 +126,40 @@ describe("session, checkpoint, and plan identity guards", () => {
 		const get2 = await fetch(`${srv.url}/api/v1/towers/${towerId}/checkpoints/${cp1.seq}`, { headers: bearer(pilot2) });
 		expect(get2.status).toBe(403);
 
-		// Second flight cannot post a checkpoint into first flight's session_id.
-		const steal = await fetch(`${srv.url}/api/v1/towers/${towerId}/checkpoints`, {
-			method: "POST",
-			headers: { ...bearer(pilot2), "content-type": "application/json" },
-			body: JSON.stringify({
-				session_id: sess1.id,
-				compaction_entry_id: "e2",
-				reason: "threshold",
-				tokens_before: 100,
-				summary: "stolen",
-			}),
-		});
-		expect(steal.status).toBe(403);
+		expect((await fetch(`${srv.url}/api/v1/towers/${towerId}/checkpoints?agent_id=${f1.pilot_agent_id}`, { headers: bearer(pilot2) })).status).toBe(403);
+		expect((await fetch(`${srv.url}/api/v1/towers/${towerId}/checkpoints?flight_id=${f1.id}`, { headers: bearer(pilot2) })).status).toBe(403);
+
+		for (const [label, extra, expected] of [
+			["closed flight session_id", { session_id: sess1.id }, 403],
+			["closed flight agent_id", { agent_id: f1.pilot_agent_id }, 403],
+			["closed flight flight_id", { flight_id: f1.id }, 403],
+			["reused callsign session_key", { session_key: `${towerId}/owl-1@t1` }, 400],
+		] as const) {
+			const steal = await fetch(`${srv.url}/api/v1/towers/${towerId}/checkpoints`, {
+				method: "POST",
+				headers: { ...bearer(pilot2), "content-type": "application/json" },
+				body: JSON.stringify({
+					...extra,
+					compaction_entry_id: "e2",
+					reason: "threshold",
+					tokens_before: 100,
+					summary: "stolen",
+				}),
+			});
+			expect(steal.status, label).toBe(expected);
+		}
+
+		// Human/controller still finds closed flight's checkpoint by closed flight_id or agent_id, not new flight's.
+		for (const [q, expectedSeqs] of [
+			[`?flight_id=${f1.id}`, [cp1.seq]],
+			[`?agent_id=${f1.pilot_agent_id}`, [cp1.seq]],
+			[`?flight_id=${f2.id}`, []],
+			[`?agent_id=${f2.pilot_agent_id}`, []],
+		] as const) {
+			const r = await fetch(`${srv.url}/api/v1/towers/${towerId}/checkpoints${q}`, { headers: bearer(srv.humanToken) });
+			expect(r.status, q).toBe(200);
+			expect(((await r.json()) as CompactionCheckpointListResponse).checkpoints.map(c => c.seq), q).toEqual([...expectedSeqs]);
+		}
 	});
 
 	test("re-registering the same run_id with a differing terminal is refused 404 without rewriting terminal", async () => {

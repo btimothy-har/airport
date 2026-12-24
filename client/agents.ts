@@ -41,7 +41,6 @@ export type SessionViewListResponse = components["schemas"]["SessionViewListResp
 export type SessionPresence = components["schemas"]["SessionPresence"];
 export type SessionEndedReason = components["schemas"]["SessionEndedReason"];
 export type RegisterSessionRequest = components["schemas"]["RegisterSessionRequest"];
-export type UpdateSessionRequest = components["schemas"]["UpdateSessionRequest"];
 export type SessionActivity = components["schemas"]["SessionActivity"];
 export type FolderClaim = components["schemas"]["FolderClaim"];
 export type FolderClaimHolder = components["schemas"]["FolderClaimHolder"];
@@ -80,7 +79,6 @@ export interface AgentsClient {
 
 	listSessions(towerId: string, prefix?: string): Promise<SessionView[]>;
 	registerSession(towerId: string, req: RegisterSessionRequest): Promise<SessionView>;
-	updateSession(towerId: string, sessionKey: string, req: UpdateSessionRequest): Promise<SessionView>;
 
 	getControllerState(towerId: string): Promise<ControllerState>;
 	updateControllerState(towerId: string, req: UpdateControllerStateRequest): Promise<ControllerState>;
@@ -193,15 +191,6 @@ export function createAgentsClient(http: HttpClient): AgentsClient {
 			return http.request<SessionView>({
 				method: "POST",
 				path: `/api/v1/towers/${encodeSegment(towerId)}/sessions`,
-				body: req,
-				errorClass: AirportError,
-			});
-		},
-
-		updateSession(towerId, sessionKey, req) {
-			return http.request<SessionView>({
-				method: "PATCH",
-				path: `/api/v1/towers/${encodeSegment(towerId)}/sessions/${encodeSegment(sessionKey)}`,
 				body: req,
 				errorClass: AirportError,
 			});

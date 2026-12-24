@@ -25,18 +25,44 @@ fn unix_ms(now: SystemTime) -> u128 {
         .as_millis()
 }
 
-/// Returns true only when `copy_path` is a linked working tree of `place.main` (never the main
-/// working tree itself, a plain folder, or a worktree belonging to another repository).
-fn is_linked_worktree(
+/// Returns true only when `copy_path` is a real directory (not a symlink) whose `.git` entry is a
+/// regular file (not a symlink) and whose canonical path appears as a linked (non-main) working
+/// tree of `place.main`.
+pub(super) fn is_linked_worktree(
     ctx: &CopyContext<'_>,
     place: &Repo,
     copy_path: &Path,
 ) -> Result<bool, String> {
+    match fs::symlink_metadata(copy_path) {
+        Ok(meta) if meta.file_type().is_dir() => {}
+        Ok(_) => return Ok(false),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(e) => {
+            return Err(format!(
+                "cannot inspect {}: {}",
+                copy_path.display(),
+                io_error_code(&e)
+            ));
+        }
+    }
+    let dot_git = copy_path.join(".git");
+    match fs::symlink_metadata(&dot_git) {
+        Ok(meta) if meta.file_type().is_file() => {}
+        Ok(_) => return Ok(false),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(e) => {
+            return Err(format!(
+                "cannot inspect {}: {}",
+                dot_git.display(),
+                io_error_code(&e)
+            ));
+        }
+    }
     let listed = Git {
         ctx,
         dir: &place.main,
     }
-    .run(&["worktree", "list", "--porcelain"]);
+    .timed(&["worktree", "list", "--porcelain"], TREE_TIMEOUT);
     if listed.code != 0 {
         return Err(format!(
             "git worktree list failed: {}",
@@ -44,6 +70,9 @@ fn is_linked_worktree(
         ));
     }
     let target = real(copy_path);
+    if target == real(&place.main) {
+        return Ok(false);
+    }
     Ok(listed
         .stdout
         .lines()
@@ -91,9 +120,6 @@ fn save_and_remove(
         kept: true,
         patch_path: None,
     };
-    if !copy.path.join(".git").is_file() {
-        return stays("it is not a linked working copy of this repository".into());
-    }
     match is_linked_worktree(ctx, place, &copy.path) {
         Ok(true) => {}
         Ok(false) => return stays("it is not a linked working copy of this repository".into()),

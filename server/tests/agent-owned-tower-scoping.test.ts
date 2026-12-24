@@ -135,18 +135,17 @@ describe("tower derivation through agent for messages, deliveries, and checkpoin
 		expect(wrongTower.status).toBe(200);
 		expect(wrongTower.body.deliveries).toEqual([]);
 		expect((await api(srv, b.pilotToken, "POST", `/api/v1/deliveries/${delA.body.delivery.id}/claim`)).status).toBe(403);
-		const postCp = (towerId: string, token: string, sessionKey: string, entry: string, summary: string) =>
+		const postCp = (towerId: string, token: string, entry: string, summary: string) =>
 			api<CompactionCheckpoint>(srv, token, "POST", `/api/v1/towers/${towerId}/checkpoints`, {
-				session_key: sessionKey,
 				compaction_entry_id: entry,
 				reason: "threshold",
 				tokens_before: 1000,
 				tokens_after: 400,
 				summary,
 			});
-		const cpA1 = await postCp(a.towerId, a.ctrlToken, `controller:${a.towerId}`, "ea1", "Summary A1");
-		const cpB1 = await postCp(b.towerId, b.ctrlToken, `controller:${b.towerId}`, "eb1", "Summary B1");
-		const cpA2 = await postCp(a.towerId, a.pilotToken, `${a.towerId}/owl-1@t1`, "ea2", "Summary A2");
+		const cpA1 = await postCp(a.towerId, a.ctrlToken, "ea1", "Summary A1");
+		const cpB1 = await postCp(b.towerId, b.ctrlToken, "eb1", "Summary B1");
+		const cpA2 = await postCp(a.towerId, a.pilotToken, "ea2", "Summary A2");
 		expect(cpA1.status).toBe(201);
 		expect(cpB1.status).toBe(201);
 		expect(cpA2.status).toBe(201);
@@ -171,8 +170,8 @@ describe("tower derivation through agent for messages, deliveries, and checkpoin
 
 		// Concurrent checkpoint creates on the same tower get distinct, contiguous sequence numbers.
 		const [par1, par2] = await Promise.all([
-			postCp(a.towerId, a.ctrlToken, `controller:${a.towerId}`, "ea3", "Parallel 1"),
-			postCp(a.towerId, a.pilotToken, `${a.towerId}/owl-1@t1`, "ea4", "Parallel 2"),
+			postCp(a.towerId, a.ctrlToken, "ea3", "Parallel 1"),
+			postCp(a.towerId, a.pilotToken, "ea4", "Parallel 2"),
 		]);
 		expect(par1.status).toBe(201);
 		expect(par2.status).toBe(201);

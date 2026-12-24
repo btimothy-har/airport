@@ -228,8 +228,8 @@ test("serve refuses a database of another schema version without changing its by
 	const result = Bun.spawnSync([BIN, "serve"], { env: testServerEnv(home), timeout: 2000 });
 
 	expect(result.exitCode).toBe(1);
-	expect(result.stderr.toString()).toBe(
-		"airport-server serve: this database was made by another build of the airport (schema version 18, this build uses 2): move it and its person token aside to start fresh\n",
+	expect(result.stderr.toString()).toMatch(
+		/^airport-server serve: this database was made by another build of the airport \(schema version 18, this build uses \d+\): move it and its person token aside to start fresh\n$/,
 	);
 	expect(readFileSync(dbPath)).toEqual(before);
 });

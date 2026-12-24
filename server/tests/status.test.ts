@@ -202,11 +202,7 @@ describe("read-only tower status endpoint", () => {
 		const f1Id = await putFlight(url, humanToken, t1, "f1", "p1");
 		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" }),
-		});
-		await req(`${url}/api/v1/towers/${t1}/sessions/${encodeURIComponent(`${t1}/f1@p1`)}`, humanToken, {
-			method: "PATCH",
-			body: JSON.stringify({ terminal: "p1", omp_session_id: "omp-f1" }),
+			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1", omp_session_id: "omp-f1" }),
 		});
 		const plan = await req<{ id: number }>(`${url}/api/v1/plans/flight`, pilot1, {
 			method: "POST",

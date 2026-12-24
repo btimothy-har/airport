@@ -175,8 +175,7 @@ describe("omp-session against the server", () => {
 		await flight.fire("session_switch", {}, flight.ctx({ cwd: moved }));
 
 		// Register a prefix-matching sibling after `<space>/a@t7` so it lists first (newest first); sessionRow must still match exact key.
-		await flight.server!.admin.agents.registerSession(flight.space, { key: `${sessionName}0`, terminal: "t70", run_id: "run_0000000000000099" });
-		await flight.server!.admin.agents.updateSession(flight.space, `${sessionName}0`, { terminal: "t70", omp_session_id: "omp-sibling" });
+		await flight.server!.admin.agents.registerSession(flight.space, { key: `${sessionName}0`, terminal: "t70", run_id: "run_0000000000000099", omp_session_id: "omp-sibling" });
 		const store = openSessionStore({ [SERVER_URL_FILE_ENV]: flight.server!.running.urlFile, [TOKEN_FILE_ENV]: flight.server!.tokenFile });
 		expect(await store.sessionRow(flight.space, sessionName)).toEqual({
 			key: sessionName,
@@ -751,7 +750,7 @@ describe("omp-session against the server", () => {
 		await controller.server!.admin.agents.deleteFlight(controller.space, listedA.id);
 
 		const pull = await controller.run("flight", { op: "updates", status: true });
-		expect(pull.text).toContain("#1 went back to the queue: flight a (closed) let it go;");
+		expect(pull.text).toContain(`#1 went back to the queue: flight a (${listedA.id}) (closed) let it go;`);
 		expect(pull.text).toContain(`- From flight a (${listedA.id}),`);
 		expect(pull.text).toContain("  | Final note");
 	});
