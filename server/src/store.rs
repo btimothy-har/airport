@@ -485,24 +485,20 @@ mod tests {
         for other_version in [-1, 1, SCHEMA_VERSION + 1, 29, 99] {
             let home = temp_dir(&format!("ver-{other_version}"));
             let db_path = home.join("airport.db");
-            {
-                let conn = Connection::open(&db_path).expect("open db");
-                conn.execute_batch(&format!(
-                    "CREATE TABLE sentinel (id INTEGER PRIMARY KEY);
-                     INSERT INTO sentinel VALUES (1);
-                     PRAGMA user_version = {other_version};"
+            Connection::open(&db_path)
+                .expect("open db")
+                .execute_batch(&format!(
+                    "CREATE TABLE sentinel (id INTEGER PRIMARY KEY); INSERT INTO sentinel VALUES (1); PRAGMA user_version = {other_version};"
                 ))
                 .expect("seed db");
-            }
             let before = fs::read(&db_path).expect("read before");
-            let err = match Store::open_for_test(&db_path, &home, StoreConfig::default()) {
-                Ok(_) => panic!("schema version {other_version} must be refused"),
-                Err(err) => err,
-            };
+            let err = Store::open_for_test(&db_path, &home, StoreConfig::default())
+                .err()
+                .expect("schema version must be refused");
             assert_eq!(
                 err,
                 format!(
-                    "this database was made by another build of the airport (schema version {other_version}, this build uses 2): move it and its person token aside to start fresh"
+                    "this database was made by another build of the airport (schema version {other_version}, this build uses {SCHEMA_VERSION}): move it and its person token aside to start fresh"
                 )
             );
             assert_eq!(fs::read(&db_path).expect("read after"), before);
@@ -515,19 +511,16 @@ mod tests {
     fn nonempty_zero_version_database_is_refused_without_modifying_file() {
         let home = temp_dir("ver-0-nonempty");
         let db_path = home.join("airport.db");
-        {
-            let conn = Connection::open(&db_path).expect("open db");
-            conn.execute_batch(
-                "CREATE TABLE sentinel (id INTEGER PRIMARY KEY);
-                 INSERT INTO sentinel VALUES (1);",
+        Connection::open(&db_path)
+            .expect("open db")
+            .execute_batch(
+                "CREATE TABLE sentinel (id INTEGER PRIMARY KEY); INSERT INTO sentinel VALUES (1);",
             )
             .expect("seed db");
-        }
         let before = fs::read(&db_path).expect("read before");
-        let err = match Store::open_for_test(&db_path, &home, StoreConfig::default()) {
-            Ok(_) => panic!("non-empty user_version 0 database must be refused"),
-            Err(err) => err,
-        };
+        let err = Store::open_for_test(&db_path, &home, StoreConfig::default())
+            .err()
+            .expect("non-empty user_version 0 database must be refused");
         assert_eq!(
             err,
             "refusing to initialize non-empty database with user_version 0"
@@ -538,7 +531,7 @@ mod tests {
     }
 
     #[test]
-    fn open_initializes_schema_v2_and_reports_existing_on_reopen() {
+    fn open_initializes_schema_and_reports_existing_on_reopen() {
         let home = temp_dir("created-flag");
         let db_path = home.join("airport.db");
         let first =
@@ -550,7 +543,7 @@ mod tests {
                     .map_err(internal)
             })
             .expect("read user_version");
-        assert_eq!(version, 2);
+        assert_eq!(version, SCHEMA_VERSION);
         first
             .with_conn(|conn| {
                 conn.execute_batch(

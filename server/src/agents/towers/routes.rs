@@ -186,14 +186,26 @@ pub async fn end_tower(
             "only human tokens can end towers",
         );
     }
-    let _guard = state.machine.open_tower_lock().lock_owned().await;
+    let guard = state.machine.open_tower_lock().lock_owned().await;
     match store::end_tower(&state.store, &state.events_tx, &tower_id) {
         Ok(res) => {
+            drop(guard);
             for (token_id, token_file) in res.revoked_tokens {
                 state.connections.close_token(&token_id);
                 if let Some(path) = token_file {
                     let _ = std::fs::remove_file(path);
                 }
+            }
+            if res.response.ended
+                && let Some((repo, checkout_path)) = res.ended_checkout
+            {
+                crate::machine::controller_checkout::remove_checkout_on_end(
+                    &state,
+                    &tower_id,
+                    repo,
+                    checkout_path,
+                )
+                .await;
             }
             (StatusCode::OK, Json(res.response)).into_response()
         }

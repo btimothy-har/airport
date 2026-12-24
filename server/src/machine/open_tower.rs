@@ -6,8 +6,8 @@ use crate::machine::controller_checkout::{abort_fresh_checkout, ensure_checkout_
 use crate::machine::live::read_live_terminals;
 use crate::machine::open_tower_claims::{OpenError, ensure_folder_available};
 use crate::machine::open_tower_tab::{
-    EnsureOutcome, ensure_controller, ensure_tower_panes, fresh_space, resolve_space_folder,
-    run_blocking_app, tower_tab,
+    ControllerStep, EnsureOutcome, ensure_controller, ensure_tower_panes, fresh_space,
+    resolve_space_folder, run_blocking_app, tower_tab,
 };
 use crate::routes::AppState;
 use crate::store::now_ms;
@@ -124,6 +124,7 @@ async fn phase1_prepare_tower(
     client: &HerdrClient,
     user_home: &Path,
     chosen_folder: Option<&str>,
+    locked_key: &str,
     made_space: &mut Option<String>,
 ) -> Result<Phase1Outcome, OpenError> {
     let live = read_live_terminals(state).map_err(|_| OpenError::HerdrUnavailable(None))?;
@@ -166,6 +167,11 @@ async fn phase1_prepare_tower(
     }
 
     let place_key = folder_place_key(Path::new(&space.folder));
+    if chosen_folder.is_none() && place_key != locked_key {
+        return Err(OpenError::Conflict(
+            "the active workspace changed: try again".into(),
+        ));
+    }
     let existing = state
         .store
         .list_towers(Some(&place_key), None)?
@@ -237,27 +243,40 @@ async fn finish_open_in_space(
     spaces: &[AppSpace],
     live: &HashMap<String, Terminal>,
     restore: bool,
-) -> Result<OpenTowerResponse, OpenError> {
+    checkout_ready: bool,
+) -> Result<Option<OpenTowerResponse>, OpenError> {
     let space = spaces
         .iter()
         .find(|s| s.id == space_id)
         .ok_or_else(|| OpenError::HerdrApp(format!("the workspace {space_id} is not listed")))?;
     let known = known_map(state.store.list_towers(None, None)?);
-    let (outcome, tower) = ensure_controller(
-        state, client, user_home, space, spaces, tower, &known, live, restore,
+    let (outcome, tower) = match ensure_controller(
+        state,
+        client,
+        user_home,
+        space,
+        spaces,
+        tower,
+        &known,
+        live,
+        restore,
+        checkout_ready,
     )
-    .await?;
+    .await?
+    {
+        ControllerStep::NeedsCheckout => return Ok(None),
+        ControllerStep::Done(outcome, tower) => (outcome, *tower),
+    };
     let Some(ctrl) = tower.controller.as_ref() else {
-        return Ok(OpenTowerResponse {
+        return Ok(Some(OpenTowerResponse {
             tower_id: Some(tower.id),
             workspace_id: Some(space.id.clone()),
             terminal: None,
             created: false,
             plain_omp: false,
             text: String::new(),
-        });
+        }));
     };
-
     if outcome != EnsureOutcome::Created && restore {
         ensure_tower_panes(state, ctrl, space).await?;
     }
@@ -275,14 +294,14 @@ async fn finish_open_in_space(
     } else {
         String::new()
     };
-    Ok(OpenTowerResponse {
+    Ok(Some(OpenTowerResponse {
         tower_id: Some(tower.id),
         workspace_id: Some(space.id.clone()),
         terminal: Some(ctrl.terminal.clone()),
         created: outcome == EnsureOutcome::Created,
         plain_omp: false,
         text,
-    })
+    }))
 }
 
 async fn run_open_tower(
@@ -305,11 +324,11 @@ async fn run_open_tower(
         &client,
         user_home,
         chosen_folder.as_deref(),
+        &place_key,
         restore,
         &mut made_space,
     )
     .await;
-
     match result {
         Ok(resp) => Ok(resp),
         Err(err) => {
@@ -339,31 +358,50 @@ async fn run_open_tower(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_open_tower_phases(
     state: &AppState,
     client: &HerdrClient,
     user_home: &Path,
     chosen_folder: Option<&str>,
+    locked_key: &str,
     restore: bool,
     made_space: &mut Option<String>,
 ) -> Result<OpenTowerResponse, OpenError> {
-    // Phase 1: place_lock -> open_tower_lock; lookup/create tower, handle plain omp.
+    // Phase 1: place_lock -> open_tower_lock; lookup/create tower, finish non-repo and focus/adopt/starting opens here.
     let open_lock = state.machine.open_tower_lock().lock_owned().await;
-    let (space_id, tower, spaces, live) =
-        match phase1_prepare_tower(state, client, user_home, chosen_folder, made_space).await? {
-            Phase1Outcome::Done(resp) => return Ok(resp),
-            Phase1Outcome::Ready {
-                space_id,
-                tower,
-                spaces,
-                live,
-            } => (space_id, *tower, spaces, live),
-        };
-    if tower.repo.is_none() {
-        return finish_open_in_space(
-            state, client, user_home, &space_id, tower, &spaces, &live, restore,
-        )
-        .await;
+    let (space_id, tower, spaces, live) = match phase1_prepare_tower(
+        state,
+        client,
+        user_home,
+        chosen_folder,
+        locked_key,
+        made_space,
+    )
+    .await?
+    {
+        Phase1Outcome::Done(resp) => return Ok(resp),
+        Phase1Outcome::Ready {
+            space_id,
+            tower,
+            spaces,
+            live,
+        } => (space_id, *tower, spaces, live),
+    };
+    if let Some(resp) = finish_open_in_space(
+        state,
+        client,
+        user_home,
+        &space_id,
+        tower.clone(),
+        &spaces,
+        &live,
+        restore,
+        tower.repo.is_none(),
+    )
+    .await?
+    {
+        return Ok(resp);
     }
     drop(open_lock);
 
@@ -379,8 +417,8 @@ async fn run_open_tower_phases(
         Some(t) if t.ended_at.is_none() => t,
         _ => {
             drop(open_lock);
-            if let (Some(repo), Some((checkout_path, true))) = (tower.repo.clone(), ensured) {
-                abort_fresh_checkout(state, repo, checkout_path).await;
+            if matches!(ensured, Some((_, true))) {
+                abort_fresh_checkout(state, &tower).await;
             }
             return Err(OpenError::Conflict(
                 "tower was ended while preparing its checkout".into(),
@@ -393,16 +431,19 @@ async fn run_open_tower_phases(
             tower = crate::agents::towers::checkout_store::set_controller_checkout_path(
                 &state.store,
                 &tower.id,
-                Some(&path_str),
+                &path_str,
             )?;
         }
     }
     let live = read_live_terminals(state).map_err(|_| OpenError::HerdrUnavailable(None))?;
     let spaces = run_blocking_app(state, |env| list_spaces(&SystemRunner, env)).await?;
     let resp = finish_open_in_space(
-        state, client, user_home, &space_id, tower, &spaces, &live, restore,
+        state, client, user_home, &space_id, tower, &spaces, &live, restore, true,
     )
-    .await;
+    .await?
+    .ok_or_else(|| {
+        OpenError::Internal("controller open unexpectedly requested checkout twice".into())
+    });
     drop(open_lock);
     resp
 }

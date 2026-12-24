@@ -257,6 +257,24 @@ describe("report", () => {
 		expect(rig.ghBody()).toBe(bodyOf(scrubbed, ["- Place: a repository", "- Session: the controller", "- omp: omp/9.9.9", AIRPORT_FACT]));
 	});
 
+	test("outside-HOME controller checkout paths (with spaces or single-segment) from tower record and env are scrubbed as <path>", async () => {
+		const spacedCheckout = "/opt/work trees/controller-tw_demo";
+		const singleSegment = "/ctrl";
+		const rig = await boot({ ...CONTROLLER_ENV, AIRPORT_CONTROLLER_CHECKOUT: singleSegment });
+		const db = new Database(path.join(rig.server!.running.home, "airport.db"));
+		try {
+			db.run("PRAGMA busy_timeout = 5000");
+			db.run("UPDATE tower_state SET controller_checkout_path = ? WHERE tower_id = ?", [spacedCheckout, rig.space]);
+		} finally {
+			db.close();
+		}
+		scriptReporter(rig, summaryFile({
+			happened: `Opened in ${spacedCheckout} and read ${spacedCheckout}/web/index.ts; env pointed at ${singleSegment} and ${singleSegment}/app here.`,
+		}));
+		expect(await rig.run("report", REPORT)).toEqual({ text: `Reported: ${CREATED}` });
+		expect(rig.ghBody()).toContain("Opened in <path> and read <path>; env pointed at <path> and <path> here.");
+	});
+
 	test("a summary that names an open report is posted as a comment on it, scrubbed, with its title above it, and makes no label", async () => {
 		const rig = await boot(SERVER_FLIGHT_ENV);
 		scriptReporter(rig, summaryFile({ issue: 12, title: "The poll sent no update to alpha" }));

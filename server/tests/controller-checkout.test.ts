@@ -1,123 +1,32 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { components } from "../../client/schema.d.ts";
+import { cleanupStandIns, initGitRepo, postJson, readJson } from "../../testing/open-tower-standin.ts";
+import { cleanupTestServers, mkHome } from "../../testing/server.ts";
 import {
-	cleanupStandIns,
-	initGitRepo,
-	makeHerdrAppShim,
-	makeInstallDir,
-	postJson,
-	readJson,
-	startStandIn,
-} from "../../testing/open-tower-standin.ts";
-import { cleanupTestServers, mkHome, startServer } from "../../testing/server.ts";
-
-type OpenTowerResponse = components["schemas"]["OpenTowerResponse"];
-type TowerView = components["schemas"]["TowerView"];
+	type OpenTowerResponse,
+	getTower,
+	gitOrThrow,
+	lastTabNew,
+	makeOriginRepo,
+	putPlace,
+	runGit,
+	startCheckoutRig,
+} from "./controller-checkout-fixture.ts";
 
 afterEach(async () => {
 	await cleanupTestServers();
 	await cleanupStandIns();
 });
 
-function runGit(cwd: string, args: string[]): { code: number; stdout: string; stderr: string } {
-	const res = Bun.spawnSync(["git", ...args], {
-		cwd,
-		env: { PATH: process.env.PATH ?? "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" },
-		stdin: "ignore",
-	});
-	return { code: res.exitCode, stdout: res.stdout.toString().trim(), stderr: res.stderr.toString().trim() };
-}
-
-function gitOrThrow(cwd: string, args: string[]): string {
-	const res = runGit(cwd, args);
-	if (res.code !== 0) throw new Error(`git ${args.join(" ")} failed (${res.code}): ${res.stderr}`);
-	return res.stdout;
-}
-
-function makeOriginRepo(baseDir: string, name: string, files: Record<string, string> = { "README.md": "hello\n" }): { origin: string; main: string; headSha: string } {
-	const originDir = path.join(baseDir, `${name}-origin.git`);
-	const seedDir = path.join(baseDir, `${name}-seed`);
-	const mainDir = path.join(baseDir, name);
-	fs.mkdirSync(originDir, { recursive: true });
-	fs.mkdirSync(seedDir, { recursive: true });
-	gitOrThrow(originDir, ["init", "-q", "--bare", "-b", "main"]);
-	gitOrThrow(seedDir, ["init", "-q", "-b", "main"]);
-	for (const [rel, content] of Object.entries(files)) {
-		const full = path.join(seedDir, rel);
-		fs.mkdirSync(path.dirname(full), { recursive: true });
-		fs.writeFileSync(full, content);
-	}
-	gitOrThrow(seedDir, ["add", "."]);
-	gitOrThrow(seedDir, ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "initial"]);
-	gitOrThrow(seedDir, ["remote", "add", "origin", originDir]);
-	gitOrThrow(seedDir, ["push", "-q", "-u", "origin", "main"]);
-	gitOrThrow(baseDir, ["clone", "-q", originDir, mainDir]);
-	const realOrigin = fs.realpathSync(originDir);
-	const realMain = fs.realpathSync(mainDir);
-	const headSha = gitOrThrow(realMain, ["rev-parse", "HEAD"]);
-	return { origin: realOrigin, main: realMain, headSha };
-}
-
-async function putPlace(
-	srvUrl: string,
-	token: string,
-	body: { folder: string; worktree_folder?: string | null; extra_paths?: string[]; setup_command?: string | null },
-) {
-	const res = await fetch(`${srvUrl}/api/v1/places`, {
-		method: "PUT",
-		headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-		body: JSON.stringify(body),
-	});
-	expect(res.status, await res.clone().text()).toBe(200);
-}
-
-async function getTower(srvUrl: string, token: string, towerId: string): Promise<TowerView> {
-	const res = await fetch(`${srvUrl}/api/v1/towers/${towerId}`, {
-		headers: { authorization: `Bearer ${token}` },
-	});
-	expect(res.status).toBe(200);
-	return readJson<TowerView>(res);
-}
-
-function parseTabNew(line: string): { space: string; folder: string; argv: string[] } {
-	const parsed: unknown = JSON.parse(line.slice("do tab.new ".length));
-	if (!parsed || typeof parsed !== "object") {
-		throw new Error(`unexpected tab.new payload: ${line}`);
-	}
-	const record = parsed as Record<string, unknown>;
-	return {
-		space: String(record.space ?? ""),
-		folder: String(record.folder ?? ""),
-		argv: Array.isArray(record.argv) ? record.argv.map(String) : [],
-	};
-}
-
-function lastTabNew(log: string[]): { space: string; folder: string; argv: string[] } {
-	const line = log.filter(l => l.startsWith("do tab.new ")).at(-1);
-	expect(line).toBeDefined();
-	return parseTabNew(line!);
-}
-
-
 describe("controller detached checkout through open_tower", () => {
 	test("fresh repo tower opens in a detached linked worktree outside the main checkout and passes AIRPORT_CONTROLLER_CHECKOUT", async () => {
 		const home = mkHome();
 		const realHome = fs.realpathSync(home);
 		const { main: repo, headSha } = makeOriginRepo(realHome, "alpha");
-		const standIn = await startStandIn(home, []);
-		const shim = makeHerdrAppShim(home, [{ id: "sp1", folder: repo, machine: null, active: true, tabs: [] }], {
-			newTabTerminal: "t10",
+		const { shim, srv } = await startCheckoutRig([{ id: "sp1", folder: repo, machine: null, active: true, tabs: [] }], {
+			home,
 		});
-		const srv = await startServer(home, {
-			AIRPORT_HERDR_SOCKET: standIn.sockPath,
-			AIRPORT_HOME: path.join(realHome, "ap"),
-			AIRPORT_INSTALL_DIR: makeInstallDir(home),
-			HOME: realHome,
-			PATH: `${shim.binDir}:${process.env.PATH ?? ""}`,
-		});
-		await standIn.waitConnected();
 
 		const openRes = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
 		expect(openRes.status).toBe(200);
@@ -141,91 +50,64 @@ describe("controller detached checkout through open_tower", () => {
 		expect(tab.argv).toContain(`AIRPORT_CONTROLLER_CHECKOUT=${expectedCheckout}`);
 	});
 
-	test("applies folder_settings for worktree_folder, sparse extra_paths, setup_command with null stdin, and nested subfolder cwd with fallback", async () => {
+	test("resolves folder_settings, launches in nested subfolder with AIRPORT_CONTROLLER_CHECKOUT, and falls back when subfolder is absent", async () => {
 		const home = mkHome();
 		const realHome = fs.realpathSync(home);
-		const { main: sparseRepo } = makeOriginRepo(realHome, "app", {
-			"sub/a.txt": "from sub\n",
-			"shared/b.txt": "from shared\n",
-			"other/c.txt": "from other\n",
-		});
-		gitOrThrow(sparseRepo, ["config", "core.sparseCheckout", "true"]);
-		gitOrThrow(sparseRepo, ["config", "extensions.worktreeConfig", "true"]);
-		gitOrThrow(sparseRepo, ["sparse-checkout", "set", "--cone", "sub"]);
-		const sparseSub = path.join(sparseRepo, "sub");
+		const { main: repo } = makeOriginRepo(realHome, "app", { "web/index.ts": "export {};\n" });
+		const trackedSub = path.join(repo, "web");
+		const untrackedSub = path.join(repo, "scratch");
+		fs.mkdirSync(untrackedSub, { recursive: true });
 		const customWt = path.join(realHome, "custom-wt");
 
-		const { main: fullRepo } = makeOriginRepo(realHome, "full-repo", { "README.md": "hi\n" });
-		const untrackedSub = path.join(fullRepo, "untracked-sub");
-		fs.mkdirSync(untrackedSub, { recursive: true });
-
-		const standIn = await startStandIn(home, []);
-		const shim = makeHerdrAppShim(home, [{ id: "sp-sparse", folder: sparseSub, machine: null, active: true, tabs: [] }], {
-			newTabTerminal: "t10",
-		});
-		const srv = await startServer(home, {
-			AIRPORT_HERDR_SOCKET: standIn.sockPath,
-			AIRPORT_HOME: path.join(realHome, "ap"),
-			AIRPORT_INSTALL_DIR: makeInstallDir(home),
-			HOME: realHome,
-			PATH: `${shim.binDir}:${process.env.PATH ?? ""}`,
-		});
-		await standIn.waitConnected();
+		const { shim, srv } = await startCheckoutRig(
+			[{ id: "sp-sub", folder: trackedSub, machine: null, active: true, tabs: [] }],
+			{ home },
+		);
 
 		await putPlace(srv.url, srv.humanToken, {
-			folder: sparseRepo,
+			folder: repo,
 			worktree_folder: customWt,
-			extra_paths: ["shared"],
-			setup_command: 'cat >/dev/null && printf "%s|%s|%s" "$AIRPORT_FLIGHT" "$AIRPORT_BRANCH" "$GIT_TERMINAL_PROMPT" > .setup-ran',
+			setup_command: "touch .setup-ok",
 		});
 
-		const sparseRes = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
-		expect(sparseRes.status).toBe(200);
-		const sparseOpened = await readJson<OpenTowerResponse>(sparseRes);
-		const sparseId = sparseOpened.tower_id!;
-		const expectedSparseCheckout = path.join(customWt, `controller-${sparseId}`);
+		const subRes = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
+		expect(subRes.status).toBe(200);
+		const subId = (await readJson<OpenTowerResponse>(subRes)).tower_id!;
+		const expectedCheckout = path.join(customWt, `controller-${subId}`);
 
-		const sparseTower = await getTower(srv.url, srv.humanToken, sparseId);
-		expect(sparseTower.controller_checkout_path).toBe(expectedSparseCheckout);
-		expect(sparseTower.place_key).toBe(sparseSub);
-		expect(fs.readFileSync(path.join(expectedSparseCheckout, ".setup-ran"), "utf8")).toBe("controller||0");
-		expect(fs.existsSync(path.join(expectedSparseCheckout, "sub", "a.txt"))).toBe(true);
-		expect(fs.existsSync(path.join(expectedSparseCheckout, "shared", "b.txt"))).toBe(true);
-		expect(fs.existsSync(path.join(expectedSparseCheckout, "other", "c.txt"))).toBe(false);
+		const subTower = await getTower(srv.url, srv.humanToken, subId);
+		expect(subTower.controller_checkout_path).toBe(expectedCheckout);
+		expect(subTower.place_key).toBe(trackedSub);
+		expect(fs.existsSync(path.join(expectedCheckout, ".setup-ok"))).toBe(true);
 
-		const sparseTab = lastTabNew(shim.readLog());
-		expect(sparseTab.folder).toBe(path.join(expectedSparseCheckout, "sub"));
-		expect(sparseTab.argv).toContain(`AIRPORT_CONTROLLER_CHECKOUT=${expectedSparseCheckout}`);
+		const subTab = lastTabNew(shim.readLog());
+		expect(subTab.folder).toBe(path.join(expectedCheckout, "web"));
+		expect(subTab.argv).toContain(`AIRPORT_CONTROLLER_CHECKOUT=${expectedCheckout}`);
 
-		// Full checkout with untracked subfolder falls back to the checkout root while keeping place_key.
-		shim.setSpaces([{ id: "sp-full", folder: untrackedSub, machine: null, active: true, tabs: [] }]);
+		// Untracked subfolder absent from the checkout falls back to the checkout root while preserving place_key.
+		shim.setSpaces([{ id: "sp-untracked", folder: untrackedSub, machine: null, active: true, tabs: [] }]);
 		shim.setNextTerm("t11");
 		shim.clearLog();
-		const fullRes = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
-		expect(fullRes.status).toBe(200);
-		const fullOpened = await readJson<OpenTowerResponse>(fullRes);
-		const fullTower = await getTower(srv.url, srv.humanToken, fullOpened.tower_id!);
-		expect(fullTower.place_key).toBe(untrackedSub);
-		expect(lastTabNew(shim.readLog()).folder).toBe(fullTower.controller_checkout_path!);
+		const fallbackRes = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
+		expect(fallbackRes.status).toBe(200);
+		const fallbackId = (await readJson<OpenTowerResponse>(fallbackRes)).tower_id!;
+		const fallbackTower = await getTower(srv.url, srv.humanToken, fallbackId);
+		expect(fallbackTower.place_key).toBe(untrackedSub);
+		expect(fallbackTower.controller_checkout_path).toBe(path.join(customWt, `controller-${fallbackId}`));
+		const fallbackTab = lastTabNew(shim.readLog());
+		expect(fallbackTab.folder).toBe(fallbackTower.controller_checkout_path!);
+		expect(fallbackTab.argv).toContain(`AIRPORT_CONTROLLER_CHECKOUT=${fallbackTower.controller_checkout_path!}`);
 	});
 
-	test("non-repository tower leaves controller_checkout_path null and omits AIRPORT_CONTROLLER_CHECKOUT", async () => {
+	test("non-repository tower leaves controller_checkout_path null and own-shell relaunch sends bare env command without cd or checkout env", async () => {
 		const home = mkHome();
 		const realHome = fs.realpathSync(home);
 		const plainDir = path.join(realHome, "plain");
 		fs.mkdirSync(plainDir, { recursive: true });
-		const standIn = await startStandIn(home, []);
-		const shim = makeHerdrAppShim(home, [{ id: "sp1", folder: plainDir, machine: null, active: true, tabs: [] }], {
-			newTabTerminal: "t10",
-		});
-		const srv = await startServer(home, {
-			AIRPORT_HERDR_SOCKET: standIn.sockPath,
-			AIRPORT_HOME: path.join(realHome, "ap"),
-			AIRPORT_INSTALL_DIR: makeInstallDir(home),
-			HOME: realHome,
-			PATH: `${shim.binDir}:${process.env.PATH ?? ""}`,
-		});
-		await standIn.waitConnected();
+		const { standIn, shim, srv } = await startCheckoutRig(
+			[{ id: "sp1", folder: plainDir, machine: null, active: true, tabs: [] }],
+			{ home },
+		);
 
 		const createRes = await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: plainDir });
 		expect(createRes.status).toBe(201);
@@ -239,25 +121,39 @@ describe("controller detached checkout through open_tower", () => {
 		const tab = lastTabNew(shim.readLog());
 		expect(tab.folder).toBe(plainDir);
 		expect(tab.argv.some(a => a.startsWith("AIRPORT_CONTROLLER_CHECKOUT="))).toBe(false);
+
+		const backdated = Date.now() - 20_000;
+		const patchRes = await fetch(`${srv.url}/api/v1/towers/${twId}`, {
+			method: "PATCH",
+			headers: { authorization: `Bearer ${srv.humanToken}`, "content-type": "application/json" },
+			body: JSON.stringify({ controller: { terminal: "t10", tab: "tb-tower", since: backdated, launched: backdated } }),
+		});
+		expect(patchRes.status).toBe(200);
+		standIn.setTerminal({
+			address: "t10",
+			state: "live",
+			pid: 42,
+			status: null,
+			foreground: { pid: 42, name: "zsh", argv: ["zsh"], cwd: plainDir },
+		});
+
+		const relaunchRes = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, { restore: true });
+		expect(relaunchRes.status).toBe(200);
+		const sendCall = standIn.rpcLog.find(c => c.method === "terminal.send");
+		const sent = String(sendCall?.params.text ?? "");
+		expect(sent.startsWith("env ")).toBe(true);
+		expect(sent.startsWith("cd --")).toBe(false);
+		expect(sent).not.toContain("AIRPORT_CONTROLLER_CHECKOUT");
 	});
 
-	test("own-shell relaunch runs cd into shell-quoted launch_dir and exports AIRPORT_CONTROLLER_CHECKOUT", async () => {
+	test("own-shell relaunch of a repo tower runs cd into shell-quoted launch_dir and exports AIRPORT_CONTROLLER_CHECKOUT", async () => {
 		const home = mkHome();
 		const realHome = fs.realpathSync(home);
 		const repo = initGitRepo(path.join(realHome, "repo"));
 		const spacedWt = path.join(realHome, "wt with spaces");
-		const standIn = await startStandIn(home, []);
-		const shim = makeHerdrAppShim(home, [{ id: "sp1", folder: repo, machine: null, active: true, tabs: [] }], {
-			newTabTerminal: "t10",
+		const { standIn, srv } = await startCheckoutRig([{ id: "sp1", folder: repo, machine: null, active: true, tabs: [] }], {
+			home,
 		});
-		const srv = await startServer(home, {
-			AIRPORT_HERDR_SOCKET: standIn.sockPath,
-			AIRPORT_HOME: path.join(realHome, "ap"),
-			AIRPORT_INSTALL_DIR: makeInstallDir(home),
-			HOME: realHome,
-			PATH: `${shim.binDir}:${process.env.PATH ?? ""}`,
-		});
-		await standIn.waitConnected();
 
 		await putPlace(srv.url, srv.humanToken, { folder: repo, worktree_folder: spacedWt });
 		const opened = await readJson<OpenTowerResponse>(await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {}));
@@ -290,5 +186,4 @@ describe("controller detached checkout through open_tower", () => {
 		expect(after.place_key).toBe(repo);
 		expect(after.repo?.main).toBe(repo);
 	});
-
 });

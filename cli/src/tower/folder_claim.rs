@@ -3,19 +3,21 @@
 use crate::AirportError;
 use crate::auth::airport_home;
 use crate::guards;
-use crate::http::{ClientError, HttpClient, ServerConfig, Transport};
+use crate::http::{ClientError, HttpClient, RetryPolicy, ServerConfig, Transport, UreqTransport};
 use crate::places::SERVER_OLDER_MESSAGE;
 use crate::tower::tower_lock::{TOWER_LOCK_REFRESH_MS, TOWER_LOCK_STALE_MS, with_tower_lock};
 use airport_machine::claims::{folder_place_key, lexical_abs};
 use airport_machine::controller::is_local_space_id;
 use airport_machine::text::encode_segment;
-use airport_machine::{Clock, Env};
+use airport_machine::{Clock, Env, SystemClock};
 use airport_protocol::{
     EndTowerResponse, FlightListResponse, FolderClaim, FolderClaimListResponse, TowerListResponse,
 };
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use std::{fs, io};
 
+const END_TOWER_TIMEOUT: Duration = Duration::from_secs(660);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FolderClaimErrorKind {
     ServerOlder,
@@ -203,7 +205,15 @@ pub fn end_tower_by_hand(
         env,
         "airport tower end runs in a plain terminal, not in a controller's or flight's session",
     )?;
-    let admin = ServerConfig::require_from_env(env)?.admin_client(env)?;
+    let cfg = ServerConfig::require_from_env(env)?;
+    let base = cfg.admin_client(env)?;
+    let admin = HttpClient::with_parts(
+        UreqTransport::with_timeouts(Duration::from_secs(5), END_TOWER_TIMEOUT),
+        SystemClock,
+        cfg.base_url(),
+        base.token_file().map(Path::to_path_buf),
+        RetryPolicy::default(),
+    );
     let home = airport_home(env)?;
     let place_key = folder_place_key(&resolve_folder_arg(cwd, folder_arg)?);
     with_tower_lock(

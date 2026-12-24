@@ -23,6 +23,7 @@ pub(super) enum OpenError {
     FolderClaimed(String),
     HerdrUnavailable(Option<String>),
     HerdrApp(String),
+    WorktreeFailed(String),
     Internal(String),
     Store(StoreError),
 }
@@ -44,6 +45,7 @@ impl OpenError {
                 api_error(StatusCode::SERVICE_UNAVAILABLE, "herdr_unavailable", msg)
             }
             Self::HerdrApp(msg) => api_error(StatusCode::BAD_GATEWAY, "herdr_app_error", msg),
+            Self::WorktreeFailed(msg) => api_error(StatusCode::BAD_GATEWAY, "worktree_failed", msg),
             Self::Internal(msg) => {
                 api_error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", msg)
             }
@@ -61,6 +63,7 @@ impl OpenError {
             | Self::Conflict(m)
             | Self::FolderClaimed(m)
             | Self::HerdrApp(m)
+            | Self::WorktreeFailed(m)
             | Self::Internal(m) => m,
             Self::HerdrUnavailable(Some(m)) => m,
             Self::HerdrUnavailable(None) => "cannot reach Herdr core: try again shortly",
@@ -81,6 +84,7 @@ impl OpenError {
             Self::FolderClaimed(_) => Self::FolderClaimed(msg),
             Self::HerdrUnavailable(_) => Self::HerdrUnavailable(Some(msg)),
             Self::HerdrApp(_) => Self::HerdrApp(msg),
+            Self::WorktreeFailed(_) => Self::WorktreeFailed(msg),
             Self::Internal(_) => Self::Internal(msg),
             Self::Store(err) => Self::Store(match err {
                 StoreError::BadRequest(_) => StoreError::BadRequest(msg),

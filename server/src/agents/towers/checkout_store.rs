@@ -7,7 +7,7 @@ use rusqlite::params;
 pub fn set_controller_checkout_path(
     store: &Store,
     tower_id: &str,
-    path: Option<&str>,
+    path: &str,
 ) -> Result<Tower, StoreError> {
     let select_sql = format!("{TOWER_SELECT} WHERE t.id = ?1");
     store.with_conn(|conn| {
@@ -60,65 +60,75 @@ mod tests {
         let db_path = home.join("airport.db");
         let store =
             Store::open_for_test(&db_path, &home, StoreConfig::default()).expect("open fresh db");
-        store
-            .with_conn(|conn| {
-                conn.execute_batch(
-                    "INSERT INTO towers (id, place_key, label, created_at)
-                 VALUES ('tw_ended', '/work/project', 'project', 1000),
-                        ('tw_active', '/work/project', 'project', 2000);
-                 INSERT INTO tower_state (tower_id, controller_checkout_path, ended_at)
-                 VALUES ('tw_ended', '/wt/project/controller-tw_ended', 1500),
-                        ('tw_active', NULL, NULL);",
-                )
-                .map_err(internal)
-            })
-            .expect("seed towers");
+        let (events_tx, _) = tokio::sync::broadcast::channel(16);
 
-        let initial = store
-            .get_tower("tw_active")
-            .expect("get active tower")
-            .expect("active tower exists");
-        assert_eq!(initial.controller_checkout_path, None);
+        let ended_tower = store
+            .create_tower(
+                airport_protocol::CreateTowerRequest {
+                    place_key: "/work/app".into(),
+                    label: Some("app".into()),
+                    reports_enabled: None,
+                    workspace_id: None,
+                    space_folder: None,
+                    repo: None,
+                    controller: None,
+                },
+                &events_tx,
+            )
+            .expect("create ended tower");
+        let ended_path = format!("/wt/app/controller-{}", ended_tower.id);
+        set_controller_checkout_path(&store, &ended_tower.id, &ended_path)
+            .expect("set ended tower checkout path");
+        let end_res = crate::agents::towers::store::end_tower(&store, &events_tx, &ended_tower.id)
+            .expect("end tower");
+        assert!(end_res.response.ended);
+        assert_eq!(end_res.response.tower.controller_checkout_path, None);
 
-        let updated = set_controller_checkout_path(
-            &store,
-            "tw_active",
-            Some("/wt/project/controller-tw_active"),
-        )
-        .expect("set controller_checkout_path");
+        let active_tower = store
+            .create_tower(
+                airport_protocol::CreateTowerRequest {
+                    place_key: "/work/app".into(),
+                    label: Some("app".into()),
+                    reports_enabled: None,
+                    workspace_id: None,
+                    space_folder: None,
+                    repo: None,
+                    controller: None,
+                },
+                &events_tx,
+            )
+            .expect("create active tower");
+        assert_eq!(active_tower.controller_checkout_path, None);
+
+        let active_path = format!("/wt/app/controller-{}", active_tower.id);
+        let updated = set_controller_checkout_path(&store, &active_tower.id, &active_path)
+            .expect("set controller_checkout_path");
         assert_eq!(
             updated.controller_checkout_path.as_deref(),
-            Some("/wt/project/controller-tw_active")
+            Some(active_path.as_str())
         );
         let fetched = store
-            .get_tower("tw_active")
+            .get_tower(&active_tower.id)
             .expect("re-read active tower")
             .expect("active tower exists");
         assert_eq!(
             fetched.controller_checkout_path.as_deref(),
-            Some("/wt/project/controller-tw_active")
+            Some(active_path.as_str())
         );
 
-        let cleared = set_controller_checkout_path(&store, "tw_active", None)
-            .expect("clear controller_checkout_path");
-        assert_eq!(cleared.controller_checkout_path, None);
-
         assert!(matches!(
-            set_controller_checkout_path(&store, "tw_missing", Some("/wt/x")),
+            set_controller_checkout_path(&store, "tw_missing", "/wt/x"),
             Err(StoreError::NotFound(_))
         ));
         assert!(matches!(
-            set_controller_checkout_path(&store, "tw_ended", Some("/wt/other")),
+            set_controller_checkout_path(&store, &ended_tower.id, "/wt/other"),
             Err(StoreError::NotFound(_))
         ));
         let ended = store
-            .get_tower("tw_ended")
+            .get_tower(&ended_tower.id)
             .expect("get ended tower")
             .expect("ended tower exists");
-        assert_eq!(
-            ended.controller_checkout_path.as_deref(),
-            Some("/wt/project/controller-tw_ended")
-        );
+        assert_eq!(ended.controller_checkout_path, None);
         let _ = fs::remove_dir_all(&home);
     }
 }

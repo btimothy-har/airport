@@ -1,7 +1,9 @@
 //! Controller tab, pane, adoption, creation, and `ownShell` relaunch helpers for `open_tower`.
 
 use crate::agents::towers::store as towers_store;
-use crate::machine::controller_checkout::controller_launch_dir;
+use crate::machine::controller_checkout::{
+    controller_launch_dir, relaunch_shell_line, with_controller_checkout_env,
+};
 use crate::machine::live::{controller_terminal, is_controller_terminal, tower_label};
 use crate::machine::open_tower_claims::{
     ClaimTicket, OpenError, claim_before_open, ensure_folder_available, rollback_claim,
@@ -11,9 +13,9 @@ use crate::store::now_ms;
 use airport_machine::claims::server_place_key;
 use airport_machine::controller::{
     CONTROLLER_STARTING_MS, ControllerFolder, SpacePaths, controller_argv, is_own_shell,
-    resolve_controller_folder, write_role,
+    resolve_controller_folder, shell_line, write_role,
 };
-use airport_machine::copies::{real, relaunch_shell_line, with_controller_checkout_env};
+use airport_machine::copies::real;
 use airport_machine::herdr_app::{
     AppSpace, AppTab, close_tab, list_spaces, move_tab, new_tab, split_pane,
 };
@@ -30,6 +32,10 @@ pub(super) enum EnsureOutcome {
     Starting,
 }
 
+pub(super) enum ControllerStep {
+    NeedsCheckout,
+    Done(EnsureOutcome, Box<Tower>),
+}
 fn subprocess_env(state: &AppState) -> Vec<(String, String)> {
     let mut env = state.machine.subprocess_env();
     if let Some(dir) = &state.machine.herdr_app_home {
@@ -238,7 +244,10 @@ async fn open_controller(
     let server_env = controller_server_env(state, &claimed.token_file);
     let launch_dir = controller_launch_dir(base);
     let checkout_path = base.controller_checkout_path.as_deref().map(Path::new);
-    let at_home = real(&launch_dir) == real(user_home);
+    let at_home = match checkout_path {
+        Some(_) => real(&launch_dir) == real(user_home),
+        None => Path::new(&base.place_key) == real(user_home),
+    };
     let mut argv = controller_argv(
         &state.machine.install_dir,
         &state.machine.airport_home,
@@ -298,7 +307,8 @@ pub(super) async fn ensure_controller(
     known: &HashMap<String, Tower>,
     live: &HashMap<String, Terminal>,
     restore: bool,
-) -> Result<(EnsureOutcome, Tower), OpenError> {
+    checkout_ready: bool,
+) -> Result<ControllerStep, OpenError> {
     let controller = (existing.workspace_id.as_deref() == Some(space.id.as_str()))
         .then_some(existing.controller.as_ref())
         .flatten();
@@ -315,7 +325,13 @@ pub(super) async fn ensure_controller(
             .map_err(OpenError::Internal)?;
         let found = find_controller_tab(client, &p, space).await?;
         if controller.is_some() && !restore && found.is_none() {
-            return Ok((EnsureOutcome::Kept, existing));
+            return Ok(ControllerStep::Done(
+                EnsureOutcome::Kept,
+                Box::new(existing),
+            ));
+        }
+        if found.is_none() && existing.repo.is_some() && !checkout_ready {
+            return Ok(ControllerStep::NeedsCheckout);
         }
         let place_key = server_place_key(&existing);
         let now = now_ms();
@@ -346,7 +362,7 @@ pub(super) async fn ensure_controller(
                 launched: now,
             };
             let updated = save_controller(state, &space.id, &space.folder, &existing, &rec)?;
-            return Ok((EnsureOutcome::Kept, updated));
+            return Ok(ControllerStep::Done(EnsureOutcome::Kept, Box::new(updated)));
         }
         let updated = open_controller(
             state,
@@ -359,16 +375,46 @@ pub(super) async fn ensure_controller(
             &claimed,
         )
         .await?;
-        return Ok((EnsureOutcome::Created, updated));
+        return Ok(ControllerStep::Done(
+            EnsureOutcome::Created,
+            Box::new(updated),
+        ));
     }
 
     if !restore {
-        return Ok((EnsureOutcome::Kept, existing));
+        return Ok(ControllerStep::Done(
+            EnsureOutcome::Kept,
+            Box::new(existing),
+        ));
     }
 
     let tower = existing;
     let ctrl = tower.controller.as_ref().expect("checked Some");
     let idx = index.expect("checked Some");
+    let info = client
+        .get_terminal(&ctrl.terminal)
+        .await
+        .map_err(|e| OpenError::HerdrApp(e.to_string()))?;
+    let fg_name = info.foreground.as_ref().map(|f| f.name.as_str());
+    let fg_pid = info
+        .foreground
+        .as_ref()
+        .and_then(|f| f.pid)
+        .and_then(|p| u64::try_from(p).ok());
+    let term_pid = info.pid.map(u64::from);
+    let at_own_shell = is_controller_terminal(&info, &tower.id)
+        && info.status_present
+        && info.status.is_none()
+        && is_own_shell(fg_name, term_pid, fg_pid);
+    let now = now_ms();
+    if at_own_shell
+        && now - ctrl.launched >= CONTROLLER_STARTING_MS
+        && tower.repo.is_some()
+        && !checkout_ready
+    {
+        return Ok(ControllerStep::NeedsCheckout);
+    }
+
     let tab = &space.tabs[idx];
     let (tower, current) = if tab.id == ctrl.tab {
         (tower.clone(), ctrl.clone())
@@ -384,72 +430,64 @@ pub(super) async fn ensure_controller(
         let tab_id = current.tab.clone();
         run_blocking_app(state, move |env| move_tab(&SystemRunner, env, &tab_id, 1)).await?;
     }
-    let info = client
-        .get_terminal(&current.terminal)
+    if !at_own_shell {
+        return Ok(ControllerStep::Done(EnsureOutcome::Kept, Box::new(tower)));
+    }
+    if now - current.launched < CONTROLLER_STARTING_MS {
+        return Ok(ControllerStep::Done(
+            EnsureOutcome::Starting,
+            Box::new(tower),
+        ));
+    }
+    let held_token = ensure_folder_available(
+        state,
+        &server_place_key(&tower),
+        Some(&space.id),
+        spaces,
+        known,
+        live,
+        now,
+    )?;
+    let p = SpacePaths::new(&state.machine.airport_home, &tower.id).map_err(OpenError::Internal)?;
+    let claimed = claim_before_open(state, &p, &tower, held_token.as_deref())?;
+    let label = tower_label(&tower);
+    if let Err(err) = write_role(&state.machine.install_dir, &p, label, tower.repo.is_some()) {
+        rollback_claim(state, &p, &tower.id, &claimed, true);
+        return Err(OpenError::Internal(err));
+    }
+    let server_env = controller_server_env(state, &claimed.token_file);
+    let launch_dir = controller_launch_dir(&tower);
+    let checkout_path = tower.controller_checkout_path.as_deref().map(Path::new);
+    let at_home = match checkout_path {
+        Some(_) => real(&launch_dir) == real(user_home),
+        None => Path::new(tower.place_key.as_str()) == real(user_home),
+    };
+    let mut argv = controller_argv(
+        &state.machine.install_dir,
+        &state.machine.airport_home,
+        &tower.id,
+        &p,
+        at_home,
+        Some(&server_env),
+    );
+    let line = if let Some(checkout) = checkout_path {
+        argv = with_controller_checkout_env(argv, checkout);
+        relaunch_shell_line(&launch_dir, &argv)
+    } else {
+        shell_line(&argv)
+    };
+    if let Err(err) = stamp_controller_labels(client, &current.terminal, &tower.id).await {
+        rollback_claim(state, &p, &tower.id, &claimed, true);
+        return Err(err);
+    }
+    client
+        .send_text(&current.terminal, &line)
         .await
         .map_err(|e| OpenError::HerdrApp(e.to_string()))?;
-    if !is_controller_terminal(&info, &tower.id) || !info.status_present || info.status.is_some() {
-        return Ok((EnsureOutcome::Kept, tower));
-    }
-    let fg_name = info.foreground.as_ref().map(|f| f.name.as_str());
-    let fg_pid = info
-        .foreground
-        .as_ref()
-        .and_then(|f| f.pid)
-        .and_then(|p| u64::try_from(p).ok());
-    let term_pid = info.pid.map(u64::from);
-    if is_own_shell(fg_name, term_pid, fg_pid) {
-        let now = now_ms();
-        if now - current.launched < CONTROLLER_STARTING_MS {
-            return Ok((EnsureOutcome::Starting, tower));
-        }
-        let held_token = ensure_folder_available(
-            state,
-            &server_place_key(&tower),
-            Some(&space.id),
-            spaces,
-            known,
-            live,
-            now,
-        )?;
-        let p =
-            SpacePaths::new(&state.machine.airport_home, &tower.id).map_err(OpenError::Internal)?;
-        let claimed = claim_before_open(state, &p, &tower, held_token.as_deref())?;
-        let label = tower_label(&tower);
-        if let Err(err) = write_role(&state.machine.install_dir, &p, label, tower.repo.is_some()) {
-            rollback_claim(state, &p, &tower.id, &claimed, true);
-            return Err(OpenError::Internal(err));
-        }
-        let server_env = controller_server_env(state, &claimed.token_file);
-        let launch_dir = controller_launch_dir(&tower);
-        let checkout_path = tower.controller_checkout_path.as_deref().map(Path::new);
-        let at_home = real(&launch_dir) == real(user_home);
-        let mut argv = controller_argv(
-            &state.machine.install_dir,
-            &state.machine.airport_home,
-            &tower.id,
-            &p,
-            at_home,
-            Some(&server_env),
-        );
-        if let Some(checkout) = checkout_path {
-            argv = with_controller_checkout_env(argv, checkout);
-        }
-        let line = relaunch_shell_line(&launch_dir, &argv);
-        if let Err(err) = stamp_controller_labels(client, &current.terminal, &tower.id).await {
-            rollback_claim(state, &p, &tower.id, &claimed, true);
-            return Err(err);
-        }
-        client
-            .send_text(&current.terminal, &line)
-            .await
-            .map_err(|e| OpenError::HerdrApp(e.to_string()))?;
-        let relaunched = ControllerRecord {
-            launched: now_ms(),
-            ..current
-        };
-        let saved = save_controller(state, &space.id, &space.folder, &tower, &relaunched)?;
-        return Ok((EnsureOutcome::Kept, saved));
-    }
-    Ok((EnsureOutcome::Kept, tower))
+    let relaunched = ControllerRecord {
+        launched: now_ms(),
+        ..current
+    };
+    let saved = save_controller(state, &space.id, &space.folder, &tower, &relaunched)?;
+    Ok(ControllerStep::Done(EnsureOutcome::Kept, Box::new(saved)))
 }

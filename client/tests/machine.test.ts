@@ -137,7 +137,7 @@ describe("machine client", () => {
 		expect(refused).toMatchObject({ status: 403, code: "forbidden" });
 	});
 
-	test("openTower, newFlight, startFlight, and closeFlight apply MACHINE_LONG_TIMEOUT_MS over a short client default", async () => {
+	test("openTower applies MACHINE_OPEN_TOWER_TIMEOUT_MS and newFlight/startFlight/closeFlight apply MACHINE_LONG_TIMEOUT_MS over a short client default", async () => {
 		// Genuine wall-clock delay exercises real AbortSignal.timeout deadlines.
 		const delayedFetch: FetchLike = (_input, init) => {
 			const { promise, resolve, reject } = Promise.withResolvers<Response>();
@@ -169,7 +169,7 @@ describe("machine client", () => {
 			message: "server request timed out",
 		});
 
-		// Long-running machine calls override the short default with MACHINE_LONG_TIMEOUT_MS.
+		// Long-running machine calls override the short default with MACHINE_OPEN_TOWER_TIMEOUT_MS / MACHINE_LONG_TIMEOUT_MS.
 		await expect(client.machine.openTower({ folder: "/work/repo" })).resolves.toBeDefined();
 		await expect(client.machine.newFlight("t1", { title: "T", charter: "C" })).resolves.toBeDefined();
 		await expect(client.machine.startFlight("t1", "fl_0000000000000001")).resolves.toBeDefined();
