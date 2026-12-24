@@ -210,7 +210,7 @@ pub(super) fn row_to_update(r: &rusqlite::Row<'_>) -> rusqlite::Result<TicketUpd
         .map(|s| str_to_state(&s))
         .transpose()?;
     let closed_as = r
-        .get::<_, Option<String>>(8)?
+        .get::<_, Option<String>>(9)?
         .map(|s| str_to_close(&s))
         .transpose()?;
     Ok(TicketUpdate {
@@ -222,10 +222,13 @@ pub(super) fn row_to_update(r: &rusqlite::Row<'_>) -> rusqlite::Result<TicketUpd
         author_flight_id: r
             .get::<_, Option<String>>(5)?
             .map(airport_protocol::FlightId::new),
-        author_tower_id: r.get(6)?,
-        text: r.get(7)?,
+        author_agent_id: r
+            .get::<_, Option<String>>(6)?
+            .map(airport_protocol::AgentId::new),
+        author_tower_id: r.get(7)?,
+        text: r.get(8)?,
         closed_as,
-        at: r.get(9)?,
+        at: r.get(10)?,
     })
 }
 

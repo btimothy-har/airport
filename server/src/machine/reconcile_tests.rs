@@ -124,7 +124,12 @@ pub(super) fn ensure_pilot(
         .unwrap()
 }
 
-pub(super) fn reg(deps: &ReconcileDeps, key: &str, terminal: &str, run_id: &str) -> AgentId {
+pub(super) fn reg_opt(
+    deps: &ReconcileDeps,
+    key: &str,
+    terminal: Option<&str>,
+    run_id: &str,
+) -> AgentId {
     let (tower_id, aid) = if key == "controller:t1" {
         ("t1", AgentId::new("ag_00000000000000c1"))
     } else {
@@ -132,12 +137,12 @@ pub(super) fn reg(deps: &ReconcileDeps, key: &str, terminal: &str, run_id: &str)
         let (callsign, _) = rest.split_once('@').unwrap();
         (
             tower_id,
-            ensure_pilot(&deps.store, tower_id, callsign, terminal),
+            ensure_pilot(&deps.store, tower_id, callsign, terminal.unwrap_or("")),
         )
     };
     let req = RegisterSessionRequest {
         agent_id: Some(aid.clone()),
-        terminal: Some(terminal.into()),
+        terminal: terminal.map(Into::into),
         worktree: None,
         omp_session_id: None,
         transcript_path: None,
@@ -145,6 +150,10 @@ pub(super) fn reg(deps: &ReconcileDeps, key: &str, terminal: &str, run_id: &str)
     };
     register_session(&deps.store, &deps.events_tx, tower_id, req).unwrap();
     aid
+}
+
+pub(super) fn reg(deps: &ReconcileDeps, key: &str, terminal: &str, run_id: &str) -> AgentId {
+    reg_opt(deps, key, Some(terminal), run_id)
 }
 
 fn end_pilot(
@@ -255,14 +264,13 @@ pub(super) fn ticket_state(
 fn settle_and_guard_cases() {
     let (dir, deps, mut rx) = setup();
     let f1_aid = reg(&deps, "t1/f1@p1", "p1", "r1");
-    let ctrl_aid = reg(&deps, "controller:t1", "controller:t1", "rc");
     let tk_same = seed_ticket(&deps, "t1/f1@p1", Some("p1"));
     let tk_other_assign = seed_ticket(&deps, "t1/f1@p1", Some("p2"));
     let tk_other_tower = seed_ticket(&deps, "t2/f1@p9", Some("p9"));
     let tk_other_suffix = seed_ticket(&deps, "t1/f8@p9", Some("p9"));
     while rx.try_recv().is_ok() {}
     let cs_f1 = Callsign::new("f1");
-    // Guard table: disconnected, live, Other("starting"), controller: placeholder, stale run_id.
+    // Guard table: disconnected, live, Other("starting"), stale run_id.
     for (name, ev, aid, kind, cs, term, run_id) in [
         (
             "disconnected",
@@ -290,15 +298,6 @@ fn settle_and_guard_cases() {
             Some(&cs_f1),
             "p1",
             "r1",
-        ),
-        (
-            "controller placeholder",
-            snap("p1", TerminalState::Finished),
-            &ctrl_aid,
-            AgentKind::Controller,
-            None,
-            "controller:t1",
-            "rc",
         ),
         (
             "stale run_id",
@@ -484,6 +483,18 @@ fn reconcile_snapshot_keeps_labelled_controller_and_ends_foreign_or_unlabelled_c
     assert_eq!(
         list_sessions_for_agent(&deps.store, "t1", &ctrl_aid).unwrap()[0].presence,
         SessionPresence::Ended
+    );
+    // Controller registered without a Herdr terminal (terminal = None) stays live across snapshot.
+    reg_opt(&deps, "controller:t1", None, "rc3");
+    assert!(
+        !deps
+            .feed
+            .is_session_terminal_gone("t1", AgentKind::Controller, None, None)
+    );
+    reconcile_snapshot(&deps).unwrap();
+    assert_eq!(
+        list_sessions_for_agent(&deps.store, "t1", &ctrl_aid).unwrap()[0].presence,
+        SessionPresence::Live
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

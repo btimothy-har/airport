@@ -73,6 +73,10 @@ async fn post_ack_hook_fires_once_on_delivered_modes_and_not_on_failed_or_409() 
             crate::machine::HerdrFeed::new(),
             Arc::new(crate::machine::MachineRuntime::for_tests()),
         ),
+        checkout_watcher: crate::machine::CheckoutWatcher::for_tests(
+            Arc::clone(&store),
+            events_tx.clone(),
+        ),
     };
     let ctrl = AuthUser {
         token_id: minted.token_id,

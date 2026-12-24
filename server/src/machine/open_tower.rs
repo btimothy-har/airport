@@ -140,6 +140,7 @@ async fn run_open_tower(
             if tower.controller_checkout_path.as_deref() != Some(&path) {
                 set_controller_checkout_path(&state.store, &tower.id, &path)?;
             }
+            state.checkout_watcher.wake();
         }
         match run_open_in_space(
             state,
