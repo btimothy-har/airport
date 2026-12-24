@@ -492,11 +492,7 @@ describe("Herdr activity and server clock", () => {
 		const f1Id = await putFlight(url, humanToken, t1, "f1", "p1");
 		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" }),
-		});
-		await req(`${url}/api/v1/towers/${t1}/sessions/${encodeURIComponent(`${t1}/f1@p1`)}`, humanToken, {
-			method: "PATCH",
-			body: JSON.stringify({ terminal: "p1", omp_session_id: "omp-f1" }),
+			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1", omp_session_id: "omp-f1" }),
 		});
 
 		const planRes = await req<{ id: number }>(`${url}/api/v1/plans/flight`, pilot1, {
@@ -634,7 +630,7 @@ describe("Herdr activity and server clock", () => {
 		const f1Id = await putFlight(url, humanToken, t1, "f1", "p1");
 		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" }),
+			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1", omp_session_id: "omp-spell" }),
 		});
 
 		// Activity spell 1: error -> ack.
@@ -652,14 +648,6 @@ describe("Herdr activity and server clock", () => {
 		standIn.sendStatus("p1", { state: "working" }, Date.now());
 		await waitCond(url, t1, ctrl, "f1@p1", "error", false);
 		// Held with hold 1 -> mark -> resume -> hold 2 MUST announce again with hold_number: 2.
-		expect(
-			(
-				await req(`${url}/api/v1/towers/${t1}/sessions/${encodeURIComponent(`${t1}/f1@p1`)}`, humanToken, {
-					method: "PATCH",
-					body: JSON.stringify({ terminal: "p1", omp_session_id: "omp-spell" }),
-				})
-			).status,
-		).toBe(200);
 		const plan = await req<{ id: number }>(`${url}/api/v1/plans/flight`, pilot1, {
 			method: "POST",
 			body: JSON.stringify({

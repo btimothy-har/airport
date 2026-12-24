@@ -209,8 +209,7 @@ describe("report", () => {
 		await admin.tickets.create({ place_key: folder, title: "Fix login/logout flow", body: "b" });
 		const shut = (await admin.tickets.create({ place_key: folder, title: "Retire old exporter", body: "b" })).id;
 		await admin.tickets.postUpdate(shut, { state: "closed", closed_as: "dropped", text: "" });
-		await admin.agents.registerSession(rig.space, { key: `${rig.space}/invoicing@t3`, terminal: "t3" });
-		await admin.agents.updateSession(rig.space, `${rig.space}/invoicing@t3`, { terminal: "t3", omp_session_id: "01JXFLIGHTSESSION" });
+		await admin.agents.registerSession(rig.space, { key: `${rig.space}/invoicing@t3`, terminal: "t3", omp_session_id: "01JXFLIGHTSESSION" });
 		rig.sessionId = "01JXCONTROLLERSESSION";
 		// Bun's `os.homedir()` is the process's own: the rig's `HOME` does not change it.
 		const [home, host, user] = [os.homedir(), os.hostname(), os.userInfo().username];

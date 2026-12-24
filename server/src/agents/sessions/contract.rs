@@ -48,18 +48,6 @@ pub struct RegisterSessionRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct UpdateSessionRequest {
-    #[serde(default)]
-    pub terminal: Option<String>,
-    #[serde(default)]
-    pub worktree: Option<String>,
-    #[serde(default)]
-    pub omp_session_id: Option<String>,
-    #[serde(default)]
-    pub transcript_path: Option<String>,
-}
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SessionPresenceEventData {
     pub tower_id: String,
     pub agent_id: AgentId,

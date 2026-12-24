@@ -5060,94 +5060,6 @@
         }
       }
     },
-    "/api/v1/towers/{tower_id}/sessions/{session_key}": {
-      "patch": {
-        "tags": [
-          "paths"
-        ],
-        "operationId": "update_session",
-        "parameters": [
-          {
-            "name": "tower_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "session_key",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateSessionRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/towers/{tower_id}/status": {
       "get": {
         "tags": [
@@ -11617,36 +11529,6 @@
             "$ref": "#/components/schemas/LabelColour"
           }
         }
-      },
-      "UpdateSessionRequest": {
-        "type": "object",
-        "properties": {
-          "omp_session_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "terminal": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "transcript_path": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "worktree": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "additionalProperties": false
       },
       "UpdateTowerRequest": {
         "type": "object",
