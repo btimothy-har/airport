@@ -458,8 +458,9 @@ mod remove_tests;
 
 mod controller;
 pub use controller::{
-    ControllerCheckout, controller_checkout_path, is_valid_controller_checkout,
-    make_controller_checkout, remove_controller_checkout_on_abort,
+    CONTROLLER_CHECKOUT_ENV, ControllerCheckout, controller_checkout_path,
+    is_valid_controller_checkout, make_controller_checkout, relaunch_shell_line,
+    remove_controller_checkout_on_abort, with_controller_checkout_env,
 };
 
 mod partial;

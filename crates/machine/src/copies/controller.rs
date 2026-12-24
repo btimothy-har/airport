@@ -157,6 +157,29 @@ pub fn remove_controller_checkout_on_abort(ctx: &CopyContext<'_>, place: &Repo, 
     let _ = rollback(ctx, place, path, true);
 }
 
+/// Environment variable naming the controller's detached checkout root when launched in a repo.
+pub const CONTROLLER_CHECKOUT_ENV: &str = "AIRPORT_CONTROLLER_CHECKOUT";
+
+/// Inserts `AIRPORT_CONTROLLER_CHECKOUT=<path>` into a `controller_argv` `env ...` command right
+/// after `AIRPORT_SPACE=...` (or after `"env"` if not present).
+pub fn with_controller_checkout_env(mut argv: Vec<String>, checkout_path: &Path) -> Vec<String> {
+    let entry = format!("{CONTROLLER_CHECKOUT_ENV}={}", checkout_path.display());
+    let pos = argv
+        .iter()
+        .position(|a| a.starts_with("AIRPORT_SPACE="))
+        .map(|i| i + 1)
+        .unwrap_or_else(|| usize::from(argv.first().is_some_and(|a| a == "env")));
+    argv.insert(pos, entry);
+    argv
+}
+
+/// Shell command line for `ownShell` relaunch: changes into `launch_dir` before running `argv`.
+pub fn relaunch_shell_line(launch_dir: &Path, argv: &[String]) -> String {
+    let dir = crate::controller::shell_line(&[launch_dir.display().to_string()]);
+    let cmd = crate::controller::shell_line(argv);
+    format!("cd -- {dir} && {cmd}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,5 +397,38 @@ mod tests {
         assert!(!checkout.path.exists());
         assert!(!is_valid_controller_checkout(&ctx, &repo, &checkout.path).unwrap());
         assert_eq!(worktree_paths(&s.main_dir), vec![real(&s.main_dir)]);
+    }
+
+    #[test]
+    fn with_controller_checkout_env_inserts_checkout_var_after_airport_space() {
+        let argv = vec![
+            "env".into(),
+            "AIRPORT_ROLE=controller".into(),
+            "AIRPORT_SPACE=tw_1".into(),
+            "/install/controller.sh".into(),
+        ];
+        let out = with_controller_checkout_env(argv, Path::new("/wt/app/controller-tw_1"));
+        assert_eq!(
+            out,
+            vec![
+                "env",
+                "AIRPORT_ROLE=controller",
+                "AIRPORT_SPACE=tw_1",
+                "AIRPORT_CONTROLLER_CHECKOUT=/wt/app/controller-tw_1",
+                "/install/controller.sh",
+            ]
+        );
+    }
+
+    #[test]
+    fn relaunch_shell_line_quotes_launch_dir_and_argv() {
+        let line = relaunch_shell_line(
+            Path::new("/wt/my app/controller-tw_1/web"),
+            &["env".into(), "FOO=bar baz".into(), "controller.sh".into()],
+        );
+        assert_eq!(
+            line,
+            "cd -- '/wt/my app/controller-tw_1/web' && env 'FOO=bar baz' controller.sh"
+        );
     }
 }
