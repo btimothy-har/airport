@@ -182,13 +182,13 @@ fn sessions_on_old_files_covers_store_order_missing_term_mismatches_role_rewrite
                 "t-c2-norole" => ok(r#"{"argv":["omp","--other-flag"]}"#),
                 "t-c3-getfail" => fail("hc get error"),
                 "t-f1" => ok(
-                    r#"{"labels":{"airport.tower":"sp1","airport.role":"flight","airport.flight":"f-first"}}"#,
+                    r#"{"labels":{"airport.tower":"sp1","airport.role":"flight","airport.flight":"fl_0000000000000001"}}"#,
                 ),
                 "t-f-other" => ok(
-                    r#"{"labels":{"airport.tower":"sp1","airport.role":"flight","airport.flight":"some-other-flight"}}"#,
+                    r#"{"labels":{"airport.tower":"sp1","airport.role":"flight","airport.flight":"f-otherlbl"}}"#,
                 ),
                 "t-f2" => ok(
-                    r#"{"labels":{"airport.tower":"sp1","airport.role":"flight","airport.flight":"f-second"}}"#,
+                    r#"{"labels":{"airport.tower":"sp1","airport.role":"flight","airport.flight":"fl_0000000000000004"}}"#,
                 ),
                 other => panic!("unexpected hc get {other}"),
             },

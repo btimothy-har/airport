@@ -244,9 +244,11 @@ describe("Herdr feed automatic reconciliation", () => {
 			});
 			expect(r.status).toBe(201);
 			const fl = (await r.json()) as { id: string };
-			return (await mintTokenFile(srv, { role: "pilot", tower_id: t1, flight_id: fl.id })).token;
+			const token = (await mintTokenFile(srv, { role: "pilot", tower_id: t1, flight_id: fl.id })).token;
+			return { id: fl.id, token };
 		};
-		const [p1, p2, p3, po] = await Promise.all([mint("f1", "p1"), mint("f2", "p2"), mint("f3", "p3"), mint("fo", "p_orphan")]);
+		const [m1, m2, m3, mo] = await Promise.all([mint("f1", "p1"), mint("f2", "p2"), mint("f3", "p3"), mint("fo", "p_orphan")]);
+		const [p1, p2, p3, po] = [m1.token, m2.token, m3.token, mo.token];
 
 		const oldF1 = await putFlight(srv.url, tok, tOld, "f1", "p_old");
 		await post(`${srv.url}/api/v1/towers/${t1}/sessions`, p1, { terminal: "p1", run_id: "r1" });
@@ -266,8 +268,8 @@ describe("Herdr feed automatic reconciliation", () => {
 			holdTicket(srv.url, tok, po, "/tmp/p1", "claimed"),
 		]);
 		standIn.setNextSnapshot([
-			{ address: "p1", state: "live", labels: { "airport.tower": t1, "airport.flight": "f1" } },
-			{ address: "p2", state: "finished", labels: { "airport.tower": t1, "airport.flight": "f2" } },
+			{ address: "p1", state: "live", labels: { "airport.tower": t1, "airport.flight": m1.id } },
+			{ address: "p2", state: "finished", labels: { "airport.tower": t1, "airport.flight": m2.id } },
 			{ address: "c1", state: "live", labels: { "airport.tower": t1, "airport.role": "controller" } },
 		]);
 		standIn.dropClient();
@@ -397,11 +399,11 @@ describe("Herdr feed automatic reconciliation", () => {
 		await standIn.waitConnected(1);
 		const tok = srv.humanToken;
 		const t1 = ((await (await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1" })).json()) as { id: string }).id;
-		standIn.sendMissed([
-			{ address: "p_old", state: "live", labels: { "airport.tower": t1, "airport.flight": "f1" } },
-			{ address: "p_new", state: "live", labels: { "airport.tower": t1, "airport.flight": "f1" } },
-		]);
 		const f1 = await putFlight(srv.url, tok, t1, "f1", "p_old");
+		standIn.sendMissed([
+			{ address: "p_old", state: "live", labels: { "airport.tower": t1, "airport.flight": f1.id } },
+			{ address: "p_new", state: "live", labels: { "airport.tower": t1, "airport.flight": f1.id } },
+		]);
 		expect((await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { agent_id: f1.pilot_agent_id, terminal: "p_old", run_id: "r_old" })).status).toBe(201);
 		// Flight restarts onto a new terminal; old run is ended as replaced while new run stays live.
 		expect((await post(`${srv.url}/api/v1/towers/${t1}/sessions`, tok, { agent_id: f1.pilot_agent_id, terminal: "p_new", run_id: "r_new" })).status).toBe(201);

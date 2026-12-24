@@ -184,7 +184,6 @@ export async function setupMessageTower(herdr?: FakeTerm[]) {
 	const ctrl = await mint("controller", towerId, null);
 	const ctrlAgentId = (await api<components["schemas"]["AgentListResponse"]>(srv, ctrl, "GET", `/api/v1/towers/${towerId}/agents?kind=controller`)).body.agents[0]!.id;
 	const putFlight = async (id: string, terminal: string, launched = Date.now()) => {
-		setLabels?.(terminal, { "airport.tower": towerId, "airport.flight": id });
 		const list = await api<{ flights: Array<components["schemas"]["FlightView"]> }>(srv, ctrl, "GET", `/api/v1/towers/${towerId}/flights`);
 		const existing = list.body.flights.find(f => f.callsign === id && f.status === "open");
 		const payload = {
@@ -200,10 +199,12 @@ export async function setupMessageTower(herdr?: FakeTerm[]) {
 		if (existing) {
 			const r = await api<components["schemas"]["FlightView"]>(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/${existing.id}`, payload);
 			expect(r.status).toBe(200);
+			setLabels?.(terminal, { "airport.tower": towerId, "airport.flight": r.body.id });
 			return r.body;
 		}
 		const r = await api<components["schemas"]["FlightView"]>(srv, ctrl, "POST", `/api/v1/towers/${towerId}/flights`, payload);
 		expect(r.status).toBe(201);
+		setLabels?.(terminal, { "airport.tower": towerId, "airport.flight": r.body.id });
 		return r.body;
 	};
 	const [flA, flB] = await Promise.all([putFlight("owl-1", "t1"), putFlight("wren-2", "t2")]);

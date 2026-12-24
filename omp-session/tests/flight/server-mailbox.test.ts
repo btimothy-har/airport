@@ -417,7 +417,6 @@ describe("flight mailbox lifecycle and draining", () => {
 			await herdr.waitConnected();
 			const admin = createClient({ baseUrl: running.url, token: running.humanToken });
 			const { id: space } = await admin.agents.createTower({ place_key: ALPHA.main, label: ALPHA.label });
-			herdr.sendLabels("t9", { "airport.tower": space, "airport.flight": "wren-74" });
 			const env = { ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: space };
 			const rig = await boot(env, { server: { running } });
 			const peer = await boot({ ...env, AIRPORT_FLIGHT: "wren-74", HC_TERMINAL_ID: "t9" }, { server: { running } });
@@ -427,6 +426,7 @@ describe("flight mailbox lifecycle and draining", () => {
 			await peer.fire("session_start");
 			const pilotAgentId = await upsertPilot(admin, space);
 			const sender = (await admin.agents.listFlights(space)).find(f => f.callsign === "wren-74")!;
+			herdr.sendLabels("t9", { "airport.tower": space, "airport.flight": sender.id });
 			const client = createClient({ baseUrl: running.url, tokenFile: peer.server!.tokenFile });
 			const { delivery } = await client.deliveries.create({
 				tower_id: space,

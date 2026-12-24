@@ -187,7 +187,7 @@ where
         labels: BTreeMap::from([
             ("airport.tower".into(), tower.id.clone()),
             ("airport.role".into(), "flight".into()),
-            ("airport.flight".into(), flight.callsign.as_str().into()),
+            ("airport.flight".into(), flight_id.as_str().into()),
         ]),
         parent: spec.parent.map(str::to_string),
         outlive_parent: true,

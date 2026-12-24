@@ -230,7 +230,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(fs.existsSync(created.flight.copy.path)).toBe(true);
 		expect(runParams[0].parent).toBe("t_ctrl_live");
 		expect(runParams[0].cwd).toBe(created.flight.copy.path);
-		expect(runParams[0].labels).toEqual({ "airport.tower": tower.id, "airport.role": "flight", "airport.flight": "falcon-10" });
+		expect(runParams[0].labels).toEqual({ "airport.tower": tower.id, "airport.role": "flight", "airport.flight": created.flight.id });
 		expect(created.text).toBe(`started falcon-10 (${created.flight.id}) · Fix bug as t_1`);
 		expect((await human.agents.listFlights(tower.id)).map(f => f.callsign)).toContain("falcon-10");
 		expect(fs.existsSync(path.join(fakeUserHome, ".local/state/airport-launch.lock"))).toBe(false);
