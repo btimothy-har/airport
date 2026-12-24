@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
 /// Schema version stored in `PRAGMA user_version`. Raise by 1 on any schema change.
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 4;
 
 const CORE_DDL: &str = "
 CREATE TABLE towers (
@@ -24,8 +24,8 @@ CREATE TABLE tower_state (
     workspace_id TEXT,
     space_folder TEXT,
     repo_json TEXT,
-    reports_enabled INTEGER NOT NULL DEFAULT 0,
     controller_checkout_path TEXT,
+    reports_enabled INTEGER NOT NULL DEFAULT 0,
     ended_at INTEGER
 );
 CREATE UNIQUE INDEX idx_tower_state_active_workspace_id ON tower_state (workspace_id) WHERE workspace_id IS NOT NULL AND ended_at IS NULL;
@@ -418,8 +418,7 @@ pub(crate) fn workspace_conflict(
         _ => None,
     }
 }
-
-pub(crate) const TOWER_SELECT: &str = "SELECT t.id, t.place_key, t.label, t.created_at, ts.ended_at, ts.workspace_id, ts.space_folder, ts.repo_json, ts.reports_enabled, ts.controller_checkout_path, ca.id, cs.terminal, cs.tab, cs.since, cs.launched FROM towers t JOIN tower_state ts ON ts.tower_id = t.id LEFT JOIN agents ca ON ca.tower_id = t.id AND ca.kind = 'controller' LEFT JOIN agent_state cs ON cs.agent_id = ca.id";
+pub(crate) const TOWER_SELECT: &str = "SELECT t.id, t.place_key, t.label, t.created_at, ts.ended_at, ts.workspace_id, ts.space_folder, ts.repo_json, ts.reports_enabled, ca.id, cs.terminal, cs.tab, cs.since, cs.launched, ts.controller_checkout_path FROM towers t JOIN tower_state ts ON ts.tower_id = t.id LEFT JOIN agents ca ON ca.tower_id = t.id AND ca.kind = 'controller' LEFT JOIN agent_state cs ON cs.agent_id = ca.id";
 
 pub(crate) fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
     let repo = r
@@ -434,17 +433,16 @@ pub(crate) fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
             })
         })
         .transpose()?;
-    let ctrl_term: Option<String> = r.get(11)?;
-    let ctrl_launched: Option<i64> = r.get(14)?;
+    let ctrl_launched: Option<i64> = r.get(13)?;
     let controller = r
-        .get::<_, Option<String>>(10)?
-        .zip(ctrl_term.as_ref())
-        .zip(r.get::<_, Option<String>>(12)?)
-        .zip(r.get::<_, Option<i64>>(13)?)
+        .get::<_, Option<String>>(9)?
+        .zip(r.get::<_, Option<String>>(10)?)
+        .zip(r.get::<_, Option<String>>(11)?)
+        .zip(r.get::<_, Option<i64>>(12)?)
         .map(
             |(((aid, terminal), tab), since)| airport_protocol::ControllerRecord {
                 agent_id: Some(airport_protocol::AgentId::new(aid)),
-                terminal: terminal.clone(),
+                terminal,
                 tab,
                 since,
                 launched: ctrl_launched.unwrap_or(since),
@@ -460,7 +458,7 @@ pub(crate) fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
         space_folder: r.get(6)?,
         repo,
         reports_enabled: r.get::<_, i64>(8)? != 0,
-        controller_checkout_path: r.get(9)?,
+        controller_checkout_path: r.get(14)?,
         controller,
     })
 }
@@ -482,19 +480,23 @@ mod tests {
 
     #[test]
     fn other_schema_versions_are_refused_without_modifying_file() {
-        for other_version in [-1, 1, SCHEMA_VERSION + 1, 29, 99] {
+        for other_version in [-1, SCHEMA_VERSION - 1, SCHEMA_VERSION + 1, 29, 99] {
             let home = temp_dir(&format!("ver-{other_version}"));
             let db_path = home.join("airport.db");
-            Connection::open(&db_path)
-                .expect("open db")
-                .execute_batch(&format!(
-                    "CREATE TABLE sentinel (id INTEGER PRIMARY KEY); INSERT INTO sentinel VALUES (1); PRAGMA user_version = {other_version};"
+            {
+                let conn = Connection::open(&db_path).expect("open db");
+                conn.execute_batch(&format!(
+                    "CREATE TABLE sentinel (id INTEGER PRIMARY KEY);
+                     INSERT INTO sentinel VALUES (1);
+                     PRAGMA user_version = {other_version};"
                 ))
                 .expect("seed db");
+            }
             let before = fs::read(&db_path).expect("read before");
-            let err = Store::open_for_test(&db_path, &home, StoreConfig::default())
-                .err()
-                .expect("schema version must be refused");
+            let err = match Store::open_for_test(&db_path, &home, StoreConfig::default()) {
+                Ok(_) => panic!("schema version {other_version} must be refused"),
+                Err(err) => err,
+            };
             assert_eq!(
                 err,
                 format!(
@@ -511,16 +513,19 @@ mod tests {
     fn nonempty_zero_version_database_is_refused_without_modifying_file() {
         let home = temp_dir("ver-0-nonempty");
         let db_path = home.join("airport.db");
-        Connection::open(&db_path)
-            .expect("open db")
-            .execute_batch(
-                "CREATE TABLE sentinel (id INTEGER PRIMARY KEY); INSERT INTO sentinel VALUES (1);",
+        {
+            let conn = Connection::open(&db_path).expect("open db");
+            conn.execute_batch(
+                "CREATE TABLE sentinel (id INTEGER PRIMARY KEY);
+                 INSERT INTO sentinel VALUES (1);",
             )
             .expect("seed db");
+        }
         let before = fs::read(&db_path).expect("read before");
-        let err = Store::open_for_test(&db_path, &home, StoreConfig::default())
-            .err()
-            .expect("non-empty user_version 0 database must be refused");
+        let err = match Store::open_for_test(&db_path, &home, StoreConfig::default()) {
+            Ok(_) => panic!("non-empty user_version 0 database must be refused"),
+            Err(err) => err,
+        };
         assert_eq!(
             err,
             "refusing to initialize non-empty database with user_version 0"
@@ -565,7 +570,6 @@ mod tests {
         let towers = second.list_towers(None, None).expect("list active towers");
         assert_eq!(towers.len(), 1);
         assert_eq!(towers[0].id, "active");
-        assert_eq!(towers[0].controller_checkout_path, None);
         let _ = fs::remove_dir_all(&home);
     }
 }

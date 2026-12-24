@@ -2,8 +2,6 @@ import { AirportError } from "./errors.ts";
 import { encodeSegment, type HttpClient } from "./http.ts";
 import type { components } from "./schema.d.ts";
 
-/** Request timeout (ms) for `openTower` (120 s fetch + 600 s setup_command + 60 s margin). */
-export const MACHINE_OPEN_TOWER_TIMEOUT_MS = 780_000;
 /** Request timeout (ms) for slow machine actions that create/remove working copies or launch/end terminals. */
 export const MACHINE_LONG_TIMEOUT_MS = 120_000;
 /** Request timeout (ms) for delivery-waiting machine actions (`send`, `assign`, `plans/{plan_id}/answer`), well above the 5 s delivery TTL + 5 s grace window. */
@@ -62,7 +60,7 @@ export function createMachineClient(http: HttpClient): MachineClient {
 				path: "/api/v1/machine/towers/open",
 				body: req,
 				signal: opts?.signal,
-				timeoutMs: MACHINE_OPEN_TOWER_TIMEOUT_MS,
+				timeoutMs: MACHINE_LONG_TIMEOUT_MS,
 				errorClass: AirportError,
 			});
 		},

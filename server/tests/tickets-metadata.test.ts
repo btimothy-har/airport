@@ -375,7 +375,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			let assignedEv = await ctrlSse.nextEvent();
 			while (assignedEv.type === "inbox_unread_updated") assignedEv = await ctrlSse.nextEvent();
 			expect(assignedEv.type).toBe("ticket_assigned");
-			expect(assignedEv.data as TicketAssignedEventData).toEqual({ ticket_id: t1.id, assigned_to: "f1", flight_id: w.f1Id, callsign: "f1" });
+			expect(assignedEv.data as TicketAssignedEventData).toEqual({ ticket_id: t1.id, flight_id: w.f1Id, callsign: "f1" });
 
 			// Re-assign t2 to withdrawn f1 with wait=true and withdraw delivery -> restores f2 AND f1's withdrawal row!
 			const withdrawPromise = api<AssignTicketResponse>(
@@ -403,8 +403,8 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 				if (e.type === "ticket_assigned") assignedEvents.push(e.data as TicketAssignedEventData);
 			}
 			expect(assignedEvents).toEqual([
-				{ ticket_id: t2.id, assigned_to: "f1", flight_id: w.f1Id, callsign: "f1" },
-				{ ticket_id: t2.id, assigned_to: "f2", flight_id: w.f2Id, callsign: "f2" },
+				{ ticket_id: t2.id, flight_id: w.f1Id, callsign: "f1" },
+				{ ticket_id: t2.id, flight_id: w.f2Id, callsign: "f2" },
 			]);
 		} finally {
 			pilotSse.close();
@@ -450,14 +450,14 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			expect(a1.body.delivery_id).not.toBeNull();
 			let ev = await sse.nextEvent();
 			while (ev.type !== "ticket_assigned") ev = await sse.nextEvent();
-			expect(ev.data as TicketAssignedEventData).toEqual({ ticket_id: t1.id, assigned_to: "f1", flight_id: w.f1Id, callsign: "f1" });
+			expect(ev.data as TicketAssignedEventData).toEqual({ ticket_id: t1.id, flight_id: w.f1Id, callsign: "f1" });
 
 			const w1 = await api<Ticket>(w.url, `/api/v1/tickets/${t1.id}/assignment`, "DELETE", bearer(w.ctrl1));
 			expect(w1.status).toBe(200);
 			expect(w1.body.assigned_to).toBeNull();
 			ev = await sse.nextEvent();
 			while (ev.type !== "ticket_assigned") ev = await sse.nextEvent();
-			expect(ev.data as TicketAssignedEventData).toEqual({ ticket_id: t1.id, assigned_to: null, flight_id: null, callsign: null });
+			expect(ev.data as TicketAssignedEventData).toEqual({ ticket_id: t1.id, flight_id: null, callsign: null });
 			expect((await api(w.url, `/api/v1/tickets/${t1.id}/assignment`, "DELETE", bearer(w.ctrl1))).status).toBe(200);
 
 			// Direct claim by withdrawn term1 is refused with 403.
@@ -656,7 +656,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 
 		const byHolder = await api<TicketListResponse>(
 			w.url,
-			`/api/v1/tickets?holder=${encodeURIComponent(`${w.t1}/f1@term1`)}`,
+			`/api/v1/tickets?holder=${encodeURIComponent(w.f1Id)}`,
 			"GET",
 			bearer(w.ctrl1),
 		);

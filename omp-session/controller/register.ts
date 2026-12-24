@@ -58,13 +58,14 @@ export function registerController(s: AirportSession): void {
 			const id = ctx.sessionManager.getSessionId();
 			if (!registered || identified !== id) {
 				const transcriptPath = ctx.sessionManager.getSessionFile?.()?.trim() || undefined;
-				await store.registerSession(space, {
+				const agentId = await store.registerSession(space, {
 					key: self,
 					terminal: ctrlTerminal,
 					runId: s.runId,
 					...(id ? { ompSessionId: id } : {}),
 					...(transcriptPath ? { transcriptPath } : {}),
 				});
+				if (typeof agentId === "string" && agentId.length > 0) s.agentId = agentId;
 				registered = true;
 				identified = id;
 			}

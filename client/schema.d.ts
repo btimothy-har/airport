@@ -916,22 +916,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/towers/{tower_id}/sessions/{session_key}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch: operations["update_session"];
-        trace?: never;
-    };
     "/api/v1/towers/{tower_id}/status": {
         parameters: {
             query?: never;
@@ -1902,7 +1886,6 @@ export interface components {
             result_file?: string | null;
             /** Format: int64 */
             started_at: number;
-            terminal?: string | null;
             tree?: string | null;
             whole_change: boolean;
         };
@@ -2024,7 +2007,7 @@ export interface components {
             tower_id?: string | null;
             type: components["schemas"]["EventType"];
         };
-        ServerEventData: components["schemas"]["Tower"] | components["schemas"]["DeliveryCreatedData"] | components["schemas"]["DeliveryUpdatedData"] | components["schemas"]["WorkspaceMessageEventData"] | components["schemas"]["WorkspaceChannelUpdatedData"] | components["schemas"]["WorkspaceUnreadEventData"] | components["schemas"]["TicketCreatedEventData"] | components["schemas"]["TicketUpdatedEventData"] | components["schemas"]["TicketAssignedEventData"] | components["schemas"]["TicketMetadataUpdatedEventData"] | components["schemas"]["MessageEventData"] | components["schemas"]["ScratchpadEventData"] | components["schemas"]["FlightEventData"] | components["schemas"]["PlanEventData"] | components["schemas"]["SessionPresenceEventData"] | components["schemas"]["InboxUnreadEventData"] | components["schemas"]["ResyncData"];
+        ServerEventData: components["schemas"]["TowerCreatedEventData"] | components["schemas"]["DeliveryCreatedData"] | components["schemas"]["DeliveryUpdatedData"] | components["schemas"]["WorkspaceMessageEventData"] | components["schemas"]["WorkspaceChannelUpdatedData"] | components["schemas"]["WorkspaceUnreadEventData"] | components["schemas"]["TicketCreatedEventData"] | components["schemas"]["TicketUpdatedEventData"] | components["schemas"]["TicketAssignedEventData"] | components["schemas"]["TicketMetadataUpdatedEventData"] | components["schemas"]["MessageEventData"] | components["schemas"]["ScratchpadEventData"] | components["schemas"]["FlightEventData"] | components["schemas"]["PlanEventData"] | components["schemas"]["SessionPresenceEventData"] | components["schemas"]["InboxUnreadEventData"] | components["schemas"]["ResyncData"];
         /** @enum {string} */
         SessionActivity: "working" | "idle" | "blocked" | "error";
         /** @enum {string} */
@@ -2119,7 +2102,6 @@ export interface components {
             updated_at: number;
         };
         TicketAssignedEventData: {
-            assigned_to?: string | null;
             callsign?: null | components["schemas"]["Callsign"];
             flight_id?: null | components["schemas"]["FlightId"];
             /** Format: int64 */
@@ -2194,6 +2176,8 @@ export interface components {
             /** Format: int64 */
             at: number;
             author: string;
+            author_flight_id?: null | components["schemas"]["FlightId"];
+            author_tower_id?: string | null;
             closed_as?: null | components["schemas"]["CloseReason"];
             /** Format: int64 */
             id: number;
@@ -2260,6 +2244,17 @@ export interface components {
             /** Format: int64 */
             ended_at?: number | null;
             id: string;
+            label: string;
+            place_key: string;
+            repo?: null | components["schemas"]["PlaceRef"];
+            reports_enabled: boolean;
+            space_folder?: string | null;
+            workspace_id?: string | null;
+        };
+        TowerCreatedEventData: {
+            controller?: null | components["schemas"]["ControllerRecord"];
+            /** Format: int64 */
+            ended_at?: number | null;
             label: string;
             place_key: string;
             repo?: null | components["schemas"]["PlaceRef"];
@@ -2341,12 +2336,6 @@ export interface components {
         };
         UpdateLabelColourRequest: {
             colour: components["schemas"]["LabelColour"];
-        };
-        UpdateSessionRequest: {
-            omp_session_id?: string | null;
-            terminal?: string | null;
-            transcript_path?: string | null;
-            worktree?: string | null;
         };
         UpdateTowerRequest: {
             controller?: null | components["schemas"]["ControllerRecord"];
@@ -4331,6 +4320,14 @@ export interface operations {
                     "application/json": components["schemas"]["TicketPlaceListResponse"];
                 };
             };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             501: {
                 headers: {
                     [name: string]: unknown;
@@ -5607,7 +5604,7 @@ export interface operations {
     delete_flight: {
         parameters: {
             query?: {
-                /** @description Compare-and-swap guard: expected current terminal key, or 'none' when expecting no flight record */
+                /** @description Compare-and-swap guard: expected current terminal key */
                 expected_terminal?: string;
             };
             header?: never;
@@ -6017,64 +6014,6 @@ export interface operations {
                 };
             };
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    update_session: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                tower_id: string;
-                session_key: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateSessionRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionView"];
-                };
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };

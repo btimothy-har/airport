@@ -209,8 +209,7 @@ describe("report", () => {
 		await admin.tickets.create({ place_key: folder, title: "Fix login/logout flow", body: "b" });
 		const shut = (await admin.tickets.create({ place_key: folder, title: "Retire old exporter", body: "b" })).id;
 		await admin.tickets.postUpdate(shut, { state: "closed", closed_as: "dropped", text: "" });
-		await admin.agents.registerSession(rig.space, { key: `${rig.space}/invoicing@t3`, terminal: "t3" });
-		await admin.agents.updateSession(rig.space, `${rig.space}/invoicing@t3`, { terminal: "t3", omp_session_id: "01JXFLIGHTSESSION" });
+		await admin.agents.registerSession(rig.space, { key: `${rig.space}/invoicing@t3`, terminal: "t3", omp_session_id: "01JXFLIGHTSESSION" });
 		rig.sessionId = "01JXCONTROLLERSESSION";
 		// Bun's `os.homedir()` is the process's own: the rig's `HOME` does not change it.
 		const [home, host, user] = [os.homedir(), os.hostname(), os.userInfo().username];
@@ -255,24 +254,6 @@ describe("report", () => {
 		};
 		expect(rig.ghCalls().at(-1)).toEqual(issueCreate(scrubbed.title));
 		expect(rig.ghBody()).toBe(bodyOf(scrubbed, ["- Place: a repository", "- Session: the controller", "- omp: omp/9.9.9", AIRPORT_FACT]));
-	});
-
-	test("outside-HOME controller checkout paths (with spaces or single-segment) from tower record and env are scrubbed as <path>", async () => {
-		const spacedCheckout = "/opt/work trees/controller-tw_demo";
-		const singleSegment = "/ctrl";
-		const rig = await boot({ ...CONTROLLER_ENV, AIRPORT_CONTROLLER_CHECKOUT: singleSegment });
-		const db = new Database(path.join(rig.server!.running.home, "airport.db"));
-		try {
-			db.run("PRAGMA busy_timeout = 5000");
-			db.run("UPDATE tower_state SET controller_checkout_path = ? WHERE tower_id = ?", [spacedCheckout, rig.space]);
-		} finally {
-			db.close();
-		}
-		scriptReporter(rig, summaryFile({
-			happened: `Opened in ${spacedCheckout} and read ${spacedCheckout}/web/index.ts; env pointed at ${singleSegment} and ${singleSegment}/app here.`,
-		}));
-		expect(await rig.run("report", REPORT)).toEqual({ text: `Reported: ${CREATED}` });
-		expect(rig.ghBody()).toContain("Opened in <path> and read <path>; env pointed at <path> and <path> here.");
 	});
 
 	test("a summary that names an open report is posted as a comment on it, scrubbed, with its title above it, and makes no label", async () => {

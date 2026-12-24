@@ -89,14 +89,15 @@ function writeShim(binDir: string, tool: "hc" | "herdr-app", url: string): void 
 
 export function initGitRepo(repo: string, gitconfig?: string): string {
 	fs.mkdirSync(repo, { recursive: true });
-	const env = cleanHostEnv({
-		GIT_CONFIG_GLOBAL: gitconfig ?? "/dev/null",
-		GIT_CONFIG_NOSYSTEM: "1",
-	});
-	const commitArgs = gitconfig
-		? ["commit", "-q", "--allow-empty", "-m", "init"]
-		: ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "init"];
-	for (const args of [["init", "-q", "-b", "main"], commitArgs]) {
+	if (!gitconfig) {
+		const res = Bun.spawnSync(["git", "init", "-q"], { cwd: repo, env: cleanHostEnv({ GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }), stdin: "ignore" });
+		if (res.exitCode !== 0) {
+			throw new Error(`git init failed (${res.exitCode}): ${res.stderr.toString()}`);
+		}
+		return fs.realpathSync(repo);
+	}
+	const env = cleanHostEnv({ GIT_CONFIG_GLOBAL: gitconfig, GIT_CONFIG_NOSYSTEM: "1" });
+	for (const args of [["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "init"]]) {
 		const res = Bun.spawnSync(["git", ...args], { cwd: repo, env, stdin: "ignore" });
 		if (res.exitCode !== 0) {
 			throw new Error(`git ${args.join(" ")} failed (${res.exitCode}): ${res.stderr.toString()}`);

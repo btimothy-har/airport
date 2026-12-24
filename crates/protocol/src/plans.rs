@@ -366,8 +366,6 @@ pub struct AnswerPlanItemsRequest {
 pub struct PlanStepCheckState {
     pub look: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub terminal: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result_file: Option<String>,
     pub attempt: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]

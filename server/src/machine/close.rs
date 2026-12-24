@@ -119,7 +119,7 @@ pub async fn close_flight(
                 })
         });
 
-    let settled = match close_store::settle_and_delete_flight(
+    let settled = match close_store::settle_and_close_flight(
         &state.store,
         &tower.id,
         &flight.id,
