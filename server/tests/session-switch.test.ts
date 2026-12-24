@@ -131,7 +131,7 @@ describe("session conversation switch and set-once identity fields", () => {
 			await fetch(`${url}/api/v1/tickets`, {
 				method: "POST",
 				headers: jh(token),
-				body: JSON.stringify({ place_key: "/repo/switch-test", place_label: "switch-test", title: "Work item", body: "Details" }),
+				body: JSON.stringify({ place_key: "/repo/switch-test", title: "Work item", body: "Details" }),
 			})
 		).json()) as { id: number };
 		expect(

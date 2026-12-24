@@ -667,6 +667,7 @@ describe("omp-session against the server", () => {
 	async function bootPair() {
 		const controller = await boot(CONTROLLER_ENV, { server: true });
 		const flight = await boot({ ...SERVER_FLIGHT_ENV, AIRPORT_SPACE: controller.space }, { server: { running: controller.server!.running } });
+		flight.sessionId = "omp-flight-1";
 		await controller.fire("session_start");
 		await flight.fire("session_start");
 		return { controller, flight };

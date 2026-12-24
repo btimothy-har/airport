@@ -34,6 +34,7 @@ export function registerFlight(s: AirportSession): void {
 	let refusedReason: string | undefined;
 	let placed: string | undefined;
 	let identified: string | undefined;
+	let lastRegisterOpts: { ompSessionId?: string; worktree?: string; transcriptPath?: string } = {};
 	const registerWith = async (opts: { ompSessionId?: string; worktree?: string; transcriptPath?: string }): Promise<void> => {
 		let agentId: string | void;
 		const payload = { key: self, terminal, runId: s.runId, ...opts };
@@ -63,11 +64,12 @@ export function registerFlight(s: AirportSession): void {
 		// Resolve to the Git worktree root so nested-folder flights align with `flight.copy.path`, `isMain` and `othersInWorktree`.
 		const folder = placeWorktree ? worktreeRoot(ctx.cwd) : undefined;
 		if (!registered || identified !== id) {
-			await registerWith({
+			lastRegisterOpts = {
 				...(id ? { ompSessionId: id } : {}),
 				...(folder ? { worktree: folder } : {}),
 				...(transcriptPath ? { transcriptPath } : {}),
-			});
+			};
+			await registerWith(lastRegisterOpts);
 			identified = id;
 			if (folder) placed = folder;
 			return;
@@ -100,8 +102,12 @@ export function registerFlight(s: AirportSession): void {
 	const baseRepair = s.repairMailbox;
 	s.repairMailbox = () => {
 		if (!registered && refusedReason === undefined) {
-			void ensureRegistered().then(
-				() => baseRepair?.(),
+			void registerWith(lastRegisterOpts).then(
+				() => {
+					if (lastRegisterOpts.ompSessionId) identified = lastRegisterOpts.ompSessionId;
+					if (lastRegisterOpts.worktree) placed = lastRegisterOpts.worktree;
+					baseRepair?.();
+				},
 				() => baseRepair?.(),
 			);
 			return;

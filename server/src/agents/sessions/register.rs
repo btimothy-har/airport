@@ -201,27 +201,28 @@ pub fn register_session(
             req.omp_session_id.as_deref(),
         )?;
 
-        let live: Option<(
-            SessionId,
-            String,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-        )> = tx
+        struct LiveSessionRow {
+            id: SessionId,
+            run_id: String,
+            terminal: Option<String>,
+            worktree: Option<String>,
+            omp_session_id: Option<String>,
+            transcript_path: Option<String>,
+        }
+        let live: Option<LiveSessionRow> = tx
             .query_row(
                 "SELECT id, run_id, terminal, worktree, omp_session_id, transcript_path
                  FROM sessions WHERE agent_id = ?1 AND ended_at IS NULL",
                 params![agent.id.as_str()],
                 |r| {
-                    Ok((
-                        SessionId::new(r.get::<_, String>(0)?),
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
-                    ))
+                    Ok(LiveSessionRow {
+                        id: SessionId::new(r.get::<_, String>(0)?),
+                        run_id: r.get(1)?,
+                        terminal: r.get(2)?,
+                        worktree: r.get(3)?,
+                        omp_session_id: r.get(4)?,
+                        transcript_path: r.get(5)?,
+                    })
                 },
             )
             .optional()
@@ -229,9 +230,14 @@ pub fn register_session(
 
         let (view, replaced_run, evs) = match live {
             // Transition 2: live session & (req.run_id is None OR matches live.run_id).
-            Some((live_id, live_run, live_terminal, live_worktree, live_omp, live_transcript))
-                if req_run_id.is_none() || req_run_id.as_deref() == Some(live_run.as_str()) =>
-            {
+            Some(LiveSessionRow {
+                id: live_id,
+                run_id: live_run,
+                terminal: live_terminal,
+                worktree: live_worktree,
+                omp_session_id: live_omp,
+                transcript_path: live_transcript,
+            }) if req_run_id.is_none() || req_run_id.as_deref() == Some(live_run.as_str()) => {
                 if let Some(req_term) = effective_terminal.as_deref()
                     && live_terminal.as_deref() != Some(req_term)
                 {
@@ -311,7 +317,7 @@ pub fn register_session(
             }
             // Transition 3 & 4: replace live session (if any) and insert a fresh session row.
             live_opt => {
-                let replaced = if let Some((live_id, live_run, _, _, _, _)) = live_opt {
+                let replaced = if let Some(LiveSessionRow { id: live_id, run_id: live_run, .. }) = live_opt {
                     tx.execute(
                         "UPDATE sessions SET ended_at = ?2, ended_reason = 'replaced' WHERE id = ?1 AND ended_at IS NULL",
                         params![live_id.as_str(), now],
