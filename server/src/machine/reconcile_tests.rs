@@ -57,7 +57,7 @@ pub(super) fn setup() -> (PathBuf, ReconcileDeps, broadcast::Receiver<ServerEven
     let sql = "INSERT INTO towers (id, place_key, label, created_at) VALUES ('t1', '/tmp/p1', '', 1000);
                INSERT INTO tower_state (tower_id, ended_at) VALUES ('t1', NULL);
                INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES ('ag_00000000000000c1', 't1', NULL, 'controller', 1000);
-               INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab) VALUES ('ag_00000000000000c1', 0, 1000, NULL, NULL, NULL);";
+               INSERT INTO agent_state (agent_id, since, terminal, tab) VALUES ('ag_00000000000000c1', 1000, NULL, NULL);";
     store
         .with_conn(|c| c.execute_batch(sql).map_err(internal))
         .unwrap();
@@ -107,8 +107,8 @@ pub(super) fn ensure_pilot(store: &Store, tower_id: &str, callsign: &str, termin
             )
             .map_err(internal)?;
             c.execute(
-                "INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab)
-                 VALUES (?1, 0, 1000, NULL, ?2, NULL)",
+                "INSERT INTO agent_state (agent_id, since, terminal, tab)
+                 VALUES (?1, 1000, ?2, NULL)",
                 params![aid, terminal],
             )
             .map_err(internal)?;
@@ -181,9 +181,9 @@ pub(super) fn seed_ticket(deps: &ReconcileDeps, holder: &str, assigned_to: Optio
                 }
             });
             c.execute(
-                "INSERT INTO tickets (place_key, title, body, state, holder_kind, holding_flight_id, holding_agent_id, assigned_flight_id, filed_by_kind, filed_by_agent_id, created_at, updated_at)
-                 VALUES ('/tmp/p1', 't', 'b', 'claimed', 'flight', ?1, ?2, ?3, 'human', NULL, 1000, 1000)",
-                params![hfid, haid, afid],
+                "INSERT INTO tickets (place_key, title, body, state, holder_kind, holding_agent_id, assigned_flight_id, filed_by_kind, filed_by_agent_id, created_at, updated_at)
+                 VALUES ('/tmp/p1', 't', 'b', 'claimed', 'flight', ?1, ?2, 'human', NULL, 1000, 1000)",
+                params![haid, afid],
             )
             .map_err(internal)?;
             Ok(c.last_insert_rowid())
@@ -200,14 +200,14 @@ pub(super) fn ticket_state(
             c.query_row(
                 "SELECT t.state,
                         CASE t.holder_kind
-                            WHEN 'flight' THEN hf.tower_id || '/' || hf.callsign || '@' || COALESCE(hast.terminal, '')
+                            WHEN 'flight' THEN hf.tower_id || '/' || hf.callsign || '@' || hast.terminal
                             ELSE NULL
                         END,
                         aast.terminal
                  FROM tickets t
                  LEFT JOIN agents ha ON ha.id = t.holding_agent_id
                  LEFT JOIN agent_state hast ON hast.agent_id = ha.id
-                 LEFT JOIN flights hf ON hf.id = t.holding_flight_id
+                 LEFT JOIN flights hf ON hf.id = ha.flight_id
                  LEFT JOIN flights af ON af.id = t.assigned_flight_id
                  LEFT JOIN agents aa ON aa.flight_id = af.id AND aa.kind = 'pilot'
                  LEFT JOIN agent_state aast ON aast.agent_id = aa.id

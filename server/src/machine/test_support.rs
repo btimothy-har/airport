@@ -233,7 +233,7 @@ impl LaunchHarness {
                 )
                 .map_err(internal)?;
                 c.execute(
-                    "INSERT INTO agent_state (agent_id, present, since, terminal) VALUES ('ag_c00000000000001', 1, 1000, 'ctrl-1')",
+                    "INSERT INTO agent_state (agent_id, since, terminal) VALUES ('ag_c00000000000001', 1000, 'ctrl-1')",
                     [],
                 )
                 .map_err(internal)
@@ -315,18 +315,18 @@ impl LaunchHarness {
         self.state
             .store
             .with_conn(|c| {
-                let found: Option<(String, String)> = c
+                let found: Option<String> = c
                     .query_row(
-                        "SELECT f.id, a.id FROM flights f
+                        "SELECT a.id FROM flights f
                          JOIN agents a ON a.flight_id = f.id AND a.kind = 'pilot'
                          JOIN agent_state ast ON ast.agent_id = a.id
                          WHERE f.tower_id = ?1 AND f.callsign = ?2 AND ast.terminal = ?3",
                         rusqlite::params![tower_id, callsign, term],
-                        |r| Ok((r.get(0)?, r.get(1)?)),
+                        |r| r.get(0),
                     )
                     .ok();
-                let (fid, aid) = if let Some(pair) = found {
-                    pair
+                let aid = if let Some(aid) = found {
+                    aid
                 } else {
                     let has_open: bool = c
                         .query_row(
@@ -335,12 +335,12 @@ impl LaunchHarness {
                             |r| r.get(0),
                         )
                         .unwrap_or(false);
-                    crate::tickets::test_support::seed_flight_with_agent(c, tower_id, callsign, term, !has_open)?
+                    crate::tickets::test_support::seed_flight_with_agent(c, tower_id, callsign, term, !has_open)?.1
                 };
                 c.execute(
-                    "INSERT INTO tickets (id, place_key, title, body, state, holder_kind, holding_flight_id, holding_agent_id, filed_by_kind, filed_by_agent_id, created_at, updated_at)
-                     VALUES (?1, ?2, 'T', 'B', 'claimed', 'flight', ?3, ?4, 'human', NULL, 1000, 1000)",
-                    rusqlite::params![ticket_id, main_s, fid, aid],
+                    "INSERT INTO tickets (id, place_key, title, body, state, holder_kind, holding_agent_id, filed_by_kind, filed_by_agent_id, created_at, updated_at)
+                     VALUES (?1, ?2, 'T', 'B', 'claimed', 'flight', ?3, 'human', NULL, 1000, 1000)",
+                    rusqlite::params![ticket_id, main_s, aid],
                 )
                 .map_err(internal)
             })
@@ -356,13 +356,13 @@ impl LaunchHarness {
                             CASE t.holder_kind
                                 WHEN 'human' THEN 'human'
                                 WHEN 'controller' THEN 'controller:' || ha.tower_id
-                                WHEN 'flight' THEN hf.tower_id || '/' || hf.callsign || '@' || COALESCE(hast.terminal, '')
+                                WHEN 'flight' THEN hf.tower_id || '/' || hf.callsign || '@' || hast.terminal
                                 ELSE NULL
                             END
                      FROM tickets t
                      LEFT JOIN agents ha ON ha.id = t.holding_agent_id
                      LEFT JOIN agent_state hast ON hast.agent_id = ha.id
-                     LEFT JOIN flights hf ON hf.id = t.holding_flight_id
+                     LEFT JOIN flights hf ON hf.id = ha.flight_id
                      WHERE t.id = ?1",
                     [ticket_id],
                     |r| Ok((r.get(0)?, r.get(1)?)),

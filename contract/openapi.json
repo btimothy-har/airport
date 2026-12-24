@@ -2586,6 +2586,16 @@
               }
             }
           },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "501": {
             "description": "",
             "content": {
@@ -4396,7 +4406,7 @@
           {
             "name": "expected_terminal",
             "in": "query",
-            "description": "Compare-and-swap guard: expected current terminal key, or 'none' when expecting no flight record",
+            "description": "Compare-and-swap guard: expected current terminal key",
             "required": false,
             "schema": {
               "type": "string"
@@ -5018,94 +5028,6 @@
             }
           },
           "400": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/towers/{tower_id}/sessions/{session_key}": {
-      "patch": {
-        "tags": [
-          "paths"
-        ],
-        "operationId": "update_session",
-        "parameters": [
-          {
-            "name": "tower_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "session_key",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateSessionRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "404": {
             "description": "",
             "content": {
               "application/json": {
@@ -9566,12 +9488,6 @@
             "type": "integer",
             "format": "int64"
           },
-          "terminal": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "tree": {
             "type": [
               "string",
@@ -10105,7 +10021,7 @@
       "ServerEventData": {
         "oneOf": [
           {
-            "$ref": "#/components/schemas/Tower"
+            "$ref": "#/components/schemas/TowerCreatedEventData"
           },
           {
             "$ref": "#/components/schemas/DeliveryCreatedData"
@@ -10594,12 +10510,6 @@
           "ticket_id"
         ],
         "properties": {
-          "assigned_to": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "callsign": {
             "oneOf": [
               {
@@ -10871,6 +10781,22 @@
           },
           "author": {
             "type": "string"
+          },
+          "author_flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
+            ]
+          },
+          "author_tower_id": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "closed_as": {
             "oneOf": [
@@ -11151,6 +11077,64 @@
           },
           "id": {
             "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "place_key": {
+            "type": "string"
+          },
+          "repo": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PlaceRef"
+              }
+            ]
+          },
+          "reports_enabled": {
+            "type": "boolean"
+          },
+          "space_folder": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspace_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "TowerCreatedEventData": {
+        "type": "object",
+        "required": [
+          "place_key",
+          "label",
+          "reports_enabled"
+        ],
+        "properties": {
+          "controller": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ControllerRecord"
+              }
+            ]
+          },
+          "ended_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           },
           "label": {
             "type": "string"
@@ -11551,36 +11535,6 @@
             "$ref": "#/components/schemas/LabelColour"
           }
         }
-      },
-      "UpdateSessionRequest": {
-        "type": "object",
-        "properties": {
-          "omp_session_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "terminal": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "transcript_path": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "worktree": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "additionalProperties": false
       },
       "UpdateTowerRequest": {
         "type": "object",

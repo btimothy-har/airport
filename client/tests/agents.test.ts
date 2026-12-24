@@ -79,7 +79,7 @@ describe("agents client", () => {
 		expect(saved.id).toMatch(/^fl_[0-9a-f]{16}$/);
 		expect(await agents.listFlights(towerId)).toMatchObject([{ id: saved.id, callsign: "f1", terminal: "p1", title: "Test flight" }]);
 		await expect(
-			agents.upsertFlight(towerId, saved.id, { ...base, terminal: "p2" }, { expectedTerminal: "none" }),
+			agents.upsertFlight(towerId, saved.id, { ...base, terminal: "p2" }, { expectedTerminal: "p-other" }),
 		).rejects.toMatchObject({ status: 409, code: "conflict", kind: "conflict" });
 		await agents.upsertFlight(towerId, saved.id, { ...base, terminal: "p2" }, { expectedTerminal: "p1" });
 		await expect(agents.deleteFlight(towerId, saved.id, { expectedTerminal: "p1" })).rejects.toMatchObject({
@@ -91,7 +91,7 @@ describe("agents client", () => {
 		expect(await agents.listFlights(towerId)).toEqual([]);
 	});
 
-	test("session keys with slashes and at signs work in lookups and updates", async () => {
+	test("session keys with slashes and at signs work in registration and lookups", async () => {
 		const { agents, towerId } = await agentsAtTower();
 		await agents.createFlight(towerId, {
 			callsign: "f1",
@@ -113,9 +113,8 @@ describe("agents client", () => {
 			launched: 1001,
 			copy: { kind: "full", path: "/wt/f2", branch: "wt/f2", base: "main" },
 		});
-		await agents.registerSession(towerId, { key: `${towerId}/f1@p1`, terminal: "p1" });
+		await agents.registerSession(towerId, { key: `${towerId}/f1@p1`, terminal: "p1", omp_session_id: "omp-1" });
 		await agents.registerSession(towerId, { key: `${towerId}/f2@p2`, terminal: "p2" });
-		await agents.updateSession(towerId, `${towerId}/f1@p1`, { terminal: "p1", omp_session_id: "omp-1" });
 		expect(await agents.listSessions(towerId, `${towerId}/f1@`)).toMatchObject([
 			{ key: `${towerId}/f1@p1`, terminal: "p1", omp_session_id: "omp-1", worktree: null },
 		]);
@@ -215,8 +214,7 @@ describe("agents client", () => {
 		});
 		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: t1, flight_id: flight.id });
 		const pilot = createClient({ baseUrl: srv.url, tokenFile: pilotMint.token_file });
-		await pilot.agents.registerSession(t1, { key: `${t1}/a@t7`, terminal: "t7" });
-		await pilot.agents.updateSession(t1, `${t1}/a@t7`, { terminal: "t7", omp_session_id: "omp-status-1" });
+		await pilot.agents.registerSession(t1, { key: `${t1}/a@t7`, terminal: "t7", omp_session_id: "omp-status-1" });
 
 		const adminStatus = await admin.agents.getTowerStatus(t1);
 		expect(adminStatus.flights[0]?.session_file).toBe(sessionFile);

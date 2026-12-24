@@ -90,23 +90,37 @@ describe("tickets filer and authors by agent id", () => {
 		expect(listed.body.tickets.find(r => r.ticket.id === tkHuman.id)?.done_by).toBe("human");
 		expect(listed.body.tickets.find(r => r.ticket.id === tkCtrl.id)?.done_by).toBe(`controller:${t1}`);
 
-		// /tickets/places?filed_by= matches display string only (not raw opaque agent_id).
-		const byDisplay = await api<TicketPlaceListResponse>(
-			s.url,
-			`/api/v1/tickets/places?filed_by=${encodeURIComponent(`${t1}/kestrel-4@term-k4-v2`)}`,
-			"GET",
-			bearer(s.humanToken),
-		);
-		expect(byDisplay.status).toBe(200);
-		expect(byDisplay.body.places).toEqual([{ key: "/work/repo-auth", label: "repo-auth" }]);
-
-		const byRawAgentId = await api<TicketPlaceListResponse>(
+		// /tickets/places?filed_by= matches by AgentId, FlightId, "human", or "program" and refuses key/callsign text with 400.
+		await mkTicket(s.url, ctrl, { place_key: "/work/repo-ctrl-only", title: "Ctrl-only place" });
+		const byAgentId = await api<TicketPlaceListResponse>(
 			s.url,
 			`/api/v1/tickets/places?filed_by=${encodeURIComponent(pilotAgent!.id)}`,
 			"GET",
 			bearer(s.humanToken),
 		);
-		expect(byRawAgentId.body.places).toEqual([]);
+		expect(byAgentId.status).toBe(200);
+		expect(byAgentId.body.places).toEqual([{ key: "/work/repo-auth", label: "repo-auth" }]);
+
+		const byFlightId = await api<TicketPlaceListResponse>(
+			s.url,
+			`/api/v1/tickets/places?filed_by=${encodeURIComponent(f1.id)}`,
+			"GET",
+			bearer(s.humanToken),
+		);
+		expect(byFlightId.status).toBe(200);
+		expect(byFlightId.body.places).toEqual([{ key: "/work/repo-auth", label: "repo-auth" }]);
+
+		const byCtrlAgentId = await api<TicketPlaceListResponse>(
+			s.url,
+			`/api/v1/tickets/places?filed_by=${encodeURIComponent(ctrlAgent!.id)}`,
+			"GET",
+			bearer(s.humanToken),
+		);
+		expect(byCtrlAgentId.status).toBe(200);
+		expect(byCtrlAgentId.body.places).toEqual([
+			{ key: "/work/repo-auth", label: "repo-auth" },
+			{ key: "/work/repo-ctrl-only", label: "repo-ctrl-only" },
+		]);
 	});
 
 	test("newest done update decides sent_back: controller done after pilot done clears sent_back for the pilot", async () => {

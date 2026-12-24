@@ -110,7 +110,7 @@ fn read_ack_rows(
 ) -> Result<Vec<AckRow>, StoreError> {
     let mut stmt = conn
         .prepare(
-            "SELECT cca.flight_id, f.callsign || '@' || COALESCE(ast.terminal, ''), cca.condition, cca.hold_number
+            "SELECT cca.flight_id, f.callsign || '@' || ast.terminal, cca.condition, cca.hold_number
              FROM controller_condition_acks cca
              JOIN flights f ON f.id = cca.flight_id
              JOIN agents pa ON pa.flight_id = f.id AND pa.kind = 'pilot'

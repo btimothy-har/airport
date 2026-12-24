@@ -24,7 +24,6 @@ pub struct AssignmentRollback {
     pub flight_id: FlightId,
     pub recorded_at: i64,
     pub prev_assigned_flight_id: Option<FlightId>,
-    pub prev_assigned_to: Option<String>,
     pub cleared_withdrawal_at: Option<i64>,
 }
 
@@ -282,7 +281,6 @@ pub fn record_assignment(
         }
         let sent_back = derive_sent_back(&tx, caller, &stored.ticket, &target_flight_id)?;
         let prev_assigned_flight_id = stored.assigned_flight_id.clone();
-        let prev_assigned_to = stored.ticket.assigned_to.clone();
         let cleared_withdrawal_at: Option<i64> = tx
             .query_row(
                 "SELECT withdrawn_at FROM ticket_withdrawals WHERE ticket_id = ?1 AND flight_id = ?2",
@@ -311,7 +309,6 @@ pub fn record_assignment(
             now,
             ServerEventData::TicketAssigned(TicketAssignedEventData {
                 ticket_id,
-                assigned_to: Some(target_callsign.as_str().to_string()),
                 flight_id: Some(target_flight_id.clone()),
                 callsign: Some(target_callsign.clone()),
             }),
@@ -326,7 +323,6 @@ pub fn record_assignment(
                 flight_id: target_flight_id,
                 recorded_at: now,
                 prev_assigned_flight_id,
-                prev_assigned_to,
                 cleared_withdrawal_at,
             }),
             sent_back,
@@ -383,7 +379,6 @@ pub fn rollback_assignment(
                 now,
                 ServerEventData::TicketAssigned(TicketAssignedEventData {
                     ticket_id,
-                    assigned_to: rb.prev_assigned_to.clone(),
                     flight_id: rb.prev_assigned_flight_id.clone(),
                     callsign: prev_callsign,
                 }),
@@ -445,7 +440,6 @@ pub fn withdraw_assignment(
                 now,
                 ServerEventData::TicketAssigned(TicketAssignedEventData {
                     ticket_id,
-                    assigned_to: None,
                     flight_id: None,
                     callsign: None,
                 }),

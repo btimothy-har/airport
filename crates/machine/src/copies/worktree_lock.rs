@@ -38,7 +38,7 @@ pub(super) fn with_repo_worktree_lock<T>(repo_main: &Path, f: impl FnOnce() -> T
 /// Runs `f` while holding the per-repository fetch mutex (keyed by canonical `repo_main`).
 /// Hold only around fetch and default-branch resolution so concurrent fetches on the same
 /// repository serialize without blocking unrelated repositories or setup commands.
-pub fn with_repo_fetch_lock<T>(repo_main: &Path, f: impl FnOnce() -> T) -> T {
+pub(super) fn with_repo_fetch_lock<T>(repo_main: &Path, f: impl FnOnce() -> T) -> T {
     let lock = lock_for(&FETCH_LOCKS, repo_main);
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     f()
@@ -47,96 +47,28 @@ pub fn with_repo_fetch_lock<T>(repo_main: &Path, f: impl FnOnce() -> T) -> T {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use crate::copies::test_support::{FixedClock, Intercept, SandboxRunner, Scratch, fixed_time};
+    use crate::copies::{RandomUuid, Repo, start_point};
+    use crate::host::env_of;
+    use crate::run::{CommandRunner, RunOptions};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
     use std::thread;
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-    struct TempDir(PathBuf);
-    impl TempDir {
-        fn new(tag: &str) -> Self {
-            let ns = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
-            let dir = std::env::temp_dir()
-                .join(format!("airport-wt-lock-{tag}-{}-{ns}", std::process::id()));
-            fs::create_dir_all(&dir).unwrap();
-            Self(fs::canonicalize(&dir).unwrap())
-        }
-    }
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    use std::time::Duration;
 
     #[test]
-    fn fetch_lock_serializes_same_repo_without_blocking_other_repos_or_worktree_lock() {
-        let tmp = TempDir::new("fetch");
-        let repo_a = tmp.0.join("repo-a");
-        let repo_b = tmp.0.join("repo-b");
-        fs::create_dir_all(&repo_a).unwrap();
-        fs::create_dir_all(&repo_b).unwrap();
-        let repo_a_link = tmp.0.join("repo-a-link");
+    fn start_point_serializes_same_repo_via_symlink_without_blocking_other_repos() {
+        let repo_a = Scratch::new("fetch-lock-a");
+        let repo_b = Scratch::new("fetch-lock-b");
         #[cfg(unix)]
-        std::os::unix::fs::symlink(&repo_a, &repo_a_link).unwrap();
-        #[cfg(not(unix))]
-        let repo_a_link = repo_a.clone();
-
-        let (entered_tx, entered_rx) = mpsc::channel();
-        let (release_tx, release_rx) = mpsc::channel();
-        let a_clone = repo_a.clone();
-        let holder = thread::spawn(move || {
-            with_repo_fetch_lock(&a_clone, || {
-                // Acquiring worktree lock while holding fetch lock on the same repo must not deadlock.
-                with_repo_worktree_lock(&a_clone, || {});
-                entered_tx.send(()).unwrap();
-                release_rx.recv().unwrap();
-            });
-        });
-        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-
-        // Unrelated repo must not block.
-        let (b_tx, b_rx) = mpsc::channel();
-        let b_clone = repo_b.clone();
-        let other = thread::spawn(move || {
-            with_repo_fetch_lock(&b_clone, || {
-                b_tx.send(()).unwrap();
-            });
-        });
-        b_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        other.join().unwrap();
-
-        // Same repo via symlink must block until holder releases.
-        let (same_tx, same_rx) = mpsc::channel();
-        let a_link_clone = repo_a_link.clone();
-        let waiter = thread::spawn(move || {
-            with_repo_fetch_lock(&a_link_clone, || {
-                same_tx.send(()).unwrap();
-            });
-        });
-        assert!(
-            same_rx.recv_timeout(Duration::from_millis(80)).is_err(),
-            "second fetch on the same repo should wait while the first holds the fetch lock"
-        );
-        release_tx.send(()).unwrap();
-        same_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        holder.join().unwrap();
-        waiter.join().unwrap();
-    }
-
-    #[test]
-    fn start_point_serializes_concurrent_fetches_on_same_repo() {
-        use crate::copies::test_support::{
-            FixedClock, Intercept, SandboxRunner, Scratch, fixed_time,
+        let symlink_a = {
+            let link = repo_a.home.join("repo-a-link");
+            std::os::unix::fs::symlink(&repo_a.main_dir, &link).unwrap();
+            link
         };
-        use crate::copies::{RandomUuid, start_point};
-        use crate::host::env_of;
-        use crate::run::{CommandRunner, RunOptions};
-        use std::sync::atomic::{AtomicUsize, Ordering};
+        #[cfg(not(unix))]
+        let symlink_a = repo_a.main_dir.clone();
 
-        let s = Scratch::new("fetch-lock-start-point");
         let (f1_tx, f1_rx) = mpsc::channel();
         let (f2_tx, f2_rx) = mpsc::channel();
         let (go_tx, go_rx) = mpsc::channel();
@@ -145,7 +77,7 @@ mod tests {
             Mutex::new(Some(f2_tx)),
             Mutex::new(Some(go_rx)),
         );
-        let (active, max_active, fetches) = (
+        let (active_a, max_active_a, fetches_a) = (
             AtomicUsize::new(0),
             AtomicUsize::new(0),
             AtomicUsize::new(0),
@@ -154,10 +86,12 @@ mod tests {
             if p != "git" || !a.contains(&"fetch") {
                 return None;
             }
-            let idx = fetches.fetch_add(1, Ordering::SeqCst);
-            let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
-            max_active.fetch_max(cur, Ordering::SeqCst);
+            let idx = fetches_a.fetch_add(1, Ordering::SeqCst);
+            let cur = active_a.fetch_add(1, Ordering::SeqCst) + 1;
+            max_active_a.fetch_max(cur, Ordering::SeqCst);
             if idx == 0 {
+                // Acquiring the worktree lock while holding the fetch lock must not deadlock.
+                with_repo_worktree_lock(&repo_a.main_dir, || {});
                 if let Some(tx) = f1_tx.lock().unwrap().take() {
                     let _ = tx.send(());
                 }
@@ -178,30 +112,51 @@ mod tests {
                     stdin_file: opts.stdin_file,
                 },
             );
-            active.fetch_sub(1, Ordering::SeqCst);
+            active_a.fetch_sub(1, Ordering::SeqCst);
             Some(out)
         });
-        let repo = s.repo("app");
+
+        let a = repo_a.repo("app-a");
+        let a_via_link = Repo {
+            main: symlink_a,
+            label: "app-a".into(),
+        };
+        let b = repo_b.repo("app-b");
         thread::scope(|scope| {
             let t1 = scope.spawn(|| {
                 let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
-                start_point(&s.ctx(&blocking_fetch, &env, &clock, &RandomUuid), &repo).unwrap()
+                start_point(&repo_a.ctx(&blocking_fetch, &env, &clock, &RandomUuid), &a).unwrap()
             });
             f1_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+            // Unrelated repository must not block while repo A holds its fetch lock.
+            let (env_b, clock_b) = (env_of(&[]), FixedClock(fixed_time()));
+            let b_ref = start_point(
+                &repo_b.ctx(&SandboxRunner, &env_b, &clock_b, &RandomUuid),
+                &b,
+            )
+            .unwrap();
+            assert_eq!(b_ref, "refs/remotes/origin/main");
+
+            // Same repository reached through a symlink must wait until t1 finishes.
             let t2 = scope.spawn(|| {
                 let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
-                start_point(&s.ctx(&blocking_fetch, &env, &clock, &RandomUuid), &repo).unwrap()
+                start_point(
+                    &repo_a.ctx(&blocking_fetch, &env, &clock, &RandomUuid),
+                    &a_via_link,
+                )
+                .unwrap()
             });
             assert!(
                 f2_rx.recv_timeout(Duration::from_millis(80)).is_err(),
-                "second fetch must wait while first fetch holds the repo fetch lock"
+                "second fetch on the same repo (via symlink) must wait while first holds the fetch lock"
             );
             go_tx.send(()).unwrap();
             f2_rx.recv_timeout(Duration::from_secs(5)).unwrap();
             assert_eq!(t1.join().unwrap(), "refs/remotes/origin/main");
             assert_eq!(t2.join().unwrap(), "refs/remotes/origin/main");
         });
-        assert_eq!(fetches.load(Ordering::SeqCst), 2);
-        assert_eq!(max_active.load(Ordering::SeqCst), 1);
+        assert_eq!(fetches_a.load(Ordering::SeqCst), 2);
+        assert_eq!(max_active_a.load(Ordering::SeqCst), 1);
     }
 }

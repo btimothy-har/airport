@@ -99,7 +99,7 @@ export function registerTicketTool(s: AirportSession): void {
 				const repos = own
 					? named
 						? [named.key]
-						: [...new Set([own.placeKey!, ...(await store.placesFiledBy(space, self)).map(found => found.key)])]
+						: [...new Set([own.placeKey!, ...(await store.placesFiledBy(space, s.agentId)).map(found => found.key)])]
 					: [value("AIRPORT_REPO")];
 				const found = await store.listTickets(space, repos, state ? [state] : [...OPEN_STATES, "blocked"]);
 				const inUse = await store.labelsInUse(space, repos);
