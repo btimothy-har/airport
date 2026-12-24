@@ -58,7 +58,6 @@ function makeStubSession(opts: {
 	const role = opts.role ?? "controller";
 	const space = opts.space ?? "tw_1";
 	const flight = opts.flight ?? "kestrel-1";
-	const self = role === "controller" ? `controller:${space}` : `${space}/${flight}@t1`;
 	const registered = new Map<string, ((event: unknown, ctx: unknown) => unknown)[]>();
 	const calls: { space: string; req: CreateCompactionCheckpointRequest }[] = [];
 	const notifications: [string, string | undefined][] = [];
@@ -89,7 +88,6 @@ function makeStubSession(opts: {
 		home: "/tmp/home",
 		space,
 		terminal: role === "flight" ? "t1" : "",
-		self,
 		runId: "run_0123456789abcdef",
 		value: (name: string) => (name === "AIRPORT_FLIGHT" ? flight : name === "AIRPORT_FLIGHT_ID" ? "fl_0123456789abcdef" : ""),
 		store,

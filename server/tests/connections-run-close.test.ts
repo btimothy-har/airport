@@ -143,7 +143,7 @@ describe("events stream agent_id binding and run-close triggers", () => {
 		});
 		expect(flightRes.status).toBe(201);
 		const { id: flightId } = (await flightRes.json()) as { id: string };
-		standIn.sendLabels("p1", { "herdr.tab": "tab-1", "airport.tower": towerId, "airport.flight": "owl-1" });
+		standIn.sendLabels("p1", { "herdr.tab": "tab-1", "airport.tower": towerId, "airport.flight": flightId });
 		const pilot = await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: flightId });
 
 		const postSess = (tok: string, body: Record<string, unknown>) =>

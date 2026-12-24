@@ -111,8 +111,7 @@ fn release_tickets_after_failed_launch(
             .ok_or_else(|| {
                 StoreError::Internal(format!("controller agent for tower '{tower_id}' not found"))
             })?;
-        let author_ref =
-            crate::tickets::actors::ActorRef::Agent(aid, format!("controller:{tower_id}"));
+        let author_ref = crate::tickets::actors::ActorRef::Agent(aid);
         let (_, evs) = release_tickets_for_target_tx(
             &tx,
             cfg,
@@ -188,7 +187,7 @@ where
         labels: BTreeMap::from([
             ("airport.tower".into(), tower.id.clone()),
             ("airport.role".into(), "flight".into()),
-            ("airport.flight".into(), flight.callsign.as_str().into()),
+            ("airport.flight".into(), flight_id.as_str().into()),
         ]),
         parent: spec.parent.map(str::to_string),
         outlive_parent: true,

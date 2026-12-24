@@ -12,8 +12,23 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
+pub(super) fn flight_id_of(deps: &ReconcileDeps, tw: &str, cs: &str) -> FlightId {
+    let fid = deps
+        .store
+        .with_conn(|c| {
+            c.query_row(
+                "SELECT id FROM flights WHERE tower_id = ?1 AND callsign = ?2 LIMIT 1",
+                params![tw, cs],
+                |r| r.get::<_, String>(0),
+            )
+            .map_err(internal)
+        })
+        .unwrap();
+    FlightId::new(fid)
+}
+
 pub(super) fn snap(address: &str, state: TerminalState) -> StreamEvent {
-    snap_for(address, "f1", state)
+    snap_for(address, "fl_0000000000000000", state)
 }
 
 pub(super) fn snap_for(address: &str, flight: &str, state: TerminalState) -> StreamEvent {
@@ -160,19 +175,11 @@ fn end_pilot(
     deps: &ReconcileDeps,
     tw: &str,
     aid: &AgentId,
-    cs: &str,
+    fid: &FlightId,
     term: &str,
     run: &str,
 ) -> Result<Option<Vec<i64>>, StoreError> {
-    end_session_and_release(
-        deps,
-        tw,
-        aid,
-        AgentKind::Pilot,
-        Some(&Callsign::new(cs)),
-        term,
-        run,
-    )
+    end_session_and_release(deps, tw, aid, AgentKind::Pilot, Some(fid), term, run)
 }
 
 fn ensure_test_flight(
@@ -269,49 +276,53 @@ fn settle_and_guard_cases() {
     let tk_other_tower = seed_ticket(&deps, "t2/f1@p9", Some("p9"));
     let tk_other_suffix = seed_ticket(&deps, "t1/f8@p9", Some("p9"));
     while rx.try_recv().is_ok() {}
-    let cs_f1 = Callsign::new("f1");
+    let fid_f1 = flight_id_of(&deps, "t1", "f1");
     // Guard table: disconnected, live, Other("starting"), stale run_id.
-    for (name, ev, aid, kind, cs, term, run_id) in [
+    for (name, ev, aid, kind, fid, term, run_id) in [
         (
             "disconnected",
             StreamEvent::Disconnected,
             &f1_aid,
             AgentKind::Pilot,
-            Some(&cs_f1),
+            Some(&fid_f1),
             "p1",
             "r1",
         ),
         (
             "live",
-            snap("p1", TerminalState::Live),
+            snap_for("p1", fid_f1.as_str(), TerminalState::Live),
             &f1_aid,
             AgentKind::Pilot,
-            Some(&cs_f1),
+            Some(&fid_f1),
             "p1",
             "r1",
         ),
         (
             "other state",
-            snap("p1", TerminalState::Other("starting".into())),
+            snap_for(
+                "p1",
+                fid_f1.as_str(),
+                TerminalState::Other("starting".into()),
+            ),
             &f1_aid,
             AgentKind::Pilot,
-            Some(&cs_f1),
+            Some(&fid_f1),
             "p1",
             "r1",
         ),
         (
             "stale run_id",
-            snap("p1", TerminalState::Finished),
+            snap_for("p1", fid_f1.as_str(), TerminalState::Finished),
             &f1_aid,
             AgentKind::Pilot,
-            Some(&cs_f1),
+            Some(&fid_f1),
             "p1",
             "r_old",
         ),
     ] {
         deps.feed.apply_for_test(ev);
         assert!(
-            end_session_and_release(&deps, "t1", aid, kind, cs, term, run_id)
+            end_session_and_release(&deps, "t1", aid, kind, fid, term, run_id)
                 .unwrap()
                 .is_none(),
             "guard case {name} must not settle"
@@ -319,7 +330,7 @@ fn settle_and_guard_cases() {
     }
 
     // Exact-holder settle ends session, broadcasts presence event, clears matching assigned_to, preserves other.
-    let released = end_pilot(&deps, "t1", &f1_aid, "f1", "p1", "r1")
+    let released = end_pilot(&deps, "t1", &f1_aid, &fid_f1, "p1", "r1")
         .unwrap()
         .expect("matching run settles");
     assert_eq!(released, vec![tk_same, tk_other_assign]);
@@ -342,8 +353,10 @@ fn settle_and_guard_cases() {
     // Cross-tower agent cannot settle under t1; own-tower agent with no held tickets settles cleanly without touching other flights' tickets.
     let f4_aid = reg(&deps, "t1/f4@p4", "p4", "r4");
     let t2_f1_aid = reg(&deps, "t2/f1@p9", "p9", "r1");
+    let fid_t2_f1 = flight_id_of(&deps, "t2", "f1");
+    let fid_f4 = flight_id_of(&deps, "t1", "f4");
     assert!(
-        end_pilot(&deps, "t1", &t2_f1_aid, "f1", "p9", "r1")
+        end_pilot(&deps, "t1", &t2_f1_aid, &fid_t2_f1, "p9", "r1")
             .unwrap()
             .is_none()
     );
@@ -352,7 +365,7 @@ fn settle_and_guard_cases() {
         SessionPresence::Live
     );
     assert!(
-        end_pilot(&deps, "t1", &f4_aid, "f4", "p4", "r4")
+        end_pilot(&deps, "t1", &f4_aid, &fid_f4, "p4", "r4")
             .unwrap()
             .unwrap()
             .is_empty()
@@ -373,9 +386,16 @@ fn settle_and_guard_cases() {
         })
         .unwrap();
     assert!(
-        end_pilot(&deps, "t1", &f3_aid, "f3", "p3", "r3")
-            .unwrap()
-            .is_none()
+        end_pilot(
+            &deps,
+            "t1",
+            &f3_aid,
+            &flight_id_of(&deps, "t1", "f3"),
+            "p3",
+            "r3"
+        )
+        .unwrap()
+        .is_none()
     );
     assert_eq!(ticket_state(&deps, tk_ended).0, "claimed");
     let _ = std::fs::remove_dir_all(&dir);
@@ -391,7 +411,17 @@ fn ticket_release_failure_rolls_back_session_end_and_emits_no_events() {
         .apply_for_test(snap("p1", TerminalState::Finished));
     deps.store.with_conn(|c| c.execute_batch("CREATE TRIGGER abort_tk BEFORE UPDATE ON tickets BEGIN SELECT RAISE(ABORT, 'fault'); END;").map_err(internal)).unwrap();
 
-    assert!(end_pilot(&deps, "t1", &f1_aid, "f1", "p1", "r1").is_err());
+    assert!(
+        end_pilot(
+            &deps,
+            "t1",
+            &f1_aid,
+            &flight_id_of(&deps, "t1", "f1"),
+            "p1",
+            "r1"
+        )
+        .is_err()
+    );
     assert_ne!(
         list_sessions(&deps.store, "t1", None, None, true).unwrap()[0].presence,
         SessionPresence::Ended
@@ -405,20 +435,22 @@ fn ticket_release_failure_rolls_back_session_end_and_emits_no_events() {
 fn table_lock_is_not_held_across_sqlite_io_and_rechecks_live_inside_tx() {
     let (dir, deps, _rx) = setup();
     let f1_aid = reg(&deps, "t1/f1@p1", "p1", "r1");
+    let fid_f1 = flight_id_of(&deps, "t1", "f1");
     deps.feed
-        .apply_for_test(snap("p1", TerminalState::Finished));
+        .apply_for_test(snap_for("p1", fid_f1.as_str(), TerminalState::Finished));
 
     let blocker = rusqlite::Connection::open(dir.join("airport.db")).unwrap();
     blocker.execute_batch("BEGIN IMMEDIATE;").unwrap();
     let bg = deps.clone();
+    let fid_bg = fid_f1.clone();
     let handle =
-        std::thread::spawn(move || end_pilot(&bg, "t1", &f1_aid, "f1", "p1", "r1").unwrap());
+        std::thread::spawn(move || end_pilot(&bg, "t1", &f1_aid, &fid_bg, "p1", "r1").unwrap());
 
     // While worker waits on SQLite, table reads/writes succeed and flipping p1 Live cancels the settle inside the tx.
     std::thread::sleep(std::time::Duration::from_millis(50));
     assert!(deps.feed.read_table(|t| t.is_connected()));
-    deps.feed.apply_for_test(snap("p1", TerminalState::Live));
-
+    deps.feed
+        .apply_for_test(snap_for("p1", fid_f1.as_str(), TerminalState::Live));
     blocker.execute_batch("ROLLBACK;").unwrap();
     assert!(handle.join().unwrap().is_none());
     let _ = std::fs::remove_dir_all(&dir);

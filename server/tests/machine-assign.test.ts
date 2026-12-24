@@ -106,7 +106,6 @@ async function setupTower(herdr?: FakeTerm[]) {
 	const putFlight = async (id: string, terminal: string, launched = Date.now(), worktree?: string) => {
 		const wt = worktree ?? path.join(place, `wt-${id}`);
 		fs.mkdirSync(wt, { recursive: true });
-		setLabels?.(terminal, { "airport.tower": towerId, "airport.flight": id });
 		const existing = flightIds.get(id);
 		const payload = {
 			callsign: id, title: id, charter: "work", repo: { key: place, label: "repo", main: place, folder: null },
@@ -118,6 +117,7 @@ async function setupTower(herdr?: FakeTerm[]) {
 		expect(r.status).toBe(existing ? 200 : 201);
 		flightIds.set(id, r.body.id);
 		agentIds[id] = r.body.pilot_agent_id;
+		setLabels?.(terminal, { "airport.tower": towerId, "airport.flight": r.body.id });
 		return wt;
 	};
 	await Promise.all([putFlight("owl-1", "t1"), putFlight("wren-2", "t2")]);

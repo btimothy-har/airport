@@ -1,6 +1,7 @@
 /**
  * HTTP tests for `POST /api/v1/machine/towers/{tower_id}/checkout/reset`.
  */
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -167,6 +168,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/checkout/reset", () => {
 		expect(res.body.discarded_tracked).toBe(1);
 		expect(res.body.discarded_untracked).toBe(1);
 		expect(res.body.discarded_commits).toBe(1);
+		expect(res.body.text).toStartWith(`reset controller checkout to ${newSha.slice(0, 7)}; discarded 1 tracked, 1 untracked`);
 		expect(res.body.text).toContain(detachedSha);
 		expect(res.body.text).toContain("nested");
 
@@ -230,12 +232,30 @@ describe("POST /api/v1/machine/towers/{tower_id}/checkout/reset", () => {
 		expect(revoked.body.error).toBe("unauthorized");
 	});
 
+	test("returns 409 tower_ended when resetting an ended tower", async () => {
+		const world = await startWorldWithFolder(baseDir => {
+			const r = makeOriginRepo(baseDir, "app", { "README.md": "v1\n" });
+			return { folder: r.main, ...r };
+		});
+		const db = new Database(path.join(world.srv.home, "airport.db"));
+		try {
+			db.run("UPDATE tower_state SET ended_at = 1 WHERE tower_id = ?", [world.towerId]);
+		} finally {
+			db.close();
+		}
+		const res = await callReset(world.srv.url, world.towerId, world.ctrlToken);
+		expect(res.status).toBe(409);
+		expect(res.body.error).toBe("tower_ended");
+		expect(res.body.message).toBe("the tower has ended");
+	});
+
 	test.each<{
 		name: string;
 		files: Record<string, string>;
 		sub?: string;
 		status: number;
 		code: string;
+		expectedMessage: string;
 		breakWorld: (checkout: string, repo: { origin: string; seed: string }) => void;
 		verifyUntouched: (checkout: string, headSha: string) => void;
 	}>([
@@ -244,6 +264,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/checkout/reset", () => {
 			files: { "README.md": "v1\n" },
 			status: 409,
 			code: "checkout_missing",
+			expectedMessage: "the controller checkout is missing",
 			breakWorld: (checkout: string) => fs.rmSync(checkout, { recursive: true, force: true }),
 			verifyUntouched: (checkout: string) => expect(fs.existsSync(checkout)).toBe(false),
 		},
@@ -252,6 +273,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/checkout/reset", () => {
 			files: { "README.md": "v1\n" },
 			status: 409,
 			code: "checkout_invalid",
+			expectedMessage: "the checkout could not be read",
 			breakWorld: (checkout: string) => {
 				fs.rmSync(checkout, { recursive: true, force: true });
 				fs.mkdirSync(checkout, { recursive: true });
@@ -264,6 +286,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/checkout/reset", () => {
 			files: { "README.md": "v1\n" },
 			status: 409,
 			code: "checkout_invalid",
+			expectedMessage: "the checkout could not be read",
 			breakWorld: (checkout: string) => {
 				const gitDir = git(checkout, ["rev-parse", "--git-dir"]);
 				fs.rmSync(path.join(gitDir, "airport-controller-ready"));
@@ -276,6 +299,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/checkout/reset", () => {
 			files: { "README.md": "v1\n" },
 			status: 409,
 			code: "checkout_invalid",
+			expectedMessage: "the checkout could not be read",
 			breakWorld: (checkout: string) => {
 				const target = `${checkout}-target`;
 				fs.renameSync(checkout, target);
@@ -289,6 +313,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/checkout/reset", () => {
 			sub: "web",
 			status: 409,
 			code: "subfolder_missing",
+			expectedMessage: "the tower subfolder does not exist in the target commit",
 			breakWorld: (checkout: string, repo: { seed: string }) => {
 				fs.writeFileSync(path.join(checkout, "web", "index.txt"), "dirty\n");
 				commitToOrigin(
@@ -307,6 +332,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/checkout/reset", () => {
 			files: { "README.md": "v1\n" },
 			status: 502,
 			code: "fetch_failed",
+			expectedMessage: "could not fetch the default branch",
 			breakWorld: (checkout: string, repo: { origin: string }) => {
 				fs.writeFileSync(path.join(checkout, "README.md"), "dirty\n");
 				fs.rmSync(repo.origin, { recursive: true, force: true });
@@ -327,6 +353,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/checkout/reset", () => {
 		const res = await callReset(world.srv.url, world.towerId, world.ctrlToken);
 		expect(res.status).toBe(row.status);
 		expect(res.body.error).toBe(row.code);
+		expect(res.body.message).toBe(row.expectedMessage);
 		row.verifyUntouched(checkout, world.repo.headSha!);
 	});
 });

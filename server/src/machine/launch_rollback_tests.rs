@@ -12,8 +12,9 @@ async fn early_exit_runs_end_terminal_revokes_token_and_releases_only_failed_ses
     let h = LaunchHarness::new("exit-log", true);
     let fid = h.seed_flight("tw_1", "falcon-10", "t_bad");
     let flight = h.flight("falcon-10", None).to_upsert();
-    h.seed_claimed_ticket(1, "tw_1/falcon-10@t_bad");
-    h.seed_claimed_ticket(2, "tw_1/falcon-10@t_prev");
+    let fid_prev = h.seed_closed_flight("tw_1", "falcon-10", "t_prev");
+    h.seed_claimed_ticket(1, &fid);
+    h.seed_claimed_ticket(2, &fid_prev);
 
     let (client, log) = spawn_herdr(&h.dir, |m, _| match m {
         "terminal.run" => json!({ "result": wire_terminal("t_bad") }),
@@ -84,8 +85,9 @@ async fn exit_and_not_started_with_failing_kill_are_not_still_running_and_releas
         let h = LaunchHarness::new(&format!("exited-kill-{idx}"), true);
         let fid = h.seed_flight("tw_1", "falcon-10", "t_dead");
         let flight = h.flight("falcon-10", None).to_upsert();
-        h.seed_claimed_ticket(10, "tw_1/falcon-10@t_dead");
-        h.seed_claimed_ticket(11, "tw_1/falcon-10@t_earlier");
+        let fid_earlier = h.seed_closed_flight("tw_1", "falcon-10", "t_earlier");
+        h.seed_claimed_ticket(10, &fid);
+        h.seed_claimed_ticket(11, &fid_earlier);
         let reason_s = reason.to_string();
         let (client, _) = spawn_herdr(&h.dir, move |m, _| match m {
             "terminal.run" => json!({ "result": wire_terminal("t_dead") }),
@@ -131,7 +133,8 @@ async fn exit_and_not_started_with_failing_kill_are_not_still_running_and_releas
 #[tokio::test]
 async fn record_failure_sets_still_running_when_kill_fails_and_missing_template_skips_herdr() {
     let h = LaunchHarness::new("rec-fail", true);
-    h.seed_claimed_ticket(10, "tw_1/falcon-10@t_live");
+    let fid_live = h.seed_closed_flight("tw_1", "falcon-10", "t_live");
+    h.seed_claimed_ticket(10, &fid_live);
     let flight = h.flight("falcon-10", None).to_upsert();
     let (client, _) = spawn_herdr(&h.dir, |m, _| match m {
         "terminal.run" => json!({ "result": wire_terminal("t_live") }),

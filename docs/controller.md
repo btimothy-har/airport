@@ -32,10 +32,10 @@ A controller's or flight's omp is marked with its own process id in `AIRPORT_PID
 
 A repository tower starts its controller in a detached linked worktree of its own under the working-copies folder (`<worktree folder>/controller-<tower id>`, default `~/.airport/wt/<place>/controller-<tower id>`), or in the matching subfolder inside it for a subfolder tower.
 
-While the controller is live, the server watches the repository's default branch and delivers a notice when the checkout falls behind, holds commits of its own, or cannot be checked:
+While the controller is live, the server watches the repository's default branch and delivers a notice to the controller only when the checkout falls behind, holds commits of its own, or cannot be checked:
 
 - Behind the default branch: ``The default branch has moved: your checkout is <N> commit(s) behind it. To update it, run `flight { op: "reset" }` once no subagent task is running; a reset permanently discards uncommitted changes and any commits in your checkout.``
 - Ahead of the default branch: ``Your checkout has <N> commit(s) that is/are not on the default branch[ and is <M> behind it]. A reset (`flight { op: "reset" }`) would permanently discard them along with any uncommitted changes.``
 - Fetch, default-branch, or checkout read failures: `Could not fetch updates for your controller checkout.`, `Could not determine the default branch for your controller checkout.`, or `Could not read your controller checkout.`
 
-`flight reset` fetches the default branch and hard-resets the controller's checkout to it, permanently discarding tracked changes, untracked files, and detached commits in that checkout (no patch is saved; the answer names the previous head when commits are discarded) while keeping ignored caches, nested repositories, and submodules. It is refused while any subagent `task` is running.
+`flight reset` fetches the default branch and hard-resets the controller's checkout to it, permanently discarding tracked changes, untracked files, and detached commits in that checkout (no patch is saved; the answer names the previous head when commits are discarded) while keeping ignored caches, nested repositories, and submodules. In a repository with no `origin` and no local `main` or `master`, the checkout follows the commit the main checkout is on. Failures return fixed messages (details go to the server log), and a reset is refused while any subagent `task` is running.

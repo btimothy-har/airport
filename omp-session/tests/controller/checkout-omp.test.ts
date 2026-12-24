@@ -226,7 +226,7 @@ export default function (pi: { on: (ev: string, fn: (e: Record<string, unknown>,
 		const okResult = partsOf(turns[3].messages.at(-1))[0];
 		expect(okResult?.is_error ?? false).toBe(false);
 		expect(resultText(okResult)).toBe(
-			`reset controller checkout to main (${v2Sha.slice(0, 7)}); discarded 1 tracked, 1 untracked`,
+			`reset controller checkout to ${v2Sha.slice(0, 7)}; discarded 1 tracked, 1 untracked`,
 		);
 		expect(gitHead(checkout)).toBe(v2Sha);
 		expect(fs.readFileSync(path.join(checkout, "README.md"), "utf8")).toBe("v2\n");

@@ -78,13 +78,13 @@ describe("controller updates view flight-id matching", () => {
 			{
 				counts: { total: 4, updates: 2, messages: 0, conditions: 2 },
 				updates: [
-					{ id: 5, ticket_id: 3, state: "new", kind: "filed", author: `${controller.space}/owl-1@t9`, author_flight_id: "fl_0000000000000099", author_tower_id: "tw_other", text: "", closed_as: null, at: now },
+					{ id: 5, ticket_id: 3, state: "new", kind: "filed", author: `${controller.space}/owl-1@t9`, author_flight_id: "fl_0000000000000099", author_callsign: "owl-1", author_tower_id: "tw_other", text: "", closed_as: null, at: now },
 					{ id: 6, ticket_id: 4, state: "ready", kind: "release_session_end", author: "program", text: "the flight was closed", closed_as: null, at: now },
 				],
 				messages: [],
 				conditions: [
-					{ flight_id: "fl_0000000000000002", flight_terminal: "stale@t0", condition: "blocked" },
-					{ flight_id: "fl_0000000000000001", flight_terminal: "owl-1@t7", condition: "error" },
+					{ flight_id: "fl_0000000000000002", callsign: "stale", terminal: "t0", condition: "blocked" },
+					{ flight_id: "fl_0000000000000001", callsign: "owl-1", terminal: "t7", condition: "error" },
 				],
 				cursor: 6,
 				message_cursor: 0,

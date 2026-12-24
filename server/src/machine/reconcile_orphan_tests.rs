@@ -2,7 +2,7 @@ use super::tests::{reg, seed_ticket, setup, snap, snap_for, ticket_state};
 use super::{OrphanHolder, release_orphan_holder};
 use crate::store::{internal, now_ms};
 use airport_machine::{StreamEvent, TerminalState};
-use airport_protocol::{Callsign, FlightId};
+use airport_protocol::FlightId;
 use rusqlite::params;
 
 fn holder_of(deps: &super::ReconcileDeps, tw: &str, cs: &str, term: &str) -> OrphanHolder {
@@ -19,7 +19,6 @@ fn holder_of(deps: &super::ReconcileDeps, tw: &str, cs: &str, term: &str) -> Orp
         .unwrap();
     OrphanHolder {
         flight_id: FlightId::new(fid),
-        callsign: Callsign::new(cs),
         terminal: term.into(),
     }
 }
@@ -34,7 +33,10 @@ fn orphan_holder_guards_and_release() {
     let h_f2 = holder_of(&deps, "t1", "f2", "p2");
     for (ev, snap_at) in [
         (StreamEvent::Disconnected, None),
-        (snap_for("p2", "f2", TerminalState::Live), None),
+        (
+            snap_for("p2", h_f2.flight_id.as_str(), TerminalState::Live),
+            None,
+        ),
         (snap("p1", TerminalState::Finished), Some(now_ms() - 60_000)),
     ] {
         deps.feed.apply_for_test(ev);

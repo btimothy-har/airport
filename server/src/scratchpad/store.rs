@@ -24,7 +24,7 @@ pub const MAX_REASON: usize = 200;
 pub const MAX_IMPORT_ID: i64 = (1_i64 << 53) - 1;
 
 pub const SCRATCHPAD_DDL: &str = "
-CREATE TABLE IF NOT EXISTS scratchpad_entries (
+CREATE TABLE scratchpad_entries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     tower_id TEXT NOT NULL REFERENCES towers(id) ON DELETE RESTRICT,
     text TEXT NOT NULL,
@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS scratchpad_entries (
     reason TEXT,
     evidence TEXT
 );
-CREATE INDEX IF NOT EXISTS idx_scratchpad_entries_tower ON scratchpad_entries (tower_id);";
+CREATE INDEX idx_scratchpad_entries_tower ON scratchpad_entries (tower_id);";
 
 const SELECT_COLS: &str = "id, tower_id, text, at, standing_rule, struck_at, reason, evidence";
 

@@ -12,7 +12,7 @@ use std::io::Write;
 use std::path::Path;
 
 pub const TOKENS_DDL: &str = "
-CREATE TABLE IF NOT EXISTS tokens (
+CREATE TABLE tokens (
     token_id TEXT PRIMARY KEY,
     token_hash TEXT NOT NULL UNIQUE,
     role TEXT NOT NULL CHECK (role IN ('human', 'controller', 'pilot')),
@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS tokens (
     created_at INTEGER NOT NULL,
     CHECK ((role = 'human' AND agent_id IS NULL) OR (role IN ('controller', 'pilot') AND agent_id IS NOT NULL))
 );
-CREATE INDEX IF NOT EXISTS idx_tokens_agent_id ON tokens (agent_id) WHERE agent_id IS NOT NULL;";
+CREATE INDEX idx_tokens_agent_id ON tokens (agent_id) WHERE agent_id IS NOT NULL;";
 pub type RevokedTokens = Vec<(String, Option<String>)>;
 
 #[derive(Debug, Clone)]

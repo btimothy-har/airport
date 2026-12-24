@@ -185,8 +185,6 @@ describe("read-only tower status endpoint", () => {
 		const ctrl = await mintToken(url, humanToken, "controller", t1);
 		const pilot1 = await mintToken(url, humanToken, "pilot", t1, "f1", "p1");
 		const pilot2 = await mintToken(url, humanToken, "pilot", t1, "f2", "p2");
-		standIn.sendLabels("p1", { "airport.tower": t1, "airport.flight": "f1" });
-		standIn.sendLabels("p2", { "airport.tower": t1, "airport.flight": "f2" });
 
 		// Configure place settings so we can verify place inclusion/redaction.
 		expect(
@@ -200,6 +198,7 @@ describe("read-only tower status endpoint", () => {
 
 		// f1: live, working, active plan, holds a claimed ticket.
 		const f1Id = await putFlight(url, humanToken, t1, "f1", "p1");
+		standIn.sendLabels("p1", { "airport.tower": t1, "airport.flight": f1Id });
 		await req(`${url}/api/v1/towers/${t1}/sessions`, pilot1, {
 			method: "POST",
 			body: JSON.stringify({ terminal: "p1", run_id: "r1", omp_session_id: "omp-f1" }),
@@ -227,7 +226,8 @@ describe("read-only tower status endpoint", () => {
 		).toBe(200);
 
 		// Both flights are live; the machine-only marks must not appear in status.
-		await putFlight(url, humanToken, t1, "f2", "p2");
+		const f2Id = await putFlight(url, humanToken, t1, "f2", "p2");
+		standIn.sendLabels("p2", { "airport.tower": t1, "airport.flight": f2Id });
 		await req(`${url}/api/v1/towers/${t1}/sessions`, pilot2, {
 			method: "POST",
 			body: JSON.stringify({ terminal: "p2", run_id: "r2" }),
@@ -341,7 +341,7 @@ describe("read-only tower status endpoint", () => {
 		expect(st.body.queue.ready.map((t) => t.id)).toEqual([tReady.body.id, tAssigned.body.id]);
 		expect(st.body.queue.fresh.map((t) => t.id)).toEqual([tNew.body.id]);
 		expect(st.body.queue.done.map((t) => t.id)).toEqual([tDone.body.id]);
-		expect(st.body.queue.done[0]!.done_by).toBe(`${t1}/f1@p1`);
+		expect(st.body.queue.done[0]!.done_by).toBe("f1");
 	});
 
 	test("status enforces tower isolation, redacts place for pilot, and inbox include_status=true embeds matching status", async () => {

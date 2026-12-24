@@ -23,7 +23,7 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
  *
  * Exceptions: a flight plan refusal (`why`, 400/409), a scratchpad rule refusal (400/404/409), a ticket rule refusal
  * (400/403/409), and a machine refusal (400/403/404/409 or
- * `herdr_unavailable`/`herdr_app_error`/`herdr_error`/`worktree_failed`/`launch_failed`/`fetch_failed`) carry the server's own rule/program text passed through `scrub(...)`. Scratchpad and ticket
+ * `herdr_unavailable`/`herdr_app_error`/`herdr_error`/`worktree_failed`/`launch_failed`) carry the server's own rule/program text passed through `scrub(...)` (checkout reset maps every code to fixed words). Scratchpad and ticket
  * refusals echo no agent text; plan refusals may quote the caller's own step IDs.
  */
 export function fixedServerErrorMessage(error: ClientError): string {

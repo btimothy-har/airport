@@ -90,8 +90,8 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		await setSnapshot(
 			standIn.standIn,
 			[
-				{ address: "t-keep", state: "live", labels: { "airport.tower": tw1, "airport.flight": "keep-1" }, status: { app: "omp", state: "idle" } },
-				{ address: "t-stale", state: "live", labels: { "airport.tower": tw1, "airport.flight": "other-9" }, status: { app: "omp", state: "idle" } },
+				{ address: "t-keep", state: "live", labels: { "airport.tower": tw1, "airport.flight": keepId }, status: { app: "omp", state: "idle" } },
+				{ address: "t-stale", state: "live", labels: { "airport.tower": tw1, "airport.flight": "stale-1" }, status: { app: "omp", state: "idle" } },
 				{ address: "t-bare", state: "live", labels: {}, status: { app: "omp", state: "idle" } },
 			],
 			2,
@@ -152,9 +152,9 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		expect(tkRivalBefore.ticket.assigned_flight_id).toBe(rivalId);
 
 		// Push foreign terminals BEFORE t-target so waiting on t-target's activity proves all three events are applied in order.
-		standIn.standIn.sendStarted("t-holder", { app: "omp", state: "idle" }, Date.now(), { "airport.tower": "other-tw", "airport.flight": "other-1" });
+		standIn.standIn.sendStarted("t-holder", { app: "omp", state: "idle" }, Date.now(), { "airport.tower": tw1, "airport.flight": "holder-1" });
 		standIn.standIn.sendStarted("t-rival", { app: "omp", state: "idle" }, Date.now(), {});
-		standIn.standIn.sendStarted("t-target", { app: "omp", state: "idle" }, Date.now(), { "airport.tower": tw1, "airport.flight": "target-1" });
+		standIn.standIn.sendStarted("t-target", { app: "omp", state: "idle" }, Date.now(), { "airport.tower": tw1, "airport.flight": targetId });
 		await waitFor(
 			async () =>
 				(await readJson<TowerStatusResponse>(await fetch(`${srv.url}/api/v1/towers/${tw1}/status`, { headers: hdrs(human) })))
@@ -211,8 +211,8 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { agent_id: await flightAgentId(srv, tw1, owlId), terminal: "t-owl", run_id: "r1" });
 		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { agent_id: await flightAgentId(srv, tw1, sentinelId), terminal: "t-sentinel", run_id: "r1" });
 		// Push foreign t-owl BEFORE labelled t-sentinel; waiting on sentinel-1 proves t-owl is in TerminalTable without triggering reconcile_snapshot.
-		standIn.standIn.sendStarted("t-owl", { app: "omp", state: "blocked" }, Date.now(), { "airport.tower": tw1, "airport.flight": "other-9" });
-		standIn.standIn.sendStarted("t-sentinel", { app: "omp", state: "working" }, Date.now(), { "airport.tower": tw1, "airport.flight": "sentinel-1" });
+		standIn.standIn.sendStarted("t-owl", { app: "omp", state: "blocked" }, Date.now(), { "airport.tower": tw1, "airport.flight": "owl-1" });
+		standIn.standIn.sendStarted("t-sentinel", { app: "omp", state: "working" }, Date.now(), { "airport.tower": tw1, "airport.flight": sentinelId });
 		await waitFor(
 			async () =>
 				(await readJson<TowerStatusResponse>(await fetch(`${srv.url}/api/v1/towers/${tw1}/status`, { headers: hdrs(human) })))
@@ -228,7 +228,7 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		const inbox = await readJson<ControllerInboxResponse>(
 			await fetch(`${srv.url}/api/v1/towers/${tw1}/inbox`, { headers: hdrs(human) }),
 		);
-		expect(inbox.conditions.filter(c => c.flight_terminal === "owl-1@t-owl")).toEqual([]);
+		expect(inbox.conditions.filter(c => c.callsign === "owl-1" && c.terminal === "t-owl")).toEqual([]);
 	}, 15_000);
 
 	test("new and start omit parent when the stored controller terminal carries foreign labels", async () => {

@@ -302,6 +302,23 @@ impl LaunchHarness {
         .unwrap()
         .id
     }
+
+    pub(crate) fn seed_closed_flight(
+        &self,
+        tower_id: &str,
+        callsign: &str,
+        terminal: &str,
+    ) -> FlightId {
+        self.state
+            .store
+            .with_conn(|c| {
+                let (fid, _) = crate::tickets::test_support::seed_flight_with_agent(
+                    c, tower_id, callsign, terminal, true,
+                )?;
+                Ok(FlightId::new(fid))
+            })
+            .unwrap()
+    }
     pub(crate) fn spec(&self) -> LaunchSpec<'_> {
         let mut s = LaunchSpec::new("repo-a", &self.main, Some(&self.worktree));
         s.wait_timeout = Duration::from_secs(2);
@@ -309,35 +326,18 @@ impl LaunchHarness {
         s
     }
 
-    pub(crate) fn seed_claimed_ticket(&self, ticket_id: i64, holder: &str) {
+    pub(crate) fn seed_claimed_ticket(&self, ticket_id: i64, flight_id: &FlightId) {
         let main_s = self.main.to_string_lossy().into_owned();
-        let (tower_id, rest) = holder.split_once('/').expect("holder tower/callsign@term");
-        let (callsign, term) = rest.split_once('@').expect("holder callsign@term");
         self.state
             .store
             .with_conn(|c| {
-                let found: Option<String> = c
+                let aid: String = c
                     .query_row(
-                        "SELECT a.id FROM flights f
-                         JOIN agents a ON a.flight_id = f.id AND a.kind = 'pilot'
-                         JOIN agent_state ast ON ast.agent_id = a.id
-                         WHERE f.tower_id = ?1 AND f.callsign = ?2 AND ast.terminal = ?3",
-                        rusqlite::params![tower_id, callsign, term],
+                        "SELECT id FROM agents WHERE flight_id = ?1 AND kind = 'pilot'",
+                        rusqlite::params![flight_id.as_str()],
                         |r| r.get(0),
                     )
-                    .ok();
-                let aid = if let Some(aid) = found {
-                    aid
-                } else {
-                    let has_open: bool = c
-                        .query_row(
-                            "SELECT EXISTS(SELECT 1 FROM flights f JOIN flight_state fs ON fs.flight_id = f.id AND fs.status = 'open' WHERE f.tower_id = ?1 AND f.callsign = ?2)",
-                            rusqlite::params![tower_id, callsign],
-                            |r| r.get(0),
-                        )
-                        .unwrap_or(false);
-                    crate::tickets::test_support::seed_flight_with_agent(c, tower_id, callsign, term, !has_open)?.1
-                };
+                    .map_err(internal)?;
                 c.execute(
                     "INSERT INTO tickets (id, place_key, title, body, state, holder_kind, holding_agent_id, filed_by_kind, filed_by_agent_id, created_at, updated_at)
                      VALUES (?1, ?2, 'T', 'B', 'claimed', 'flight', ?3, 'human', NULL, 1000, 1000)",

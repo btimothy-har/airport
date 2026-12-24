@@ -257,6 +257,8 @@ pub struct TicketUpdate {
     pub author_agent_id: Option<AgentId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author_tower_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_callsign: Option<crate::ids::Callsign>,
     #[cfg_attr(feature = "openapi", schema(max_length = 8000))]
     pub text: String,
     pub closed_as: Option<CloseReason>,

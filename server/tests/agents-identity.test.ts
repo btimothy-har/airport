@@ -205,7 +205,7 @@ describe("agents identity, uniqueness, and nullable terminal", () => {
 			method: "POST",
 			headers: { ...bearer(token), "content-type": "application/json" },
 			body: JSON.stringify({
-				conditions: [{ flight_id: flight.id, flight_terminal: "owl-10@term-10", condition: "unregistered" }],
+				conditions: [{ flight_id: flight.id, callsign: "owl-10", terminal: "term-10", condition: "unregistered" }],
 			}),
 		});
 		expect(ackRes.status).toBe(200);
@@ -213,7 +213,7 @@ describe("agents identity, uniqueness, and nullable terminal", () => {
 		const ctrlBefore = (await (
 			await fetch(`${url}/api/v1/towers/${tower.id}/controller`, { headers: bearer(token) })
 		).json()) as ControllerState;
-		expect(ctrlBefore.conditions).toEqual([{ flight_id: flight.id, flight_terminal: "owl-10@term-10", condition: "unregistered" }]);
+		expect(ctrlBefore.conditions).toEqual([{ flight_id: flight.id, callsign: "owl-10", terminal: "term-10", condition: "unregistered" }]);
 
 		const moveRes = await fetch(`${url}/api/v1/towers/${tower.id}/flights/${flight.id}`, {
 			method: "PUT",
@@ -230,7 +230,7 @@ describe("agents identity, uniqueness, and nullable terminal", () => {
 		const inboxAfter = (await (
 			await fetch(`${url}/api/v1/towers/${tower.id}/inbox`, { headers: bearer(token) })
 		).json()) as ControllerInboxResponse;
-		expect(inboxAfter.conditions).toContainEqual({ flight_id: flight.id, flight_terminal: "owl-10@term-11", condition: "unregistered" });
+		expect(inboxAfter.conditions).toContainEqual({ flight_id: flight.id, callsign: "owl-10", terminal: "term-11", condition: "unregistered" });
 	});
 
 	test("inbox condition ack requires flight_id and sticks after the flight terminal changes", async () => {
@@ -255,7 +255,7 @@ describe("agents identity, uniqueness, and nullable terminal", () => {
 			method: "POST",
 			headers: { ...bearer(token), "content-type": "application/json" },
 			body: JSON.stringify({
-				conditions: [{ flight_terminal: "wren-10@term-wren-1", condition: "unregistered" }],
+				conditions: [{ callsign: "wren-10", terminal: "term-wren-1", condition: "unregistered" }],
 			}),
 		});
 		expect(missingId.status).toBe(400);
@@ -271,7 +271,7 @@ describe("agents identity, uniqueness, and nullable terminal", () => {
 			method: "POST",
 			headers: { ...bearer(token), "content-type": "application/json" },
 			body: JSON.stringify({
-				conditions: [{ flight_id: flight.id, flight_terminal: "wren-10@term-wren-1", condition: "unregistered" }],
+				conditions: [{ flight_id: flight.id, callsign: "wren-10", terminal: "term-wren-1", condition: "unregistered" }],
 			}),
 		});
 		expect(ackRes.status).toBe(200);

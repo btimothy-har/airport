@@ -137,7 +137,7 @@ pub fn try_fetch_default_branch(
     place: &Repo,
 ) -> Result<Option<DefaultBranchTarget>, FetchError> {
     match try_with_repo_fetch_lock(&place.main, || {
-        resolve_default_branch_locked(ctx, place).map(ResolvedDefaultBranch::into_target)
+        resolve_default_branch_locked(ctx, place, true).map(ResolvedDefaultBranch::into_target)
     }) {
         Some(res) => res.map(Some),
         None => Ok(None),
@@ -147,6 +147,7 @@ pub fn try_fetch_default_branch(
 pub(super) fn resolve_default_branch_locked(
     ctx: &CopyContext<'_>,
     place: &Repo,
+    allow_head_fallback: bool,
 ) -> Result<ResolvedDefaultBranch, FetchError> {
     let git = Git {
         ctx,
@@ -165,6 +166,21 @@ pub(super) fn resolve_default_branch_locked(
                     target_sha: sha.into(),
                 });
             }
+        }
+        if allow_head_fallback {
+            let rev = git.run(&["rev-parse", "--verify", "HEAD^{commit}"]);
+            let sha = rev.stdout.trim();
+            if rev.code == 0 && is_commit_oid(sha) {
+                return Ok(ResolvedDefaultBranch {
+                    branch: String::new(),
+                    target_ref: sha.into(),
+                    target_sha: sha.into(),
+                });
+            }
+            return Err(FetchError::no_default_branch(format!(
+                "{} has no origin, no local main or master branch, and no commit on HEAD to start from",
+                place.main.display()
+            )));
         }
         return Err(FetchError::no_default_branch(format!(
             "{} has no origin and no local main or master branch to start from",

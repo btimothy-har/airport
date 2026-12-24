@@ -111,7 +111,7 @@ async function setupContractWorld() {
 	expect(owlRes.status).toBe(201);
 	const owlId = owlRes.body.id;
 	const owlAgentId = owlRes.body.pilot_agent_id;
-	standIn.sendLabels("t1", { "herdr.tab": "tab-1", "airport.tower": towerId, "airport.flight": "owl-1" });
+	standIn.sendLabels("t1", { "herdr.tab": "tab-1", "airport.tower": towerId, "airport.flight": owlId });
 
 	const jayRes = await api<{ id: string }>(srv, ctrl, "POST", `/api/v1/towers/${towerId}/flights`, flightPayload("jay-2", "t2", wtJay));
 	expect(jayRes.status).toBe(201);

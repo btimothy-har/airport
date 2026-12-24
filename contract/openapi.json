@@ -5882,18 +5882,19 @@
         "type": "object",
         "required": [
           "flight_id",
-          "flight_terminal",
+          "callsign",
+          "terminal",
           "condition"
         ],
         "properties": {
+          "callsign": {
+            "$ref": "#/components/schemas/Callsign"
+          },
           "condition": {
             "$ref": "#/components/schemas/FlightCondition"
           },
           "flight_id": {
             "$ref": "#/components/schemas/FlightId"
-          },
-          "flight_terminal": {
-            "type": "string"
           },
           "hold_number": {
             "type": [
@@ -5901,6 +5902,9 @@
               "null"
             ],
             "format": "int64"
+          },
+          "terminal": {
+            "type": "string"
           }
         }
       },
@@ -7216,14 +7220,21 @@
           "condition"
         ],
         "properties": {
+          "callsign": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Callsign"
+              }
+            ]
+          },
           "condition": {
             "$ref": "#/components/schemas/InboxCondition"
           },
           "flight_id": {
             "$ref": "#/components/schemas/FlightId"
-          },
-          "flight_terminal": {
-            "type": "string"
           },
           "hold_number": {
             "type": [
@@ -7231,6 +7242,12 @@
               "null"
             ],
             "format": "int64"
+          },
+          "terminal": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -10181,6 +10198,16 @@
               },
               {
                 "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
+          "author_callsign": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Callsign"
               }
             ]
           },

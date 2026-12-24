@@ -226,6 +226,7 @@ export function toNewsEntry(u: ServerTicketUpdate): LogEntry<LogKind> & { id: nu
 		at: u.at,
 		author: u.author,
 		...(u.author_flight_id ? { authorFlightId: u.author_flight_id } : {}),
+		...(u.author_callsign ? { authorCallsign: u.author_callsign } : {}),
 		...(u.author_tower_id ? { authorTowerId: u.author_tower_id } : {}),
 		kind,
 		text: u.text,
