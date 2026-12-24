@@ -38,10 +38,10 @@ async function startStandIn(home: string, initialTerms: StandInTerm[]) {
 				if (!line) continue;
 				const req = JSON.parse(line) as { id: number; method: string };
 				if (req.method === "hello") {
-					socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { generation: 1, core: { id: "c1", name: "standin" } } })}\n`);
+					socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { generation: 1, core: { id: "c1", name: "standin"} } })}\n`);
 				} else if (req.method === "events.subscribe") {
 					active = socket;
-					socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { seq, terminals: wire } })}\n`);
+					socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { seq, terminals: wire} })}\n`);
 					connected.resolve();
 				}
 			}
@@ -56,7 +56,7 @@ async function startStandIn(home: string, initialTerms: StandInTerm[]) {
 		sockPath,
 		waitConnected: () => connected.promise,
 		sendLabels: (terminal: string, labels: Record<string, string>) => {
-			active?.write(`${JSON.stringify({ jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "labels", data: { labels } } })}\n`);
+			active?.write(`${JSON.stringify({ jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "labels", data: { labels} } })}\n`);
 		},
 	};
 }
@@ -80,7 +80,7 @@ async function readJson<T>(res: Response): Promise<T> {
 
 async function setupTower(srv: RunningServer, flights: Array<[string, string]>): Promise<{ tw1: string; flightIds: Record<string, string> }> {
 	const place = fs.mkdtempSync(path.join(srv.home, "repo-"));
-	const towerRes = await post(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: place, folder: place });
+	const towerRes = await post(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: place });
 	expect(towerRes.status).toBe(201);
 	const tw1 = (await readJson<{ id: string }>(towerRes)).id;
 	const flightIds: Record<string, string> = {};
@@ -151,7 +151,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/park", () =
 		expect((await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/owl-2/park`, human)).status).toBe(409);
 		expect((await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/wren-4/park`, human)).status).toBe(409);
 		const emptyPlace = fs.mkdtempSync(path.join(srv.home, "ended-"));
-		const tw2Res = await post(`${srv.url}/api/v1/towers`, human, { place_key: emptyPlace, folder: emptyPlace });
+		const tw2Res = await post(`${srv.url}/api/v1/towers`, human, { place_key: emptyPlace });
 		expect(tw2Res.status).toBe(201);
 		const tw2 = (await readJson<{ id: string }>(tw2Res)).id;
 		expect((await post(`${srv.url}/api/v1/towers/${tw2}/end`, human, {})).status).toBe(200);

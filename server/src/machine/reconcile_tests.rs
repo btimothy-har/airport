@@ -54,7 +54,7 @@ pub(super) fn setup() -> (PathBuf, ReconcileDeps, broadcast::Receiver<ServerEven
     let store = Arc::new(
         Store::open_for_test(&dir.join("airport.db"), &dir, StoreConfig::default()).unwrap(),
     );
-    let sql = "INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('t1', '/tmp/p1', '/tmp/p1', '', 1000);
+    let sql = "INSERT INTO towers (id, place_key, label, created_at) VALUES ('t1', '/tmp/p1', '', 1000);
                INSERT INTO tower_state (tower_id, ended_at) VALUES ('t1', NULL);
                INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES ('ag_00000000000000c1', 't1', NULL, 'controller', 1000);
                INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab) VALUES ('ag_00000000000000c1', 0, 1000, NULL, NULL, NULL);";
@@ -156,7 +156,7 @@ fn ensure_test_flight(
         return found;
     }
     let _ = c.execute(
-        "INSERT OR IGNORE INTO towers (id, place_key, folder, label, created_at) VALUES (?1, '/tmp/p1', '/tmp/p1', '', 1000)",
+        "INSERT OR IGNORE INTO towers (id, place_key, label, created_at) VALUES (?1, '/tmp/p1', '', 1000)",
         params![tower_id],
     );
     let _ = c.execute(
@@ -181,8 +181,8 @@ pub(super) fn seed_ticket(deps: &ReconcileDeps, holder: &str, assigned_to: Optio
                 }
             });
             c.execute(
-                "INSERT INTO tickets (place_key, place_label, title, body, state, holder_kind, holding_flight_id, holding_agent_id, assigned_flight_id, filed_by_kind, filed_by_agent_id, created_at, updated_at)
-                 VALUES ('/tmp/p1', 'p1', 't', 'b', 'claimed', 'flight', ?1, ?2, ?3, 'human', NULL, 1000, 1000)",
+                "INSERT INTO tickets (place_key, title, body, state, holder_kind, holding_flight_id, holding_agent_id, assigned_flight_id, filed_by_kind, filed_by_agent_id, created_at, updated_at)
+                 VALUES ('/tmp/p1', 't', 'b', 'claimed', 'flight', ?1, ?2, ?3, 'human', NULL, 1000, 1000)",
                 params![hfid, haid, afid],
             )
             .map_err(internal)?;

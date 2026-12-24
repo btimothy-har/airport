@@ -33,7 +33,7 @@ async function setupTower(f: CliFixture) {
 	const sp = f.world.space("sp1", f.repo);
 	const ctrlTerm = sp.tabs[0].terminals[0];
 	const admin = createClient({ baseUrl: f.server!.url, tokenFile: f.server!.humanTokenFile });
-	const towerId = (await admin.agents.createTower({ workspace_id: "sp1", place_key: f.placeKey, folder: f.repo, label: "alpha" })).id;
+	const towerId = (await admin.agents.createTower({ workspace_id: "sp1", place_key: f.placeKey, label: "alpha" })).id;
 	await admin.agents.updateTower(towerId, {
 		space_folder: f.repo,
 		repo: { key: f.placeKey, label: "alpha", main: f.repo },

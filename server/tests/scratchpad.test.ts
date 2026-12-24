@@ -95,7 +95,7 @@ async function setupWorld() {
 	const db = new Database(path.join(home, "airport.db"));
 	try {
 		db.exec(
-			`INSERT INTO towers (id, place_key, folder, label, created_at) VALUES ('t1', '/work/t1', '/work/t1', 't1', 1), ('t2', '/work/t2', '/work/t2', 't2', 1), ('t3', '/work/t3', '/work/t3', 't3', 1);
+			`INSERT INTO towers (id, place_key, label, created_at) VALUES ('t1', '/work/t1', 't1', 1), ('t2', '/work/t2', 't2', 1), ('t3', '/work/t3', 't3', 1);
 			 INSERT INTO tower_state (tower_id, ended_at) VALUES ('t1', NULL), ('t2', NULL), ('t3', NULL);
 			 INSERT INTO agents (id, tower_id, flight_id, kind, created_at) VALUES
 			   ('ag_ctrl_t1', 't1', NULL, 'controller', 1),
@@ -141,7 +141,6 @@ async function seedTower(
 ): Promise<string> {
 	const { res, body } = await postJson(url, "/api/v1/towers", human, {
 		place_key: placeKey,
-		folder: placeKey,
 	});
 	expect(res.status).toBe(201);
 	const { id } = body as { id: string };

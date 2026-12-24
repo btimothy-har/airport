@@ -63,7 +63,7 @@ pub(crate) fn seed_test_world(
     for (i, (id, place)) in [("t1", place_a), ("t2", place_b)].into_iter().enumerate() {
         let ag = format!("ag_c{:015x}", i + 1);
         conn.execute(
-            "INSERT INTO towers (id, place_key, folder, label, created_at) VALUES (?1, ?2, ?2, '', 1000)",
+            "INSERT INTO towers (id, place_key, label, created_at) VALUES (?1, ?2, '', 1000)",
             params![id, place],
         )
         .map_err(internal)?;

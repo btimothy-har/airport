@@ -38,7 +38,6 @@ describe("session names", () => {
 
 		const homeTower = (await controller.server!.admin.agents.createTower({
 			place_key: `${ALPHA.main}/home`,
-			folder: ALPHA.main,
 			label: "~",
 		})).id;
 		const home = await boot({ ...CONTROLLER_ENV, AIRPORT_SPACE: homeTower }, { server: { running: controller.server!.running } });

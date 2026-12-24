@@ -45,7 +45,7 @@ describe("flight", () => {
 		}
 	};
 
-	test("new posts to the machine flights route with optional id, repo and effort, ignores caller abort, preserves scrubbed refusals, and hides 500 details", async () => {
+	test("new posts to the machine flights route with optional callsign, repo and effort, ignores caller abort, preserves scrubbed refusals, and hides 500 details", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const tool = controller.tools.find(found => found.name === "flight")!;
 		const suffix = `/api/v1/machine/towers/${controller.space}/flights`;
@@ -67,8 +67,8 @@ describe("flight", () => {
 			expect(seen).toEqual([
 				{ url, method: "POST", body: { title: "Ticket panel", charter }, aborted: false },
 				{ url, method: "POST", body: { title: "T", charter: "c" }, aborted: false },
-				{ url, method: "POST", body: { id: "parser", title: "Parser", charter: "c", repo: BRAVO.main, effort: "hi" }, aborted: false },
-				{ url, method: "POST", body: { id: " a ", title: " t ", charter: " c ", repo: "  ", effort: "lo" }, aborted: false },
+				{ url, method: "POST", body: { callsign: "parser", title: "Parser", charter: "c", repo: BRAVO.main, effort: "hi" }, aborted: false },
+				{ url, method: "POST", body: { callsign: " a ", title: " t ", charter: " c ", repo: "  ", effort: "lo" }, aborted: false },
 			]);
 
 			reply(() => jsonResponse({ error: "bad_request", message: "title must be one line\u0007" }, 400));
@@ -122,7 +122,7 @@ describe("flight", () => {
 	test("watch takes 0 or a whole number of 5 to 86400, stores it for the controller's workspace, starts no polling timer, and runs no program", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const admin = controller.server!.admin.agents;
-		const otherTower = (await admin.createTower({ place_key: BRAVO.main, folder: BRAVO.main, label: BRAVO.label })).id;
+		const otherTower = (await admin.createTower({ place_key: BRAVO.main, label: BRAVO.label })).id;
 		await admin.updateControllerState(otherTower, { watch_seconds: 33 });
 		await controller.fire("session_start");
 		const live = (): number[] => controller.timers.filter(timer => !timer.cleared).map(timer => timer.ms);
@@ -258,7 +258,7 @@ describe("flight", () => {
 			launched: 1_000,
 			copy: { kind: "full", path: "/tmp/wt-a", branch: "wt/a", base: "main" },
 		});
-		const tid = (await admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "T1", body: "b" })).id;
+		const tid = (await admin.tickets.create({ place_key: ALPHA.main, title: "T1", body: "b" })).id;
 		await admin.tickets.postUpdate(tid, { state: "ready", text: "" });
 
 		const realFetch = globalThis.fetch;

@@ -57,7 +57,6 @@ describe("POST /api/v1/machine/towers/open — refusal, reattach, and choose mod
 		expect(putFlight.status).toBe(200);
 		const filed = await postJson(`${srv.url}/api/v1/tickets`, srv.humanToken, {
 			place_key: repo,
-			place_label: "repo",
 			title: "keep marker",
 			body: "body",
 		});
@@ -129,7 +128,7 @@ describe("POST /api/v1/machine/towers/open — refusal, reattach, and choose mod
 
 		// In-flight claim without recorded controller: refused within 30s, released once >= 30s old.
 		const repoInFlight = initGitRepo(path.join(home, "repo-inflight"));
-		const inflightRes = await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: repoInFlight, folder: repoInFlight });
+		const inflightRes = await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: repoInFlight });
 		expect(inflightRes.status).toBe(201);
 		const inflightId = (await readJson<{ id: string }>(inflightRes)).id;
 		const inflightTok = (await mintTokenFile(srv, { role: "controller", tower_id: inflightId, flight_id: null })).token;

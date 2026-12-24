@@ -7025,7 +7025,6 @@
         "type": "object",
         "required": [
           "place_key",
-          "place_label",
           "title",
           "body"
         ],
@@ -7064,9 +7063,6 @@
           "place_key": {
             "type": "string"
           },
-          "place_label": {
-            "type": "string"
-          },
           "title": {
             "type": "string",
             "maxLength": 120,
@@ -7083,7 +7079,8 @@
               "format": "int64"
             }
           }
-        }
+        },
+        "additionalProperties": false
       },
       "CreateTowerRequest": {
         "type": "object",
@@ -7099,12 +7096,6 @@
               {
                 "$ref": "#/components/schemas/ControllerRecord"
               }
-            ]
-          },
-          "folder": {
-            "type": [
-              "string",
-              "null"
             ]
           },
           "label": {
@@ -8316,6 +8307,16 @@
           "charter"
         ],
         "properties": {
+          "callsign": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Callsign"
+              }
+            ]
+          },
           "charter": {
             "type": "string"
           },
@@ -8329,16 +8330,6 @@
               }
             ]
           },
-          "id": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/Callsign"
-              }
-            ]
-          },
           "repo": {
             "type": [
               "string",
@@ -8348,7 +8339,8 @@
           "title": {
             "type": "string"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "NewFlightResponse": {
         "type": "object",
@@ -10991,7 +10983,6 @@
         "required": [
           "id",
           "place_key",
-          "folder",
           "label",
           "created_at",
           "reports_enabled"
@@ -11017,9 +11008,6 @@
               "null"
             ],
             "format": "int64"
-          },
-          "folder": {
-            "type": "string"
           },
           "id": {
             "type": "string"

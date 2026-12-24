@@ -24,7 +24,7 @@ describe("POST /api/v1/machine/towers/open — auth, validation, plain omp, and 
 	test("enforces human-only auth, fails closed with 503 when disconnected, and rejects bad workspaces or missing folders", async () => {
 		const home = mkHome();
 		const srvOff = await startServer(home, { AIRPORT_HERDR_SOCKET: path.join(home, "missing.sock") });
-		const twRes = await postJson(`${srvOff.url}/api/v1/towers`, srvOff.humanToken, { place_key: "/work/off", folder: "/work/off" });
+		const twRes = await postJson(`${srvOff.url}/api/v1/towers`, srvOff.humanToken, { place_key: "/work/off" });
 		expect(twRes.status).toBe(201);
 		const twId = (await readJson<{ id: string }>(twRes)).id;
 		const putFl = await fetch(`${srvOff.url}/api/v1/towers/${twId}/flights/f1`, {

@@ -232,7 +232,6 @@ mod tests {
                     reports_enabled: false,
                     created_at: 1,
                     label: "repo".into(),
-                    folder: "/tmp/repo".into(),
                     space_folder: None,
                     repo: None,
                     controller: None,

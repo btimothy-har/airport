@@ -60,7 +60,7 @@ describe("the flight's session", () => {
 			expect(await sessionRowOf(flight, flight.space, key)).toMatchObject({ key, terminal, worktree: flight.dir, omp_session_id: "omp-1" });
 		}
 		const second = await boot(FLIGHT_ENV);
-		const otherTower = (await second.server!.admin.agents.createTower({ place_key: `${ALPHA.main}-2`, folder: ALPHA.main, label: ALPHA.label })).id;
+		const otherTower = (await second.server!.admin.agents.createTower({ place_key: `${ALPHA.main}-2`, label: ALPHA.label })).id;
 		const otherFlight = await boot({ ...FLIGHT_ENV, AIRPORT_SPACE: otherTower }, { server: { running: second.server!.running } });
 		await upsertAlphaFlight(otherFlight);
 		const otherKey = sessionKeyOf(otherFlight);
@@ -662,7 +662,6 @@ describe("the flight's session", () => {
 		const flight = await boot(SERVER_FLIGHT_ENV);
 		const created = await flight.server!.admin.tickets.create({
 			place_key: ALPHA.main,
-			place_label: ALPHA.label,
 			title: "T",
 			body: "Body",
 		});
@@ -752,7 +751,6 @@ describe("the flight tool of a flight", () => {
 		]);
 		const otherTower = (await flight.server!.admin.agents.createTower({
 			place_key: `${ALPHA.main}/other`,
-			folder: `${ALPHA.main}/other`,
 			label: "other",
 		})).id;
 		const wrongTower = await boot(

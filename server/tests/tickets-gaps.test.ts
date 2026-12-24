@@ -99,7 +99,7 @@ async function runServeExpectFail(home: string) {
 }
 
 async function mkTower(url: string, tok: string, placeKey = "/work/repo-t1"): Promise<string> {
-	const r = await api<{ id: string }>(url, "/api/v1/towers", "POST", bearer(tok), { place_key: placeKey, folder: placeKey });
+	const r = await api<{ id: string }>(url, "/api/v1/towers", "POST", bearer(tok), { place_key: placeKey });
 	expect(r.status).toBe(201);
 	return r.body.id;
 }
@@ -164,7 +164,7 @@ describe("durability and database open", () => {
 		await mustUpdate(w.url, w.ctrl1, t2.id, { state: "ready", text: "ready" });
 		await mustUpdate(w.url, w.pilot1a, t2.id, { state: "claimed", text: "claimed" });
 
-		const t2Ticket = await mkTicket(w.url, w.pilot2, { place_key: "/work/repo-t2", place_label: "Repo T2", title: "Tower two ticket" });
+		const t2Ticket = await mkTicket(w.url, w.pilot2, { place_key: "/work/repo-t2", title: "Tower two ticket" });
 		expect((await getInbox(w.url, w.ctrl1, w.t1)).body.updates.map(u => [u.ticket_id, u.kind])).toEqual([[t1.id, "filed"]]);
 
 		await stopServer(w.proc);
@@ -299,8 +299,8 @@ describe("reading tickets and places", () => {
 
 	test("listing tickets matches place keys case-sensitively and deduplicates repeated place query params", async () => {
 		const s = await startAt();
-		const upper = await mkTicket(s.url, s.humanToken, { place_key: "/work/Repo-A", place_label: "Upper", title: "U" });
-		const lower = await mkTicket(s.url, s.humanToken, { place_key: "/work/repo-a", place_label: "Lower", title: "L" });
+		const upper = await mkTicket(s.url, s.humanToken, { place_key: "/work/Repo-A", title: "U" });
+		const lower = await mkTicket(s.url, s.humanToken, { place_key: "/work/repo-a", title: "L" });
 
 		expect((await listTickets(s.url, s.humanToken, "?place=/work/Repo-A")).body.tickets.map(r => r.ticket.id)).toEqual([upper.id]);
 		expect((await listTickets(s.url, s.humanToken, "?place=/work/repo-a")).body.tickets.map(r => r.ticket.id)).toEqual([lower.id]);
@@ -314,16 +314,16 @@ describe("reading tickets and places", () => {
 		const w = await setupWorld();
 		expect((await api<TicketPlaceList>(w.url, "/api/v1/tickets/places", "GET", bearer(w.humanToken))).body.places).toEqual([]);
 
-		const closedOnly = await mkTicket(w.url, w.humanToken, { place_key: "/work/z-repo", place_label: "Alpha", title: "Z" });
+		const closedOnly = await mkTicket(w.url, w.humanToken, { place_key: "/work/z-repo", title: "Z" });
 		await mustUpdate(w.url, w.humanToken, closedOnly.id, { state: "closed", text: "drop", closed_as: "dropped" });
-		await mkTicket(w.url, w.ctrl1, { place_key: "/work/a-repo", place_label: "Alpha", title: "A1" });
-		await mkTicket(w.url, w.humanToken, { place_key: "/work/m-repo", place_label: "Beta", title: "M" });
-		await mkTicket(w.url, w.humanToken, { place_key: "/work/a-repo", place_label: "Alpha", title: "A2" });
+		await mkTicket(w.url, w.ctrl1, { place_key: "/work/a-repo", title: "A1" });
+		await mkTicket(w.url, w.humanToken, { place_key: "/work/m-repo", title: "M" });
+		await mkTicket(w.url, w.humanToken, { place_key: "/work/a-repo", title: "A2" });
 
 		expect((await api<TicketPlaceList>(w.url, "/api/v1/tickets/places", "GET", bearer(w.humanToken))).body.places).toEqual([
-			{ key: "/work/a-repo", label: "Alpha" },
-			{ key: "/work/z-repo", label: "Alpha" },
-			{ key: "/work/m-repo", label: "Beta" },
+			{ key: "/work/a-repo", label: "a-repo" },
+			{ key: "/work/m-repo", label: "m-repo" },
+			{ key: "/work/z-repo", label: "z-repo" },
 		]);
 		expect(
 			(await api<TicketPlaceList>(w.url, "/api/v1/tickets/places?filed_by=human", "GET", bearer(w.humanToken))).body.places.map(
@@ -340,8 +340,8 @@ describe("releasing, claiming, and closing", () => {
 	test("single release computes max ready rank + 1 per place when rankless and preserves middle rank and sibling held tickets", async () => {
 		const w = await setupWorld();
 		for (let i = 1; i <= 4; i++) await mkTicket(w.url, w.ctrl1, { title: `A${i}` });
-		const b1 = await mkTicket(w.url, w.ctrl2, { place_key: "/work/repo-t2", place_label: "Repo T2", title: "B1" });
-		const b2 = await mkTicket(w.url, w.ctrl2, { place_key: "/work/repo-t2", place_label: "Repo T2", title: "B2" });
+		const b1 = await mkTicket(w.url, w.ctrl2, { place_key: "/work/repo-t2", title: "B1" });
+		const b2 = await mkTicket(w.url, w.ctrl2, { place_key: "/work/repo-t2", title: "B2" });
 		await mustUpdate(w.url, w.ctrl2, b1.id, { state: "ready", text: "r", rank: 1 });
 		await mustUpdate(w.url, w.ctrl2, b2.id, { state: "ready", text: "r", rank: 2 });
 
@@ -357,7 +357,7 @@ describe("releasing, claiming, and closing", () => {
 		expect((await mustUpdate(w.url, w.pilot1a, 4, { state: "ready", text: "rankless" })).ticket.rank).toBe(6);
 
 		// Rankless release in a place with zero ready rows gets rank 1 despite ready rows in another place.
-		const solo = await mkTicket(w.url, w.humanToken, { place_key: "/work/solo", place_label: "Solo", title: "Solo" });
+		const solo = await mkTicket(w.url, w.humanToken, { place_key: "/work/solo", title: "Solo" });
 		await mustUpdate(w.url, w.humanToken, solo.id, { state: "ready", text: "r" });
 		await mustUpdate(w.url, w.humanToken, solo.id, { state: "claimed", text: "c" });
 		const db2 = new Database(path.join(w.home, "airport.db"));
@@ -415,7 +415,6 @@ describe("releasing, claiming, and closing", () => {
 			const inT2 = i >= 6 && i <= 8;
 			await mkTicket(w.url, w.humanToken, {
 				place_key: inT2 ? "/work/repo-t2" : "/work/repo-t1",
-				place_label: inT2 ? "Repo T2" : "Repo T1",
 				title: `Item ${i}`,
 			});
 			await mustUpdate(w.url, w.humanToken, i, { state: "ready", text: "r", rank: 10 });
@@ -480,7 +479,7 @@ describe("releasing, claiming, and closing", () => {
 		]) {
 			const fl = await mkFlight(url, ctrl1, tower_id, callsign, terminal_key, place_key);
 			const pilot = await mintToken(url, humanToken, { role: "pilot", tower_id, flight_id: fl.id, terminal_key });
-			const t = await mkTicket(url, humanToken, { place_key, place_label: place_key });
+			const t = await mkTicket(url, humanToken, { place_key });
 			await mustUpdate(url, humanToken, t.id, { state: "ready", text: "r" });
 			const claim = await mustUpdate(url, pilot, t.id, { state: "claimed", text: "c" });
 			expect(claim.ticket.holder).toBe(`${tower_id}/${callsign}@${terminal_key}`);
@@ -583,7 +582,6 @@ describe("validation, notes, assignments, and concurrency", () => {
 		const create = (title: string, body: string) =>
 			api<Ticket & ErrBody>(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl1), {
 				place_key: "/work/repo-t1",
-				place_label: "Repo T1",
 				title,
 				body,
 			});
@@ -695,7 +693,6 @@ describe("validation, notes, assignments, and concurrency", () => {
 			Array.from({ length: 8 }, (_, idx) =>
 				api<Ticket>(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl1), {
 					place_key: "/work/repo-t1",
-					place_label: "Repo T1",
 					title: `Concurrent ${idx}`,
 					body: "Details",
 					labels: idx < 6 ? ["fresh-race"] : [],
@@ -729,7 +726,6 @@ describe("grouping, waits, and labels", () => {
 		await mustUpdate(w.url, w.ctrl1, closedParent.id, { state: "closed", text: "drop", closed_as: "dropped" });
 		const underClosed = await api<ErrBody>(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl1), {
 			place_key: "/work/repo-t1",
-			place_label: "Repo T1",
 			title: "Bad child",
 			body: "Details",
 			parent: closedParent.id,
@@ -781,7 +777,6 @@ describe("grouping, waits, and labels", () => {
 		const exact24 = "a".repeat(24);
 		const ok = await api<Ticket>(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl1), {
 			place_key: "/work/repo-t1",
-			place_label: "Repo T1",
 			title: "Label bounds",
 			body: "Details",
 			labels: [exact24, exact24.toUpperCase(), "b1", "B1", "c1", "d1", "e1", "f1", "g1", "h1"],
@@ -800,7 +795,6 @@ describe("grouping, waits, and labels", () => {
 
 		const tooLong = await api<ErrBody>(w.url, "/api/v1/tickets", "POST", bearer(w.ctrl1), {
 			place_key: "/work/repo-t1",
-			place_label: "Repo T1",
 			title: "Long label",
 			body: "Details",
 			labels: ["a".repeat(25)],
@@ -860,12 +854,12 @@ describe("controller news, state, and session rows", () => {
 		expect(t1bInbox.body.cursor).toBeGreaterThan(0);
 
 		// Explicit 0 mark on a fresh tower keeps prior updates in its place unread.
-		const td1 = await mkTicket(w.url, pilot1d, { place_key: "/work/repo-t1d", place_label: "Repo T1D", title: "D1" });
+		const td1 = await mkTicket(w.url, pilot1d, { place_key: "/work/repo-t1d", title: "D1" });
 		expect((await markRead(w.url, ctrl1d, { cursor: 0 }, t1d)).status).toBe(200);
 		expect((await getInbox(w.url, ctrl1d, t1d)).body.updates.map(u => u.ticket_id)).toEqual([td1.id]);
 		// Watch-only followed by markRead preserves watch on t1c.
-		const tc1 = await mkTicket(w.url, pilot1c, { place_key: "/work/repo-t1c", place_label: "Repo T1C", title: "C1" });
-		const tc2 = await mkTicket(w.url, pilot1c, { place_key: "/work/repo-t1c", place_label: "Repo T1C", title: "C2" });
+		const tc1 = await mkTicket(w.url, pilot1c, { place_key: "/work/repo-t1c", title: "C1" });
+		const tc2 = await mkTicket(w.url, pilot1c, { place_key: "/work/repo-t1c", title: "C2" });
 		const uc1 = (await getTicket(w.url, ctrl1c, tc1.id)).body.updates[0]!.id;
 		expect((await patchCtrl(w.url, ctrl1c, { watch_seconds: 60 }, t1c)).status).toBe(200);
 		expect((await markRead(w.url, ctrl1c, { cursor: uc1 }, t1c)).status).toBe(200);

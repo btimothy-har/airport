@@ -48,7 +48,7 @@ async function setupWithHeldPlan(holdKind: "request" | "failed") {
 	const home = mkHome();
 	const srv = await startServer(home); // Herdr intentionally disconnected
 	const place = fs.mkdtempSync(path.join(home, "repo-"));
-	const towerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: place, folder: place });
+	const towerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: place });
 	expect(towerRes.status).toBe(201);
 	const towerId = towerRes.body.id;
 	const mint = (role: "controller" | "pilot", tower_id: string, flight_id: string | null) =>
@@ -155,7 +155,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/plans/{plan_id}/answer", () => 
 		const otherPlace = fs.mkdtempSync(path.join(path.dirname(place), "other-repo-"));
 		const otherTowerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", {
 			place_key: otherPlace,
-			folder: otherPlace,
 		});
 		expect(otherTowerRes.status).toBe(201);
 		const otherTowerId = otherTowerRes.body.id;

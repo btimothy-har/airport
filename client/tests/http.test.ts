@@ -21,7 +21,7 @@ import { cleanupTestServers, mkHome, recordFetch, startServer } from "./helpers.
 afterEach(cleanupTestServers);
 
 async function seedTowerAndFlight(human: AirportClient) {
-	const tower = await human.agents.createTower({ place_key: "/work/t1", folder: "/work/t1" });
+	const tower = await human.agents.createTower({ place_key: "/work/t1" });
 	const flight = await human.agents.upsertFlight(tower.id, "f1", {
 		callsign: "f1",
 		title: "f1",

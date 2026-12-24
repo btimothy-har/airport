@@ -23,7 +23,6 @@ mod tests {
             .create_tower(
                 CreateTowerRequest {
                     place_key: "/tmp/repo".into(),
-                    folder: Some("/tmp/repo".into()),
                     label: None,
                     reports_enabled: None,
                     workspace_id: None,

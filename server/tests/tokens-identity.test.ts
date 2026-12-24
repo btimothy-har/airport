@@ -19,7 +19,7 @@ async function createTower(url: string, tok: string, slug: string) {
 	const res = await fetch(`${url}/api/v1/towers`, {
 		method: "POST",
 		headers: { ...bearer(tok), "content-type": "application/json" },
-		body: JSON.stringify({ place_key: `/work/tok-${slug}`, folder: `/work/tok-${slug}`, label: slug }),
+		body: JSON.stringify({ place_key: `/work/tok-${slug}`, label: slug }),
 	});
 	expect(res.status).toBe(201);
 	const tower = (await res.json()) as { id: string };
@@ -226,7 +226,7 @@ describe("tokens point at agents(id)", () => {
 					} else if (req.method === "terminal.rm") {
 						result = { removed: `t_${seq}` };
 					}
-					socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result })}\n`);
+					socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result})}\n`);
 				}
 			});
 		});
@@ -244,7 +244,7 @@ describe("tokens point at agents(id)", () => {
 				method: "POST",
 				headers: { ...bearer(srv.humanToken), "content-type": "application/json" },
 				body: JSON.stringify({
-					place_key: realRepo, folder: realRepo, label: "alpha",
+					place_key: realRepo, label: "alpha",
 					repo: { key: realRepo, label: "alpha", main: realRepo },
 				}),
 			});
@@ -255,7 +255,7 @@ describe("tokens point at agents(id)", () => {
 			const failed = await fetch(`${srv.url}/api/v1/machine/towers/${towerId}/flights`, {
 				method: "POST",
 				headers: { ...bearer(srv.humanToken), "content-type": "application/json" },
-				body: JSON.stringify({ id: "petrel-7", title: "Failed launch", charter: "Work" }),
+				body: JSON.stringify({ callsign: "petrel-7", title: "Failed launch", charter: "Work" }),
 			});
 			expect(failed.status).toBe(502);
 			expect(capturedToken).toMatch(/^[0-9a-f]{64}$/);
@@ -274,7 +274,7 @@ describe("tokens point at agents(id)", () => {
 			const retried = await fetch(`${srv.url}/api/v1/machine/towers/${towerId}/flights`, {
 				method: "POST",
 				headers: { ...bearer(srv.humanToken), "content-type": "application/json" },
-				body: JSON.stringify({ id: "petrel-7", title: "Retry launch", charter: "Work" }),
+				body: JSON.stringify({ callsign: "petrel-7", title: "Retry launch", charter: "Work" }),
 			});
 			expect(retried.status).toBe(201);
 			const created = (await retried.json()) as { flight: { id: string; callsign: string; status: string } };

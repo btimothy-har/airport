@@ -72,7 +72,6 @@ export function serverTickets(client: AirportClient): TicketsDomain {
 			try {
 				const created = await client.tickets.create({
 					place_key: input.repo,
-					place_label: input.repoLabel,
 					title: input.title,
 					body: input.body,
 					...(input.parent !== undefined ? { parent: input.parent } : {}),

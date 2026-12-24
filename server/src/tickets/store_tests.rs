@@ -153,7 +153,6 @@ fn create_req(place: &str, title: &str) -> CreateTicketRequest {
     CreateTicketRequest {
         id: None,
         place_key: place.into(),
-        place_label: if place == PLACE_A { "alpha" } else { "beta" }.into(),
         title: title.into(),
         body: format!("body for {title}"),
         parent: None,

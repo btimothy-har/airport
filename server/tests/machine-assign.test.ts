@@ -49,7 +49,7 @@ async function startFakeHerdr(sockPath: string, terms: FakeTerm[]): Promise<(ter
 						: req.method === "events.subscribe"
 							? { seq, terminals: terms.map(t => ({ ...t, labels: {}, argv: [], cwd: "/w" })) }
 							: null;
-				if (result) socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result })}\n`);
+				if (result) socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result})}\n`);
 			}
 		});
 	});
@@ -58,7 +58,7 @@ async function startFakeHerdr(sockPath: string, terms: FakeTerm[]): Promise<(ter
 	await ready.promise;
 	servers.push(standIn);
 	return (terminal, labels) => {
-		active?.write(`${JSON.stringify({ jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "labels", data: { labels } } })}\n`);
+		active?.write(`${JSON.stringify({ jsonrpc: "2.0", method: "event", params: { seq: ++seq, terminal, type: "labels", data: { labels} } })}\n`);
 	};
 }
 
@@ -94,7 +94,7 @@ async function setupTower(herdr?: FakeTerm[]) {
 		}
 	}
 	const place = fs.mkdtempSync(path.join(home, "repo-"));
-	const towerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: place, folder: place });
+	const towerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: place });
 	expect(towerRes.status).toBe(201);
 	const towerId = towerRes.body.id;
 	const flightIds = new Map<string, string>();
@@ -121,7 +121,7 @@ async function setupTower(herdr?: FakeTerm[]) {
 		mint("pilot", towerId, "wren-2"),
 	]);
 	const mkTicket = async (state: "new" | "ready" = "ready", placeKey = place) => {
-		const t = await api<Ticket>(srv, srv.humanToken, "POST", "/api/v1/tickets", { place_key: placeKey, place_label: "Repo", title: "Work", body: "Body" });
+		const t = await api<Ticket>(srv, srv.humanToken, "POST", "/api/v1/tickets", { place_key: placeKey, title: "Work", body: "Body" });
 		expect(t.status).toBe(201);
 		if (state === "ready") expect((await api(srv, ctrl, "POST", `/api/v1/tickets/${t.body.id}/updates`, { state: "ready", text: "go" })).status).toBe(201);
 		return t.body.id;
@@ -212,7 +212,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/assign", ()
 		await putFlight("lark-3", "t3", Date.now() - 200_000);
 		await putFlight("hawk-4", "t4");
 		const pilotD = await mint("pilot", towerId, "hawk-4");
-		const tw2Res = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: `${place}-tw2`, folder: `${place}-tw2` });
+		const tw2Res = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: `${place}-tw2` });
 		expect(tw2Res.status).toBe(201);
 		const tw2 = tw2Res.body.id;
 		const otherCtrl = await mint("controller", tw2, null);
