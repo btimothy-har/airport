@@ -319,8 +319,8 @@ mod tests {
                     )
                     .map_err(crate::store::internal)?;
                     tx.execute(
-                        "INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab)
-                         VALUES (?1, 0, ?2, NULL, NULL, NULL)",
+                        "INSERT INTO agent_state (agent_id, since, terminal, tab)
+                         VALUES (?1, ?2, NULL, NULL)",
                         params![cid, now],
                     )
                     .map_err(crate::store::internal)?;
@@ -351,8 +351,8 @@ mod tests {
                         )
                         .map_err(crate::store::internal)?;
                         tx.execute(
-                            "INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab)
-                             VALUES (?1, 0, ?2, NULL, 'p1', NULL)",
+                            "INSERT INTO agent_state (agent_id, since, terminal, tab)
+                             VALUES (?1, ?2, 'p1', NULL)",
                             params![pid, now - 300_000],
                         )
                         .map_err(crate::store::internal)?;

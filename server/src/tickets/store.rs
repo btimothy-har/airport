@@ -38,7 +38,6 @@ CREATE TABLE IF NOT EXISTS tickets (
     filed_by_kind TEXT NOT NULL CHECK (filed_by_kind IN ('agent', 'human', 'program')),
     filed_by_agent_id TEXT REFERENCES agents(id) ON DELETE RESTRICT,
     holder_kind TEXT CHECK (holder_kind IS NULL OR holder_kind IN ('flight', 'controller', 'human')),
-    holding_flight_id TEXT REFERENCES flights(id) ON DELETE RESTRICT,
     holding_agent_id TEXT REFERENCES agents(id) ON DELETE RESTRICT,
     assigned_flight_id TEXT REFERENCES flights(id) ON DELETE RESTRICT,
     claimed_at INTEGER,
@@ -51,18 +50,15 @@ CREATE TABLE IF NOT EXISTS tickets (
         OR (filed_by_kind IN ('human', 'program') AND filed_by_agent_id IS NULL)
     ),
     CHECK (
-        (holder_kind IS NULL AND holding_flight_id IS NULL AND holding_agent_id IS NULL)
-        OR (holder_kind = 'flight' AND holding_flight_id IS NOT NULL AND holding_agent_id IS NOT NULL)
-        OR (holder_kind = 'controller' AND holding_flight_id IS NULL AND holding_agent_id IS NOT NULL)
-        OR (holder_kind = 'human' AND holding_flight_id IS NULL AND holding_agent_id IS NULL)
+        (holder_kind IS NULL AND holding_agent_id IS NULL)
+        OR (holder_kind IN ('flight', 'controller') AND holding_agent_id IS NOT NULL)
+        OR (holder_kind = 'human' AND holding_agent_id IS NULL)
     )
 );
 CREATE INDEX IF NOT EXISTS idx_tickets_place_state_rank ON tickets (place_key, state, rank, id);
 CREATE INDEX IF NOT EXISTS idx_tickets_parent ON tickets (parent);
 CREATE INDEX IF NOT EXISTS idx_tickets_filed_by_agent
     ON tickets (filed_by_agent_id) WHERE filed_by_agent_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_tickets_holding_flight
-    ON tickets (holding_flight_id) WHERE holding_flight_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_tickets_holding_agent
     ON tickets (holding_agent_id) WHERE holding_agent_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_tickets_assigned_flight
