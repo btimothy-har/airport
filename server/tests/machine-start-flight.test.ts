@@ -59,8 +59,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		await standIn.waitConnected();
 		const h2 = srv2.humanToken;
 		const tw2a = await createTower(srv2, h2, { place_key: repo2 });
-		const endedPlace = fs.mkdtempSync(path.join(home2, "ended-"));
-		const tw2b = await createTower(srv2, h2, { place_key: endedPlace });
 		standIn.standIn.setNextSnapshot([
 			{ address: "t1", state: "live", labels: { "airport.tower": tw2a, "airport.flight": "hawk-1" }, status: { app: "omp", state: "idle" } },
 			{ address: "t2", state: "live", labels: { "airport.tower": tw2a, "airport.flight": "owl-2" }, status: null },
@@ -68,7 +66,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		]);
 		standIn.standIn.dropClient();
 		await standIn.standIn.waitConnected(2);
-		expect((await post(`${srv2.url}/api/v1/towers/${tw2b}/end`, h2, {})).status).toBe(200);
 
 		expect((await post(`${srv2.url}/api/v1/machine/towers/${tw2a}/flights/hawk-1/start`, h2)).status).toBe(400);
 		const missTower = await post(`${srv2.url}/api/v1/machine/towers/missing/flights/${hawkId}/start`, h2);
@@ -77,9 +74,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		const missFlight = await post(`${srv2.url}/api/v1/machine/towers/${tw2a}/flights/fl_0000000000000000/start`, h2);
 		expect(missFlight.status).toBe(404);
 		expect((await readJson<{ message: string }>(missFlight)).message).toBe("no flight fl_0000000000000000");
-		const ended = await post(`${srv2.url}/api/v1/machine/towers/${tw2b}/flights/${hawkId}/start`, h2);
-		expect(ended.status).toBe(409);
-		expect((await readJson<{ message: string }>(ended)).message).toBe(`tower '${tw2b}' has ended`);
 
 		const hawkId2a = await putFlight(srv2, tw2a, repo2, "hawk-1", "t1", wt2);
 		await post(`${srv2.url}/api/v1/towers/${tw2a}/sessions`, h2, {

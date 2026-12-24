@@ -5,10 +5,10 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 pub use airport_protocol::{
-    ControllerRecord, CreateTowerRequest, EndTowerResponse, FolderClaim,
-    FolderClaimConflictResponse, FolderClaimHolder, FolderClaimListResponse, Tower,
-    TowerListResponse, TowerStatusFlight, TowerStatusPlanSummary, TowerStatusQueue,
-    TowerStatusResponse, TowerStatusTicketRef, UpdateTowerRequest,
+    ControllerRecord, CreateTowerRequest, FolderClaim, FolderClaimConflictResponse,
+    FolderClaimHolder, FolderClaimListResponse, Tower, TowerListResponse, TowerStatusFlight,
+    TowerStatusPlanSummary, TowerStatusQueue, TowerStatusResponse, TowerStatusTicketRef,
+    UpdateTowerRequest,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

@@ -3,7 +3,6 @@ pub mod folder_claim;
 pub mod give_tower;
 pub mod old_files;
 pub mod open;
-pub mod tower_lock;
 pub mod tower_store;
 
 #[cfg(test)]

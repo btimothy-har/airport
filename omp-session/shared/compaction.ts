@@ -74,7 +74,9 @@ export function registerCompactionCheckpoints(s: AirportSession): void {
 		const shortCut = truncateCodePoints(rawShort, MAX_SHORT_SUMMARY_CHARS);
 		const summaryTruncated = summaryCut.truncated || shortCut.truncated;
 		const flightId = value("AIRPORT_FLIGHT_ID");
+		const sessionId = s.sessionId?.trim();
 		const req: CreateCompactionCheckpointRequest = {
+			...(sessionId ? { session_id: sessionId } : {}),
 			...(role === "flight" && /^fl_[0-9a-f]{16}$/.test(flightId) ? { flight_id: flightId } : {}),
 			compaction_entry_id: compactionEntryId,
 			...(firstKept ? { first_kept_entry_id: firstKept } : {}),
