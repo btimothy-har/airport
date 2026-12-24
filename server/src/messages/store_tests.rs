@@ -99,25 +99,25 @@ fn schema_enforces_sender_kind_and_sender_nullability() {
         .with_conn(|conn| {
             assert!(
                 conn.execute(
-                    "INSERT INTO messages (tower_id, sender_kind, sender_agent_id, recipient_agent_id, text, at)
-                     VALUES (?1, 'program', ?2, ?3, 'hi', 1)",
-                    params![w.tower_id, w.owl_agent.as_str(), w.ctrl_agent.as_str()],
+                    "INSERT INTO messages (sender_kind, sender_agent_id, recipient_agent_id, text, at)
+                     VALUES ('program', ?1, ?2, 'hi', 1)",
+                    params![w.owl_agent.as_str(), w.ctrl_agent.as_str()],
                 )
                 .is_err()
             );
             assert!(
                 conn.execute(
-                    "INSERT INTO messages (tower_id, sender_kind, sender_agent_id, recipient_agent_id, text, at)
-                     VALUES (?1, 'pilot', NULL, ?2, 'hi', 1)",
-                    params![w.tower_id, w.ctrl_agent.as_str()],
+                    "INSERT INTO messages (sender_kind, sender_agent_id, recipient_agent_id, text, at)
+                     VALUES ('pilot', NULL, ?1, 'hi', 1)",
+                    params![w.ctrl_agent.as_str()],
                 )
                 .is_err()
             );
             assert!(
                 conn.execute(
-                    "INSERT INTO messages (tower_id, sender_kind, sender_agent_id, recipient_agent_id, text, at)
-                     VALUES (?1, 'unknown', ?2, ?3, 'hi', 1)",
-                    params![w.tower_id, w.owl_agent.as_str(), w.ctrl_agent.as_str()],
+                    "INSERT INTO messages (sender_kind, sender_agent_id, recipient_agent_id, text, at)
+                     VALUES ('unknown', ?1, ?2, 'hi', 1)",
+                    params![w.owl_agent.as_str(), w.ctrl_agent.as_str()],
                 )
                 .is_err()
             );

@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS agents (
         OR (kind IN ('pilot', 'checker') AND flight_id IS NOT NULL)
     )
 );
+CREATE INDEX IF NOT EXISTS idx_agents_tower ON agents (tower_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_tower_controller ON agents (tower_id) WHERE kind = 'controller';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_flight_pilot ON agents (flight_id) WHERE kind = 'pilot';
 CREATE INDEX IF NOT EXISTS idx_agents_flight_kind ON agents (flight_id, kind) WHERE flight_id IS NOT NULL;

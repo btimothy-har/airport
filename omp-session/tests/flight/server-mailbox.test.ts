@@ -118,11 +118,10 @@ function insertDirectRow(
 			);
 		}
 		const row = db
-			.query<{ id: number }, [string, string, string, string, string, string, number, number]>(
-				"INSERT INTO deliveries (tower_id, recipient_agent_id, kind, sender_kind, sender_agent_id, nonce, payload_json, state, expect_report, created_at, expires_at) VALUES (?, ?, 'direct', ?, ?, ?, ?, 'pending', 0, ?, ?) RETURNING id",
+			.query<{ id: number }, [string, string, string, string, string, number, number]>(
+				"INSERT INTO deliveries (recipient_agent_id, kind, sender_kind, sender_agent_id, nonce, payload_json, state, expect_report, created_at, expires_at) VALUES (?, 'direct', ?, ?, ?, ?, 'pending', 0, ?, ?) RETURNING id",
 			)
 			.get(
-				opts.towerId,
 				opts.recipientAgentId,
 				senderKind,
 				senderAgentId,

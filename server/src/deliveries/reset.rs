@@ -21,14 +21,13 @@ pub(crate) fn reset_claimed_plan_check_deliveries_tx(
     let mut ids = tx
         .prepare(
             "UPDATE deliveries SET state = 'pending', claimed_at = NULL
-             WHERE tower_id = ?1 AND recipient_agent_id = ?2 AND kind = ?4
-               AND state = 'claimed' AND expires_at > ?3
+             WHERE recipient_agent_id = ?1 AND kind = ?3
+               AND state = 'claimed' AND expires_at > ?2
              RETURNING id",
         )
         .map_err(internal)?
         .query_map(
             params![
-                tower_id,
                 recipient_agent_id.as_str(),
                 at,
                 kind_to_str(DeliveryKind::PlanCheck)
