@@ -2,8 +2,8 @@
 
 use crate::contract::{ControllerCheckoutErrorKind, ControllerCheckoutUpdatedData};
 use airport_machine::copies::{
-    CheckoutStatus, CopyContext, RandomUuid, Repo, inspect_checkout_status, read_checkout_head,
-    try_fetch_default_branch,
+    CheckoutStatus, CopyContext, FetchErrorKind, RandomUuid, Repo, inspect_checkout_status,
+    read_checkout_head, try_fetch_default_branch,
 };
 use airport_machine::host::{ProcessEnv, SystemClock, user_shell};
 use airport_machine::run::SystemRunner;
@@ -53,7 +53,10 @@ impl CheckoutProbe for SystemCheckoutProbe {
         match try_fetch_default_branch(&ctx, repo) {
             Ok(None) => RepoProbeResult::Skipped,
             Err(err) => {
-                let kind = classify_fetch_error(&err.message);
+                let kind = match err.kind {
+                    FetchErrorKind::NoDefaultBranch => ControllerCheckoutErrorKind::NoDefaultBranch,
+                    FetchErrorKind::FetchFailed => ControllerCheckoutErrorKind::FetchFailed,
+                };
                 RepoProbeResult::Outcomes(
                     checkouts
                         .iter()
@@ -95,12 +98,6 @@ pub struct Transition {
     pub log_detail: Option<String>,
 }
 
-pub fn validate_commit_oid(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    ((trimmed.len() == 40 || trimmed.len() == 64) && trimmed.bytes().all(|b| b.is_ascii_hexdigit()))
-        .then(|| trimmed.to_string())
-}
-
 pub fn validate_branch_name(raw: &str) -> Option<String> {
     if raw.is_empty()
         || raw.len() > MAX_BRANCH_BYTES
@@ -128,14 +125,6 @@ pub fn validate_branch_name(raw: &str) -> Option<String> {
     Some(raw.to_string())
 }
 
-pub fn classify_fetch_error(message: &str) -> ControllerCheckoutErrorKind {
-    if message.contains("no default branch") || message.contains("no local main or master") {
-        ControllerCheckoutErrorKind::NoDefaultBranch
-    } else {
-        ControllerCheckoutErrorKind::FetchFailed
-    }
-}
-
 pub fn transition(
     prev: Option<&Cache>,
     tower_id: &str,
@@ -146,21 +135,7 @@ pub fn transition(
     match outcome {
         ProbeOutcome::Status(s) => {
             let valid_branch = validate_branch_name(&s.branch);
-            let (Some(head), Some(target)) =
-                (validate_commit_oid(&s.head), validate_commit_oid(&s.target))
-            else {
-                return transition(
-                    prev,
-                    tower_id,
-                    checkout_path,
-                    ProbeOutcome::CheckoutUnreadable {
-                        branch: s.branch,
-                        target: s.target,
-                        detail: "invalid commit oid returned by checkout status".into(),
-                    },
-                    next_seq,
-                );
-            };
+            let (head, target) = (s.head, s.target);
             if head == target {
                 let emit = matches!(prev, Some(Cache::Moved(_) | Cache::Failed(_))).then(|| {
                     ControllerCheckoutUpdatedData {
@@ -226,7 +201,7 @@ pub fn transition(
                 tower_id: tower_id.into(),
                 checkout_path: checkout_path.into(),
                 branch: None,
-                head: head.as_deref().and_then(validate_commit_oid),
+                head,
                 target: None,
                 ahead: 0,
                 behind: 0,
@@ -245,7 +220,7 @@ pub fn transition(
             detail,
         } => {
             let valid_branch = validate_branch_name(&branch);
-            let valid_target = validate_commit_oid(&target);
+            let valid_target = Some(target);
             if matches!(
                 prev,
                 Some(Cache::Failed(p))

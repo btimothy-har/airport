@@ -11,6 +11,40 @@ pub struct DefaultBranchTarget {
     pub target_sha: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FetchErrorKind {
+    FetchFailed,
+    NoDefaultBranch,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FetchError {
+    pub kind: FetchErrorKind,
+    pub message: String,
+}
+
+impl FetchError {
+    fn failed(message: impl Into<String>) -> Self {
+        Self {
+            kind: FetchErrorKind::FetchFailed,
+            message: message.into(),
+        }
+    }
+
+    fn no_default_branch(message: impl Into<String>) -> Self {
+        Self {
+            kind: FetchErrorKind::NoDefaultBranch,
+            message: message.into(),
+        }
+    }
+}
+
+impl From<FetchError> for CopyError {
+    fn from(err: FetchError) -> Self {
+        CopyError::new(err.message)
+    }
+}
+
 pub(super) struct ResolvedDefaultBranch {
     pub(super) branch: String,
     pub(super) target_ref: String,
@@ -43,14 +77,17 @@ fn is_missing_remote_ref(stderr: &str) -> bool {
     stderr.contains("couldn't find remote ref")
 }
 
-fn ask_remote_default_branch(git: &Git<'_>, quiet: &[(&str, String)]) -> Result<String, CopyError> {
+fn ask_remote_default_branch(
+    git: &Git<'_>,
+    quiet: &[(&str, String)],
+) -> Result<String, FetchError> {
     let asked = git.exec(
         &["ls-remote", "--symref", "origin", "HEAD"],
         Some(NET_TIMEOUT),
         quiet,
     );
     if asked.code != 0 {
-        return Err(CopyError::new(format!(
+        return Err(FetchError::failed(format!(
             "git ls-remote --symref origin HEAD failed: {}",
             first_line(&asked.stderr)
         )));
@@ -61,7 +98,9 @@ fn ask_remote_default_branch(git: &Git<'_>, quiet: &[(&str, String)]) -> Result<
         .find_map(|l| l.strip_prefix("ref: refs/heads/")?.strip_suffix("\tHEAD"))
         .unwrap_or("");
     if branch.is_empty() {
-        return Err(CopyError::new("origin has no default branch to start from"));
+        return Err(FetchError::no_default_branch(
+            "origin has no default branch to start from",
+        ));
     }
     Ok(branch.to_string())
 }
@@ -96,7 +135,7 @@ fn run_default_fetch(git: &Git<'_>, branch: &str, quiet: &[(&str, String)]) -> C
 pub fn try_fetch_default_branch(
     ctx: &CopyContext<'_>,
     place: &Repo,
-) -> Result<Option<DefaultBranchTarget>, CopyError> {
+) -> Result<Option<DefaultBranchTarget>, FetchError> {
     match try_with_repo_fetch_lock(&place.main, || {
         resolve_default_branch_locked(ctx, place).map(ResolvedDefaultBranch::into_target)
     }) {
@@ -108,7 +147,7 @@ pub fn try_fetch_default_branch(
 pub(super) fn resolve_default_branch_locked(
     ctx: &CopyContext<'_>,
     place: &Repo,
-) -> Result<ResolvedDefaultBranch, CopyError> {
+) -> Result<ResolvedDefaultBranch, FetchError> {
     let git = Git {
         ctx,
         dir: &place.main,
@@ -127,13 +166,13 @@ pub(super) fn resolve_default_branch_locked(
                 });
             }
         }
-        return Err(CopyError::new(format!(
+        return Err(FetchError::no_default_branch(format!(
             "{} has no origin and no local main or master branch to start from",
             place.main.display()
         )));
     }
     if remote.code != 0 {
-        return Err(CopyError::new(format!(
+        return Err(FetchError::failed(format!(
             "git remote get-url origin failed: {}",
             first_line(&remote.stderr)
         )));
@@ -177,7 +216,7 @@ pub(super) fn resolve_default_branch_locked(
     }
     if fetched.code != 0 {
         let refspec = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
-        return Err(CopyError::new(format!(
+        return Err(FetchError::failed(format!(
             "git fetch origin {refspec} failed: {}",
             first_line(&fetched.stderr)
         )));
@@ -186,14 +225,14 @@ pub(super) fn resolve_default_branch_locked(
     let target_ref = format!("refs/remotes/origin/{branch}");
     let rev = git.run(&["rev-parse", "--verify", &target_ref]);
     if rev.code != 0 {
-        return Err(CopyError::new(format!(
+        return Err(FetchError::failed(format!(
             "git rev-parse --verify {target_ref} failed: {}",
             first_line(&rev.stderr)
         )));
     }
     let target_sha = rev.stdout.trim().to_string();
     if !is_commit_oid(&target_sha) {
-        return Err(CopyError::new(format!(
+        return Err(FetchError::failed(format!(
             "git rev-parse --verify {target_ref} returned invalid oid: {}",
             first_line(&rev.stdout)
         )));

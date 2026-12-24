@@ -135,23 +135,9 @@ fn transition_sequence_table_covers_fresh_behind_force_back_errors_and_recovery(
             true,
         ),
         (
-            "invalid oid degrades to unreadable",
-            st("main", "not-an-oid", &b, 0, 1),
-            Some(ev(
-                Some("main"),
-                None,
-                Some(&b),
-                0,
-                0,
-                Some(Kind::CheckoutUnreadable),
-                7,
-            )),
-            true,
-        ),
-        (
             "recovery from failure to same commit",
             st("main", &a, &a, 0, 0),
-            Some(ev(Some("main"), Some(&a), Some(&a), 0, 0, None, 8)),
+            Some(ev(Some("main"), Some(&a), Some(&a), 0, 0, None, 7)),
             false,
         ),
     ];

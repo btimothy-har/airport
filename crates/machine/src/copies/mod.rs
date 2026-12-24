@@ -263,7 +263,9 @@ pub fn subfolder_of(root: &Path, target: &Path) -> Option<String> {
 
 pub(crate) fn start_point(ctx: &CopyContext<'_>, place: &Repo) -> Result<String, CopyError> {
     with_repo_fetch_lock(&place.main, || {
-        controller_fetch::resolve_default_branch_locked(ctx, place).map(|r| r.target_ref)
+        controller_fetch::resolve_default_branch_locked(ctx, place)
+            .map(|r| r.target_ref)
+            .map_err(CopyError::from)
     })
 }
 
@@ -405,8 +407,8 @@ pub use controller_reset::{ResetCheckoutError, ResetCheckoutOutcome, reset_contr
 
 mod controller_fetch;
 pub use controller_fetch::{
-    CheckoutStatus, DefaultBranchTarget, inspect_checkout_status, read_checkout_head,
-    try_fetch_default_branch,
+    CheckoutStatus, DefaultBranchTarget, FetchError, FetchErrorKind, inspect_checkout_status,
+    read_checkout_head, try_fetch_default_branch,
 };
 
 mod partial;
