@@ -51,7 +51,7 @@ export interface MachineClient {
 		req: AnswerPlanRequest,
 		opts?: { signal?: AbortSignal },
 	): Promise<AnswerPlanResponse>;
-	/** Deliberately takes no caller `AbortSignal` so cancelling a turn never cuts a checkout reset short or hides what it discarded. */
+	/** Takes no caller `AbortSignal` and no client timeout so the request runs to completion against the server's own step bounds. */
 	resetControllerCheckout(towerId: string): Promise<ResetControllerCheckoutResponse>;
 }
 
@@ -152,7 +152,7 @@ export function createMachineClient(http: HttpClient): MachineClient {
 			return http.request<ResetControllerCheckoutResponse>({
 				method: "POST",
 				path: `/api/v1/machine/towers/${encodeSegment(towerId)}/checkout/reset`,
-				timeoutMs: MACHINE_LONG_TIMEOUT_MS,
+				timeoutMs: null,
 				errorClass: AirportError,
 			});
 		},

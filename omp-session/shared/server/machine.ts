@@ -114,6 +114,9 @@ export function serverMachine(client: AirportClient): MachineDomain {
 				const res = await client.machine.resetControllerCheckout(space);
 				return res.text;
 			} catch (error) {
+				if (error instanceof ClientError && error.code === "internal_error" && error.message.trim() !== "") {
+					throw new AirportError(scrub(error.message.trim()), error.code);
+				}
 				throwMachineError(error);
 			}
 		},

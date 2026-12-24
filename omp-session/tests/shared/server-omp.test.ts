@@ -9,16 +9,8 @@ import { createClient, readUrlFile, type AirportClient } from "../../../client/i
 import { folderPlaceKey } from "../../../core/host/run.ts";
 import { SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
 import { ompBinary } from "../../../testing/extension-rig.ts";
-import {
-	EXTENSION_FLAG,
-	isolatedOmpEnv,
-	mkScratchDir,
-	spawnInteractiveOmp,
-	toolTurns,
-	until,
-	userTexts,
-} from "../../../testing/live-omp.ts";
-import { partsOf, type Reply, resultText, standInProvider } from "../../../testing/provider.ts";
+import { EXTENSION_FLAG, isolatedOmpEnv, mkScratchDir, toolTurns, until } from "../../../testing/live-omp.ts";
+import { partsOf, type ProviderRequest, type Reply, resultText, standInProvider } from "../../../testing/provider.ts";
 import { cleanupTestServers, mintTokenFile, mkHome, type RunningServer, startServer } from "../../../testing/server.ts";
 import { git, gitSandbox } from "../../../testing/world.ts";
 
@@ -26,12 +18,39 @@ const TOWER_LABEL = "team";
 const FLIGHT_ID = "a";
 const TERMINAL = "t1";
 const OUTAGE_NOTICE = "the airport's mailbox: the airport server could not be reached";
+const stripAnsi = (raw: string): string =>
+	raw.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "").replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "");
+const userTexts = (request: ProviderRequest): string[] =>
+	request.messages
+		.filter(m => m.role === "user")
+		.flatMap(m => (typeof m.content === "string" ? [m.content] : partsOf(m).flatMap(p => (p.type === "text" && p.text ? [p.text] : []))));
+async function spawnInteractiveOmp(
+	cwd: string,
+	env: Record<string, string | undefined>,
+	procs: Bun.Subprocess[],
+) {
+	let output = "";
+	const decoder = new TextDecoder();
+	const proc = Bun.spawn([ompBinary(), "--no-session", "--no-title", EXTENSION_FLAG], {
+		cwd,
+		env,
+		terminal: { cols: 160, rows: 40, data: (_terminal, chunk) => void (output += decoder.decode(chunk, { stream: true })) },
+	});
+	procs.push(proc);
+	await until("omp's first terminal title", () => output.includes("\x1b]0;π"));
+	return {
+		screen: () => stripAnsi(output),
+		stop: async () => {
+			proc.kill();
+			await proc.exited;
+		},
+	};
+}
 gitSandbox();
 
 const openProcs: Bun.Subprocess[] = [];
 const openProviders: { stop: () => void }[] = [];
 const scratchDirs: string[] = [];
-
 
 afterEach(async () => {
 	while (openProcs.length) {

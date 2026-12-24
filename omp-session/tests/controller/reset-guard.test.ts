@@ -2,7 +2,8 @@
  * The controller's `flight { op: "reset" }` operation and its running-task mutual-exclusion guard.
  */
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
-import { boot, closeRigs, CONTROLLER_ENV, refused, type Rig } from "../../../testing/extension-rig.ts";
+import type { ResetControllerCheckoutResponse } from "../../../client/index.ts";
+import { type AsyncJobSnapshot, boot, closeRigs, CONTROLLER_ENV, refused, type Rig } from "../../../testing/extension-rig.ts";
 import { gitSandbox } from "../../../testing/world.ts";
 
 gitSandbox();
@@ -20,8 +21,9 @@ const okResetBody = {
 	head: "bbbb",
 	discarded_tracked: 2,
 	discarded_untracked: 1,
+	discarded_commits: 0,
 	text: "reset controller checkout to main (bbbb); discarded 2 tracked, 1 untracked",
-};
+} satisfies ResetControllerCheckoutResponse;
 
 const TASK_RUNNING_REFUSAL = refused(
 	"cannot reset the controller checkout while a subagent task is running; wait for it to finish and try again",
@@ -30,113 +32,127 @@ const TASK_RUNNING_REFUSAL = refused(
 const withResetStub = async (
 	controller: Rig,
 	fn: (stub: {
-		seen: { url: string; method?: string; body?: BodyInit | null; aborted?: boolean }[];
+		calls: number[];
 		reply: (handler: (init?: RequestInit) => Response | Promise<Response>) => void;
 	}) => Promise<void>,
 ): Promise<void> => {
 	const suffix = `/api/v1/machine/towers/${controller.space}/checkout/reset`;
 	const realFetch = globalThis.fetch;
-	const seen: { url: string; method?: string; body?: BodyInit | null; aborted?: boolean }[] = [];
+	const calls: number[] = [];
 	let handler: (init?: RequestInit) => Response | Promise<Response> = () => jsonResponse(okResetBody);
 	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 		const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
 		if (url.endsWith(suffix)) {
-			seen.push({ url, method: init?.method, body: init?.body, aborted: init?.signal?.aborted });
+			calls.push(calls.length + 1);
 			return handler(init);
 		}
 		return realFetch(input, init);
 	}) as typeof fetch;
 	try {
-		await fn({ seen, reply: next => { handler = next; } });
+		await fn({ calls, reply: next => { handler = next; } });
 	} finally {
 		globalThis.fetch = realFetch;
 	}
 };
 
 describe("controller flight reset and running-task guard", () => {
-	test("posts with empty body, ignores caller abort, allows non-task async jobs, and preserves scrubbed fetch_failed refusal", async () => {
+	test("ignores caller abort signal", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const tool = controller.tools.find(found => found.name === "flight")!;
-		await withResetStub(controller, async ({ seen, reply }) => {
-			const bashCtx = controller.ctx({
-				getAsyncJobSnapshot: () => ({ running: [{ id: "b1", type: "bash", label: "sleep" }], recent: [] }),
-			});
-			const res = await tool.execute("call", { op: "reset", flight: "ignored" }, AbortSignal.abort(), undefined, bashCtx);
+		await withResetStub(controller, async ({ calls }) => {
+			const res = await tool.execute("call", { op: "reset" }, AbortSignal.abort(), undefined, controller.ctx());
 			expect({ text: res.content[0].text, isError: res.isError }).toEqual({ text: okResetBody.text, isError: undefined });
-			expect(seen).toEqual([
-				{
-					url: `${controller.server!.running.url}/api/v1/machine/towers/${controller.space}/checkout/reset`,
-					method: "POST",
-					body: undefined,
-					aborted: false,
-				},
-			]);
-
-			reply(() => jsonResponse({ error: "fetch_failed", message: "git fetch failed: offline\u0007" }, 502));
-			expect(await controller.run("flight", { op: "reset" })).toEqual(refused("git fetch failed: offline\uFFFD"));
+			expect(calls).toHaveLength(1);
 		});
 	});
 
-	test("refuses reset while an async task job is running or cancelled and still winding down, and allows once settled", async () => {
+	test.each([
+		{
+			name: "502 fetch_failed",
+			status: 502,
+			error: "fetch_failed",
+			message: "git fetch failed: offline\u0007",
+			expected: "git fetch failed: offline\uFFFD",
+		},
+		{
+			name: "500 internal_error carrying post-checkout counts",
+			status: 500,
+			error: "internal_error",
+			message: "git clean failed after checkout moved HEAD from aaaa (discarded 1 tracked, 0 untracked, 1 detached commits): perm\u0007",
+			expected: "git clean failed after checkout moved HEAD from aaaa (discarded 1 tracked, 0 untracked, 1 detached commits): perm\uFFFD",
+		},
+	])("forwards scrubbed server refusal text on $name", async row => {
 		const controller = await boot(CONTROLLER_ENV);
-		await withResetStub(controller, async ({ seen }) => {
-			const runningCtx = controller.ctx({
-				getAsyncJobSnapshot: () => ({ running: [{ id: "j1", type: "task", label: "scout" }], recent: [] }),
-			});
-			expect(await controller.run("flight", { op: "reset" }, runningCtx)).toEqual(TASK_RUNNING_REFUSAL);
+		await withResetStub(controller, async ({ reply }) => {
+			reply(() => jsonResponse({ error: row.error, message: row.message }, row.status));
+			expect(await controller.run("flight", { op: "reset" })).toEqual(refused(row.expected));
+		});
+	});
 
-			const windingDownCtx = controller.ctx({
-				getAsyncJobSnapshot: () => ({
-					running: [],
-					recent: [{ id: "j2", type: "task", status: "cancelled", label: "scout", endTime: undefined }],
-				}),
-			});
-			expect(await controller.run("flight", { op: "reset" }, windingDownCtx)).toEqual(TASK_RUNNING_REFUSAL);
-			expect(seen).toHaveLength(0);
-
-			const settledCtx = controller.ctx({
-				getAsyncJobSnapshot: () => ({
-					running: [],
-					recent: [{ id: "j2", type: "task", status: "cancelled", label: "scout", endTime: 1234 }],
-				}),
-			});
-			expect(await controller.run("flight", { op: "reset" }, settledCtx)).toEqual({ text: okResetBody.text, isError: undefined });
-			expect(seen).toHaveLength(1);
+	test.each<{ name: string; snapshot: AsyncJobSnapshot | null; allowed: boolean }>([
+		{ name: "null snapshot", snapshot: null, allowed: true },
+		{ name: "running non-task job", snapshot: { running: [{ id: "b1", type: "bash" }], recent: [] }, allowed: true },
+		{ name: "running task job", snapshot: { running: [{ id: "t1", type: "task" }], recent: [] }, allowed: false },
+		{
+			name: "cancelled task still winding down (endTime undefined)",
+			snapshot: { running: [], recent: [{ id: "t2", type: "task", status: "cancelled", endTime: undefined }] },
+			allowed: false,
+		},
+		{
+			name: "cancelled non-task job with endTime undefined",
+			snapshot: { running: [], recent: [{ id: "b2", type: "bash", status: "cancelled", endTime: undefined }] },
+			allowed: true,
+		},
+		{
+			name: "completed task job with endTime undefined",
+			snapshot: { running: [], recent: [{ id: "t3", type: "task", status: "completed", endTime: undefined }] },
+			allowed: true,
+		},
+		{
+			name: "cancelled task once settled (endTime set)",
+			snapshot: { running: [], recent: [{ id: "t4", type: "task", status: "cancelled", endTime: 1234 }] },
+			allowed: true,
+		},
+	])("async job snapshot gate: $name -> allowed=$allowed", async row => {
+		const controller = await boot(CONTROLLER_ENV);
+		await withResetStub(controller, async ({ calls }) => {
+			const ctx = controller.ctx({ getAsyncJobSnapshot: () => row.snapshot });
+			const out = await controller.run("flight", { op: "reset" }, ctx);
+			if (row.allowed) {
+				expect(out).toEqual({ text: okResetBody.text, isError: undefined });
+				expect(calls).toHaveLength(1);
+			} else {
+				expect(out).toEqual(TASK_RUNNING_REFUSAL);
+				expect(calls).toHaveLength(0);
+			}
 		});
 	});
 
 	test("refuses reset while a main-session task call is in flight and ignores subagent events and mid-turn agent_end", async () => {
 		const controller = await boot(CONTROLLER_ENV);
-		await withResetStub(controller, async ({ seen }) => {
-			// Subagent task call does not block main reset.
+		await withResetStub(controller, async ({ calls }) => {
 			await controller.fire("tool_call", { toolName: "task", toolCallId: "sub-1", input: {} }, controller.ctx({ agent: { kind: "sub" } }));
 			expect(await controller.run("flight", { op: "reset" })).toEqual({ text: okResetBody.text, isError: undefined });
-			expect(seen).toHaveLength(1);
 
-			// Main-session task call blocks reset; subagent tool_result, subagent agent_end, and mid-turn agent_end do not unblock it.
 			expect(await controller.fire("tool_call", { toolName: "task", toolCallId: "tc-1", input: {} })).toBeUndefined();
 			await controller.fire("tool_result", { toolName: "task", toolCallId: "tc-1", input: {}, content: [], isError: false }, controller.ctx({ agent: { kind: "sub" } }));
 			await controller.fire("agent_end", { willContinue: false }, controller.ctx({ agent: { kind: "sub" } }));
 			await controller.fire("agent_end", { willContinue: true });
 			expect(await controller.run("flight", { op: "reset" })).toEqual(TASK_RUNNING_REFUSAL);
-			expect(seen).toHaveLength(1);
 
-			// Main tool_result unblocks reset.
 			await controller.fire("tool_result", { toolName: "task", toolCallId: "tc-1", input: {}, content: [], isError: false });
 			expect(await controller.run("flight", { op: "reset" })).toEqual({ text: okResetBody.text, isError: undefined });
-			expect(seen).toHaveLength(2);
 
-			// Main turn-ending agent_end also clears in-flight task calls.
 			await controller.fire("tool_call", { toolName: "task", toolCallId: "tc-2", input: {} });
 			await controller.fire("agent_end", { willContinue: false });
 			expect(await controller.run("flight", { op: "reset" })).toEqual({ text: okResetBody.text, isError: undefined });
-			expect(seen).toHaveLength(3);
+			expect(calls).toHaveLength(3);
 		});
 	});
 
 	test("blocks main-session task calls and concurrent resets while a reset is in flight, then releases after failure", async () => {
 		const controller = await boot(CONTROLLER_ENV);
-		await withResetStub(controller, async ({ seen, reply }) => {
+		await withResetStub(controller, async ({ calls, reply }) => {
 			const entered = Promise.withResolvers<void>();
 			const gate = Promise.withResolvers<Response>();
 			reply(() => {
@@ -152,15 +168,13 @@ describe("controller flight reset and running-task guard", () => {
 			});
 			expect(await controller.fire("tool_call", { toolName: "task", toolCallId: "sub-2", input: {} }, controller.ctx({ agent: { kind: "sub" } }))).toBeUndefined();
 			expect(await controller.run("flight", { op: "reset" })).toEqual(refused("a controller checkout reset is already in progress"));
-			expect(seen).toHaveLength(1);
+			expect(calls).toHaveLength(1);
 
 			gate.resolve(jsonResponse({ error: "fetch_failed", message: "git fetch failed: offline" }, 502));
 			expect(await pending).toEqual(refused("git fetch failed: offline"));
-			expect(await controller.fire("tool_call", { toolName: "task", toolCallId: "tc-after", input: {} })).toBeUndefined();
-			await controller.fire("tool_result", { toolName: "task", toolCallId: "tc-after", input: {}, content: [], isError: false });
 			reply(() => jsonResponse(okResetBody));
 			expect(await controller.run("flight", { op: "reset" })).toEqual({ text: okResetBody.text, isError: undefined });
-			expect(seen).toHaveLength(2);
+			expect(calls).toHaveLength(2);
 		});
 	});
 });

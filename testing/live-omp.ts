@@ -1,19 +1,14 @@
 /**
- * Shared helpers for live pinned-omp tests against a real scratch Rust server.
+ * Helpers shared by live pinned-omp tests against a real scratch Rust server.
  */
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { ompBinary } from "./extension-rig.ts";
 import { partsOf, type ProviderRequest } from "./provider.ts";
 import { cleanHostEnv } from "./server.ts";
 
 const REPO_ROOT = path.join(import.meta.dir, "..");
 export const EXTENSION_FLAG = `--extension=${path.join(REPO_ROOT, "omp-session", "shared", "extension.ts")}`;
-
-/** Removes ANSI CSI and OSC escape sequences so terminal output can be matched as plain text. */
-const stripAnsi = (raw: string): string =>
-	raw.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "").replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "");
 
 /** Polls `holds` until true or 30 s elapses (real PTY/SSE startup requires wall-clock polling). */
 export async function until(what: string, holds: () => boolean | Promise<boolean>): Promise<void> {
@@ -22,14 +17,15 @@ export async function until(what: string, holds: () => boolean | Promise<boolean
 	}
 }
 
-/** Extracts all plain-text blocks from user messages of a provider request. */
-export const userTexts = (request: ProviderRequest): string[] =>
-	request.messages
-		.filter(m => m.role === "user")
-		.flatMap(m => (typeof m.content === "string" ? [m.content] : partsOf(m).flatMap(p => (p.type === "text" && p.text ? [p.text] : []))));
-
 export const toolTurns = (requests: ProviderRequest[]): ProviderRequest[] =>
-	requests.filter(r => r.tools?.length && !userTexts(r).some(t => t.includes("<composer-prediction>")));
+	requests.filter(
+		r =>
+			r.tools?.length &&
+			!r.messages
+				.filter(m => m.role === "user")
+				.flatMap(m => (typeof m.content === "string" ? [m.content] : partsOf(m).flatMap(p => (p.type === "text" && p.text ? [p.text] : []))))
+				.some(t => t.includes("<composer-prediction>")),
+	);
 
 /** Builds an isolated scratch agent/XDG environment so host omp settings and plugins never leak into native runs. */
 export function isolatedOmpEnv(root: string, roleTag: string, providerUrl: string): Record<string, string | undefined> {
@@ -64,28 +60,4 @@ export function mkScratchDir(prefix: string, registry: string[]): string {
 	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 	registry.push(dir);
 	return dir;
-}
-
-/** Spawns a real interactive omp in a PTY and waits for its first terminal title draw. */
-export async function spawnInteractiveOmp(
-	cwd: string,
-	env: Record<string, string | undefined>,
-	openProcs: Bun.Subprocess[],
-) {
-	let output = "";
-	const decoder = new TextDecoder();
-	const proc = Bun.spawn([ompBinary(), "--no-session", "--no-title", EXTENSION_FLAG], {
-		cwd,
-		env,
-		terminal: { cols: 160, rows: 40, data: (_terminal, chunk) => void (output += decoder.decode(chunk, { stream: true })) },
-	});
-	openProcs.push(proc);
-	await until("omp's first terminal title", () => output.includes("\x1b]0;π"));
-	return {
-		screen: () => stripAnsi(output),
-		stop: async () => {
-			proc.kill();
-			await proc.exited;
-		},
-	};
 }
