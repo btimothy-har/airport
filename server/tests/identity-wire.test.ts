@@ -101,8 +101,6 @@ describe("identity fields on the wire", () => {
 			method: "POST",
 			headers: { ...bearer(pilot), "content-type": "application/json" },
 			body: JSON.stringify({
-				session_key: `${towerId}/hawk-3@t-old`,
-				omp_session_id: "omp-hawk",
 				compaction_entry_id: "entry-1",
 				first_kept_entry_id: "entry-2",
 				reason: "threshold",
