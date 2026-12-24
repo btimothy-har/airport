@@ -96,6 +96,21 @@ pub fn place_label_from_key(place_key: &str) -> String {
         .to_string()
 }
 
+/// Derives a ticket's display place label from stored facts: the newest tower's label at
+/// `place_key` (active or ended), else `"~"` for the user's home folder, else the last path segment.
+pub fn derive_place_label(place_key: &str, tower_label: Option<&str>) -> String {
+    if let Some(label) = tower_label.map(str::trim).filter(|s| !s.is_empty()) {
+        return label.to_string();
+    }
+    if let Some(home) =
+        airport_machine::host::user_home_from_env(&airport_machine::host::ProcessEnv)
+        && place_key == airport_machine::claims::folder_place_key(&home)
+    {
+        return "~".to_string();
+    }
+    place_label_from_key(place_key)
+}
+
 /// Mints a globally unique flight identity (`fl_` + 16 lowercase hex digits).
 pub fn mint_flight_id() -> Result<airport_protocol::FlightId, crate::store::StoreError> {
     let mut bytes = [0u8; 8];
