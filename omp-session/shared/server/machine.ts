@@ -7,10 +7,10 @@ import { fixedServerErrorMessage } from "./index.ts";
 
 type MachineDomain = Pick<
 	SessionStore,
-	"sendMessage" | "listMachineSessions" | "assignFlight" | "answerPlan" | "parkFlight" | "closeFlight" | "newFlight" | "startFlight"
+	"sendMessage" | "listMachineSessions" | "assignFlight" | "answerPlan" | "parkFlight" | "closeFlight" | "newFlight" | "startFlight" | "resetControllerCheckout"
 >;
 
-/** Machine route JSON refusals (400/403/404/409 and Herdr/worktree/launch failures) carry server refusal words passed through `scrub`. */
+/** Machine route JSON refusals (400/403/404/409 and Herdr/worktree/launch/fetch failures) carry server refusal words passed through `scrub`. */
 function machineRefusalMessage(error: ClientError): string {
 	if (
 		error.code !== "http_error" &&
@@ -22,7 +22,8 @@ function machineRefusalMessage(error: ClientError): string {
 			error.code === "herdr_app_error" ||
 			error.code === "herdr_error" ||
 			error.code === "worktree_failed" ||
-			error.code === "launch_failed") &&
+			error.code === "launch_failed" ||
+			error.code === "fetch_failed") &&
 		error.message.trim() !== ""
 	) {
 		return scrub(error.message.trim());
@@ -105,6 +106,17 @@ export function serverMachine(client: AirportClient): MachineDomain {
 				const res = await client.machine.startFlight(space, flightId);
 				return res.text;
 			} catch (error) {
+				throwMachineError(error);
+			}
+		},
+		async resetControllerCheckout(space) {
+			try {
+				const res = await client.machine.resetControllerCheckout(space);
+				return res.text;
+			} catch (error) {
+				if (error instanceof ClientError && error.code === "internal_error" && error.message.trim() !== "") {
+					throw new AirportError(scrub(error.message.trim()), error.code);
+				}
 				throwMachineError(error);
 			}
 		},

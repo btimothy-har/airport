@@ -25,6 +25,7 @@ export type AssignFlightRequest = components["schemas"]["AssignFlightRequest"];
 export type AssignFlightResponse = components["schemas"]["AssignFlightResponse"];
 export type AnswerPlanRequest = components["schemas"]["AnswerPlanRequest"];
 export type AnswerPlanResponse = components["schemas"]["AnswerPlanResponse"];
+export type ResetControllerCheckoutResponse = components["schemas"]["ResetControllerCheckoutResponse"];
 
 export interface MachineClient {
 	openTower(req: OpenTowerRequest, opts?: { signal?: AbortSignal }): Promise<OpenTowerResponse>;
@@ -52,6 +53,8 @@ export interface MachineClient {
 		req: AnswerPlanRequest,
 		opts?: { signal?: AbortSignal },
 	): Promise<AnswerPlanResponse>;
+	/** Takes no caller `AbortSignal` and no client timeout so the request runs to completion against the server's own step bounds. */
+	resetControllerCheckout(towerId: string): Promise<ResetControllerCheckoutResponse>;
 }
 
 export function createMachineClient(http: HttpClient): MachineClient {
@@ -143,6 +146,15 @@ export function createMachineClient(http: HttpClient): MachineClient {
 				body: req,
 				signal: opts?.signal,
 				timeoutMs: MACHINE_DELIVERY_TIMEOUT_MS,
+				errorClass: AirportError,
+			});
+		},
+
+		resetControllerCheckout(towerId) {
+			return http.request<ResetControllerCheckoutResponse>({
+				method: "POST",
+				path: `/api/v1/machine/towers/${encodeSegment(towerId)}/checkout/reset`,
+				timeoutMs: null,
 				errorClass: AirportError,
 			});
 		},

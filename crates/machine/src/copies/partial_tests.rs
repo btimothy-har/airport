@@ -215,7 +215,7 @@ fn mid_flight_failures_and_real_hooks_roll_back_cleanly() {
             ("checkout_head", "git") if a.contains(&"checkout") && a.contains(&"HEAD") => {
                 Some(cmd_out(1, "", "fatal: checkout boom\n"))
             }
-            ("rev_parse", "git") if a.contains(&"rev-parse") => {
+            ("rev_parse", "git") if a.contains(&"rev-parse") && a.contains(&"HEAD") => {
                 Some(cmd_out(1, "", "fatal: no head\n"))
             }
             ("symbolic_ref", "git")

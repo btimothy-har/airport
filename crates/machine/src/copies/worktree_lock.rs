@@ -46,6 +46,18 @@ pub(super) fn with_repo_fetch_lock<T>(repo_main: &Path, f: impl FnOnce() -> T) -
     f()
 }
 
+/// Non-blocking variant of `with_repo_fetch_lock`: runs `f` and returns `Some` when the
+/// repository's fetch lock is free, or returns `None` immediately when another fetch holds it.
+pub(super) fn try_with_repo_fetch_lock<T>(repo_main: &Path, f: impl FnOnce() -> T) -> Option<T> {
+    let lock = lock_for(&FETCH_LOCKS, repo_main);
+    let _guard = match lock.try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return None,
+    };
+    Some(f())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
