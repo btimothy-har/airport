@@ -292,6 +292,7 @@ async fn serve() -> Result<(), String> {
     let recovery_task = tokio::spawn(Arc::clone(&plan_checks).recover_on_startup());
     let checkout_watcher = airport_server::machine::CheckoutWatcher::from_env(
         Arc::clone(&store),
+        Arc::clone(&connections),
         events_tx.clone(),
         shutdown_tx.subscribe(),
         request_log.clone(),

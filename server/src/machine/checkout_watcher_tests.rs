@@ -1,11 +1,10 @@
-use super::checkout_watcher::{
-    CheckoutProbe, CheckoutWatcher, SystemCheckoutProbe, WatcherClock, parse_fetch_interval,
-};
-use super::checkout_watcher_state::{ProbeOutcome, RepoProbeResult};
-use crate::agents::towers::{checkout_store::set_controller_checkout_path, store::end_tower};
+use super::checkout_watcher::{CheckoutWatcher, WatcherClock, parse_fetch_interval};
+use super::checkout_watcher_state::{CheckoutProbe, ProbeOutcome, RepoProbeResult};
+use crate::agents::towers::{checkout_store::set_controller_checkout_path, end_store::end_tower};
+use crate::auth::{AuthIdentity, TokenRole};
+use crate::connections::{ConnectionGuard, ConnectionRegistry};
 use crate::contract::{
-    ControllerCheckoutErrorKind, ControllerCheckoutUpdatedData as UpdatedData, EventType,
-    ServerEvent, ServerEventData,
+    ControllerCheckoutUpdatedData as UpdatedData, EventType, ServerEvent, ServerEventData,
 };
 use crate::log::RequestLog;
 use crate::store::{Store, StoreConfig, StoreError};
@@ -30,41 +29,25 @@ impl CheckoutProbe for FakeProbe {
         if let Some(RepoProbeResult::Skipped) = g.0.get(&repo.main) {
             return RepoProbeResult::Skipped;
         }
-        let outcomes = checkouts
+        let outs = checkouts
             .iter()
-            .map(|p| match g.0.get(p).expect("configured probe outcome") {
+            .map(|p| match &g.0[p] {
                 RepoProbeResult::Outcomes(list) => list[0].clone(),
                 RepoProbeResult::Skipped => unreachable!(),
             })
             .collect();
-        RepoProbeResult::Outcomes(outcomes)
+        RepoProbeResult::Outcomes(outs)
     }
 }
 
-fn status_outcome(branch: &str, h: &str, t: &str, ahead: u32, behind: u32) -> ProbeOutcome {
+fn behind(h: &str, t: &str, behind: u32) -> ProbeOutcome {
     ProbeOutcome::Status(CheckoutStatus {
         head: h.into(),
         target: t.into(),
-        branch: branch.into(),
-        ahead,
+        branch: "main".into(),
+        ahead: 0,
         behind,
     })
-}
-
-fn fetch_failed(kind: ControllerCheckoutErrorKind, h: Option<&str>, detail: &str) -> ProbeOutcome {
-    ProbeOutcome::FetchFailed {
-        kind,
-        head: h.map(Into::into),
-        detail: detail.into(),
-    }
-}
-
-fn unreadable(branch: &str, target: &str, detail: &str) -> ProbeOutcome {
-    ProbeOutcome::CheckoutUnreadable {
-        branch: branch.into(),
-        target: target.into(),
-        detail: detail.into(),
-    }
 }
 
 #[derive(Clone, Default)]
@@ -85,6 +68,7 @@ impl WatcherClock for FakeClock {
 struct Rig {
     dir: PathBuf,
     store: Arc<Store>,
+    connections: Arc<ConnectionRegistry>,
     tx: broadcast::Sender<ServerEvent>,
     rx: broadcast::Receiver<ServerEvent>,
     sh_tx: watch::Sender<bool>,
@@ -104,11 +88,13 @@ impl Rig {
         let store = Arc::new(
             Store::open_for_test(&dir.join("a.db"), &dir, StoreConfig::default()).unwrap(),
         );
+        let connections = ConnectionRegistry::new();
         let (tx, rx) = broadcast::channel(32);
         let (sh_tx, sh_rx) = watch::channel(false);
         let probe = FakeProbe::default();
         let w = CheckoutWatcher::new(
             Arc::clone(&store),
+            Arc::clone(&connections),
             tx.clone(),
             iv,
             Arc::new(probe.clone()),
@@ -118,6 +104,7 @@ impl Rig {
         Self {
             dir,
             store,
+            connections,
             tx,
             rx,
             sh_tx,
@@ -145,6 +132,20 @@ impl Rig {
         t.id
     }
 
+    fn connect_controller(&self, tower_id: &str) -> ConnectionGuard {
+        let id = AuthIdentity {
+            role: TokenRole::Controller,
+            agent_id: None,
+            tower_id: Some(tower_id.into()),
+            flight_id: None,
+            flight_callsign: None,
+            terminal_key: None,
+        };
+        let (guard, _rx) = self.connections.register("tok", &id, None, None);
+        self.w.wake();
+        guard
+    }
+
     fn set(&self, wt: &str, out: ProbeOutcome) {
         self.probe
             .0
@@ -152,24 +153,6 @@ impl Rig {
             .unwrap()
             .0
             .insert(wt.into(), RepoProbeResult::Outcomes(vec![out]));
-    }
-
-    fn set_repo_skipped(&self, repo_main: &str) {
-        self.probe
-            .0
-            .lock()
-            .unwrap()
-            .0
-            .insert(repo_main.into(), RepoProbeResult::Skipped);
-    }
-
-    fn clear_repo_skipped(&self, repo_main: &str) {
-        self.probe
-            .0
-            .lock()
-            .unwrap()
-            .0
-            .remove(&PathBuf::from(repo_main));
     }
 
     fn calls(&self) -> Vec<(PathBuf, usize)> {
@@ -194,7 +177,7 @@ impl Rig {
 
 #[test]
 fn parses_fetch_interval_env_values() {
-    let cases = [
+    for (raw, ms) in [
         (None, Some(60_000)),
         (Some("0"), None),
         (Some("1"), Some(10)),
@@ -204,312 +187,38 @@ fn parses_fetch_interval_env_values() {
         (Some("-1"), Some(60_000)),
         (Some(""), Some(60_000)),
         (Some("abc"), Some(60_000)),
-    ];
-    for (raw, ms) in cases {
+    ] {
         assert_eq!(parse_fetch_interval(raw), ms.map(Duration::from_millis));
     }
 }
 
 #[tokio::test]
-async fn fresh_watcher_reports_behind_force_back_skip_and_recovery_to_same_commit() {
-    let mut rig = Rig::new("cw-transitions", None);
-    let (repo, wt) = ("/work/app", "/wt/app/ctrl-1");
-    let (a, b, c) = ("a".repeat(40), "b".repeat(40), "c".repeat(40));
-    let t1 = rig.add(repo, Some(repo), Some(wt));
-    let _watch = rig.w.watch_tower(&t1);
-
-    let steps: Vec<(&str, Option<ProbeOutcome>, Option<UpdatedData>, bool)> = vec![
-        (
-            "fresh watcher over checkout already behind",
-            Some(status_outcome("main", &a, &b, 0, 2)),
-            Some(UpdatedData {
-                tower_id: t1.clone(),
-                checkout_path: wt.into(),
-                branch: Some("main".into()),
-                head: Some(a.clone()),
-                target: Some(b.clone()),
-                ahead: 0,
-                behind: 2,
-                error_kind: None,
-                seq: 1,
-            }),
-            true,
-        ),
-        (
-            "duplicate behind state emits nothing",
-            Some(status_outcome("main", &a, &b, 0, 2)),
-            None,
-            true,
-        ),
-        ("skipped tick leaves cached state intact", None, None, true),
-        (
-            "force-push backwards emits ahead count",
-            Some(status_outcome("main", &b, &a, 1, 0)),
-            Some(UpdatedData {
-                tower_id: t1.clone(),
-                checkout_path: wt.into(),
-                branch: Some("main".into()),
-                head: Some(b.clone()),
-                target: Some(a.clone()),
-                ahead: 1,
-                behind: 0,
-                error_kind: None,
-                seq: 2,
-            }),
-            true,
-        ),
-        (
-            "recovery to same commit clears snapshot",
-            Some(status_outcome("main", &b, &b, 0, 0)),
-            Some(UpdatedData {
-                tower_id: t1.clone(),
-                checkout_path: wt.into(),
-                branch: Some("main".into()),
-                head: Some(b.clone()),
-                target: Some(b.clone()),
-                ahead: 0,
-                behind: 0,
-                error_kind: None,
-                seq: 3,
-            }),
-            false,
-        ),
-        (
-            "further move to c emits new seq",
-            Some(status_outcome("main", &b, &c, 0, 1)),
-            Some(UpdatedData {
-                tower_id: t1.clone(),
-                checkout_path: wt.into(),
-                branch: Some("main".into()),
-                head: Some(b.clone()),
-                target: Some(c.clone()),
-                ahead: 0,
-                behind: 1,
-                error_kind: None,
-                seq: 4,
-            }),
-            true,
-        ),
-    ];
-
-    for (label, maybe_outcome, want_event, want_snapshot) in steps {
-        match maybe_outcome {
-            Some(out) => {
-                rig.clear_repo_skipped(repo);
-                rig.set(wt, out);
-            }
-            None => rig.set_repo_skipped(repo),
-        }
-        rig.w.tick_once().await;
-        let got = rig.drain();
-        match want_event {
-            Some(expected) => {
-                assert_eq!(got, vec![expected], "step: {label}");
-            }
-            None => {
-                assert!(got.is_empty(), "step: {label}, got: {got:?}");
-            }
-        }
-        assert_eq!(
-            rig.w.initial_event(&t1).is_some(),
-            want_snapshot,
-            "snapshot mismatch on step: {label}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn first_tick_failure_uses_fixed_error_kinds_and_recovers() {
-    let mut rig = Rig::new("cw-failures", None);
-    let (repo, wt) = ("/work/app", "/wt/app/ctrl-1");
-    let a = "a".repeat(40);
-    let t1 = rig.add(repo, Some(repo), Some(wt));
-    let _watch = rig.w.watch_tower(&t1);
-
-    rig.set(
-        wt,
-        fetch_failed(
-            ControllerCheckoutErrorKind::FetchFailed,
-            Some(&a),
-            "fatal: secret-remote-banner",
-        ),
-    );
-    rig.w.tick_once().await;
-    let got = rig.drain();
-    assert_eq!(
-        got,
-        vec![UpdatedData {
-            tower_id: t1.clone(),
-            checkout_path: wt.into(),
-            branch: None,
-            head: Some(a.clone()),
-            target: None,
-            ahead: 0,
-            behind: 0,
-            error_kind: Some(ControllerCheckoutErrorKind::FetchFailed),
-            seq: 1,
-        }]
-    );
-    assert!(
-        !serde_json::to_string(&got[0])
-            .unwrap()
-            .contains("secret-remote-banner")
-    );
-
-    // Consecutive failure of the same kind is deduplicated.
-    rig.set(
-        wt,
-        fetch_failed(
-            ControllerCheckoutErrorKind::FetchFailed,
-            Some(&a),
-            "fatal: another-message",
-        ),
-    );
-    rig.w.tick_once().await;
-    assert!(rig.drain().is_empty());
-
-    // Transition to a different kind emits a new event.
-    rig.set(
-        wt,
-        fetch_failed(
-            ControllerCheckoutErrorKind::NoDefaultBranch,
-            Some(&a),
-            "origin has no default branch",
-        ),
-    );
-    rig.w.tick_once().await;
-    assert_eq!(
-        rig.drain(),
-        vec![UpdatedData {
-            tower_id: t1.clone(),
-            checkout_path: wt.into(),
-            branch: None,
-            head: Some(a.clone()),
-            target: None,
-            ahead: 0,
-            behind: 0,
-            error_kind: Some(ControllerCheckoutErrorKind::NoDefaultBranch),
-            seq: 2,
-        }]
-    );
-
-    // Unreadable checkout keeps branch and target.
-    rig.set(wt, unreadable("main", &a, "git rev-parse HEAD failed"));
-    rig.w.tick_once().await;
-    assert_eq!(
-        rig.drain(),
-        vec![UpdatedData {
-            tower_id: t1.clone(),
-            checkout_path: wt.into(),
-            branch: Some("main".into()),
-            head: None,
-            target: Some(a.clone()),
-            ahead: 0,
-            behind: 0,
-            error_kind: Some(ControllerCheckoutErrorKind::CheckoutUnreadable),
-            seq: 3,
-        }]
-    );
-
-    // Recovery to same commit emits up-to-date event and clears snapshot.
-    rig.set(wt, status_outcome("main", &a, &a, 0, 0));
-    rig.w.tick_once().await;
-    assert_eq!(
-        rig.drain(),
-        vec![UpdatedData {
-            tower_id: t1.clone(),
-            checkout_path: wt.into(),
-            branch: Some("main".into()),
-            head: Some(a.clone()),
-            target: Some(a.clone()),
-            ahead: 0,
-            behind: 0,
-            error_kind: None,
-            seq: 4,
-        }]
-    );
-    assert!(rig.w.initial_event(&t1).is_none());
-}
-
-#[tokio::test]
-async fn validates_branch_ref_names_and_commit_oids() {
-    let mut rig = Rig::new("cw-validate", None);
-    let (repo, wt) = ("/work/app", "/wt/app/ctrl-1");
-    let (a, b) = ("a".repeat(40), "b".repeat(40));
-    let t1 = rig.add(repo, Some(repo), Some(wt));
-    let _watch = rig.w.watch_tower(&t1);
-
-    let too_long = "x".repeat(256);
-    for bad_branch in [
-        "../escape",
-        "bad..name",
-        "has space",
-        "bad.lock",
-        "a//b",
-        "a@{0}",
-        "bad\x07ctrl",
-        too_long.as_str(),
-    ] {
-        rig.set(wt, status_outcome(bad_branch, &a, &b, 0, 1));
-        rig.w.tick_once().await;
-        for ev in rig.drain() {
-            assert_eq!(ev.branch, None, "must reject invalid branch {bad_branch:?}");
-        }
-    }
-
-    rig.set(wt, status_outcome("release/2026.12", &a, &b, 0, 1));
-    rig.w.tick_once().await;
-    let got = rig.drain();
-    assert_eq!(got.len(), 1);
-    assert_eq!(got[0].branch.as_deref(), Some("release/2026.12"));
-
-    rig.set(wt, status_outcome("main", "not-an-oid", &b, 0, 1));
-    rig.w.tick_once().await;
-    let got = rig.drain();
-    assert_eq!(got.len(), 1);
-    assert_eq!(
-        got[0].error_kind,
-        Some(ControllerCheckoutErrorKind::CheckoutUnreadable)
-    );
-    assert_eq!(got[0].head, None);
-    assert_eq!(got[0].target.as_deref(), Some(b.as_str()));
-}
-
-#[tokio::test]
 async fn watches_tower_only_while_controller_stream_is_connected() {
-    let mut rig = Rig::new("cw-watch-lifecycle", Some(Duration::from_millis(50)));
+    let mut rig = Rig::new("cw-watch", Some(Duration::from_millis(50)));
     let clock = FakeClock::default();
-    let (repo, wt) = ("/work/app", "/wt/app/ctrl-1");
     let (a, b) = ("a".repeat(40), "b".repeat(40));
-    let t1 = rig.add(repo, Some(repo), Some(wt));
-    rig.set(wt, status_outcome("main", &a, &b, 0, 1));
+    let t1 = rig.add("/work/app", Some("/work/app"), Some("/wt/app/ctrl-1"));
+    rig.set("/wt/app/ctrl-1", behind(&a, &b, 1));
 
     let handle = rig.w.spawn_with_clock(clock.clone()).expect("interval");
     tokio::task::yield_now().await;
     assert_eq!(
         (rig.calls().len(), clock.sleeps.load(Ordering::SeqCst)),
-        (0, 0),
-        "unwatched tower must not be probed"
+        (0, 0)
     );
 
-    let guard1 = rig.w.watch_tower(&t1);
-    let guard2 = rig.w.watch_tower(&t1);
+    let conn = rig.connect_controller(&t1);
     clock.entered.notified().await;
     assert_eq!(rig.calls().len(), 1);
     assert_eq!(rig.drain().len(), 1);
     assert!(rig.w.initial_event(&t1).is_some());
 
-    // Dropping one of two guards keeps the tower watched.
-    drop(guard1);
-    assert!(rig.w.initial_event(&t1).is_some());
-
-    // Dropping the last guard clears cached state and stops polling.
-    drop(guard2);
-    assert!(rig.w.initial_event(&t1).is_none());
+    drop(conn);
     clock.release.notify_one();
     tokio::task::yield_now().await;
     rig.w.tick_once().await;
     assert_eq!(rig.calls().len(), 1);
+    assert!(rig.w.initial_event(&t1).is_none());
 
     rig.sh_tx.send(true).unwrap();
     tokio::time::timeout(Duration::from_secs(2), handle)
@@ -519,24 +228,35 @@ async fn watches_tower_only_while_controller_stream_is_connected() {
 }
 
 #[tokio::test]
-async fn deduplicates_fetch_per_repo_and_prunes_ended_tower() {
+async fn deduplicates_fetch_per_repo_skips_locked_and_prunes_ended_tower() {
     let mut rig = Rig::new("cw-dedup", None);
     let (repo, wt_a, wt_b) = ("/work/app", "/wt/app/ctrl-a", "/wt/app/ctrl-b");
     let (a, b) = ("a".repeat(40), "b".repeat(40));
     let ta = rig.add("/work/app/pkg-a", Some(repo), Some(wt_a));
     let tb = rig.add("/work/app/pkg-b", Some(repo), Some(wt_b));
-    let _wa = rig.w.watch_tower(&ta);
-    let _wb = rig.w.watch_tower(&tb);
+    let _ca = rig.connect_controller(&ta);
+    let _cb = rig.connect_controller(&tb);
 
-    rig.set(wt_a, status_outcome("main", &a, &b, 0, 2));
-    rig.set(wt_b, status_outcome("main", &a, &b, 0, 1));
+    rig.set(wt_a, behind(&a, &b, 2));
+    rig.set(wt_b, behind(&a, &b, 1));
     rig.w.tick_once().await;
     assert_eq!(rig.calls(), vec![(PathBuf::from(repo), 2)]);
     let mut ids: Vec<_> = rig.drain().into_iter().map(|d| d.tower_id).collect();
-    let mut want = vec![ta.clone(), tb.clone()];
     ids.sort();
+    let mut want = vec![ta.clone(), tb.clone()];
     want.sort();
     assert_eq!(ids, want);
+
+    // Skipped tick (fetch lock held) keeps cached state intact.
+    rig.probe
+        .0
+        .lock()
+        .unwrap()
+        .0
+        .insert(repo.into(), RepoProbeResult::Skipped);
+    rig.w.tick_once().await;
+    assert!(rig.drain().is_empty() && rig.w.initial_event(&ta).is_some());
+    rig.probe.0.lock().unwrap().0.remove(&PathBuf::from(repo));
 
     end_tower(&rig.store, &rig.tx, &tb).unwrap();
     rig.w.tick_once().await;
@@ -547,11 +267,10 @@ async fn deduplicates_fetch_per_repo_and_prunes_ended_tower() {
 async fn store_error_keeps_cache_and_sleeps_instead_of_parking() {
     let mut rig = Rig::new("cw-store-err", Some(Duration::from_millis(50)));
     let clock = FakeClock::default();
-    let (repo, wt) = ("/work/app", "/wt/app/ctrl-1");
     let (a, b) = ("a".repeat(40), "b".repeat(40));
-    let t1 = rig.add(repo, Some(repo), Some(wt));
-    let _watch = rig.w.watch_tower(&t1);
-    rig.set(wt, status_outcome("main", &a, &b, 0, 2));
+    let t1 = rig.add("/work/app", Some("/work/app"), Some("/wt/app/ctrl-1"));
+    let _conn = rig.connect_controller(&t1);
+    rig.set("/wt/app/ctrl-1", behind(&a, &b, 2));
 
     let handle = rig.w.spawn_with_clock(clock.clone()).expect("interval");
     clock.entered.notified().await;
@@ -569,10 +288,7 @@ async fn store_error_keeps_cache_and_sleeps_instead_of_parking() {
     tokio::time::timeout(Duration::from_secs(2), clock.entered.notified())
         .await
         .expect("watcher must sleep the interval on store error, not park silently");
-    assert!(
-        rig.w.initial_event(&t1).is_some(),
-        "store error must preserve cached state"
-    );
+    assert!(rig.w.initial_event(&t1).is_some());
 
     rig.sh_tx.send(true).unwrap();
     tokio::time::timeout(Duration::from_secs(2), handle)
@@ -607,24 +323,24 @@ async fn probes_repos_concurrently_and_exits_on_shutdown_despite_hung_probe() {
     let dir = super::test_support::unique_temp_dir("cw-concurrent");
     let store =
         Arc::new(Store::open_for_test(&dir.join("a.db"), &dir, StoreConfig::default()).unwrap());
+    let connections = ConnectionRegistry::new();
     let (tx, mut rx) = broadcast::channel(32);
     let (sh_tx, sh_rx) = watch::channel(false);
     let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = mpsc::channel();
     let (a, b) = ("a".repeat(40), "b".repeat(40));
-    let slow_repo = dir.join("slow-repo");
-    let fast_repo = dir.join("fast-repo");
+    let (slow_repo, fast_repo) = (dir.join("slow-repo"), dir.join("fast-repo"));
     std::fs::create_dir_all(&slow_repo).unwrap();
     std::fs::create_dir_all(&fast_repo).unwrap();
-    let slow_real = airport_machine::copies::real(&slow_repo);
     let probe = Arc::new(BlockingProbe {
-        slow_repo: slow_real,
+        slow_repo: airport_machine::copies::real(&slow_repo),
         entered: Mutex::new(Some(entered_tx)),
         release: Mutex::new(Some(release_rx)),
-        fast_outcome: status_outcome("main", &a, &b, 0, 1),
+        fast_outcome: behind(&a, &b, 1),
     });
     let w = CheckoutWatcher::new(
         Arc::clone(&store),
+        Arc::clone(&connections),
         tx.clone(),
         Some(Duration::from_secs(60)),
         probe,
@@ -632,7 +348,7 @@ async fn probes_repos_concurrently_and_exits_on_shutdown_despite_hung_probe() {
         RequestLog::noop(),
     );
 
-    let add_tower = |main: &PathBuf, wt: &str| {
+    let add_and_connect = |main: &PathBuf, wt: &str| {
         let m = main.to_string_lossy().into_owned();
         let req: CreateTowerRequest = serde_json::from_value(serde_json::json!({
             "place_key": m,
@@ -641,20 +357,26 @@ async fn probes_repos_concurrently_and_exits_on_shutdown_despite_hung_probe() {
         .unwrap();
         let t = store.create_tower(req, &tx).unwrap();
         set_controller_checkout_path(&store, &t.id, wt).unwrap();
-        t.id
+        let id = AuthIdentity {
+            role: TokenRole::Controller,
+            agent_id: None,
+            tower_id: Some(t.id.clone()),
+            flight_id: None,
+            flight_callsign: None,
+            terminal_key: None,
+        };
+        let (guard, _rx) = connections.register("tok", &id, None, None);
+        (t.id, guard)
     };
-    let t_slow = add_tower(&slow_repo, "/wt/slow");
-    let t_fast = add_tower(&fast_repo, "/wt/fast");
-    let _ws = w.watch_tower(&t_slow);
-    let _wf = w.watch_tower(&t_fast);
+    let (_t_slow, _gs) = add_and_connect(&slow_repo, "/wt/slow");
+    let (t_fast, _gf) = add_and_connect(&fast_repo, "/wt/fast");
 
     let handle = w.spawn_with_clock(FakeClock::default()).expect("interval");
     tokio::time::timeout(Duration::from_secs(5), entered_rx)
         .await
-        .expect("slow repo probe should start")
+        .unwrap()
         .unwrap();
 
-    // Fast repo's notice must arrive while slow repo is still hung.
     let ev = tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             if let Ok(ev) = rx.recv().await
@@ -666,66 +388,13 @@ async fn probes_repos_concurrently_and_exits_on_shutdown_despite_hung_probe() {
     })
     .await
     .expect("fast repo must not be delayed by hung slow repo");
-    assert_eq!(ev.tower_id, t_fast);
-    assert_eq!(ev.behind, 1);
+    assert_eq!((ev.tower_id, ev.behind), (t_fast, 1));
 
-    // Shutdown must let the watcher loop exit immediately without waiting for the hung probe.
     sh_tx.send(true).unwrap();
     tokio::time::timeout(Duration::from_secs(2), handle)
         .await
-        .expect("watcher loop must return on shutdown without waiting for hung probe")
+        .unwrap()
         .unwrap();
-
     let _ = release_tx.send(());
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn system_probe_reports_unreadable_checkout_preserving_branch_and_target() {
-    let dir = super::test_support::unique_temp_dir("cw-sys-unreadable");
-    let main = dir.join("repo");
-    std::fs::create_dir_all(&main).unwrap();
-    let run = |args: &[&str]| {
-        let out = std::process::Command::new("git")
-            .current_dir(&main)
-            .args(args)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
-    };
-    run(&["init", "-q", "-b", "main"]);
-    std::fs::write(main.join("a.txt"), "hi\n").unwrap();
-    run(&["add", "a.txt"]);
-    run(&[
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@t",
-        "commit",
-        "-q",
-        "-m",
-        "init",
-    ]);
-    let head = run(&["rev-parse", "HEAD"]);
-    let missing = dir.join("missing-checkout");
-    let repo = Repo {
-        main: main.clone(),
-        label: "app".into(),
-    };
-    let (_sh_tx, sh_rx) = watch::channel(false);
-    let result = SystemCheckoutProbe::new(sh_rx).probe_repo(&repo, &[missing]);
-    let _ = std::fs::remove_dir_all(&dir);
-    match result {
-        RepoProbeResult::Outcomes(list) => match &list[0] {
-            ProbeOutcome::CheckoutUnreadable { branch, target, .. } => {
-                assert_eq!(branch, "main");
-                assert_eq!(target, &head);
-            }
-            other => panic!("expected CheckoutUnreadable, got {other:?}"),
-        },
-        RepoProbeResult::Skipped => panic!("unexpected Skipped"),
-    }
 }

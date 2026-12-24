@@ -454,10 +454,9 @@ async fn stream_events(
     tokio::spawn(async move {
         let _close_guard = close_guard;
         let _conn_guard = conn_guard;
-        let _watch_guard = (identity.role == TokenRole::Controller)
-            .then_some(identity.tower_id.as_deref())
-            .flatten()
-            .map(|ctrl_tower| checkout_watcher.watch_tower(ctrl_tower));
+        if identity.role == TokenRole::Controller {
+            checkout_watcher.wake();
+        }
         let mut last_sent_id = plan.latest_id;
         let mut last_checkout_seq: u64 = 0;
         let matches = |ev: &ServerEvent| {

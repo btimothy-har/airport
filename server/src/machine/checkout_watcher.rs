@@ -1,7 +1,9 @@
 //! Background fetch watcher for detached controller checkouts.
 
-pub(crate) use super::checkout_watcher_probe::SystemCheckoutProbe;
-use super::checkout_watcher_state::{Cache, RepoProbeResult, transition};
+use super::checkout_watcher_state::{
+    Cache, CheckoutProbe, RepoProbeResult, SystemCheckoutProbe, transition,
+};
+use crate::connections::ConnectionRegistry;
 use crate::contract::{
     ControllerCheckoutUpdatedData as UpdatedData, EventType, ServerEvent, ServerEventData,
 };
@@ -42,10 +44,6 @@ impl WatcherClock for TokioWatcherClock {
     }
 }
 
-pub(crate) trait CheckoutProbe: Send + Sync {
-    fn probe_repo(&self, repo: &Repo, checkouts: &[PathBuf]) -> RepoProbeResult;
-}
-
 type Entry = (String, Repo, String);
 
 fn to_entry(t: Tower) -> Option<Entry> {
@@ -77,6 +75,7 @@ fn to_event(data: UpdatedData) -> ServerEvent {
 
 struct Inner {
     store: Arc<Store>,
+    connections: Arc<ConnectionRegistry>,
     tx: broadcast::Sender<ServerEvent>,
     interval: Option<Duration>,
     probe: Arc<dyn CheckoutProbe>,
@@ -84,20 +83,8 @@ struct Inner {
     log: RequestLog,
     notify: Notify,
     cache: Mutex<HashMap<String, Cache>>,
-    watched: Mutex<HashMap<String, usize>>,
     next_seq: AtomicU64,
     store_err_logged: AtomicBool,
-}
-
-pub struct WatchGuard {
-    watcher: CheckoutWatcher,
-    tower_id: String,
-}
-
-impl Drop for WatchGuard {
-    fn drop(&mut self) {
-        self.watcher.unwatch_tower(&self.tower_id);
-    }
 }
 
 #[derive(Clone)]
@@ -106,6 +93,7 @@ pub struct CheckoutWatcher(Arc<Inner>);
 impl CheckoutWatcher {
     pub(crate) fn new(
         store: Arc<Store>,
+        connections: Arc<ConnectionRegistry>,
         tx: broadcast::Sender<ServerEvent>,
         interval: Option<Duration>,
         probe: Arc<dyn CheckoutProbe>,
@@ -114,6 +102,7 @@ impl CheckoutWatcher {
     ) -> Self {
         Self(Arc::new(Inner {
             store,
+            connections,
             tx,
             interval,
             probe,
@@ -121,7 +110,6 @@ impl CheckoutWatcher {
             log,
             notify: Notify::new(),
             cache: Mutex::default(),
-            watched: Mutex::default(),
             next_seq: AtomicU64::new(1),
             store_err_logged: AtomicBool::new(false),
         }))
@@ -129,54 +117,34 @@ impl CheckoutWatcher {
 
     pub fn from_env(
         store: Arc<Store>,
+        connections: Arc<ConnectionRegistry>,
         tx: broadcast::Sender<ServerEvent>,
         sh: watch::Receiver<bool>,
         log: RequestLog,
     ) -> Self {
         let iv = parse_fetch_interval(std::env::var("AIRPORT_FETCH_INTERVAL_MS").ok().as_deref());
-        let probe = Arc::new(SystemCheckoutProbe::new(sh.clone()));
-        Self::new(store, tx, iv, probe, sh, log)
+        Self::new(
+            store,
+            connections,
+            tx,
+            iv,
+            Arc::new(SystemCheckoutProbe),
+            sh,
+            log,
+        )
     }
 
     #[cfg(test)]
     pub(crate) fn for_tests(store: Arc<Store>, tx: broadcast::Sender<ServerEvent>) -> Self {
-        let sh = watch::channel(false).1;
-        let probe = Arc::new(SystemCheckoutProbe::new(sh.clone()));
-        Self::new(store, tx, None, probe, sh, RequestLog::noop())
-    }
-
-    pub fn watch_tower(&self, tower_id: &str) -> WatchGuard {
-        let mut watched = self.watched();
-        let count = watched.entry(tower_id.to_string()).or_insert(0);
-        *count += 1;
-        let first = *count == 1;
-        drop(watched);
-        if first {
-            self.wake();
-        }
-        WatchGuard {
-            watcher: self.clone(),
-            tower_id: tower_id.to_string(),
-        }
-    }
-
-    fn unwatch_tower(&self, tower_id: &str) {
-        let mut watched = self.watched();
-        let remove = match watched.get_mut(tower_id) {
-            Some(count) if *count > 1 => {
-                *count -= 1;
-                false
-            }
-            Some(_) => {
-                watched.remove(tower_id);
-                true
-            }
-            None => false,
-        };
-        drop(watched);
-        if remove {
-            self.cache().remove(tower_id);
-        }
+        Self::new(
+            store,
+            ConnectionRegistry::new(),
+            tx,
+            None,
+            Arc::new(SystemCheckoutProbe),
+            watch::channel(false).1,
+            RequestLog::noop(),
+        )
     }
 
     pub fn wake(&self) {
@@ -187,14 +155,6 @@ impl CheckoutWatcher {
         self.0.cache.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn watched(&self) -> MutexGuard<'_, HashMap<String, usize>> {
-        self.0.watched.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn is_watched(&self, tower_id: &str) -> bool {
-        self.watched().contains_key(tower_id)
-    }
-
     fn log_store_error_once(&self, err: &StoreError) {
         if !self.0.store_err_logged.swap(true, Ordering::SeqCst) {
             self.0
@@ -202,6 +162,7 @@ impl CheckoutWatcher {
                 .log_job_error("checkout_watcher", classify_store_error(err));
         }
     }
+
     fn clear_store_error_flag(&self) {
         self.0.store_err_logged.store(false, Ordering::SeqCst);
     }
@@ -254,10 +215,9 @@ impl CheckoutWatcher {
             let Some(joined) = next else {
                 break;
             };
-            let Ok((group, result)) = joined else {
-                continue;
-            };
-            self.apply_repo_result(group, result);
+            if let Ok((group, result)) = joined {
+                self.apply_repo_result(group, result);
+            }
         }
     }
 
@@ -265,12 +225,13 @@ impl CheckoutWatcher {
         let RepoProbeResult::Outcomes(outcomes) = result else {
             return;
         };
+        let watched = self.0.connections.connected_controller_towers();
         for ((id, _, path), outcome) in group.into_iter().zip(outcomes) {
-            if !self.is_watched(&id) {
+            if !watched.contains(&id) {
                 self.cache().remove(&id);
                 continue;
             }
-            match self.get_active(&id) {
+            match self.0.store.get_tower(&id).map(|t| t.and_then(to_entry)) {
                 Ok(Some(_)) => {}
                 Ok(None) => {
                     self.cache().remove(&id);
@@ -319,9 +280,7 @@ impl CheckoutWatcher {
                             _ = w.0.notify.notified() => continue,
                         }
                     }
-                    Ok(_) => {
-                        w.clear_store_error_flag();
-                    }
+                    Ok(_) => w.clear_store_error_flag(),
                     Err(err) => {
                         w.log_store_error_once(&err);
                         tokio::select! {
@@ -355,22 +314,17 @@ impl CheckoutWatcher {
     }
 
     fn active(&self) -> Result<Vec<Entry>, StoreError> {
-        let watched_ids: HashSet<String> = self.watched().keys().cloned().collect();
-        if watched_ids.is_empty() {
+        let watched = self.0.connections.connected_controller_towers();
+        if watched.is_empty() {
             return Ok(Vec::new());
         }
-        let towers = self.0.store.list_towers(None, None)?;
-        Ok(towers
+        Ok(self
+            .0
+            .store
+            .list_towers(None, None)?
             .into_iter()
-            .filter(|t| watched_ids.contains(&t.id))
+            .filter(|t| watched.contains(&t.id))
             .filter_map(to_entry)
             .collect())
-    }
-
-    fn get_active(&self, id: &str) -> Result<Option<Entry>, StoreError> {
-        if !self.is_watched(id) {
-            return Ok(None);
-        }
-        Ok(self.0.store.get_tower(id)?.and_then(to_entry))
     }
 }

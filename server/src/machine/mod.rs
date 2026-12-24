@@ -42,8 +42,7 @@ pub mod sessions;
 pub mod start_flight;
 #[cfg(test)]
 pub(crate) mod test_support;
-
-pub use checkout_watcher::{CheckoutWatcher, WatchGuard};
+pub use checkout_watcher::CheckoutWatcher;
 pub use contract::*;
 pub use feed::HerdrFeed;
 pub use runtime::{MachineRuntime, SettlingGuard};
