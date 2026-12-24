@@ -202,14 +202,37 @@ pub(super) fn ensure_worktree_root_dir(
     Ok(real(&dir))
 }
 
+pub(super) enum CheckoutRole<'a> {
+    Flight { flight: &'a str, branch: &'a str },
+    Controller { tower_id: &'a str },
+}
+
 pub(super) struct DetachedWorktreeParams<'a> {
     pub(super) folder: &'a Path,
     pub(super) base: &'a str,
     pub(super) cfg: &'a CheckoutConfig,
     pub(super) server: ServerCopyOptions<'a>,
-    pub(super) flight: &'a str,
-    pub(super) branch: &'a str,
+    pub(super) role: CheckoutRole<'a>,
     pub(super) setup_timeout: Duration,
+}
+
+fn has_prunable_registration(list_stdout: &str, target: &Path) -> bool {
+    let target_real = real(target);
+    for stanza in list_stdout.split("\n\n") {
+        let mut wt_path = None;
+        let mut prunable = false;
+        for line in stanza.lines() {
+            if let Some(p) = line.strip_prefix("worktree ") {
+                wt_path = Some(Path::new(p));
+            } else if line == "prunable" || line.starts_with("prunable ") {
+                prunable = true;
+            }
+        }
+        if prunable && wt_path.is_some_and(|p| real(p) == target_real) {
+            return true;
+        }
+    }
+    false
 }
 
 pub(super) struct DetachedWorktreeOutcome {
@@ -239,6 +262,12 @@ pub(super) fn populate_detached_worktree(
     };
     let inside = Git { ctx, dir: folder };
     let added = with_repo_worktree_lock(&place.main, || {
+        if matches!(params.role, CheckoutRole::Controller { .. }) {
+            let listed = main_git.timed(&["worktree", "list", "--porcelain"], TREE_TIMEOUT);
+            if listed.code == 0 && has_prunable_registration(&listed.stdout, folder) {
+                let _ = main_git.timed(&["worktree", "prune", "--expire=now"], TREE_TIMEOUT);
+            }
+        }
         main_git.timed(
             &[
                 "worktree",
@@ -297,26 +326,37 @@ pub(super) fn populate_detached_worktree(
             .filter(|_| has_sub)
             .map(|r| folder.join(r))
             .unwrap_or_else(|| folder.to_path_buf());
-        let env = [
+        let mut env = vec![
             ("AIRPORT_COPY", folder_s),
             ("AIRPORT_WORK_DIR", work_dir.to_string_lossy().into_owned()),
             (
                 "AIRPORT_SUBFOLDER",
                 params.cfg.rel.clone().unwrap_or_default(),
             ),
-            ("AIRPORT_FLIGHT", params.flight.to_string()),
-            ("AIRPORT_BRANCH", params.branch.to_string()),
             (
                 "AIRPORT_PLACE",
                 params.server.tower_dir.to_string_lossy().into_owned(),
             ),
         ];
+        let env_remove: &[&str] = match params.role {
+            CheckoutRole::Flight { flight, branch } => {
+                env.push(("AIRPORT_FLIGHT", flight.to_string()));
+                env.push(("AIRPORT_BRANCH", branch.to_string()));
+                &[]
+            }
+            CheckoutRole::Controller { tower_id } => {
+                env.push(("AIRPORT_ROLE", "controller".into()));
+                env.push(("AIRPORT_TOWER", tower_id.to_string()));
+                &["AIRPORT_FLIGHT", "AIRPORT_BRANCH"]
+            }
+        };
         let done = ctx.runner.run(
             &ctx.shell,
             &["-c", setup],
             RunOptions {
                 cwd: Some(folder),
                 env: &env,
+                env_remove,
                 timeout: Some(params.setup_timeout),
                 stdin_file: None,
             },
@@ -385,8 +425,10 @@ pub(super) fn make_copy_with_setup_timeout(
             base: &base,
             cfg: &cfg,
             server,
-            flight,
-            branch: &branch,
+            role: CheckoutRole::Flight {
+                flight,
+                branch: &branch,
+            },
             setup_timeout,
         },
     )?;
