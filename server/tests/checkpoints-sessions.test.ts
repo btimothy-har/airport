@@ -153,7 +153,7 @@ describe("checkpoints linked to sessions(id)", () => {
 		const cp1Res = await fetch(`${url}/api/v1/towers/${tower.id}/checkpoints`, {
 			method: "POST",
 			headers: { ...bearer(pilotSecret), "content-type": "application/json" },
-			body: JSON.stringify({ ...baseCp, session_id: s1.id, omp_session_id: "omp-9" }),
+			body: JSON.stringify({ ...baseCp, session_id: s1.id }),
 		});
 		expect(cp1Res.status).toBe(201);
 		const cp1 = (await cp1Res.json()) as CompactionCheckpoint;

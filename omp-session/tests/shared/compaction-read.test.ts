@@ -177,6 +177,17 @@ describe("checkpoint formatting", () => {
 		expect(formatCheckpointList({ checkpoints: [{ ...truncated, summary_preview: "Preview" }], more: 0 })).toContain("entry pe1, truncated]: Preview");
 		expect(formatCheckpoint(truncated).split("\n")[0]).toEndWith(" · summary truncated");
 	});
+
+	test("groups consecutive checkpoints by session_id even when omp_session_id and session_key match", () => {
+		const text = formatCheckpointList({
+			checkpoints: [
+				{ ...checkpoint, seq: 1, session_id: "run_0000000000000001", omp_session_id: null, summary_preview: "First run" },
+				{ ...checkpoint, seq: 2, session_id: "run_0000000000000002", omp_session_id: null, summary_preview: "Second run" },
+			],
+			more: 0,
+		});
+		expect(text.match(/^Session unknown /gm)).toHaveLength(2);
+	});
 });
 
 describe("flight checkpoints tool", () => {

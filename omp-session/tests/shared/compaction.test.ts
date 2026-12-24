@@ -151,9 +151,9 @@ function makeStubSession(opts: {
 
 describe("automatic compaction capture", () => {
 	test.each([
-		["controller", "controller:tw_sync", {}],
-		["flight", "tw_sync/kestrel-1@t1", { flight_id: "fl_0123456789abcdef" }],
-	] as const)("captures %s automatic compaction on synchronous back-to-back unawaited emits", async (role, sessionKey, extra) => {
+		["controller", {}],
+		["flight", { flight_id: "fl_0123456789abcdef" }],
+	] as const)("captures %s automatic compaction on synchronous back-to-back unawaited emits without session_key or omp_session_id", async (role, extra) => {
 		const stub = makeStubSession({ role, space: "tw_sync", flight: "kestrel-1", sessionId: "omp-sync-1" });
 		await stub.fireAutoSync({ entry: { shortSummary: "Short", summary: "Full summary" } });
 
@@ -161,9 +161,7 @@ describe("automatic compaction capture", () => {
 			{
 				space: "tw_sync",
 				req: {
-					session_key: sessionKey,
 					...extra,
-					omp_session_id: "omp-sync-1",
 					compaction_entry_id: "e1",
 					first_kept_entry_id: "k1",
 					reason: "threshold",
@@ -198,8 +196,10 @@ describe("automatic compaction capture", () => {
 		await Promise.all([first, second]);
 
 		expect(received).toHaveLength(2);
-		expect(received[0]).toMatchObject({ compaction_entry_id: "e-first", omp_session_id: "omp-first", reason: "threshold", summary: "First summary" });
-		expect(received[1]).toMatchObject({ compaction_entry_id: "e-second", omp_session_id: "omp-second", reason: "overflow", summary: "Second summary" });
+		expect(received[0]).toMatchObject({ compaction_entry_id: "e-first", reason: "threshold", summary: "First summary" });
+		expect(received[1]).toMatchObject({ compaction_entry_id: "e-second", reason: "overflow", summary: "Second summary" });
+		expect("session_key" in received[0]!).toBe(false);
+		expect("omp_session_id" in received[0]!).toBe(false);
 	});
 
 	test("never registers a session_before_compact listener", () => {

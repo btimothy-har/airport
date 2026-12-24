@@ -28,19 +28,6 @@ fn row_to_resolved_session(r: &rusqlite::Row<'_>) -> rusqlite::Result<ResolvedSe
     })
 }
 
-fn is_controller_session_key(tower_id: &str, sk: &str) -> bool {
-    sk == format!("controller:{tower_id}")
-}
-
-fn parse_pilot_session_key<'a>(tower_id: &str, sk: &'a str) -> Option<(&'a str, &'a str)> {
-    let rest = sk.strip_prefix(tower_id)?.strip_prefix('/')?;
-    let (callsign, terminal) = rest.split_once('@')?;
-    if callsign.is_empty() || terminal.is_empty() {
-        return None;
-    }
-    Some((callsign, terminal))
-}
-
 fn fetch_session_by_id(
     tx: &Transaction<'_>,
     tower_id: &str,
@@ -125,52 +112,6 @@ pub(crate) fn resolve_checkpoint_session(
         }
         return Ok(resolved);
     }
-
-    if let Some(sk) = &req.session_key {
-        if is_controller_session_key(tower_id, sk) {
-            return match caller {
-                CheckpointCaller::Controller(aid) => resolve_session_for_agent(tx, tower_id, aid),
-                CheckpointCaller::Pilot { .. } => Err(StoreError::Forbidden(
-                    "pilot checkpoints must use their own flight session_key".into(),
-                )),
-            };
-        }
-        if let Some((callsign, key_terminal)) = parse_pilot_session_key(tower_id, sk) {
-            let agent_id = match caller {
-                CheckpointCaller::Controller(_) => {
-                    return Err(StoreError::Forbidden(
-                        "controller checkpoints must use this tower's controller session_key"
-                            .into(),
-                    ));
-                }
-                CheckpointCaller::Pilot {
-                    agent_id: own_agent,
-                    ..
-                } => own_agent,
-            };
-            let resolved = resolve_session_for_agent(tx, tower_id, agent_id)?;
-            if resolved.flight_callsign.as_deref() != Some(callsign) {
-                return Err(StoreError::Forbidden(
-                    "pilot checkpoints must use their own flight session_key".into(),
-                ));
-            }
-            if resolved.terminal.as_deref() != Some(key_terminal) {
-                return Err(StoreError::NotFound(format!(
-                    "session '{sk}' not found for tower '{tower_id}'"
-                )));
-            }
-            return Ok(resolved);
-        }
-        return match caller {
-            CheckpointCaller::Controller(_) => Err(StoreError::Forbidden(
-                "controller checkpoints must use this tower's controller session_key".into(),
-            )),
-            CheckpointCaller::Pilot { .. } => Err(StoreError::Forbidden(
-                "pilot checkpoints must use their own flight session_key".into(),
-            )),
-        };
-    }
-
     match caller {
         CheckpointCaller::Controller(own_agent) => {
             resolve_session_for_agent(tx, tower_id, own_agent)

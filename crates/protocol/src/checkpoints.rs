@@ -111,13 +111,9 @@ pub struct CreateCompactionCheckpointRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<SessionId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "openapi", schema(min_length = 1, max_length = 128))]
-    pub session_key: Option<String>,
+    pub agent_id: Option<AgentId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flight_id: Option<FlightId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "openapi", schema(min_length = 1, max_length = 128))]
-    pub omp_session_id: Option<String>,
     #[cfg_attr(feature = "openapi", schema(min_length = 1, max_length = 128))]
     pub compaction_entry_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -21,7 +21,6 @@ CREATE TABLE IF NOT EXISTS checkpoints (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     seq INTEGER NOT NULL,
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE RESTRICT,
-    omp_session_id TEXT,
     at INTEGER NOT NULL,
     compaction_entry_id TEXT NOT NULL,
     first_kept_entry_id TEXT,
@@ -37,7 +36,7 @@ CREATE INDEX IF NOT EXISTS idx_checkpoints_session_seq ON checkpoints (session_i
 
 const SELECT_COLS: &str = "
     a.tower_id, c.seq, c.session_id, a.id, a.kind, f.id, f.callsign, s.terminal,
-    c.at, c.omp_session_id, c.compaction_entry_id, c.first_kept_entry_id,
+    c.at, s.omp_session_id, c.compaction_entry_id, c.first_kept_entry_id,
     c.reason, c.tokens_before, c.tokens_after, c.short_summary, c.summary, c.summary_truncated
 ";
 
@@ -60,8 +59,6 @@ pub enum CheckpointCaller<'a> {
 #[derive(Debug, Clone)]
 pub struct ValidatedCreateRequest {
     pub session_id: Option<SessionId>,
-    pub session_key: Option<String>,
-    pub omp_session_id: Option<String>,
     pub compaction_entry_id: String,
     pub first_kept_entry_id: Option<String>,
     pub reason: CompactionReason,
@@ -120,15 +117,41 @@ pub fn validate_create_request(
     caller: CheckpointCaller<'_>,
 ) -> Result<ValidatedCreateRequest, StoreError> {
     let session_id = match req.session_id.as_ref() {
-        Some(sid) => Some(SessionId::new(validate_id(
-            "session_id",
-            sid.as_str(),
-            MAX_ID_CHARS,
-        )?)),
+        Some(sid) => {
+            if !crate::identifiers::is_session_id_shape(sid.as_str()) {
+                return Err(StoreError::BadRequest(format!(
+                    "session_id '{}' must be a session id (run_<16 hex>)",
+                    sid.as_str()
+                )));
+            }
+            Some(sid.clone())
+        }
         None => None,
     };
-    let session_key =
-        validate_optional_id("session_key", req.session_key.as_deref(), MAX_ID_CHARS)?;
+    if let Some(aid) = req.agent_id.as_ref() {
+        if !crate::identifiers::is_agent_id_shape(aid.as_str()) {
+            return Err(StoreError::BadRequest(format!(
+                "agent_id '{}' must be an agent id (ag_<16 hex>)",
+                aid.as_str()
+            )));
+        }
+        match caller {
+            CheckpointCaller::Controller(own_agent) if aid != own_agent => {
+                return Err(StoreError::Forbidden(
+                    "controller checkpoints must reference this tower's controller agent".into(),
+                ));
+            }
+            CheckpointCaller::Pilot {
+                agent_id: own_agent,
+                ..
+            } if aid != own_agent => {
+                return Err(StoreError::Forbidden(
+                    "pilots may only create checkpoints for their own flight".into(),
+                ));
+            }
+            _ => {}
+        }
+    }
     if let Some(fid) = req.flight_id.as_ref()
         && !crate::identifiers::is_flight_id_shape(fid.as_str())
     {
@@ -153,11 +176,6 @@ pub fn validate_create_request(
         }
         _ => {}
     }
-    let omp_session_id = validate_optional_id(
-        "omp_session_id",
-        req.omp_session_id.as_deref(),
-        MAX_ID_CHARS,
-    )?;
     let compaction_entry_id = validate_id(
         "compaction_entry_id",
         &req.compaction_entry_id,
@@ -195,8 +213,6 @@ pub fn validate_create_request(
 
     Ok(ValidatedCreateRequest {
         session_id,
-        session_key,
-        omp_session_id,
         compaction_entry_id,
         first_kept_entry_id,
         reason: req.reason,
@@ -335,18 +351,15 @@ pub fn create_checkpoint(
             )
             .map_err(internal)?;
 
-        let omp_session_id = req.omp_session_id.or(resolved.omp_session_id);
-
         tx.execute(
             "INSERT INTO checkpoints (
-                seq, session_id, omp_session_id, at,
+                seq, session_id, at,
                 compaction_entry_id, first_kept_entry_id, reason,
                 tokens_before, tokens_after, short_summary, summary, summary_truncated
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 seq,
                 resolved.session_id.as_str(),
-                omp_session_id.as_deref(),
                 at,
                 req.compaction_entry_id,
                 req.first_kept_entry_id,
@@ -377,7 +390,7 @@ pub fn create_checkpoint(
             session_key,
             flight_id: resolved.flight_id,
             callsign: resolved.flight_callsign.map(Callsign::new),
-            omp_session_id,
+            omp_session_id: resolved.omp_session_id,
             compaction_entry_id: req.compaction_entry_id,
             first_kept_entry_id: req.first_kept_entry_id,
             reason: req.reason,
@@ -416,6 +429,13 @@ pub fn list_checkpoints(
                         "pilots may only read checkpoints for their own flight".into(),
                     ));
                 }
+            }
+            if let Some(req_agent) = filter.agent_id
+                && req_agent != own_agent
+            {
+                return Err(StoreError::Forbidden(
+                    "pilots may only read checkpoints for their own flight".into(),
+                ));
             }
             conditions.push("a.id = ?".to_string());
             bind_values.push(own_agent.as_str().to_string());
