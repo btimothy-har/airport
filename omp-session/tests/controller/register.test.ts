@@ -7,7 +7,7 @@ import { stamp } from "../../../core/format/text.ts";
 import { MAX_STANDING } from "../../../core/store/scratchpad.ts";
 import { gitSandbox } from "../../../testing/world.ts";
 import { mintTokenFile } from "../../../testing/server.ts";
-import { BRAVO, CONTROLLER_ENV, FLIGHT_ENV, CRITICAL, OTHER_CRITICAL, type Rig, boot, unchanged, NO_RULES, closeRigs } from "../../../testing/extension-rig.ts";
+import { BRAVO, CONTROLLER_ENV, FLIGHT_ENV, CRITICAL, OTHER_CRITICAL, type Rig, boot, NO_RULES, closeRigs } from "../../../testing/extension-rig.ts";
 
 gitSandbox();
 afterEach(closeRigs);
@@ -19,33 +19,6 @@ describe("the controller's session", () => {
 		const parts = [`Role text.\n\n${CRITICAL}\n\nTail.`, "No block here.", `Closing.\n\n\n${CRITICAL}`, `${OTHER_CRITICAL}\n\nMiddle\n\n${CRITICAL}\n\nMore\n\n${OTHER_CRITICAL}`, CRITICAL];
 		expect(await controller.fire("before_agent_start", { systemPrompt: parts })).toEqual({ systemPrompt: ["Role text.\n\nTail.", "No block here.", "Closing.", `${OTHER_CRITICAL}\n\nMiddle\n\nMore\n\n${OTHER_CRITICAL}`, "", NO_RULES] });
 		expect(await controller.fire("before_agent_start", { systemPrompt: ["plain"] })).toEqual({ systemPrompt: ["plain", NO_RULES] });
-	});
-
-	test("a controller sends only the agents the description of its task tool marks read-only, and `flight-reviewer` when it lists it, and no other, reading the description anew at each spawn, and says which ones", async () => {
-		const controller = await boot(CONTROLLER_ENV);
-		const spawn = (agent: string) => controller.fire("before_subagent_spawn", { agent });
-		unchanged(await spawn("scout"));
-		unchanged(await spawn("devils-advocate"));
-		const reason = "A controller sends only agents that change nothing (scout, devils-advocate). Work that changes anything goes to a flight.";
-		for (const agent of ["task", "reviewer", "flight-reviewer", "Scout", "scout2", "scou", "devils", ""]) expect(await spawn(agent)).toEqual({ block: true, reason });
-		// The description of another tool that names an agent with the mark does not count.
-		for (const agent of ["fixer", "fixer2"]) expect(await spawn(agent)).toEqual({ block: true, reason });
-		controller.taskDescription = "- `scout` (read-only, no edits): x\n- `task`: y\n- `x-9_y` (read-only, no edits): z";
-		expect(await spawn("scout")).toBeUndefined();
-		expect(await spawn("x-9_y")).toBeUndefined();
-		expect(await spawn("devils-advocate")).toEqual({ block: true, reason: "A controller sends only agents that change nothing (scout, x-9_y). Work that changes anything goes to a flight." });
-		controller.taskDescription = undefined;
-		expect(await spawn("scout")).toEqual({ block: true, reason: "A controller sends only agents that change nothing (none are installed). Work that changes anything goes to a flight." });
-		// `flight-reviewer` goes by name when the description lists it, not when it only mentions it; no agent of another plugin goes by name, omp's own `reviewer` and a `validator` included.
-		controller.taskDescription = "- `scout` (read-only, no edits): x\n- `reviewer`: y\n- `validator`: z\n- `flight-reviewer`: y\n- `flight-validator`: z\n- `task`: w";
-		unchanged(await spawn("flight-reviewer"));
-		for (const agent of ["task", "reviewer", "validator", "flight-validator", "Flight-reviewer", "flight-reviewers"]) expect(await spawn(agent)).toEqual({ block: true, reason: "A controller sends only agents that change nothing (scout, flight-reviewer). Work that changes anything goes to a flight." });
-		controller.taskDescription = "- `scout` (read-only, no edits): x\n- `task`: sends `flight-reviewer` - `flight-reviewer` y";
-		expect(await spawn("flight-reviewer")).toEqual({ block: true, reason: "A controller sends only agents that change nothing (scout). Work that changes anything goes to a flight." });
-		// Only the mark `(read-only, no edits)` counts (with or without omp's `(configured models: ...)` clause), not other text in parentheses.
-		controller.taskDescription = "- `scout` (configured models: `@smol` = `model`; your model if none is usable) (read-only, no edits): x\n- `fixer` (configured models: `@smol` = `model`; your model if none is usable) (can edit files): y\n- `other` (no edits allowed here): z\n- `flight` (read-only access to the net, but writes files): w";
-		unchanged(await spawn("scout"));
-		for (const agent of ["fixer", "other", "flight"]) expect(await spawn(agent)).toMatchObject({ block: true });
 	});
 
 	test("a controller registers with a process run_id, binds its live SSE connection to run_id, stays live across session_switch, and restarts in place as a new live run", async () => {

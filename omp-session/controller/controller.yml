@@ -5,10 +5,12 @@ worktree:
   onStart: "off"
 task:
   isolation:
-    # Isolated subagents must be available when the controller spawns read-only or review work.
+    # Isolated subagents must be available for controller read-only, review, and mechanical low-risk work.
     enabled: true
     # A controller never writes to the tower's checkout, so isolated subagent changes are never auto-applied.
     apply: false
+  # Keep controller subagent launches explicit rather than speculative.
+  speculativeLaunch: false
   # Allow per-task effort overrides on subagent spawns.
   enableEffort: true
   # Airport's own delivery is the only channel between sessions; disable omp's cross-instance peer messaging.
