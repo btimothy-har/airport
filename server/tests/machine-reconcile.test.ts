@@ -102,7 +102,7 @@ async function holdTicket(
 	state: "claimed" | "blocked",
 	assignAfter?: { flight_id: string; seen_holder: string },
 ): Promise<Ticket> {
-	const tk = (await (await post(`${url}/api/v1/tickets`, human, { place_key: place, place_label: place, title: "w", body: "b" })).json()) as Ticket;
+	const tk = (await (await post(`${url}/api/v1/tickets`, human, { place_key: place, title: "w", body: "b" })).json()) as Ticket;
 	await post(`${url}/api/v1/tickets/${tk.id}/updates`, human, { state: "ready", text: "go" });
 	await post(`${url}/api/v1/tickets/${tk.id}/updates`, pilot, { state: "claimed", text: "c" });
 	if (state === "blocked") await post(`${url}/api/v1/tickets/${tk.id}/updates`, pilot, { state: "blocked", text: "b" });

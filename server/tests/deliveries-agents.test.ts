@@ -244,7 +244,6 @@ describe("deliveries and messages bound to agent IDs", () => {
 		const owlTok = (await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: owl.id })).token;
 		const created = await api<{ id: number }>(srv, srv.humanToken, "POST", "/api/v1/tickets", {
 			place_key: repo,
-			place_label: "Repo",
 			title: "Assign check",
 			body: "body",
 		});

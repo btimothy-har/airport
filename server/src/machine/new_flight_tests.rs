@@ -169,8 +169,8 @@ async fn done_ticket_with_later_controller_note_still_reserves_finishing_flight_
             )
             .map_err(internal)?;
             c.execute(
-                "INSERT INTO tickets (id, place_key, place_label, title, body, state, filed_by_kind, filed_by_agent_id, created_at, updated_at)
-                 VALUES (1, ?1, 'repo-a', 'Done', 'B', 'done', 'human', NULL, 1000, 2000)",
+                "INSERT INTO tickets (id, place_key, title, body, state, filed_by_kind, filed_by_agent_id, created_at, updated_at)
+                 VALUES (1, ?1, 'Done', 'B', 'done', 'human', NULL, 1000, 2000)",
                 [&main_s],
             )
             .map_err(internal)?;

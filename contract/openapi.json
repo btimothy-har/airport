@@ -7025,7 +7025,6 @@
         "type": "object",
         "required": [
           "place_key",
-          "place_label",
           "title",
           "body"
         ],
@@ -7064,9 +7063,6 @@
           "place_key": {
             "type": "string"
           },
-          "place_label": {
-            "type": "string"
-          },
           "title": {
             "type": "string",
             "maxLength": 120,
@@ -7083,7 +7079,8 @@
               "format": "int64"
             }
           }
-        }
+        },
+        "additionalProperties": false
       },
       "CreateTowerRequest": {
         "type": "object",

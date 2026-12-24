@@ -23,7 +23,6 @@ describe("plans client", () => {
 		expect(await pilotClient.plans.getByFlight(flight.id)).toBeUndefined();
 		const ticket = await ctrlClient.tickets.create({
 			place_key: "/work/r-t1",
-			place_label: "repo",
 			title: "Ship plans client",
 			body: "Track plans client work",
 		});

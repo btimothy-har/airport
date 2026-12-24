@@ -75,10 +75,10 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 
 		const pilotF1 = await mintTokenFile(srv, { role: "pilot", tower_id: newTower.id, flight_id: f1.id });
 		const pilotClient = createClient({ baseUrl: srv.url, tokenFile: pilotF1.tokenFile });
-		const tkClaimed = await client.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Claimed", body: "b" });
+		const tkClaimed = await client.tickets.create({ place_key: repoA, title: "Claimed", body: "b" });
 		await client.tickets.postUpdate(tkClaimed.id, { state: "ready", text: "ready" });
 		await pilotClient.tickets.postUpdate(tkClaimed.id, { state: "claimed", text: "taking" });
-		const tkBlocked = await client.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Blocked", body: "b" });
+		const tkBlocked = await client.tickets.create({ place_key: repoA, title: "Blocked", body: "b" });
 		await client.tickets.postUpdate(tkBlocked.id, { state: "ready", text: "ready" });
 		await pilotClient.tickets.postUpdate(tkBlocked.id, { state: "claimed", text: "taking" });
 		await pilotClient.tickets.postUpdate(tkBlocked.id, { state: "blocked", text: "waiting" });

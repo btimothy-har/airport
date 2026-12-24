@@ -119,7 +119,7 @@ describe("the controller's mid-turn unread-count aside and error handling", () =
 		await controller.fire("session_start");
 		await waitForLive(controller);
 		const pilot = await pilotClient(controller);
-		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Retry me", body: "b" });
+		await pilot.tickets.create({ place_key: ALPHA.main, title: "Retry me", body: "b" });
 		await Bun.sleep(150);
 		expect(controller.messages).toEqual([]);
 		expect(activeTimers(controller, WINDOW_MS)).toEqual([]);

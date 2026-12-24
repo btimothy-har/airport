@@ -70,7 +70,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/messages", () => {
 		const pilotC = await mint("pilot", towerId, larkId, "t3");
 		const tk = await api<{ id: number }>(srv, srv.humanToken, "POST", "/api/v1/tickets", {
 			place_key: place,
-			place_label: "Repo",
 			title: "held",
 			body: "body",
 		});

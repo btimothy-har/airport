@@ -115,27 +115,27 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: hawkId1 })).token;
 		const otherTowerPilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tw2, flight_id: hawkId2 })).token;
 
-		const earlierHeld = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "earlier", body: "b" }));
+		const earlierHeld = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, title: "earlier", body: "b" }));
 		await post(`${srv.url}/api/v1/tickets/${earlierHeld.id}/updates`, human, { state: "ready", text: "go" });
 		await post(`${srv.url}/api/v1/tickets/${earlierHeld.id}/updates`, pilot, { state: "claimed", text: "earlier" });
 
 		await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
 		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/hawk-1@t1`, terminal: "t1", run_id: "r1", worktree: wt });
 
-		const held = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "held", body: "b" }));
+		const held = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, title: "held", body: "b" }));
 		await post(`${srv.url}/api/v1/tickets/${held.id}/updates`, human, { state: "ready", text: "go" });
 		await post(`${srv.url}/api/v1/tickets/${held.id}/updates`, pilot, { state: "claimed", text: "mine" });
 
-		const blocked = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "blocked", body: "b" }));
+		const blocked = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, title: "blocked", body: "b" }));
 		await post(`${srv.url}/api/v1/tickets/${blocked.id}/updates`, human, { state: "ready", text: "go" });
 		await post(`${srv.url}/api/v1/tickets/${blocked.id}/updates`, pilot, { state: "claimed", text: "mine" });
 		await post(`${srv.url}/api/v1/tickets/${blocked.id}/updates`, pilot, { state: "blocked", text: "waiting" });
 
-		const otherHeld = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: otherRepo, place_label: "o", title: "other", body: "b" }));
+		const otherHeld = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: otherRepo, title: "other", body: "b" }));
 		await post(`${srv.url}/api/v1/tickets/${otherHeld.id}/updates`, human, { state: "ready", text: "go" });
 		await post(`${srv.url}/api/v1/tickets/${otherHeld.id}/updates`, otherTowerPilot, { state: "claimed", text: "other" });
 
-		const assigned = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "assigned", body: "b" }));
+		const assigned = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, title: "assigned", body: "b" }));
 		await post(`${srv.url}/api/v1/tickets/${assigned.id}/updates`, human, { state: "ready", text: "go" });
 		expect((await fetch(`${srv.url}/api/v1/tickets/${assigned.id}/assignment`, { method: "PUT", headers: hdrs(ctrl), body: JSON.stringify({ flight_id: hawkId1 }) })).status).toBe(200);
 
@@ -215,7 +215,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		fs.mkdirSync(brokenRepo, { recursive: true });
 		const wrenId = await putFlight(srv, tw1, brokenRepo, "wren-2", "t2", path.join(home, "missing-wt"));
 		const wrenTok = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: wrenId })).token;
-		const tk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "keep", body: "b" }));
+		const tk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, title: "keep", body: "b" }));
 		await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, human, { state: "ready", text: "go" });
 		await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, wrenTok, { state: "claimed", text: "mine" });
 

@@ -365,8 +365,8 @@ mod tests {
                     for j in 0..40 {
                         let ticket_id = (i * 40 + j + 1) as i64;
                         tx.execute(
-                            "INSERT INTO tickets (id, place_key, place_label, title, body, state, filed_by_kind, filed_by_agent_id, created_at, updated_at, rank)
-                             VALUES (?1, ?2, 'P', 'ticket', 'body', 'ready', 'human', NULL, ?3, ?3, ?1)",
+                            "INSERT INTO tickets (id, place_key, title, body, state, filed_by_kind, filed_by_agent_id, created_at, updated_at, rank)
+                             VALUES (?1, ?2, 'ticket', 'body', 'ready', 'human', NULL, ?3, ?3, ?1)",
                             params![ticket_id, place, now],
                         )
                         .map_err(crate::store::internal)?;

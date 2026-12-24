@@ -339,8 +339,8 @@ impl LaunchHarness {
                     crate::tickets::test_support::seed_flight_with_agent(c, tower_id, callsign, term, !has_open)?
                 };
                 c.execute(
-                    "INSERT INTO tickets (id, place_key, place_label, title, body, state, holder_kind, holding_flight_id, holding_agent_id, filed_by_kind, filed_by_agent_id, created_at, updated_at)
-                     VALUES (?1, ?2, 'repo-a', 'T', 'B', 'claimed', 'flight', ?3, ?4, 'human', NULL, 1000, 1000)",
+                    "INSERT INTO tickets (id, place_key, title, body, state, holder_kind, holding_flight_id, holding_agent_id, filed_by_kind, filed_by_agent_id, created_at, updated_at)
+                     VALUES (?1, ?2, 'T', 'B', 'claimed', 'flight', ?3, ?4, 'human', NULL, 1000, 1000)",
                     rusqlite::params![ticket_id, main_s, fid, aid],
                 )
                 .map_err(internal)

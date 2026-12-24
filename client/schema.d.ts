@@ -1378,7 +1378,6 @@ export interface components {
             /** Format: int64 */
             parent?: number | null;
             place_key: string;
-            place_label: string;
             title: string;
             waits_for?: number[] | null;
         };

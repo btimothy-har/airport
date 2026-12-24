@@ -40,7 +40,7 @@ describeCli("airport tower end CLI specs", target => {
 		await admin.agents.deleteFlight(created.id, "owl-10");
 		const tok = await admin.http.mintToken({ role: "controller", tower_id: created.id });
 		const ctrl = createClient({ baseUrl: f.server!.url, tokenFile: tok.token_file });
-		const ticket = await admin.tickets.create({ place_key: f.placeKey, place_label: "alpha", title: "Held ticket", body: "Work" });
+		const ticket = await admin.tickets.create({ place_key: f.placeKey, title: "Held ticket", body: "Work" });
 		await admin.tickets.postUpdate(ticket.id, { state: "ready", text: "" });
 		await ctrl.tickets.postUpdate(ticket.id, { state: "claimed", text: "" });
 		const tokenLink = path.join(path.dirname(f.repo), "state", "spaces", created.id, "controller.token");

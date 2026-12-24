@@ -267,7 +267,7 @@ test("ending a tower enforces auth and flights, cleans state atomically, is idem
 	expect(await withFlights.json()).toHaveProperty("message", `tower '${t1}' still has 1 flight(s): close them before ending the tower`);
 
 	const claimTicket = async (place: string, title: string, holderToken: string) => {
-		const made = (await (await request("/tickets", "POST", { place_key: place, place_label: place, title, body: "b" })).json()) as { id: number };
+		const made = (await (await request("/tickets", "POST", { place_key: place, title, body: "b" })).json()) as { id: number };
 		expect((await request(`/tickets/${made.id}/updates`, "POST", { state: "ready", text: "" })).status).toBe(201);
 		expect((await request(`/tickets/${made.id}/updates`, "POST", { state: "claimed", text: "" }, holderToken)).status).toBe(201);
 		return made.id;

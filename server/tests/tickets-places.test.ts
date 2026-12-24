@@ -119,11 +119,10 @@ async function mintToken(
 async function mkTicket(
 	url: string,
 	tok: string,
-	body: { place_key: string; place_label?: string; title: string; body?: string; labels?: string[]; waits_for?: number[] },
+	body: { place_key: string; title: string; body?: string; labels?: string[]; waits_for?: number[] },
 ): Promise<Ticket> {
 	const r = await api<Ticket>(url, "/api/v1/tickets", "POST", bearer(tok), {
 		place_key: body.place_key,
-		place_label: body.place_label ?? body.place_key,
 		title: body.title,
 		body: body.body ?? "details",
 		...(body.labels ? { labels: body.labels } : {}),
@@ -271,7 +270,7 @@ describe("single-place towers, cross-place controller access, and between-tower 
 			labels: [expect.objectContaining({ name: "tw", open: 1 })],
 		});
 		expect(
-			(await api(w.url, "/api/v1/tickets", "POST", bearer(w.pilot1), { place_key: "/work/place-other", place_label: "O", title: "No", body: "No" })).status,
+			(await api(w.url, "/api/v1/tickets", "POST", bearer(w.pilot1), { place_key: "/work/place-other", title: "No", body: "No" })).status,
 		).toBe(403);
 		expect((await api(w.url, `/api/v1/tickets/${tOther.id}/updates`, "POST", bearer(w.pilot1), { state: "claimed", text: "no" })).status).toBe(403);
 		expect((await api(w.url, `/api/v1/tickets/${tOther.id}/metadata`, "PATCH", bearer(w.pilot1), { labels: ["x"] })).status).toBe(403);
@@ -288,7 +287,6 @@ describe("single-place towers, cross-place controller access, and between-tower 
 
 		const filed = await api<Ticket>(w.url, "/api/v1/tickets", "POST", bearer(w.pilot1), {
 			place_key: "/work/place-main",
-			place_label: "Main",
 			title: "Waits on other place",
 			body: "Yes",
 			waits_for: [tOther.id],
@@ -458,7 +456,6 @@ describe("single-place towers, cross-place controller access, and between-tower 
 
 		const ticketRes = await api<{ error: string }>(s.url, "/api/v1/tickets", "POST", bearer(s.humanToken), {
 			place_key: badPlaceKey,
-			place_label: "Bad",
 			title: "Bad place",
 			body: "Details",
 		});
@@ -484,7 +481,6 @@ describe("single-place towers, cross-place controller access, and between-tower 
 
 		const ticketRes = await api<{ place_key: string }>(s.url, "/api/v1/tickets", "POST", bearer(s.humanToken), {
 			place_key: "/work/site.git",
-			place_label: "site.git",
 			title: "Site work",
 			body: "Details",
 		});

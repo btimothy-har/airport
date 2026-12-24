@@ -232,7 +232,7 @@ describe("Herdr activity and server clock", () => {
 		// Create a ticket, mark it ready, and assign it to f1 (unclaimed assignment qualifies for idle).
 		const tkt = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: "work", body: "b" }),
+			body: JSON.stringify({ place_key: "/work/p1", title: "work", body: "b" }),
 		});
 		expect(tkt.status).toBe(201);
 		expect(
@@ -284,7 +284,7 @@ describe("Herdr activity and server clock", () => {
 		// Claimed ticket also qualifies for idle (f2 claims a ticket while already idle -> crosses threshold).
 		const tkt2 = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: "claim work", body: "b" }),
+			body: JSON.stringify({ place_key: "/work/p1", title: "claim work", body: "b" }),
 		});
 		await req(`${url}/api/v1/tickets/${tkt2.body.id}/updates`, ctrl, {
 			method: "POST",
@@ -341,7 +341,7 @@ describe("Herdr activity and server clock", () => {
 		] as const) {
 			const tkt = await req<{ id: number }>(`${first.url}/api/v1/tickets`, first.humanToken, {
 				method: "POST",
-				body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title, body: "b" }),
+				body: JSON.stringify({ place_key: "/work/p1", title, body: "b" }),
 			});
 			await req(`${first.url}/api/v1/tickets/${tkt.body.id}/updates`, ctrl, {
 				method: "POST",
@@ -531,7 +531,7 @@ describe("Herdr activity and server clock", () => {
 		// Held beats idle (f1 reports idle and holds an assigned ticket, yet inbox shows held with hold_number: 1).
 		const tkt = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: "held-t", body: "b" }),
+			body: JSON.stringify({ place_key: "/work/p1", title: "held-t", body: "b" }),
 		});
 		await req(`${url}/api/v1/tickets/${tkt.body.id}/updates`, ctrl, {
 			method: "POST",
@@ -746,7 +746,7 @@ describe("Herdr activity and server clock", () => {
 		// Assign a ready ticket: must NOT fire idle immediately (0ms < 250ms since work arrived).
 		const ticket = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: "new work", body: "b" }),
+			body: JSON.stringify({ place_key: "/work/p1", title: "new work", body: "b" }),
 		});
 		await req(`${url}/api/v1/tickets/${ticket.body.id}/updates`, ctrl, {
 			method: "POST",

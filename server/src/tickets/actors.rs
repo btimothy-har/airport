@@ -130,7 +130,7 @@ pub(crate) const HOLDER_DISPLAY_SQL: &str = "
     END";
 
 pub(crate) const TICKET_SELECT: &str = concat!(
-    "t.id, t.place_key, t.place_label, t.title, t.body, t.state, t.rank, ",
+    "t.id, t.place_key, t.title, t.body, t.state, t.rank, ",
     actor_display_sql!("t.filed_by_kind", "fa", "ff", "fast"),
     ", CASE t.holder_kind
         WHEN 'human' THEN 'human'
@@ -173,41 +173,43 @@ pub(crate) const UPDATE_FROM: &str = "
     LEFT JOIN flights uf ON uf.id = ua.flight_id";
 pub(crate) fn row_to_stored_ticket(r: &rusqlite::Row<'_>) -> rusqlite::Result<StoredTicket> {
     let holder_kind = r
-        .get::<_, Option<String>>(9)?
+        .get::<_, Option<String>>(8)?
         .map(|s| HolderKind::parse(&s))
         .transpose()?;
     let closed_as = r
-        .get::<_, Option<String>>(18)?
+        .get::<_, Option<String>>(17)?
         .map(|s| str_to_close(&s))
         .transpose()?;
-    let holding_flight_id = r.get::<_, Option<String>>(10)?.map(FlightId::new);
-    let assigned_flight_id = r.get::<_, Option<String>>(14)?.map(FlightId::new);
+    let holding_flight_id = r.get::<_, Option<String>>(9)?.map(FlightId::new);
+    let assigned_flight_id = r.get::<_, Option<String>>(13)?.map(FlightId::new);
+    let place_key: String = r.get(1)?;
+    let place_label = crate::identifiers::place_label_from_key(&place_key);
     Ok(StoredTicket {
         ticket: Ticket {
             id: r.get(0)?,
-            place_key: r.get(1)?,
-            place_label: r.get(2)?,
-            title: r.get(3)?,
-            body: r.get(4)?,
-            state: str_to_state(&r.get::<_, String>(5)?)?,
-            rank: r.get(6)?,
-            filed_by: r.get(7)?,
-            holder: r.get(8)?,
+            place_key,
+            place_label,
+            title: r.get(2)?,
+            body: r.get(3)?,
+            state: str_to_state(&r.get::<_, String>(4)?)?,
+            rank: r.get(5)?,
+            filed_by: r.get(6)?,
+            holder: r.get(7)?,
             holding_flight_id: holding_flight_id.clone(),
-            assigned_to: r.get(13)?,
+            assigned_to: r.get(12)?,
             assigned_flight_id: assigned_flight_id.clone(),
-            claimed_at: r.get(15)?,
-            branch: r.get(16)?,
-            pull: r.get(17)?,
+            claimed_at: r.get(14)?,
+            branch: r.get(15)?,
+            pull: r.get(16)?,
             closed_as,
-            parent: r.get(19)?,
-            created_at: r.get(20)?,
-            updated_at: r.get(21)?,
+            parent: r.get(18)?,
+            created_at: r.get(19)?,
+            updated_at: r.get(20)?,
         },
         holder_kind,
         holding_flight_id,
-        holding_agent_id: r.get::<_, Option<String>>(11)?.map(AgentId::new),
-        holder_tower_id: r.get(12)?,
+        holding_agent_id: r.get::<_, Option<String>>(10)?.map(AgentId::new),
+        holder_tower_id: r.get(11)?,
         assigned_flight_id,
     })
 }

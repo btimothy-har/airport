@@ -280,7 +280,6 @@ describe("flight server mailbox", () => {
 		// Real server ticket-assign path (`PUT /api/v1/tickets/{id}/assignment`) emits sender `controller`.
 		const ticket = await ctrl.tickets.create({
 			place_key: ALPHA.main,
-			place_label: ALPHA.label,
 			title: "Deliver assignments",
 			body: "Wire assignment delivery",
 		});

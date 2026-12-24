@@ -121,7 +121,7 @@ async function setupTower(herdr?: FakeTerm[]) {
 		mint("pilot", towerId, "wren-2"),
 	]);
 	const mkTicket = async (state: "new" | "ready" = "ready", placeKey = place) => {
-		const t = await api<Ticket>(srv, srv.humanToken, "POST", "/api/v1/tickets", { place_key: placeKey, place_label: "Repo", title: "Work", body: "Body" });
+		const t = await api<Ticket>(srv, srv.humanToken, "POST", "/api/v1/tickets", { place_key: placeKey, title: "Work", body: "Body" });
 		expect(t.status).toBe(201);
 		if (state === "ready") expect((await api(srv, ctrl, "POST", `/api/v1/tickets/${t.body.id}/updates`, { state: "ready", text: "go" })).status).toBe(201);
 		return t.body.id;

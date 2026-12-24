@@ -245,7 +245,6 @@ describe("airport-server request log", () => {
 			headers: { ...auth, "content-type": "application/json" },
 			body: JSON.stringify({
 				place_key: "/work/repo",
-				place_label: "repo",
 				title: "Should fail",
 				body: "Trigger 500",
 			}),
@@ -349,7 +348,6 @@ describe("airport-server request log", () => {
 			headers: { cookie: sessionCookie, "content-type": "application/json" },
 			body: JSON.stringify({
 				place_key: "/work/repo",
-				place_label: "repo",
 				title: ticketTitle,
 				body: ticketBody,
 			}),

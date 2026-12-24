@@ -29,14 +29,12 @@ describe("tickets client", () => {
 
 		const parent = await ctrl.tickets.create({
 			place_key: "/work/repo-a",
-			place_label: "Repo A",
 			title: "Parent work",
 			body: "Top level",
 			labels: ["client"],
 		});
 		const child = await ctrl.tickets.create({
 			place_key: "/work/repo-a",
-			place_label: "Repo A",
 			title: "Child work",
 			body: "Details",
 		});
@@ -89,7 +87,7 @@ describe("tickets client", () => {
 		expect(released[0]!.state).toBe("ready");
 
 		const places = await human.tickets.listPlaces(`controller:${t1.id}`);
-		expect(places).toEqual([{ key: "/work/repo-a", label: "Repo A" }]);
+		expect(places).toEqual([{ key: "/work/repo-a", label: "repo-a" }]);
 
 		const labels = await ctrl.tickets.listLabels("/work/repo-a");
 		expect(labels.map(l => l.name)).toEqual(["bug", "client", "urgent"]);

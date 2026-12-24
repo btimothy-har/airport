@@ -66,7 +66,7 @@ describe("Herdr-only status and inbox read behaviour", () => {
 		expect(st.flights.find(f => f.callsign === "fo")).toMatchObject({ activity: null, activity_changed_at: null });
 		expect(st.flights.find(f => f.callsign === "fx")).toMatchObject({ presence: "ended", activity: null, activity_changed_at: null });
 		for (const pt of [pwTok, pdTok]) {
-			const tk = (await (await post(`${srv.url}/api/v1/tickets`, tok, { place_key: "/p1", place_label: "/p1", title: "w", body: "b" })).json()) as { id: number };
+			const tk = (await (await post(`${srv.url}/api/v1/tickets`, tok, { place_key: "/p1", title: "w", body: "b" })).json()) as { id: number };
 			await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, ctrl, { state: "ready", text: "go" });
 			await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, pt, { state: "claimed", text: "c" });
 		}

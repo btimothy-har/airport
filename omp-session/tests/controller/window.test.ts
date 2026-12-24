@@ -17,7 +17,7 @@ describe("the controller's 10-second unread-count window", () => {
 		await waitForLive(controller);
 		const pilot = await pilotClient(controller);
 
-		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "First", body: "b" });
+		await pilot.tickets.create({ place_key: ALPHA.main, title: "First", body: "b" });
 		await waitFor(() => controller.messages.length === 1);
 
 		expect(controller.sent).toEqual([]);
@@ -31,11 +31,11 @@ describe("the controller's 10-second unread-count window", () => {
 		await waitForLive(controller);
 		const pilot = await pilotClient(controller);
 
-		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "First", body: "b" });
+		await pilot.tickets.create({ place_key: ALPHA.main, title: "First", body: "b" });
 		await waitFor(() => controller.messages.length === 1);
 		const firstWindow = activeTimers(controller, WINDOW_MS)[0];
 
-		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Second", body: "b" });
+		await pilot.tickets.create({ place_key: ALPHA.main, title: "Second", body: "b" });
 		await sendToController(pilot, controller.space, "Third");
 		await Bun.sleep(150);
 		expect(controller.messages).toHaveLength(1);
@@ -51,7 +51,7 @@ describe("the controller's 10-second unread-count window", () => {
 		await waitForLive(controller);
 		const pilot = await pilotClient(controller);
 
-		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "First", body: "b" });
+		await pilot.tickets.create({ place_key: ALPHA.main, title: "First", body: "b" });
 		await waitFor(() => controller.messages.length === 1);
 		const firstWindow = activeTimers(controller, WINDOW_MS)[0];
 
@@ -59,7 +59,7 @@ describe("the controller's 10-second unread-count window", () => {
 		expect(controller.messages).toHaveLength(1);
 		expect(activeTimers(controller, WINDOW_MS).filter(t => t !== firstWindow)).toEqual([]);
 
-		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Second", body: "b" });
+		await pilot.tickets.create({ place_key: ALPHA.main, title: "Second", body: "b" });
 		await waitFor(() => controller.messages.length === 2);
 		expect(controller.messages[1]).toEqual(customUnread(2));
 		expect(activeTimers(controller, WINDOW_MS).filter(t => t !== firstWindow)).toHaveLength(1);
@@ -89,7 +89,7 @@ describe("the controller's 10-second unread-count window", () => {
 		await waitForLive(controller);
 		const pilot = await pilotClient(controller);
 
-		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "First", body: "b" });
+		await pilot.tickets.create({ place_key: ALPHA.main, title: "First", body: "b" });
 		await waitFor(() => controller.messages.length === 1);
 		const firstWindow = activeTimers(controller, WINDOW_MS)[0];
 
@@ -98,7 +98,7 @@ describe("the controller's 10-second unread-count window", () => {
 		await controller.run("flight", { op: "updates" });
 		expect(firstWindow.cleared).toBe(false);
 
-		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Second", body: "b" });
+		await pilot.tickets.create({ place_key: ALPHA.main, title: "Second", body: "b" });
 		await Bun.sleep(150);
 		expect(controller.messages).toHaveLength(1);
 
@@ -113,7 +113,7 @@ describe("the controller's 10-second unread-count window", () => {
 		await waitForLive(controller);
 		const pilot = await pilotClient(controller);
 
-		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "First", body: "b" });
+		await pilot.tickets.create({ place_key: ALPHA.main, title: "First", body: "b" });
 		await waitFor(() => controller.messages.length === 1);
 		const win1 = activeTimers(controller, WINDOW_MS)[0];
 

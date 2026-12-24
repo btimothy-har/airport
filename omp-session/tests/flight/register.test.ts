@@ -667,7 +667,6 @@ describe("the flight's session", () => {
 		const flight = await boot(SERVER_FLIGHT_ENV);
 		const created = await flight.server!.admin.tickets.create({
 			place_key: ALPHA.main,
-			place_label: ALPHA.label,
 			title: "T",
 			body: "Body",
 		});

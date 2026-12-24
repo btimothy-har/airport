@@ -200,7 +200,7 @@ describe("pushed controller inbox unread count", () => {
 			(
 				await req(`${url}/api/v1/tickets`, pilot1, {
 					method: "POST",
-					body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: MARKER, body: MARKER }),
+					body: JSON.stringify({ place_key: "/work/p1", title: MARKER, body: MARKER }),
 				})
 			).status,
 		).toBe(201);
@@ -322,7 +322,7 @@ describe("pushed controller inbox unread count", () => {
 			(
 				await req(`${url}/api/v1/tickets`, pilot1, {
 					method: "POST",
-					body: JSON.stringify({ place_key: "/work/shared", place_label: "Shared", title: "shared item", body: "d" }),
+					body: JSON.stringify({ place_key: "/work/shared", title: "shared item", body: "d" }),
 				})
 			).status,
 		).toBe(201);
@@ -412,7 +412,7 @@ describe("pushed controller inbox unread count", () => {
 		const markerMsg = "SECRET_OFFLINE_MSG_9932";
 		const filed = await req<{ id: number }>(`${url}/api/v1/tickets`, pilot, {
 			method: "POST",
-			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: markerTicket, body: markerTicket }),
+			body: JSON.stringify({ place_key: "/work/p1", title: markerTicket, body: markerTicket }),
 		});
 		expect(filed.status).toBe(201);
 		await sendDirectMessage(url, pilot, t1, "controller", markerMsg);

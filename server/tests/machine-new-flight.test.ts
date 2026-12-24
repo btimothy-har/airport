@@ -271,7 +271,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		});
 		const pilotHeron = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: oldHeron.id });
 		const pilotHeronClient = createClient({ baseUrl: srv.url, token: pilotHeron.token });
-		const tk = await human.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Held", body: "b" });
+		const tk = await human.tickets.create({ place_key: repoA, title: "Held", body: "b" });
 		await human.tickets.postUpdate(tk.id, { state: "ready", text: "r" });
 		await pilotHeronClient.tickets.postUpdate(tk.id, { state: "claimed", text: "c" });
 		await human.agents.deleteFlight(tower.id, oldHeron.id);
@@ -328,7 +328,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		});
 		const pilotJay = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: oldJay.id });
 		const pilotJayClient = createClient({ baseUrl: srv.url, token: pilotJay.token });
-		const tkJay = await human.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Jay work", body: "b" });
+		const tkJay = await human.tickets.create({ place_key: repoA, title: "Jay work", body: "b" });
 		await human.tickets.postUpdate(tkJay.id, { state: "ready", text: "r" });
 		await pilotJayClient.tickets.postUpdate(tkJay.id, { state: "claimed", text: "c" });
 		await pilotJayClient.tickets.postUpdate(tkJay.id, { state: "done", text: "finished" });

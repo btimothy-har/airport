@@ -75,7 +75,7 @@ describe("closed flight pilot tokens cannot act as a new flight reusing the call
 		const ticketRes = await fetch(`${srv.url}/api/v1/tickets`, {
 			method: "POST",
 			headers: { ...bearer(oldTok.secret), "content-type": "application/json" },
-			body: JSON.stringify({ place_key: "/work/closed-del", place_label: "del", title: "Spoof", body: "x" }),
+			body: JSON.stringify({ place_key: "/work/closed-del", title: "Spoof", body: "x" }),
 		});
 		expect(ticketRes.status).toBe(401);
 	});

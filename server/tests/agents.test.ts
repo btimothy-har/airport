@@ -806,10 +806,10 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 
 		// Create two tickets and a pilot direct message so cursors are within the clamped range.
 		expect(
-			(await postJson("/api/v1/tickets", { place_key: "/work/repo-t1", place_label: "Repo T1", title: "T1", body: "b" })).status,
+			(await postJson("/api/v1/tickets", { place_key: "/work/repo-t1", title: "T1", body: "b" })).status,
 		).toBe(201);
 		expect(
-			(await postJson("/api/v1/tickets", { place_key: "/work/repo-t1", place_label: "Repo T1", title: "T2", body: "b" })).status,
+			(await postJson("/api/v1/tickets", { place_key: "/work/repo-t1", title: "T2", body: "b" })).status,
 		).toBe(201);
 		const f1Id = await putTestFlight(url, auth, towerId, "f1", { terminal: "t1" });
 		const pilotTokRes = await postJson("/api/v1/tokens", {

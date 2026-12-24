@@ -78,7 +78,7 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/bare-1@t-bare`, terminal: "t-bare", run_id: "r1" });
 
 		const makeClaimed = async (pilot: string, title: string) => {
-			const tk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title, body: "b" }));
+			const tk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, title, body: "b" }));
 			await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, human, { state: "ready", text: "go" });
 			await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, pilot, { state: "claimed", text: "mine" });
 			return tk.id;
@@ -133,11 +133,11 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		const pTarget = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: targetId })).token;
 		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, pTarget, { key: `${tw1}/target-1@t-target`, terminal: "t-target", run_id: "r1", worktree: wt });
 
-		const tkHeld = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "held", body: "b" }));
+		const tkHeld = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, title: "held", body: "b" }));
 		await post(`${srv.url}/api/v1/tickets/${tkHeld.id}/updates`, human, { state: "ready", text: "go" });
 		await post(`${srv.url}/api/v1/tickets/${tkHeld.id}/updates`, pHolder, { state: "claimed", text: "mine" });
 
-		const tkRival = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, place_label: "r", title: "rival", body: "b" }));
+		const tkRival = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, title: "rival", body: "b" }));
 		await post(`${srv.url}/api/v1/tickets/${tkRival.id}/updates`, human, { state: "ready", text: "go" });
 		const assignRivalRes = await fetch(`${srv.url}/api/v1/tickets/${tkRival.id}/assignment`, {
 			method: "PUT",

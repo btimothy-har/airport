@@ -102,7 +102,6 @@ export async function mkFlight(
 export async function mkTicket(url: string, tok: string, overrides: Record<string, unknown> = {}): Promise<Ticket> {
 	const r = await api<Ticket>(url, "/api/v1/tickets", "POST", bearer(tok), {
 		place_key: "/work/repo-t1",
-		place_label: "Repo T1",
 		title: "Work item",
 		body: "Details",
 		...overrides,

@@ -57,7 +57,6 @@ describe("POST /api/v1/machine/towers/open — refusal, reattach, and choose mod
 		expect(putFlight.status).toBe(200);
 		const filed = await postJson(`${srv.url}/api/v1/tickets`, srv.humanToken, {
 			place_key: repo,
-			place_label: "repo",
 			title: "keep marker",
 			body: "body",
 		});

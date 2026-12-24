@@ -133,7 +133,6 @@ describe("omp-session against the server", () => {
 		});
 		const created = await flight.server!.admin.tickets.create({
 			place_key: ALPHA.main,
-			place_label: ALPHA.label,
 			title: "SecretFlightBlockedTitle",
 			body: "body",
 		});
@@ -454,7 +453,6 @@ describe("omp-session against the server", () => {
 		});
 		await controller.server!.admin.tickets.create({
 			place_key: BRAVO.main,
-			place_label: BRAVO.label,
 			title: "Bravo task",
 			body: "Other repo",
 			labels: ["area-one"],
@@ -627,7 +625,6 @@ describe("omp-session against the server", () => {
 		await controller.run("ticket", { op: "file", title: "Child of one", text: "c", parent: 1 });
 		const bravo = await controller.server!.admin.tickets.create({
 			place_key: BRAVO.main,
-			place_label: BRAVO.label,
 			title: "Bravo ticket",
 			body: "elsewhere",
 		});
@@ -820,7 +817,6 @@ describe("omp-session against the server", () => {
 		const controller = await boot(CONTROLLER_ENV, { server: { reportsEnabled: true } });
 		await controller.server!.admin.tickets.create({
 			place_key: ALPHA.main,
-			place_label: ALPHA.label,
 			title: "SecretHumanFolderTitle",
 			body: "Filed by human, not controller",
 		});

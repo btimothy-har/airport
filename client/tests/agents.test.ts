@@ -176,7 +176,7 @@ describe("agents client", () => {
 		const pilotMint = await admin.http.mintToken({ role: "pilot", tower_id: tower.id, flight_id: flight.id });
 		const pilot = createClient({ baseUrl: srv.url, tokenFile: pilotMint.token_file });
 		await pilot.agents.registerSession(tower.id, { key: `${tower.id}/a@t7`, terminal: "t7" });
-		const ticket = await pilot.tickets.create({ place_key: "/tmp/t1", place_label: "t1", title: "inbox item", body: "b" });
+		const ticket = await pilot.tickets.create({ place_key: "/tmp/t1", title: "inbox item", body: "b" });
 		const plain = await admin.agents.getControllerInbox(tower.id);
 		expect(plain.status).toBeUndefined();
 		expect(plain.counts.total).toBe(1);

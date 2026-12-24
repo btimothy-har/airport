@@ -129,12 +129,7 @@ pub fn create_tower(
             }
             t
         }
-        None => std::path::Path::new(&place_key)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .filter(|s| !s.is_empty())
-            .unwrap_or("/")
-            .to_string(),
+        None => crate::identifiers::place_label_from_key(&place_key),
     };
     let workspace_id = req
         .workspace_id

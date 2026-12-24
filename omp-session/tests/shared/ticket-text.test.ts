@@ -85,7 +85,6 @@ async function fileTicket(rig: Rig, over: Partial<{ place: string; label: string
 	const client = await asClient(rig, over.by ?? controllerOf(rig), place);
 	const created = await client.tickets.create({
 		place_key: place,
-		place_label: over.label ?? ALPHA.label,
 		title: over.title ?? "Fix the parser",
 		body: over.body ?? "Make it accept tabs.",
 		...(over.parent !== undefined ? { parent: over.parent } : {}),

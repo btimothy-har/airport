@@ -258,7 +258,7 @@ describe("flight", () => {
 			launched: 1_000,
 			copy: { kind: "full", path: "/tmp/wt-a", branch: "wt/a", base: "main" },
 		});
-		const tid = (await admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "T1", body: "b" })).id;
+		const tid = (await admin.tickets.create({ place_key: ALPHA.main, title: "T1", body: "b" })).id;
 		await admin.tickets.postUpdate(tid, { state: "ready", text: "" });
 
 		const realFetch = globalThis.fetch;

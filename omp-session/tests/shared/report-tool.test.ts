@@ -205,9 +205,9 @@ describe("report", () => {
 		await admin.agents.upsertFlight(rig.space, "invoicing2", mkFlight("invoicing2", "Reconcile the invoices", billing, "t4"));
 		await admin.agents.upsertFlight(rig.space, "invoicing3", mkFlight("invoicing3", "Close the quarter", odd, "t5"));
 		await admin.agents.upsertFlight(rig.space, "kestrel-42", mkFlight("kestrel-42", "Settle the merchant ledger", ledger, "t6"));
-		await admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Rework billing parser", body: "b" });
-		await admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Fix login/logout flow", body: "b" });
-		const shut = (await admin.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Retire old exporter", body: "b" })).id;
+		await admin.tickets.create({ place_key: ALPHA.main, title: "Rework billing parser", body: "b" });
+		await admin.tickets.create({ place_key: ALPHA.main, title: "Fix login/logout flow", body: "b" });
+		const shut = (await admin.tickets.create({ place_key: ALPHA.main, title: "Retire old exporter", body: "b" })).id;
 		await admin.tickets.postUpdate(shut, { state: "closed", closed_as: "dropped", text: "" });
 		await admin.agents.registerSession(rig.space, { key: `${rig.space}/invoicing@t3`, terminal: "t3" });
 		await admin.agents.updateSession(rig.space, `${rig.space}/invoicing@t3`, { terminal: "t3", omp_session_id: "01JXFLIGHTSESSION" });
@@ -273,7 +273,7 @@ describe("report", () => {
 			{ ...SERVER_FLIGHT_ENV, AIRPORT_REPO: repo.main, AIRPORT_REPO_LABEL: repo.label, AIRPORT_MAIN: repo.main },
 			{ server: { flightTitle: "Other task", place: { key: repo.main, path: repo.main, label: repo.label, repo: { key: repo.key, label: repo.label, main: repo.main } } } },
 		);
-		await rig.server!.admin.tickets.create({ place_key: repo.main, place_label: repo.label, title: "Rework billing parser", body: "b" });
+		await rig.server!.admin.tickets.create({ place_key: repo.main, title: "Rework billing parser", body: "b" });
 		scriptReporter(rig, summaryFile({ happened: 'Flight a of tower alpha: Alice Example of exampleorg worked on ledger-svc in Orders API, on host git.example.invalid; ticket "Rework billing parser".' }));
 		expect(await rig.run("report", REPORT)).toEqual({ text: `Reported: ${CREATED}` });
 		const happened = 'Flight a of tower <tower>: <user> of <organisation> worked on <repository> in <repository>, on host <host>; ticket "<title>".';

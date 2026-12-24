@@ -159,7 +159,7 @@ describe("controller inbox read and mark", () => {
 		// Create an older ticket update before t1 exists; create_tower must seed past it.
 		const preTicket = await req<{ id: number }>(`${url}/api/v1/tickets`, humanToken, {
 			method: "POST",
-			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: "old ticket", body: "before tower" }),
+			body: JSON.stringify({ place_key: "/work/p1", title: "old ticket", body: "before tower" }),
 		});
 		expect(preTicket.status).toBe(201);
 
@@ -170,7 +170,7 @@ describe("controller inbox read and mark", () => {
 		// 1. Pilot files a new ticket in t1's place -> unread update.
 		const tkt = await req<{ id: number }>(`${url}/api/v1/tickets`, pilot, {
 			method: "POST",
-			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: "new task", body: "from pilot" }),
+			body: JSON.stringify({ place_key: "/work/p1", title: "new task", body: "from pilot" }),
 		});
 		expect(tkt.status).toBe(201);
 
@@ -290,7 +290,7 @@ describe("controller inbox read and mark", () => {
 
 		const tkt = await req<{ id: number }>(`${url}/api/v1/tickets`, pilot, {
 			method: "POST",
-			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: "keep unread", body: "b" }),
+			body: JSON.stringify({ place_key: "/work/p1", title: "keep unread", body: "b" }),
 		});
 		expect(tkt.status).toBe(201);
 		await sendDirectMessage(url, pilot, t1, "controller", "mark me only");
@@ -330,7 +330,7 @@ describe("controller inbox read and mark", () => {
 		// Subsequent ticket update and pilot message must still appear as unread.
 		const tkt = await req<{ id: number }>(`${url}/api/v1/tickets`, pilot, {
 			method: "POST",
-			body: JSON.stringify({ place_key: "/work/p1", place_label: "P1", title: "after clamp", body: "b" }),
+			body: JSON.stringify({ place_key: "/work/p1", title: "after clamp", body: "b" }),
 		});
 		expect(tkt.status).toBe(201);
 		await sendDirectMessage(url, pilot, t1, "controller", "still unread");

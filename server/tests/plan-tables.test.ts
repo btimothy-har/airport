@@ -24,13 +24,11 @@ describe("normalized flight plan tables over HTTP", () => {
 
 		const firstTicket = await api<Ticket>(ctx.srv, ctx.ctrl, "POST", "/api/v1/tickets", {
 			place_key: ctx.repo,
-			place_label: "Repo",
 			title: "First ticket",
 			body: "Track work",
 		});
 		const secondTicket = await api<Ticket>(ctx.srv, ctx.ctrl, "POST", "/api/v1/tickets", {
 			place_key: ctx.repo,
-			place_label: "Repo",
 			title: "Second ticket",
 			body: "Track more work",
 		});

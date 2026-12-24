@@ -40,7 +40,7 @@ describe("server-backed flight updates", () => {
 		const controller = await boot(CONTROLLER_ENV);
 		await addFlight(controller, "a", "Work on auth", "t7");
 		const pilot = await pilotClient(controller);
-		const ticket = await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Fix auth", body: "b" });
+		const ticket = await pilot.tickets.create({ place_key: ALPHA.main, title: "Fix auth", body: "b" });
 		await pilot.machine.sendMessage(controller.space, { to: "controller", text: "Need a ruling." });
 
 		const urls: string[] = [];
@@ -73,7 +73,7 @@ describe("server-backed flight updates", () => {
 		const controller = await boot(CONTROLLER_ENV);
 		await addFlight(controller, "a", "Work on auth", "t7");
 		const pilot = await pilotClient(controller);
-		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Task", body: "b" });
+		await pilot.tickets.create({ place_key: ALPHA.main, title: "Task", body: "b" });
 
 		const urls: string[] = [];
 		const realFetch = globalThis.fetch;
@@ -153,7 +153,7 @@ describe("server-backed flight updates", () => {
 		await addFlight(controller, "a");
 		const pilot = await pilotClient(controller);
 		for (let i = 1; i <= PULL_COUNT + 2; i++) {
-			await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: `Task ${i}`, body: "b" });
+			await pilot.tickets.create({ place_key: ALPHA.main, title: `Task ${i}`, body: "b" });
 		}
 		const first = await controller.run("flight", { op: "updates" });
 		expect(first.text).toStartWith(`${PULL_COUNT} unread updates, now marked read`);
@@ -270,7 +270,7 @@ describe("server-backed flight updates", () => {
 		// An earlier closed flight 'a' at t7 filed a ticket, then a new flight 'a' launched at t9.
 		await addFlight(controller, "a", "Old session title", "t7");
 		const earlierPilot = await pilotClient(controller, "a", "t7");
-		await earlierPilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Old session work", body: "b" });
+		await earlierPilot.tickets.create({ place_key: ALPHA.main, title: "Old session work", body: "b" });
 		await controller.server!.admin.agents.deleteFlight(controller.space, "a");
 		await addFlight(controller, "a", "Current session title", "t9");
 		const out = await controller.run("flight", { op: "updates", status: true });
@@ -282,7 +282,7 @@ describe("server-backed flight updates", () => {
 		const controller = await boot(CONTROLLER_ENV);
 		await addFlight(controller, "a");
 		const pilot = await pilotClient(controller);
-		await pilot.tickets.create({ place_key: ALPHA.main, place_label: ALPHA.label, title: "Keep unread", body: "b" });
+		await pilot.tickets.create({ place_key: ALPHA.main, title: "Keep unread", body: "b" });
 
 		const ac = new AbortController();
 		ac.abort();

@@ -41,7 +41,7 @@ describe("tickets filer and authors by agent id", () => {
 		expect(pilotAgent?.id).toMatch(/^ag_[0-9a-f]{16}$/);
 		expect(ctrlAgent?.id).toMatch(/^ag_[0-9a-f]{16}$/);
 
-		const tk = await mkTicket(s.url, pilot, { place_key: "/work/repo-auth", place_label: "Repo Auth", title: "By pilot" });
+		const tk = await mkTicket(s.url, pilot, { place_key: "/work/repo-auth", title: "By pilot" });
 		expect(tk.filed_by).toBe(`${t1}/kestrel-4@term-k4`);
 
 		await postUpdate(s.url, ctrl, tk.id, { state: "ready", text: "ready" });
@@ -93,7 +93,7 @@ describe("tickets filer and authors by agent id", () => {
 			bearer(s.humanToken),
 		);
 		expect(byDisplay.status).toBe(200);
-		expect(byDisplay.body.places).toEqual([{ key: "/work/repo-auth", label: "Repo Auth" }]);
+		expect(byDisplay.body.places).toEqual([{ key: "/work/repo-auth", label: "repo-auth" }]);
 
 		const byRawAgentId = await api<TicketPlaceListResponse>(
 			s.url,
