@@ -42,14 +42,14 @@ export function serverTowers(client: AirportClient): TowersDomain {
 		async registerSession(space, row) {
 			try {
 				const view = await client.agents.registerSession(space, {
-					key: row.key,
-					terminal: row.terminal,
+					...(row.agentId !== undefined ? { agent_id: row.agentId } : {}),
+					...(row.terminal !== undefined ? { terminal: row.terminal } : {}),
 					...(row.runId !== undefined ? { run_id: row.runId } : {}),
 					...(row.ompSessionId !== undefined ? { omp_session_id: row.ompSessionId } : {}),
 					...(row.worktree !== undefined ? { worktree: row.worktree } : {}),
 					...(row.transcriptPath !== undefined ? { transcript_path: row.transcriptPath } : {}),
 				});
-				return view.agent_id;
+				return { agentId: view.agent_id, sessionId: view.id };
 			} catch (error) {
 				if (error instanceof ClientError && error.status === 409) {
 					throw new AirportError(error.message.trim() || fixedServerErrorMessage(error), "conflict");
@@ -57,11 +57,13 @@ export function serverTowers(client: AirportClient): TowersDomain {
 				sessionAirportError(error);
 			}
 		},
-		async sessionRow(space, key) {
+		async sessionRow(space, query) {
 			try {
-				const rows = await client.agents.listSessions(space, key);
-				const matching = rows.filter(rec => rec.key === key);
-				const exact = matching.find(rec => rec.presence === "live") ?? matching.at(-1);
+				const rows = await client.agents.listSessions(space, {
+					...(query.flightId !== undefined ? { flight_id: query.flightId } : {}),
+					...(query.agentId !== undefined ? { agent_id: query.agentId } : {}),
+				});
+				const exact = rows.find(rec => rec.presence === "live") ?? rows.at(-1);
 				return exact ? toSessionRow({ ...exact, terminal: exact.terminal ?? "" }) : undefined;
 			} catch (error) {
 				if (error instanceof ClientError && error.status === 404) return undefined;

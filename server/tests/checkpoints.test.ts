@@ -19,7 +19,7 @@ describe("compaction checkpoints HTTP API", () => {
 	test("controller creates and lists checkpoints across two omp sessions without synthetic session markers", async () => {
 		const { srv, towerId, ctrlKey, ctrl } = await setupTower();
 		await mintPilot(srv, towerId, "kestrel-1", "t1", true, "omp-pilot-row");
-		await registerSession(srv, towerId, ctrl, ctrlKey, `controller:${towerId}`, "omp-1", "run-omp-1");
+		await registerSession(srv, towerId, ctrl, `controller:${towerId}`, "omp-1", "run-omp-1");
 
 		const first = await postCheckpoint(
 			srv,
@@ -55,7 +55,7 @@ describe("compaction checkpoints HTTP API", () => {
 		expect(first.body.flight_id).toBeUndefined();
 		expect(first.body.callsign).toBeUndefined();
 		expect(first.body.at).toBeGreaterThan(0);
-		await registerSession(srv, towerId, ctrl, ctrlKey, `controller:${towerId}`, "omp-2", "run-omp-2");
+		await registerSession(srv, towerId, ctrl, `controller:${towerId}`, "omp-2", "run-omp-2");
 
 		const second = await postCheckpoint(
 			srv,

@@ -1933,7 +1933,6 @@ export interface components {
         };
         RegisterSessionRequest: {
             agent_id?: null | components["schemas"]["AgentId"];
-            key?: string | null;
             omp_session_id?: string | null;
             run_id?: string | null;
             terminal?: string | null;
@@ -5959,7 +5958,7 @@ export interface operations {
         parameters: {
             query?: {
                 agent_id?: string;
-                prefix?: string;
+                flight_id?: string;
                 include_ended?: boolean;
             };
             header?: never;

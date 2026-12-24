@@ -178,15 +178,6 @@ pub fn mint_session_id() -> Result<airport_protocol::SessionId, crate::store::St
     )))
 }
 
-/// True iff `raw` has the shape of a server-minted `SessionId` (`run_` + 16 lowercase hex chars).
-pub fn is_session_id_shape(raw: &str) -> bool {
-    raw.len() == 20
-        && raw.starts_with("run_")
-        && raw[4..]
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
 #[cfg(test)]
 mod tests {
     use super::{validate_place_key, validate_tower_identifier};

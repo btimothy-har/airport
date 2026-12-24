@@ -373,18 +373,16 @@ describe("airport HTTP server", () => {
 		const t1 = await createTower(url, auth, "tower-1");
 		const sse = await openSse(`${url}/api/v1/events?tower_id=${t1.id}&scope=session_presence_updated`, auth);
 		try {
-			const s2 = await fetch(`${url}/api/v1/towers/${t2.id}/sessions`, {
-				method: "POST",
-				headers: { ...auth, "content-type": "application/json" },
-				body: JSON.stringify({ key: `controller:${t2.id}`, terminal: "p1" }),
-			});
-			expect(s2.status).toBe(201);
-			const s1 = await fetch(`${url}/api/v1/towers/${t1.id}/sessions`, {
-				method: "POST",
-				headers: { ...auth, "content-type": "application/json" },
-				body: JSON.stringify({ key: `controller:${t1.id}`, terminal: "p1" }),
-			});
-			expect(s1.status).toBe(201);
+			for (const tid of [t2.id, t1.id]) {
+				const agRes = await fetch(`${url}/api/v1/towers/${tid}/agents?kind=controller`, { headers: auth });
+				const ag = (await agRes.json()) as { agents: Array<{ id: string }> };
+				const res = await fetch(`${url}/api/v1/towers/${tid}/sessions`, {
+					method: "POST",
+					headers: { ...auth, "content-type": "application/json" },
+					body: JSON.stringify({ agent_id: ag.agents[0]!.id, terminal: "p1" }),
+				});
+				expect(res.status).toBe(201);
+			}
 			const ev = await sse.nextEvent();
 			expect(ev.event).toBe("session_presence_updated");
 			expect(ev.data?.tower_id).toBe(t1.id);

@@ -220,13 +220,13 @@ describe("Herdr activity and server clock", () => {
 
 		const f1Id = await putFlight(url, humanToken, t1, "f1", "p1");
 		await putFlight(url, humanToken, t1, "f2", "p2");
-		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
+		await req(`${url}/api/v1/towers/${t1}/sessions`, pilot1, {
 			method: "POST",
-			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" }),
+			body: JSON.stringify({ terminal: "p1", run_id: "r1" }),
 		});
-		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
+		await req(`${url}/api/v1/towers/${t1}/sessions`, pilot2, {
 			method: "POST",
-			body: JSON.stringify({ key: `${t1}/f2@p2`, terminal: "p2", run_id: "r2" }),
+			body: JSON.stringify({ terminal: "p2", run_id: "r2" }),
 		});
 		const ctrlSse = await connectSse(url, ctrl, `?tower_id=${t1}&scope=inbox_unread_updated`);
 
@@ -328,13 +328,13 @@ describe("Herdr activity and server clock", () => {
 		const pilot2 = await mintToken(first.url, first.humanToken, "pilot", t1, "f2", "p2");
 		const f1Id = await putFlight(first.url, first.humanToken, t1, "f1", "p1");
 		const f2Id = await putFlight(first.url, first.humanToken, t1, "f2", "p2");
-		await req(`${first.url}/api/v1/towers/${t1}/sessions`, first.humanToken, {
+		await req(`${first.url}/api/v1/towers/${t1}/sessions`, pilot1, {
 			method: "POST",
-			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" }),
+			body: JSON.stringify({ terminal: "p1", run_id: "r1" }),
 		});
-		await req(`${first.url}/api/v1/towers/${t1}/sessions`, first.humanToken, {
+		await req(`${first.url}/api/v1/towers/${t1}/sessions`, pilot2, {
 			method: "POST",
-			body: JSON.stringify({ key: `${t1}/f2@p2`, terminal: "p2", run_id: "r2" }),
+			body: JSON.stringify({ terminal: "p2", run_id: "r2" }),
 		});
 
 		for (const [title, flightId] of [
@@ -416,9 +416,9 @@ describe("Herdr activity and server clock", () => {
 		// Unregistered flight launched > 150ms ago -> unregistered condition.
 		const fUnregId = await putFlight(url, humanToken, t1, "f-unreg", "p9", Date.now() - 500);
 		const f1Id = await putFlight(url, humanToken, t1, "f1", "p1");
-		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
+		await req(`${url}/api/v1/towers/${t1}/sessions`, pilot1, {
 			method: "POST",
-			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" }),
+			body: JSON.stringify({ terminal: "p1", run_id: "r1" }),
 		});
 
 		standIn.sendStatus("p1", { state: "blocked" }, Date.now());
@@ -449,14 +449,9 @@ describe("Herdr activity and server clock", () => {
 		expect(
 			(await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl)).body.conditions,
 		).not.toContainEqual({ flight_id: fUnregId, flight_terminal: "f-unreg@p9", condition: "unregistered" });
-		expect(
-			(
-				await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
-					method: "POST",
-					body: JSON.stringify({ key: `${t1}/f-unreg@p9`, terminal: "p9", run_id: "r9" }),
-				})
-			).status,
-		).toBe(201);
+		const flList = await req<{ flights: Array<{ id: string; pilot_agent_id: string }> }>(`${url}/api/v1/towers/${t1}/flights`, humanToken);
+		const fUnregAgent = flList.body.flights.find(f => f.id === fUnregId)!.pilot_agent_id;
+		expect((await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, { method: "POST", body: JSON.stringify({ agent_id: fUnregAgent, terminal: "p9", run_id: "r9" }) })).status).toBe(201);
 		expect(
 			(await req<{ conditions: Array<{ flight_terminal: string; condition: string }> }>(`${url}/api/v1/towers/${t1}/controller`, ctrl)).body.conditions,
 		).not.toContainEqual({ flight_id: fUnregId, flight_terminal: "f-unreg@p9", condition: "unregistered" });
@@ -490,9 +485,9 @@ describe("Herdr activity and server clock", () => {
 
 		// Register f1@p1 with omp_session_id, create a held plan -> held with hold_number: 1, beats idle, loses to blocked.
 		const f1Id = await putFlight(url, humanToken, t1, "f1", "p1");
-		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
+		await req(`${url}/api/v1/towers/${t1}/sessions`, pilot1, {
 			method: "POST",
-			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1", omp_session_id: "omp-f1" }),
+			body: JSON.stringify({ terminal: "p1", run_id: "r1", omp_session_id: "omp-f1" }),
 		});
 
 		const planRes = await req<{ id: number }>(`${url}/api/v1/plans/flight`, pilot1, {
@@ -588,9 +583,9 @@ describe("Herdr activity and server clock", () => {
 		standIn.setNextSnapshot([{ address: "p1", state: "live", labels: { "airport.tower": t1, "airport.flight": "f1" }, status: { state: "blocked" }, status_ms: Date.now() }]);
 		standIn.dropClient();
 		await standIn.waitConnected(2);
-		const r2 = await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
+		const r2 = await req(`${url}/api/v1/towers/${t1}/sessions`, pilot1, {
 			method: "POST",
-			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r2" }),
+			body: JSON.stringify({ terminal: "p1", run_id: "r2" }),
 		});
 		expect(r2.status).toBe(201);
 		await waitCond(url, t1, ctrl, "f1@p1", "blocked");
@@ -628,9 +623,9 @@ describe("Herdr activity and server clock", () => {
 		const ctrl = await mintToken(url, humanToken, "controller", t1);
 		const pilot1 = await mintToken(url, humanToken, "pilot", t1, "f1");
 		const f1Id = await putFlight(url, humanToken, t1, "f1", "p1");
-		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
+		await req(`${url}/api/v1/towers/${t1}/sessions`, pilot1, {
 			method: "POST",
-			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1", omp_session_id: "omp-spell" }),
+			body: JSON.stringify({ terminal: "p1", run_id: "r1", omp_session_id: "omp-spell" }),
 		});
 
 		// Activity spell 1: error -> ack.
@@ -723,9 +718,9 @@ describe("Herdr activity and server clock", () => {
 		const ctrl = await mintToken(url, humanToken, "controller", t1);
 		const pilot1 = await mintToken(url, humanToken, "pilot", t1, "f1");
 		const f1Id = await putFlight(url, humanToken, t1, "f1", "p1");
-		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
+		await req(`${url}/api/v1/towers/${t1}/sessions`, pilot1, {
 			method: "POST",
-			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" }),
+			body: JSON.stringify({ terminal: "p1", run_id: "r1" }),
 		});
 
 		// Flight goes idle with NO work and waits past idle_ms (320ms > 250ms).

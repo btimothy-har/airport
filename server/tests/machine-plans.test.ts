@@ -65,7 +65,7 @@ async function setupWithHeldPlan(holdKind: "request" | "failed") {
 	const pilotAgentId = putFl.body.pilot_agent_id;
 	const pilot = await mint("pilot", towerId, putFl.body.id);
 	expect((await api(srv, pilot, "POST", `/api/v1/towers/${towerId}/sessions`, {
-		key: `${towerId}/owl-1@t1`, terminal: "t1", worktree: wt, omp_session_id: "omp-owl-1",
+		terminal: "t1", worktree: wt, omp_session_id: "omp-owl-1",
 	})).status).toBe(201);
 	const created = await api<Plan>(srv, pilot, "POST", "/api/v1/plans/flight", {
 		flight_id: putFl.body.id,

@@ -200,9 +200,9 @@ describe("read-only tower status endpoint", () => {
 
 		// f1: live, working, active plan, holds a claimed ticket.
 		const f1Id = await putFlight(url, humanToken, t1, "f1", "p1");
-		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
+		await req(`${url}/api/v1/towers/${t1}/sessions`, pilot1, {
 			method: "POST",
-			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1", omp_session_id: "omp-f1" }),
+			body: JSON.stringify({ terminal: "p1", run_id: "r1", omp_session_id: "omp-f1" }),
 		});
 		const plan = await req<{ id: number }>(`${url}/api/v1/plans/flight`, pilot1, {
 			method: "POST",
@@ -228,9 +228,9 @@ describe("read-only tower status endpoint", () => {
 
 		// Both flights are live; the machine-only marks must not appear in status.
 		await putFlight(url, humanToken, t1, "f2", "p2");
-		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
+		await req(`${url}/api/v1/towers/${t1}/sessions`, pilot2, {
 			method: "POST",
-			body: JSON.stringify({ key: `${t1}/f2@p2`, terminal: "p2", run_id: "r2" }),
+			body: JSON.stringify({ terminal: "p2", run_id: "r2" }),
 		});
 
 		// Tickets: claimed by f1, ready unassigned, new (fresh), and done.
@@ -414,7 +414,7 @@ describe("read-only tower status endpoint", () => {
 			(
 				await req(`${url}/api/v1/towers/${t1}/sessions`, ctrl, {
 					method: "POST",
-					body: JSON.stringify({ key: `controller:${t1}`, terminal: `controller:${t1}`, run_id: "rc1" }),
+					body: JSON.stringify({ terminal: `controller:${t1}`, run_id: "rc1" }),
 				})
 			).status,
 		).toBe(201);

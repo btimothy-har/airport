@@ -55,13 +55,11 @@ async function createTowerWithPilot(srv: RunningServer, home: string, name: stri
 	).token;
 	expect(
 		(await api(srv, ctrlToken, "POST", `/api/v1/towers/${towerId}/sessions`, {
-			key: `controller:${towerId}`,
 			terminal: `ctrl-${name}`,
 		})).status,
 	).toBe(201);
 	expect(
 		(await api(srv, pilotToken, "POST", `/api/v1/towers/${towerId}/sessions`, {
-			key: `${towerId}/${callsign}@${terminal}`,
 			terminal,
 		})).status,
 	).toBe(201);

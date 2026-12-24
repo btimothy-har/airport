@@ -7,7 +7,6 @@ import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { buildText, readBuild } from "../../core/host/build.ts";
 import { spawnRun } from "../../core/host/run.ts";
 import { type Tower, AirportError } from "../../core/store/store.ts";
-import { sessionName } from "../../core/store/tickets/names.ts";
 import { TicketError } from "../../core/store/tickets/types.ts";
 import type { Known } from "../reporter/publish.ts";
 import { type RawReport, REPORT_REPO } from "../reporter/reporter.ts";
@@ -54,7 +53,7 @@ export function registerReportTool(s: AirportSession): void {
 		// A pilot's token can list tickets only in its own place.
 		const ticketPlaces = controller ? places.map(place => place.key) : [value("AIRPORT_REPO")];
 		titles.push(...(await store.listTickets(space, ticketPlaces)).map(found => found.title));
-		for (const flight of flights) sessions.push((await store.sessionRow(space, sessionName(space, flight.id, flight.terminal)))?.omp ?? "");
+		for (const flight of flights) sessions.push((await store.sessionRow(space, { flightId: flight.flightId }))?.omp ?? "");
 		const users = [os.userInfo().username, value("USER")];
 		const hostname = os.hostname();
 		const hosts = [hostname, hostname.split(".")[0]];

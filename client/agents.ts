@@ -1,6 +1,6 @@
 import { AirportError, ClientError } from "./errors.ts";
 import { encodeSegment, type HttpClient, parseErrorResponse } from "./http.ts";
-import type { components } from "./schema.d.ts";
+import type { components, operations } from "./schema.d.ts";
 
 export type Tower = components["schemas"]["Tower"];
 export type TowerListResponse = components["schemas"]["TowerListResponse"];
@@ -41,6 +41,7 @@ export type SessionViewListResponse = components["schemas"]["SessionViewListResp
 export type SessionPresence = components["schemas"]["SessionPresence"];
 export type SessionEndedReason = components["schemas"]["SessionEndedReason"];
 export type RegisterSessionRequest = components["schemas"]["RegisterSessionRequest"];
+export type ListSessionsQuery = NonNullable<operations["list_sessions"]["parameters"]["query"]>;
 export type SessionActivity = components["schemas"]["SessionActivity"];
 export type FolderClaim = components["schemas"]["FolderClaim"];
 export type FolderClaimHolder = components["schemas"]["FolderClaimHolder"];
@@ -77,7 +78,7 @@ export interface AgentsClient {
 	): Promise<FlightRecord>;
 	deleteFlight(towerId: string, flightId: string, opts?: { expectedTerminal?: string }): Promise<void>;
 
-	listSessions(towerId: string, prefix?: string): Promise<SessionView[]>;
+	listSessions(towerId: string, query?: ListSessionsQuery): Promise<SessionView[]>;
 	registerSession(towerId: string, req: RegisterSessionRequest): Promise<SessionView>;
 
 	getControllerState(towerId: string): Promise<ControllerState>;
@@ -177,14 +178,13 @@ export function createAgentsClient(http: HttpClient): AgentsClient {
 			});
 		},
 
-		async listSessions(towerId, prefix) {
-			const res = await http.request<SessionViewListResponse>({
+		async listSessions(towerId, query) {
+			return (await http.request<SessionViewListResponse>({
 				method: "GET",
 				path: `/api/v1/towers/${encodeSegment(towerId)}/sessions`,
-				query: { prefix },
+				query,
 				errorClass: AirportError,
-			});
-			return res.sessions;
+			})).sessions;
 		},
 
 		registerSession(towerId, req) {

@@ -86,7 +86,7 @@ describe("compaction checkpoints auth and scoping", () => {
 		}
 
 		const forgetRes = await fetch(
-			`${srv.url}/api/v1/towers/${towerId}/sessions?prefix=${encodeURIComponent(kestrel.key)}`,
+			`${srv.url}/api/v1/towers/${towerId}/sessions`,
 			{ method: "DELETE", headers: bearer(ctrl) },
 		);
 		expect(forgetRes.status).toBe(405);
@@ -180,7 +180,7 @@ describe("compaction checkpoints auth and scoping", () => {
 			tower_id: tw2,
 			flight_id: null,
 		});
-		await registerSession(srv, tw2, ctrl2.token, ctrl2Key, ctrl2Terminal);
+		await registerSession(srv, tw2, ctrl2.token, ctrl2Terminal);
 		const kestrel = await mintPilot(srv, tw1, "kestrel-1", "t1");
 		const unregistered = await mintPilot(srv, tw1, "unregistered-9", "t9", false);
 
@@ -192,7 +192,7 @@ describe("compaction checkpoints auth and scoping", () => {
 		);
 		expect(tw2Seed.res.status).toBe(201);
 		const delTw2Sessions = await fetch(
-			`${srv.url}/api/v1/towers/${tw2}/sessions?prefix=${encodeURIComponent("controller:")}`,
+			`${srv.url}/api/v1/towers/${tw2}/sessions`,
 			{ method: "DELETE", headers: bearer(ctrl2.token) },
 		);
 		expect(delTw2Sessions.status).toBe(405);

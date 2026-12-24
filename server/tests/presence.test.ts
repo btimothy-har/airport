@@ -30,7 +30,7 @@ describe("server session presence", () => {
 		const pilot = await mint(url, humanToken, { role: "pilot", tower_id: towerId, flight_id: "f1", terminal_key: "p1" });
 		const key = `${towerId}/f1@p1`;
 		const query = `?tower_id=${towerId}`;
-		const register = (run_id?: string) => registerSession(url, pilot.raw, towerId, { key, terminal: "p1", run_id });
+		const register = (run_id?: string) => registerSession(url, pilot.raw, towerId, { terminal: "p1", run_id });
 		const stream = (run: string) => openSse(url, pilot.raw, `${query}&run_id=${run}`);
 
 		const presenceSse = await openSse(url, ctrl.raw, `?tower_id=${towerId}&scope=session_presence_updated`);
@@ -44,13 +44,13 @@ describe("server session presence", () => {
 			data: { session_key: key, run_id: "r1", presence: "live" },
 		});
 		presenceSse.close();
-		const before = await getSession(url, ctrl.raw, towerId, key);
+		const before = await getSession(url, ctrl.raw, towerId, pilot.flightId!, key);
 		expect(before).toMatchObject({ run_id: "r1", presence: "live" });
 		const dropped = await stream("r1");
 		expect(dropped.res.status).toBe(200);
 		dropped.close();
 		await waitForSseClose(home);
-		expect(await getSession(url, ctrl.raw, towerId, key)).toEqual(before);
+		expect(await getSession(url, ctrl.raw, towerId, pilot.flightId!, key)).toEqual(before);
 
 		const old = await stream("r1");
 		expect(old.res.status).toBe(200);
@@ -63,7 +63,7 @@ describe("server session presence", () => {
 		const current = await stream("r2");
 		expect(current.res.status).toBe(200);
 		standIn.sendFinished("p1");
-		const ended = await waitForSession(url, ctrl.raw, towerId, key, s => s.run_id === "r2" && s.presence === "ended");
+		const ended = await waitForSession(url, ctrl.raw, towerId, pilot.flightId!, s => s.run_id === "r2" && s.presence === "ended", key);
 		expect(ended).toMatchObject({ run_id: "r2", ended_reason: "process_gone" });
 		expect(await waitEof(current.res)).toBe("eof");
 		expect((await stream("r2")).res.status).toBe(409);
@@ -77,24 +77,23 @@ describe("server session presence", () => {
 		await standIn.waitConnected();
 		const { id: towerId } = await mkTower(url, humanToken);
 		const pilot = await mint(url, humanToken, { role: "pilot", tower_id: towerId, flight_id: "f1", terminal_key: "p1" });
-		const key = `${towerId}/f1@p1`;
-		expect((await registerSession(url, pilot.raw, towerId, { key, terminal: "p1", run_id: "r1" })).status).toBe(201);
-		const sameRun = await registerSession(url, pilot.raw, towerId, { key, terminal: "p1" });
+		expect((await registerSession(url, pilot.raw, towerId, { terminal: "p1", run_id: "r1" })).status).toBe(201);
+		const sameRun = await registerSession(url, pilot.raw, towerId, { terminal: "p1" });
 		expect(sameRun.status).toBe(201);
 		expect(sameRun.body.run_id).toBe("r1");
 		standIn.sendFinished("p1");
-		await waitForSession(url, humanToken, towerId, key, s => s.presence === "ended");
+		await waitForSession(url, humanToken, towerId, pilot.flightId!, s => s.presence === "ended");
 		standIn.setNextSnapshot([{ address: "p1", state: "live", labels: { "airport.tower": towerId, "airport.flight": "f1" } }]);
 		standIn.dropClient();
 		await standIn.waitConnected(2);
-		const fresh = await registerSession(url, pilot.raw, towerId, { key, terminal: "p1" });
+		const fresh = await registerSession(url, pilot.raw, towerId, { terminal: "p1" });
 		expect(fresh.status).toBe(201);
 		expect(fresh.body).toMatchObject({ presence: "live", ended_reason: null });
 		expect(fresh.body.run_id).toMatch(/^run_[0-9a-f]{16}$/);
 		expect(fresh.body.run_id).not.toBe("r1");
 		const sse = await openSse(url, pilot.raw, `?tower_id=${towerId}&run_id=${fresh.body.run_id}`);
 		expect(sse.res.status).toBe(200);
-		expect((await fetch(`${url}/api/v1/towers/${towerId}/sessions?prefix=${encodeURIComponent(`${towerId}/f1@`)}`, {
+		expect((await fetch(`${url}/api/v1/towers/${towerId}/sessions`, {
 			method: "DELETE",
 			headers: bearer(humanToken),
 		})).status).toBe(405);
@@ -136,14 +135,14 @@ describe("server session presence", () => {
 		expect("presence" in flightBefore).toBe(false);
 		const towerBefore = (await (await fetch(`${url}/api/v1/towers/${towerId}`, { headers: bearer(humanToken) })).json()) as Record<string, unknown>;
 		expect("controller_presence" in towerBefore).toBe(false);
-		expect((await registerSession(url, pilot.raw, towerId, { key: `${towerId}/falcon-10@p1`, terminal: "p1", run_id: "r1" })).status).toBe(201);
+		expect((await registerSession(url, pilot.raw, towerId, { terminal: "p1", run_id: "r1" })).status).toBe(201);
 		const flightsAfter = (await (await fetch(`${url}/api/v1/towers/${towerId}/flights`, { headers: bearer(ctrl.raw) })).json()) as {
 			flights: Array<{ presence?: string; run_id?: string }>;
 		};
 		expect(flightsAfter.flights[0]!.presence).toBe("live");
 		expect(flightsAfter.flights[0]!.run_id).toBe("r1");
 
-		expect((await registerSession(url, ctrl.raw, towerId, { key: `controller:${towerId}`, terminal: `controller:${towerId}`, run_id: "cr1" })).status).toBe(201);
+		expect((await registerSession(url, ctrl.raw, towerId, { terminal: `controller:${towerId}`, run_id: "cr1" })).status).toBe(201);
 		const towerAfter = (await (await fetch(`${url}/api/v1/towers/${towerId}`, { headers: bearer(humanToken) })).json()) as {
 			controller_presence?: string;
 		};
@@ -163,7 +162,6 @@ describe("server session presence", () => {
 		expect(
 			(
 				await registerSession(url, p1.raw, towerId, {
-					key: `${towerId}/falcon-10@p1`,
 					terminal: "p1",
 					run_id: "r1",
 					worktree: "/work/wt-shared",
@@ -173,13 +171,12 @@ describe("server session presence", () => {
 		).toBe(201);
 
 		// Cross-tower conflict names the flight without leaking the other tower's session key.
-		const otherKey = `${otherTowerId}/heron-20@p2`;
 		const conflictCases: [Record<string, unknown>, string][] = [
 			[{ worktree: "/work/wt-shared" }, `working copy already held by flight falcon-10 (${p1.flightId})`],
 			[{ omp_session_id: "omp-10001" }, `omp_session_id is already registered to flight falcon-10 (${p1.flightId})`],
 		];
 		for (const [extra, expectedMsg] of conflictCases) {
-			const postRes = await registerSession(url, p2.raw, otherTowerId, { key: otherKey, terminal: "p2", run_id: "r2", ...extra });
+			const postRes = await registerSession(url, p2.raw, otherTowerId, { terminal: "p2", run_id: "r2", ...extra });
 			expect(postRes.status).toBe(409);
 			expect(postRes.body.message).toBe(expectedMsg);
 		}
@@ -189,7 +186,6 @@ describe("server session presence", () => {
 		expect(
 			(
 				await registerSession(url, p1New.raw, towerId, {
-					key: `${towerId}/falcon-10@p1b`,
 					terminal: "p1b",
 					run_id: "r1b",
 					worktree: "/work/wt-shared",
@@ -201,10 +197,9 @@ describe("server session presence", () => {
 		// Ending falcon-10 releases BOTH its working copy and its omp_session_id so heron-20 can claim both.
 		standIn.sendFinished("p1");
 		standIn.sendFinished("p1b");
-		await waitForSession(url, humanToken, towerId, `${towerId}/falcon-10@p1`, s => s.run_id === "r1" && s.presence === "ended");
-		await waitForSession(url, humanToken, towerId, `${towerId}/falcon-10@p1b`, s => s.run_id === "r1b" && s.presence === "ended");
+		await waitForSession(url, humanToken, towerId, p1.flightId!, s => s.run_id === "r1" && s.presence === "ended", `${towerId}/falcon-10@p1`);
+		await waitForSession(url, humanToken, towerId, p1.flightId!, s => s.run_id === "r1b" && s.presence === "ended", `${towerId}/falcon-10@p1b`);
 		const afterEnd = await registerSession(url, p2.raw, otherTowerId, {
-			key: otherKey,
 			terminal: "p2",
 			run_id: "r2",
 			worktree: "/work/wt-shared",

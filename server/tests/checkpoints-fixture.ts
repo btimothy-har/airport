@@ -65,13 +65,11 @@ export async function registerSession(
 	srv: RunningServer,
 	towerId: string,
 	tok: string,
-	key: string,
 	terminal: string,
 	ompSessionId: string | null = null,
 	runId?: string,
 ) {
 	const { res } = await postJson(srv.url, `/api/v1/towers/${towerId}/sessions`, tok, {
-		key,
 		terminal,
 		omp_session_id: ompSessionId,
 		...(runId ? { run_id: runId } : {}),
@@ -109,7 +107,7 @@ export async function mintPilot(
 		flight_id: fl.id,
 	});
 	if (register) {
-		await registerSession(srv, towerId, minted.token, key, terminalKey, ompSessionId);
+		await registerSession(srv, towerId, minted.token, terminalKey, ompSessionId);
 	}
 	return { token: minted.token, key, flightId: fl.id };
 }
@@ -139,6 +137,6 @@ export async function setupTower(placeKey = "/work/project-a") {
 		tower_id: towerId,
 		flight_id: null,
 	});
-	await registerSession(srv, towerId, ctrl.token, ctrlKey, ctrlTerminal, "omp-row-initial");
+	await registerSession(srv, towerId, ctrl.token, ctrlTerminal, "omp-row-initial");
 	return { home, srv, towerId, ctrlKey, ctrl: ctrl.token };
 }

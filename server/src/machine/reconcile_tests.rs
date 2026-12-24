@@ -2,7 +2,8 @@ use super::*;
 use crate::agents::sessions::contract::{
     RegisterSessionRequest, SessionEndedReason, SessionPresence,
 };
-use crate::agents::sessions::store::{list_sessions, register_session};
+use crate::agents::sessions::log_store::list_sessions;
+use crate::agents::sessions::store::{list_sessions_for_agent, register_session};
 use crate::contract::ServerEventData;
 use airport_machine::{CoreInfo, Snapshot, StreamEvent, Terminal, TerminalState};
 use std::path::PathBuf;
@@ -133,7 +134,6 @@ pub(super) fn reg(deps: &ReconcileDeps, key: &str, terminal: &str, run_id: &str)
     };
     let req = RegisterSessionRequest {
         agent_id: Some(aid.clone()),
-        key: Some(key.into()),
         terminal: Some(terminal.into()),
         worktree: None,
         omp_session_id: None,
@@ -321,7 +321,7 @@ fn settle_and_guard_cases() {
         .unwrap()
         .expect("matching run settles");
     assert_eq!(released, vec![tk_same, tk_other_assign]);
-    let ended_row = &list_sessions(&deps.store, "t1", Some("t1/f1@p1")).unwrap()[0];
+    let ended_row = &list_sessions_for_agent(&deps.store, "t1", &f1_aid).unwrap()[0];
     assert_eq!(ended_row.presence, SessionPresence::Ended);
     assert_eq!(
         ended_row.ended_reason,
@@ -387,7 +387,7 @@ fn ticket_release_failure_rolls_back_session_end_and_emits_no_events() {
 
     assert!(end_pilot(&deps, "t1", &f1_aid, "f1", "p1", "r1").is_err());
     assert_ne!(
-        list_sessions(&deps.store, "t1", None).unwrap()[0].presence,
+        list_sessions(&deps.store, "t1", None, None, true).unwrap()[0].presence,
         SessionPresence::Ended
     );
     assert_eq!(ticket_state(&deps, tid).0, "claimed");
@@ -421,7 +421,7 @@ fn table_lock_is_not_held_across_sqlite_io_and_rechecks_live_inside_tx() {
 #[test]
 fn reconcile_snapshot_keeps_labelled_controller_and_ends_foreign_or_unlabelled_controller() {
     let (dir, deps, _rx) = setup();
-    reg(&deps, "controller:t1", "c1", "rc1");
+    let ctrl_aid = reg(&deps, "controller:t1", "c1", "rc1");
     let snap_with = |labels: std::collections::BTreeMap<String, String>| {
         StreamEvent::Connected(Snapshot {
             core: CoreInfo {
@@ -455,7 +455,7 @@ fn reconcile_snapshot_keeps_labelled_controller_and_ends_foreign_or_unlabelled_c
         ])));
     reconcile_snapshot(&deps).unwrap();
     assert_eq!(
-        list_sessions(&deps.store, "t1", Some("controller:t1")).unwrap()[0].presence,
+        list_sessions_for_agent(&deps.store, "t1", &ctrl_aid).unwrap()[0].presence,
         SessionPresence::Live
     );
     // Foreign controller labels end controller:t1 across snapshot.
@@ -466,7 +466,7 @@ fn reconcile_snapshot_keeps_labelled_controller_and_ends_foreign_or_unlabelled_c
         ])));
     reconcile_snapshot(&deps).unwrap();
     assert_eq!(
-        list_sessions(&deps.store, "t1", Some("controller:t1")).unwrap()[0].presence,
+        list_sessions_for_agent(&deps.store, "t1", &ctrl_aid).unwrap()[0].presence,
         SessionPresence::Ended
     );
     // Unlabelled terminal also ends controller:t1 across snapshot.
@@ -475,7 +475,7 @@ fn reconcile_snapshot_keeps_labelled_controller_and_ends_foreign_or_unlabelled_c
         .apply_for_test(snap_with(std::collections::BTreeMap::new()));
     reconcile_snapshot(&deps).unwrap();
     assert_eq!(
-        list_sessions(&deps.store, "t1", Some("controller:t1")).unwrap()[0].presence,
+        list_sessions_for_agent(&deps.store, "t1", &ctrl_aid).unwrap()[0].presence,
         SessionPresence::Ended
     );
     let _ = std::fs::remove_dir_all(&dir);

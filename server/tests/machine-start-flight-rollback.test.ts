@@ -4,7 +4,7 @@ import * as path from "node:path";
 import type { HerdrStandIn } from "../../testing/herdr-standin.ts";
 import { cleanupTestServers, mintTokenFile, mkHome, startServer, type RunningServer } from "../../testing/server.ts";
 import {
-	cleanupStandIns,
+	cleanupStandIns, flightAgentId,
 	hdrs,
 	isolatedEnv,
 	makeGitWorktree,
@@ -47,7 +47,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start rollb
 		standIn.standIn.dropClient();
 		await standIn.standIn.waitConnected(2);
 		const hawkId = await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
-		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/hawk-1@t1`, terminal: "t1", run_id: "r1", worktree: repo });
+		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { agent_id: await flightAgentId(srv, tw1, hawkId), terminal: "t1", run_id: "r1", worktree: repo });
 		const owlId = await putFlight(srv, tw1, repo, "owl-2", "t2", goneWt);
 		const owlTok = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: owlId })).token;
 		const tk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, title: "held", body: "b" }));
@@ -57,7 +57,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start rollb
 		const okRes = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/${hawkId}/start`, human);
 		expect(okRes.status).toBe(200);
 		expect((await readJson<StartFlightResponse>(okRes)).flight.terminal).toBe("tnew1");
-		expect((await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/owl-2@t2`, terminal: "t2", run_id: "r2", worktree: repo })).status).toBe(201);
+		expect((await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, owlTok, { terminal: "t2", run_id: "r2", worktree: repo })).status).toBe(201);
 
 		const wtRoot = path.join(home, ".airport", "wt", "repo");
 		const beforeDirs = new Set(fs.readdirSync(wtRoot));
@@ -246,7 +246,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start rollb
 		const sharedLink = path.join(home3, "shared-post-link");
 		fs.symlinkSync(sharedDir, sharedLink);
 		let srv3!: RunningServer;
-		let tw3a!: string;
+		let tw3a!: string, hawkId3 = "";
 		let postedSession = false;
 		const standIn3 = await startStandIn(
 			home3,
@@ -256,7 +256,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start rollb
 					if (!address.startsWith("tnew") || postedSession) return;
 					postedSession = true;
 					expect((await post(`${srv3.url}/api/v1/towers/${tw3a}/sessions`, srv3.humanToken, {
-						key: `${tw3a}/hawk-1@${address}`,
+						agent_id: await flightAgentId(srv3, tw3a, hawkId3),
 						terminal: address,
 						run_id: "rnew",
 						worktree: sharedDir,
@@ -275,9 +275,9 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start rollb
 		]);
 		standIn3.standIn.dropClient();
 		await standIn3.standIn.waitConnected(2);
-		const hawkId3 = await putFlight(srv3, tw3a, repo3, "hawk-1", "t1", wt3);
-		await putFlight(srv3, tw3b, otherRepo, "jay-2", "t2", sharedLink);
-		expect((await post(`${srv3.url}/api/v1/towers/${tw3b}/sessions`, h3, { key: `${tw3b}/jay-2@t2`, terminal: "t2", run_id: "r2", worktree: sharedLink })).status).toBe(201);
+		hawkId3 = await putFlight(srv3, tw3a, repo3, "hawk-1", "t1", wt3);
+		const jayId3 = await putFlight(srv3, tw3b, otherRepo, "jay-2", "t2", sharedLink);
+		expect((await post(`${srv3.url}/api/v1/towers/${tw3b}/sessions`, h3, { agent_id: await flightAgentId(srv3, tw3b, jayId3), terminal: "t2", run_id: "r2", worktree: sharedLink })).status).toBe(201);
 		const ctrl3 = (await mintTokenFile(srv3, { role: "controller", tower_id: tw3a, flight_id: null })).token;
 		const postWaitRes = await post(`${srv3.url}/api/v1/machine/towers/${tw3a}/flights/${hawkId3}/start`, ctrl3);
 		expect(postWaitRes.status).toBe(409);

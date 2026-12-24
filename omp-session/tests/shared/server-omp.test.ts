@@ -238,10 +238,16 @@ async function runPrint(cwd: string, env: Record<string, string | undefined>): P
 
 /** Waits until the pilot's extension has registered its session and omp_session_id on the server. */
 async function waitForPilotRegistered(world: TestWorld): Promise<void> {
-	const key = `${world.towerId}/${FLIGHT_ID}@${TERMINAL}`;
 	await until("pilot session registered on server", async () => {
-		const rows = await world.human.agents.listSessions(world.towerId, key);
-		return rows.some(row => row.key === key && Boolean(row.omp_session_id));
+		const rows = await world.human.agents.listSessions(world.towerId, { flight_id: world.flightId });
+		return rows.some(row => Boolean(row.omp_session_id));
+	});
+}
+
+async function waitForControllerLive(world: TestWorld): Promise<void> {
+	await until("controller SSE stream became live", async () => {
+		const row = (await world.human.agents.listSessions(world.towerId, { agent_id: world.controllerAgentId })).at(-1);
+		return row?.presence === "live";
 	});
 }
 
@@ -337,10 +343,7 @@ describe("a real omp against the real Rust server", () => {
 		]);
 		openProviders.push(provider);
 		const controller = await spawnInteractive(world.repo, world.controllerEnv(provider.url));
-		await until("controller SSE stream became live", async () => {
-			const row = (await world.human.agents.listSessions(world.towerId, `controller:${world.towerId}`)).find(r => r.key === `controller:${world.towerId}`);
-			return row?.presence === "live";
-		});
+		await waitForControllerLive(world);
 
 		const beforeState = await world.human.agents.getControllerState(world.towerId);
 		const filed = await world.pilot.tickets.create({ place_key: world.placeKey, title: "Follow-up work", body: "Spotted during build." });
@@ -375,10 +378,7 @@ describe("a real omp against the real Rust server", () => {
 		});
 		openProviders.push(provider);
 		const controller = await spawnInteractive(world.repo, world.controllerEnv(provider.url));
-		await until("controller SSE stream became live", async () => {
-			const row = (await world.human.agents.listSessions(world.towerId, `controller:${world.towerId}`)).find(r => r.key === `controller:${world.towerId}`);
-			return row?.presence === "live";
-		});
+		await waitForControllerLive(world);
 
 		await world.pilot.machine.sendMessage(world.towerId, { to: "controller", text: "secret-first-pilot-note" });
 		await until("controller received second unread count turn after reply", () => toolTurns(provider.requests).length >= 3);
@@ -408,10 +408,7 @@ describe("a real omp against the real Rust server", () => {
 		});
 		openProviders.push(provider);
 		const controller = await spawnInteractive(world.repo, world.controllerEnv(provider.url));
-		await until("controller SSE stream became live", async () => {
-			const row = (await world.human.agents.listSessions(world.towerId, `controller:${world.towerId}`)).find(r => r.key === `controller:${world.towerId}`);
-			return row?.presence === "live";
-		});
+		await waitForControllerLive(world);
 
 		// Start turn 1 with a user prompt (no unread window open yet).
 		const proc = openProcs.at(-1)!;

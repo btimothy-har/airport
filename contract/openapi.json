@@ -4944,7 +4944,7 @@
             }
           },
           {
-            "name": "prefix",
+            "name": "flight_id",
             "in": "query",
             "required": false,
             "schema": {
@@ -9682,12 +9682,6 @@
               {
                 "$ref": "#/components/schemas/AgentId"
               }
-            ]
-          },
-          "key": {
-            "type": [
-              "string",
-              "null"
             ]
           },
           "omp_session_id": {

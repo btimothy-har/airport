@@ -112,15 +112,3 @@ pub(crate) fn require_tower_access(
     }
     Ok(())
 }
-
-pub(crate) fn pilot_session_key_matches(
-    tower_id: &str,
-    flight_id: Option<&str>,
-    terminal: &str,
-    key: &str,
-) -> bool {
-    match flight_id {
-        Some(flight_id) => key == format!("{tower_id}/{flight_id}@{terminal}"),
-        None => key.starts_with(&format!("{tower_id}/")) && key.ends_with(&format!("@{terminal}")),
-    }
-}

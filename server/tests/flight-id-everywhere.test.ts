@@ -120,7 +120,7 @@ async function setupContractWorld() {
 	const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: owlId })).token;
 	expect(
 		(await api(srv, pilot, "POST", `/api/v1/towers/${towerId}/sessions`, {
-			key: `${towerId}/owl-1@t1`,
+			agent_id: owlAgentId,
 			terminal: "t1",
 			worktree: wt,
 			omp_session_id: "omp-owl-1",

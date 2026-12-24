@@ -211,7 +211,7 @@ describe("live pinned omp automatic compaction checkpoint capture", () => {
 
 		await rpc.waitForFrame("rpc ready frame", () => rpc.frames.some(f => f.type === "ready"));
 		await until("controller session registered on server", async () =>
-			(await human.agents.listSessions(tower.id, `controller:${tower.id}`)).some(row => row.key === `controller:${tower.id}`),
+			(await human.agents.listSessions(tower.id)).some(row => row.key === `controller:${tower.id}`),
 		);
 
 		send({ id: "turn-1", type: "prompt", message: `First turn prompt with enough words to compact: ${"planning ".repeat(120)}` });

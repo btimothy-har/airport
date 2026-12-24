@@ -188,7 +188,6 @@ export async function setupFlight(
 	const ctrlAgentId = ctrlAgents[0]!.id;
 	const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: putFl.body.id })).token;
 	expect((await api(srv, pilot, "POST", `/api/v1/towers/${tower.id}/sessions`, {
-		key: `${tower.id}/owl-1@t1`,
 		terminal: "t1",
 		worktree: wt,
 		omp_session_id: "omp-owl-1",

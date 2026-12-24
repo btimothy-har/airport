@@ -211,9 +211,9 @@ describe("pushed controller inbox unread count", () => {
 		// 3. Flight ended condition
 		expect(
 			(
-				await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
+				await req(`${url}/api/v1/towers/${t1}/sessions`, pilot1, {
 					method: "POST",
-					body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" }),
+					body: JSON.stringify({ terminal: "p1", run_id: "r1" }),
 				})
 			).status,
 		).toBe(201);

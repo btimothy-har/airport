@@ -221,12 +221,18 @@ pub async fn assign_flight(
     };
     let now = now_ms();
     let flight_label = format_flight_label(&flight.callsign, &flight.id);
-    let key = flight_session_key(&tower_id, &flight.callsign, &flight.terminal);
-    let sessions = match sessions_store::list_sessions(&state.store, &tower_id, Some(&key)) {
+    let sessions = match sessions_store::list_sessions_for_agent(
+        &state.store,
+        &tower_id,
+        &flight.pilot_agent_id,
+    ) {
         Ok(s) => s,
         Err(e) => return map_err(e),
     };
-    let Some(row) = sessions.into_iter().find(|s| s.key == key) else {
+    let Some(row) = sessions
+        .into_iter()
+        .find(|s| s.terminal.as_deref() == Some(flight.terminal.as_str()))
+    else {
         let msg = if now - flight.launched < STARTING_MS {
             format!("flight {flight_label} is still starting: try again shortly")
         } else {

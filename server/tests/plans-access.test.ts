@@ -101,17 +101,17 @@ async function setupWorld() {
 	const pilot1 = await mint({ role: "pilot", tower_id: t1, flight_id: f1Id });
 	const pilot2 = await mint({ role: "pilot", tower_id: t1, flight_id: f2Id });
 	const pilotOtherTower = await mint({ role: "pilot", tower_id: t2, flight_id: otherF1Id });
-	const regSess = async (tok: string, tower: string, key: string, terminal: string, omp_session_id: string, worktree: string) => {
+	const regSess = async (tok: string, tower: string, terminal: string, omp_session_id: string, worktree: string) => {
 		const res = await fetch(`${url}/api/v1/towers/${tower}/sessions`, {
 			method: "POST",
 			headers: { ...bearer(tok), "content-type": "application/json" },
-			body: JSON.stringify({ key, terminal, omp_session_id, worktree }),
+			body: JSON.stringify({ terminal, omp_session_id, worktree }),
 		});
 		expect(res.status).toBe(201);
 	};
-	await regSess(pilot1, t1, `${t1}/f1@term-f1`, "term-f1", "sess-f1", "/wt/f1");
-	await regSess(pilot2, t1, `${t1}/f2@term-f2`, "term-f2", "sess-f2", "/wt/f2");
-	await regSess(pilotOtherTower, t2, `${t2}/f1@term-t2-f1`, "term-t2-f1", "sess-t2-f1", "/wt/t2-f1");
+	await regSess(pilot1, t1, "term-f1", "sess-f1", "/wt/f1");
+	await regSess(pilot2, t1, "term-f2", "sess-f2", "/wt/f2");
+	await regSess(pilotOtherTower, t2, "term-t2-f1", "sess-t2-f1", "/wt/t2-f1");
 
 	return { srv, url, human, t1, t2, f1Id, ctrl1, ctrl2, pilot1, pilot2, pilotOtherTower, mint, putFlight, regSess };
 }
@@ -119,14 +119,14 @@ async function setupWorld() {
 describe("plan access, session ownership, and SSE isolation", () => {
 	test("a pilot cannot POST a session with another flight's or tower's omp_session_id, and re-registering keeps the claim", async () => {
 		const { url, human, t1, t2, f1Id, ctrl1, pilot1, pilot2, pilotOtherTower, mint, putFlight } = await setupWorld();
-		for (const [label, tok, tower, key, terminal] of [
-			["same-tower other flight", pilot2, t1, `${t1}/f2@term-f2`, "term-f2"],
-			["other-tower pilot", pilotOtherTower, t2, `${t2}/f1@term-t2-f1`, "term-t2-f1"],
+		for (const [label, tok, tower, terminal] of [
+			["same-tower other flight", pilot2, t1, "term-f2"],
+			["other-tower pilot", pilotOtherTower, t2, "term-t2-f1"],
 		] as const) {
 			const conflict = await fetch(`${url}/api/v1/towers/${tower}/sessions`, {
 				method: "POST",
 				headers: { ...bearer(tok), "content-type": "application/json" },
-				body: JSON.stringify({ key, terminal, omp_session_id: "sess-f1" }),
+				body: JSON.stringify({ terminal, omp_session_id: "sess-f1" }),
 			});
 			expect(conflict.status, `POST: ${label}`).toBe(409);
 			const conflictBody = (await conflict.json()) as ErrorResponse;
@@ -136,7 +136,7 @@ describe("plan access, session ownership, and SSE isolation", () => {
 		const rereg = await fetch(`${url}/api/v1/towers/${t1}/sessions`, {
 			method: "POST",
 			headers: { ...bearer(pilot1), "content-type": "application/json" },
-			body: JSON.stringify({ key: `${t1}/f1@term-f1`, terminal: "term-f1" }),
+			body: JSON.stringify({ terminal: "term-f1" }),
 		});
 		expect(rereg.status).toBe(201);
 		expect(await rereg.json()).toMatchObject({
@@ -148,10 +148,10 @@ describe("plan access, session ownership, and SSE isolation", () => {
 		const restarted = await fetch(`${url}/api/v1/towers/${t1}/sessions`, {
 			method: "POST",
 			headers: { ...bearer(pilot1Restarted), "content-type": "application/json" },
-			body: JSON.stringify({ key: `${t1}/f1@term-f1b`, terminal: "term-f1b", run_id: "r-restarted", omp_session_id: "sess-f1", worktree: "/wt/f1" }),
+			body: JSON.stringify({ terminal: "term-f1b", run_id: "r-restarted", omp_session_id: "sess-f1", worktree: "/wt/f1" }),
 		});
 		expect(restarted.status).toBe(201);
-		const listed = (await (await fetch(`${url}/api/v1/towers/${t1}/sessions?prefix=${encodeURIComponent(`${t1}/f1@`)}`, { headers: bearer(human) })).json()) as {
+		const listed = (await (await fetch(`${url}/api/v1/towers/${t1}/sessions?flight_id=${f1Id}`, { headers: bearer(human) })).json()) as {
 			sessions: { key: string; presence: string; ended_reason: string | null; omp_session_id: string | null }[];
 		};
 		expect(listed.sessions.find(s => s.key === `${t1}/f1@term-f1`)).toMatchObject({ presence: "ended", ended_reason: "replaced" });
