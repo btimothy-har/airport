@@ -93,30 +93,20 @@ pub(super) fn rollback(ctx: &CopyContext<'_>, place: &Repo, folder: &Path, added
     }
 }
 
-/// Makes a server-mode Git working copy: delegates ordinary full copies with no place settings
-/// to `make_full_copy`, and builds configured full copies or sparse partial copies with late,
-/// hook-free branch creation and full rollback on failure (never deleting any branch).
-pub fn make_copy(
-    ctx: &CopyContext<'_>,
-    place: &Repo,
-    flight: &str,
-    server: ServerCopyOptions<'_>,
-) -> Result<WorkingCopy, CopyError> {
-    make_copy_with_setup_timeout(ctx, place, flight, server, TREE_TIMEOUT)
+/// Resolved sparse-checkout settings for a working copy or controller checkout.
+pub(super) struct CheckoutConfig {
+    pub(super) kind: WorkingCopyKind,
+    pub(super) rel: Option<String>,
+    pub(super) sparse_paths: Vec<String>,
 }
 
-pub(super) fn make_copy_with_setup_timeout(
+pub(super) fn resolve_checkout_config(
     ctx: &CopyContext<'_>,
     place: &Repo,
-    flight: &str,
     server: ServerCopyOptions<'_>,
-    setup_timeout: Duration,
-) -> Result<WorkingCopy, CopyError> {
+) -> Result<CheckoutConfig, CopyError> {
     let rel = subfolder_of(&place.main, server.tower_dir);
     let kind = checkout_kind(ctx, server.tower_dir)?;
-    if kind == WorkingCopyKind::Full && server.place.is_none() {
-        return make_full_copy(ctx, place, server.tower_dir);
-    }
     let mut seen = HashSet::new();
     let extra = server
         .place
@@ -164,15 +154,36 @@ pub(super) fn make_copy_with_setup_timeout(
             )));
         }
     }
-    let base = start_point(ctx, place)?;
-    let patch_dir = ctx
-        .user_home
-        .join(".airport/wt")
-        .join(folder_name(&place.label));
-    let wt_opt = server.place.and_then(|p| p.worktree_folder.as_deref());
-    let dir = wt_opt
+    Ok(CheckoutConfig {
+        kind,
+        rel,
+        sparse_paths,
+    })
+}
+
+pub(super) fn worktree_root_dir(
+    ctx: &CopyContext<'_>,
+    place: &Repo,
+    server: ServerCopyOptions<'_>,
+) -> PathBuf {
+    server
+        .place
+        .and_then(|p| p.worktree_folder.as_deref())
         .map(PathBuf::from)
-        .unwrap_or_else(|| patch_dir.clone());
+        .unwrap_or_else(|| {
+            ctx.user_home
+                .join(".airport/wt")
+                .join(folder_name(&place.label))
+        })
+}
+
+pub(super) fn ensure_worktree_root_dir(
+    ctx: &CopyContext<'_>,
+    place: &Repo,
+    server: ServerCopyOptions<'_>,
+) -> Result<PathBuf, CopyError> {
+    let wt_opt = server.place.and_then(|p| p.worktree_folder.as_deref());
+    let dir = worktree_root_dir(ctx, place, server);
     if let Err(e) = mkdir_0700(&dir) {
         let code = io_error_code(&e);
         let msg = if wt_opt.is_some() {
@@ -188,26 +199,45 @@ pub(super) fn make_copy_with_setup_timeout(
         };
         return Err(CopyError::new(msg));
     }
-    let real_dir = real(&dir);
-    let ts = stamp_of(ctx.clock.now_system());
-    let (folder, branch) = claim_folder(
-        ctx,
-        place,
-        &real_dir,
-        &patch_dir,
-        &ts,
-        wt_opt.map(Path::new),
-    )?;
+    Ok(real(&dir))
+}
+
+pub(super) struct DetachedWorktreeParams<'a> {
+    pub(super) folder: &'a Path,
+    pub(super) base: &'a str,
+    pub(super) cfg: &'a CheckoutConfig,
+    pub(super) server: ServerCopyOptions<'a>,
+    pub(super) flight: &'a str,
+    pub(super) branch: &'a str,
+    pub(super) setup_timeout: Duration,
+}
+
+pub(super) struct DetachedWorktreeOutcome {
+    pub(super) subfolder: Option<String>,
+}
+
+/// Creates a detached linked worktree at `params.folder`, applies sparse checkout when configured,
+/// checks out `HEAD`, and runs `setup_command` (if configured), rolling back on any failure.
+pub(super) fn populate_detached_worktree(
+    ctx: &CopyContext<'_>,
+    place: &Repo,
+    params: &DetachedWorktreeParams<'_>,
+) -> Result<DetachedWorktreeOutcome, CopyError> {
+    let folder = params.folder;
     let folder_s = folder.to_string_lossy().into_owned();
+    let wt_opt = params
+        .server
+        .place
+        .and_then(|p| p.worktree_folder.as_deref());
     let fail = |msg: String, added: bool| {
-        CopyError::new(format!("{msg}{}", rollback(ctx, place, &folder, added)))
+        CopyError::new(format!("{msg}{}", rollback(ctx, place, folder, added)))
     };
 
     let main_git = Git {
         ctx,
         dir: &place.main,
     };
-    let inside = Git { ctx, dir: &folder };
+    let inside = Git { ctx, dir: folder };
     let added = with_repo_worktree_lock(&place.main, || {
         main_git.timed(
             &[
@@ -216,7 +246,7 @@ pub(super) fn make_copy_with_setup_timeout(
                 "--detach",
                 "--no-checkout",
                 &folder_s,
-                &base,
+                params.base,
             ],
             TREE_TIMEOUT,
         )
@@ -227,7 +257,7 @@ pub(super) fn make_copy_with_setup_timeout(
         } else {
             format!(
                 "; if this repository restricts where worktrees live, ask the user to run `airport place set \"{}\" --worktree-folder <dir>` in a terminal of their own",
-                server.tower_dir.display()
+                params.server.tower_dir.display()
             )
         };
         return Err(fail(
@@ -239,43 +269,55 @@ pub(super) fn make_copy_with_setup_timeout(
             false,
         ));
     }
-    if kind == WorkingCopyKind::Partial {
+    if params.cfg.kind == WorkingCopyKind::Partial {
         let mut args = vec!["sparse-checkout", "set", "--cone", "--"];
-        args.extend(sparse_paths.iter().map(String::as_str));
+        args.extend(params.cfg.sparse_paths.iter().map(String::as_str));
         checked(&inside, &args, "git sparse-checkout set").map_err(|m| fail(m, true))?;
     }
     checked(&inside, &["checkout", "HEAD"], "git checkout HEAD").map_err(|m| fail(m, true))?;
-    let has_sub = rel.as_ref().is_some_and(|r| folder.join(r).is_dir());
-    if kind == WorkingCopyKind::Partial
-        && let Some(r) = rel.as_deref()
+    let has_sub = params
+        .cfg
+        .rel
+        .as_ref()
+        .is_some_and(|r| folder.join(r).is_dir());
+    if params.cfg.kind == WorkingCopyKind::Partial
+        && let Some(r) = params.cfg.rel.as_deref()
         && !has_sub
     {
-        return Err(fail(format!("folder {r} does not exist on {base}"), true));
+        return Err(fail(
+            format!("folder {r} does not exist on {}", params.base),
+            true,
+        ));
     }
-    if let Some(setup) = server.place.and_then(|p| p.setup_command.as_deref()) {
-        let work_dir = rel
+    if let Some(setup) = params.server.place.and_then(|p| p.setup_command.as_deref()) {
+        let work_dir = params
+            .cfg
+            .rel
             .as_deref()
             .filter(|_| has_sub)
             .map(|r| folder.join(r))
-            .unwrap_or_else(|| folder.clone());
+            .unwrap_or_else(|| folder.to_path_buf());
         let env = [
-            ("AIRPORT_COPY", folder_s.clone()),
+            ("AIRPORT_COPY", folder_s),
             ("AIRPORT_WORK_DIR", work_dir.to_string_lossy().into_owned()),
-            ("AIRPORT_SUBFOLDER", rel.clone().unwrap_or_default()),
-            ("AIRPORT_FLIGHT", flight.to_string()),
-            ("AIRPORT_BRANCH", branch.clone()),
+            (
+                "AIRPORT_SUBFOLDER",
+                params.cfg.rel.clone().unwrap_or_default(),
+            ),
+            ("AIRPORT_FLIGHT", params.flight.to_string()),
+            ("AIRPORT_BRANCH", params.branch.to_string()),
             (
                 "AIRPORT_PLACE",
-                server.tower_dir.to_string_lossy().into_owned(),
+                params.server.tower_dir.to_string_lossy().into_owned(),
             ),
         ];
         let done = ctx.runner.run(
             &ctx.shell,
             &["-c", setup],
             RunOptions {
-                cwd: Some(&folder),
+                cwd: Some(folder),
                 env: &env,
-                timeout: Some(setup_timeout),
+                timeout: Some(params.setup_timeout),
                 stdin_file: None,
             },
         );
@@ -292,27 +334,85 @@ pub(super) fn make_copy_with_setup_timeout(
             ));
         }
     }
+    Ok(DetachedWorktreeOutcome {
+        subfolder: has_sub.then(|| params.cfg.rel.clone()).flatten(),
+    })
+}
+
+/// Makes a server-mode Git working copy: delegates ordinary full copies with no place settings
+/// to `make_full_copy`, and builds configured full copies or sparse partial copies with late,
+/// hook-free branch creation and full rollback on failure (never deleting any branch).
+pub fn make_copy(
+    ctx: &CopyContext<'_>,
+    place: &Repo,
+    flight: &str,
+    server: ServerCopyOptions<'_>,
+) -> Result<WorkingCopy, CopyError> {
+    make_copy_with_setup_timeout(ctx, place, flight, server, TREE_TIMEOUT)
+}
+pub(super) fn make_copy_with_setup_timeout(
+    ctx: &CopyContext<'_>,
+    place: &Repo,
+    flight: &str,
+    server: ServerCopyOptions<'_>,
+    setup_timeout: Duration,
+) -> Result<WorkingCopy, CopyError> {
+    let cfg = resolve_checkout_config(ctx, place, server)?;
+    if cfg.kind == WorkingCopyKind::Full && server.place.is_none() {
+        return make_full_copy(ctx, place, server.tower_dir);
+    }
+    let base = start_point(ctx, place)?;
+    let patch_dir = ctx
+        .user_home
+        .join(".airport/wt")
+        .join(folder_name(&place.label));
+    let wt_opt = server.place.and_then(|p| p.worktree_folder.as_deref());
+    let real_dir = ensure_worktree_root_dir(ctx, place, server)?;
+    let ts = stamp_of(ctx.clock.now_system());
+    let (folder, branch) = claim_folder(
+        ctx,
+        place,
+        &real_dir,
+        &patch_dir,
+        &ts,
+        wt_opt.map(Path::new),
+    )?;
+    let outcome = populate_detached_worktree(
+        ctx,
+        place,
+        &DetachedWorktreeParams {
+            folder: &folder,
+            base: &base,
+            cfg: &cfg,
+            server,
+            flight,
+            branch: &branch,
+            setup_timeout,
+        },
+    )?;
+    let fail =
+        |msg: String| CopyError::new(format!("{msg}{}", rollback(ctx, place, &folder, true)));
+    let inside = Git { ctx, dir: &folder };
     // Create the branch last, atomically (create-only) and without running checkout hooks.
-    let head = checked(&inside, &["rev-parse", "HEAD"], "git rev-parse HEAD")
-        .map_err(|m| fail(m, true))?;
+    let head = checked(&inside, &["rev-parse", "HEAD"], "git rev-parse HEAD").map_err(fail)?;
     let ref_name = format!("refs/heads/{branch}");
     checked(
         &inside,
         &["symbolic-ref", "HEAD", &ref_name],
         "git symbolic-ref HEAD",
     )
-    .map_err(|m| fail(m, true))?;
+    .map_err(fail)?;
     checked(
         &inside,
         &["update-ref", &ref_name, head.stdout.trim(), ""],
         &format!("git update-ref {branch}"),
     )
-    .map_err(|m| fail(m, true))?;
+    .map_err(fail)?;
     Ok(WorkingCopy {
-        kind,
+        kind: cfg.kind,
         path: folder,
         branch,
         base,
-        subfolder: has_sub.then_some(rel).flatten(),
+        subfolder: outcome.subfolder,
     })
 }
