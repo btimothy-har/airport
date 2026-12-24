@@ -15,7 +15,7 @@
 - `omp-session/controller/controller.yml`: read by each controller's omp through `--config` (`controllerArgv`), overriding the person's `config.yml` for the settings the controller's rules depend on (leaving model roles, appearance and tool approval to the person):
   - `worktree.onStart: "off"`: the controller stays in the tower's folder, never in a session worktree.
   - `task.isolation.enabled: true`: isolated subagents stay available for read-only, review, and mechanical low-risk controller spawns.
-  - `task.isolation.apply: false`: a controller never writes to the tower's checkout, so isolated subagent changes are never auto-applied.
+  - `task.isolation.apply: false`: isolated subagent changes are never auto-applied to the controller's checkout (isolation itself is chosen per task, with no extension guard).
   - `task.speculativeLaunch: false`: keeps controller subagent launches explicit rather than speculative.
   - `task.enableEffort: true`: allows per-task effort overrides on subagent spawns.
   - `task.crossInstance: false`: two inboxes confuse a model, and the host's cross-instance channel has no stored record, no roles and no unread count; airport's delivery stays the only channel between sessions (messaging with a session's own subagents stays as the host has it).

@@ -7,7 +7,7 @@ task:
   isolation:
     # Isolated subagents must be available for controller read-only, review, and mechanical low-risk work.
     enabled: true
-    # A controller never writes to the tower's checkout, so isolated subagent changes are never auto-applied.
+    # Isolated subagent changes are not auto-applied to the controller's checkout (isolation itself is chosen per task, not enforced by the extension).
     apply: false
   # Keep controller subagent launches explicit rather than speculative.
   speculativeLaunch: false

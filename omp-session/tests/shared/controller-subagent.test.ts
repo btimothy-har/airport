@@ -67,7 +67,7 @@ describe("controller isolated working subagent on pinned omp", () => {
 		const towerId = (await admin.agents.createTower({ place_key: ALPHA.main, label: TOWER.label })).id;
 		const ctrlMint = await mintTokenFile(running, { role: "controller", tower_id: towerId });
 
-		let wrote = false;
+		let workerStep = 0;
 		const provider = standInProvider(request => {
 			const names = (request.tools ?? []).map(tool => tool.name.replace(/^_/, ""));
 			const seen = JSON.stringify(request.messages);
@@ -78,15 +78,21 @@ describe("controller isolated working subagent on pinned omp", () => {
 						tool: "task",
 						input: {
 							context: "Create a small file in your isolated copy.",
-							tasks: [{ agent: "task", name: "Work", task: "Write probe.txt.", solutionSpace: "none", isolated: true }],
+							tasks: [{ agent: "task", name: "Work", task: "Write probe.txt and confirm its path and content.", solutionSpace: "none", isolated: true }],
 						},
 					};
 				}
 				return "text";
 			}
-			if (names.includes("write") && !wrote) {
-				wrote = true;
-				return { tool: "write", input: { path: "probe.txt", content: "from isolated subagent\n" } };
+			if (names.includes("write")) {
+				if (workerStep === 0) {
+					workerStep = 1;
+					return { tool: "write", input: { path: "probe.txt", content: "from isolated subagent\n" } };
+				}
+				if (workerStep === 1) {
+					workerStep = 2;
+					return { tool: "bash", input: { command: "pwd -P && cat probe.txt" } };
+				}
 			}
 			return "text";
 		});
@@ -117,7 +123,23 @@ describe("controller isolated working subagent on pinned omp", () => {
 			const [stderr, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
 			if (code !== 0) throw new Error(`omp exited ${code}: ${stderr}`);
 
-			expect(wrote).toBe(true);
+			const workerToolResults = provider.requests
+				.filter(request => {
+					const names = (request.tools ?? []).map(tool => tool.name.replace(/^_/, ""));
+					return !names.includes("task") && names.includes("write");
+				})
+				.flatMap(request => request.messages as Array<{ role?: string; content?: unknown }>)
+				.filter(message => message.role === "user" && Array.isArray(message.content))
+				.flatMap(message => message.content as Array<{ type?: string; is_error?: boolean; content?: unknown }>)
+				.filter(block => block.type === "tool_result")
+				.map(block => ({
+					isError: Boolean(block.is_error),
+					text: typeof block.content === "string" ? block.content : JSON.stringify(block.content),
+				}));
+			const verified = workerToolResults.find(result => !result.isError && result.text.includes("from isolated subagent"));
+			expect(workerStep).toBe(2);
+			expect(verified).toBeDefined();
+			expect(verified!.text).not.toContain(fs.realpathSync(repo));
 			expect(fs.existsSync(path.join(repo, "probe.txt"))).toBe(false);
 		} finally {
 			provider.stop();
