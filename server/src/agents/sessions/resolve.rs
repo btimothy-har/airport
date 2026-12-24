@@ -12,17 +12,6 @@ pub(crate) struct ResolvedAgent {
     pub(crate) flight_status: Option<String>,
 }
 
-pub(crate) fn validate_agent_id(agent_id: &AgentId) -> Result<(), StoreError> {
-    if crate::identifiers::is_agent_id_shape(agent_id.as_str()) {
-        Ok(())
-    } else {
-        Err(StoreError::BadRequest(format!(
-            "'{}' is not an agent id (ag_ and 16 hex digits)",
-            agent_id.as_str()
-        )))
-    }
-}
-
 pub(crate) fn resolve_caller_open_pilot(
     store: &Store,
     tower_id: &str,

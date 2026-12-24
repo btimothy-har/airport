@@ -449,9 +449,19 @@ describe("Herdr activity and server clock", () => {
 		expect(
 			(await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl)).body.conditions,
 		).not.toContainEqual({ flight_id: fUnregId, flight_terminal: "f-unreg@p9", condition: "unregistered" });
-		const flList = await req<{ flights: Array<{ id: string; pilot_agent_id: string }> }>(`${url}/api/v1/towers/${t1}/flights`, humanToken);
+		const flList = await req<{ flights: Array<{ id: string; pilot_agent_id: string }> }>(
+			`${url}/api/v1/towers/${t1}/flights`,
+			humanToken,
+		);
 		const fUnregAgent = flList.body.flights.find(f => f.id === fUnregId)!.pilot_agent_id;
-		expect((await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, { method: "POST", body: JSON.stringify({ agent_id: fUnregAgent, terminal: "p9", run_id: "r9" }) })).status).toBe(201);
+		expect(
+			(
+				await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
+					method: "POST",
+					body: JSON.stringify({ agent_id: fUnregAgent, terminal: "p9", run_id: "r9" }),
+				})
+			).status,
+		).toBe(201);
 		expect(
 			(await req<{ conditions: Array<{ flight_terminal: string; condition: string }> }>(`${url}/api/v1/towers/${t1}/controller`, ctrl)).body.conditions,
 		).not.toContainEqual({ flight_id: fUnregId, flight_terminal: "f-unreg@p9", condition: "unregistered" });

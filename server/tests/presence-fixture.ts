@@ -139,7 +139,13 @@ export async function registerSession(url: string, tok: string, towerId: string,
 	return { status: res.status, body: (await res.json()) as SessionView & { error?: string; message?: string } };
 }
 
-export async function getSession(url: string, tok: string, towerId: string, flightId: string, key?: string): Promise<SessionView | undefined> {
+export async function getSession(
+	url: string,
+	tok: string,
+	towerId: string,
+	flightId: string,
+	key?: string,
+): Promise<SessionView | undefined> {
 	const res = await fetch(`${url}/api/v1/towers/${towerId}/sessions?flight_id=${encodeURIComponent(flightId)}`, {
 		headers: bearer(tok),
 	});
@@ -154,7 +160,8 @@ export async function waitForSession(
 	towerId: string,
 	flightId: string,
 	pred: (s: SessionView) => boolean,
-	key?: string, timeoutMs = 2000,
+	key?: string,
+	timeoutMs = 2000,
 ): Promise<SessionView> {
 	const deadline = Date.now() + timeoutMs;
 	let last: SessionView | undefined;

@@ -49,7 +49,7 @@ export function serverTowers(client: AirportClient): TowersDomain {
 					...(row.worktree !== undefined ? { worktree: row.worktree } : {}),
 					...(row.transcriptPath !== undefined ? { transcript_path: row.transcriptPath } : {}),
 				});
-				return { agentId: view.agent_id, sessionId: view.id };
+				return view.agent_id;
 			} catch (error) {
 				if (error instanceof ClientError && error.status === 409) {
 					throw new AirportError(error.message.trim() || fixedServerErrorMessage(error), "conflict");

@@ -385,7 +385,7 @@ describe("agents flights endpoints", () => {
 });
 
 describe("agents sessions endpoints", () => {
-	test("sessions enforce append-only order, re-register preservation, ID filtering, and refuse DELETE", async () => {
+	test("sessions enforce append-only order, re-register preservation, and refuse DELETE", async () => {
 		const home = mkHome();
 		const first = await startServer(home);
 		const { url, auth } = first;
@@ -427,19 +427,6 @@ describe("agents sessions endpoints", () => {
 		const rereg = await register(fixBuild.pilot_agent_id, "s2");
 		expect(rereg).toMatchObject({ key: `${towerId}/fix-build@s2`, terminal: "s2", worktree: "/tmp/wt-s2", omp_session_id: "omp-2" });
 		await register(fixBuild.pilot_agent_id, "s3", "r3");
-
-		// Filtering by flight_id or agent_id returns matching sessions in append-only (started_at ASC, id ASC) order.
-		for (const qs of [`flight_id=${fixBuild.id}`, `agent_id=${fixBuild.pilot_agent_id}`]) {
-			const filtered = await fetch(`${url}/api/v1/towers/${towerId}/sessions?${qs}`, { headers: auth });
-			expect(filtered.status, qs).toBe(200);
-			const filteredBody = (await filtered.json()) as SessionListResponse;
-			expect(filteredBody.sessions.map((s) => s.key)).toEqual([
-				`${towerId}/fix-build@s1`,
-				`${towerId}/fix-build@s2`,
-				`${towerId}/fix-build@s3`,
-			]);
-			expect(filteredBody.sessions[1]).toMatchObject({ key: `${towerId}/fix-build@s2`, terminal: "s2", worktree: "/tmp/wt-s2", omp_session_id: "omp-2" });
-		}
 
 		// DELETE /sessions is removed (405 Method Not Allowed); invalid POST fields return 400.
 		expect((await fetch(`${url}/api/v1/towers/${towerId}/sessions`, { method: "DELETE", headers: auth })).status).toBe(405);

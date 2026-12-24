@@ -179,12 +179,13 @@ export function createAgentsClient(http: HttpClient): AgentsClient {
 		},
 
 		async listSessions(towerId, query) {
-			return (await http.request<SessionViewListResponse>({
+			const res = await http.request<SessionViewListResponse>({
 				method: "GET",
 				path: `/api/v1/towers/${encodeSegment(towerId)}/sessions`,
 				query,
 				errorClass: AirportError,
-			})).sessions;
+			});
+			return res.sessions;
 		},
 
 		registerSession(towerId, req) {

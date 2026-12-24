@@ -257,6 +257,21 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
             ticket(TicketState::Claimed, None, Some("fl_0000000000000008")),
             Some(holding("tw_1", "gone-8", "t-foreign-unlisted")),
         ),
+        (
+            "non-flight human holder",
+            ticket(TicketState::Claimed, Some("human"), None),
+            None,
+        ),
+        (
+            "non-flight controller holder",
+            ticket(TicketState::Claimed, Some("controller:tw_1"), None),
+            None,
+        ),
+        (
+            "closed flight reusing live callsign",
+            ticket(TicketState::Claimed, None, Some("fl_0000000000000011")),
+            Some(holding("tw_1", "wren-2", "t-closed-done")),
+        ),
     ] {
         assert!(
             check_ticket_holder("tw_1", &flights, owl, &tk, holder_info.as_ref(), &live, now)
@@ -313,18 +328,6 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
             ticket(TicketState::Claimed, None, Some("fl_0000000000000010")),
             Some(holding("tw_2", "crow-5", "t10")),
             "a flight of another tower",
-        ),
-        (
-            "non-flight human holder",
-            ticket(TicketState::Claimed, Some("human"), None),
-            None,
-            "is held by human",
-        ),
-        (
-            "non-flight controller holder",
-            ticket(TicketState::Claimed, Some("controller:tw_1"), None),
-            None,
-            "is held by controller:tw_1",
         ),
     ] {
         let msg = err_msg(

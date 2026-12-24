@@ -197,8 +197,22 @@ describe("server session presence", () => {
 		// Ending falcon-10 releases BOTH its working copy and its omp_session_id so heron-20 can claim both.
 		standIn.sendFinished("p1");
 		standIn.sendFinished("p1b");
-		await waitForSession(url, humanToken, towerId, p1.flightId!, s => s.run_id === "r1" && s.presence === "ended", `${towerId}/falcon-10@p1`);
-		await waitForSession(url, humanToken, towerId, p1.flightId!, s => s.run_id === "r1b" && s.presence === "ended", `${towerId}/falcon-10@p1b`);
+		await waitForSession(
+			url,
+			humanToken,
+			towerId,
+			p1.flightId!,
+			s => s.run_id === "r1" && s.presence === "ended",
+			`${towerId}/falcon-10@p1`,
+		);
+		await waitForSession(
+			url,
+			humanToken,
+			towerId,
+			p1.flightId!,
+			s => s.run_id === "r1b" && s.presence === "ended",
+			`${towerId}/falcon-10@p1b`,
+		);
 		const afterEnd = await registerSession(url, p2.raw, otherTowerId, {
 			terminal: "p2",
 			run_id: "r2",

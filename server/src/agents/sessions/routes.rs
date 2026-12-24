@@ -6,7 +6,7 @@ use crate::agents::sessions::{log_store, register, resolve};
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
 use crate::extract::ApiQuery;
-use crate::identifiers::parse_flight_id;
+use crate::identifiers::{parse_agent_id, parse_flight_id};
 use crate::machine::reconcile::{ReconcileDeps, reconcile_terminal_ended};
 use crate::routes::{AppState, map_err};
 use crate::store::Store;
@@ -45,7 +45,7 @@ pub async fn list_sessions(
         return resp;
     }
     if let Some(aid) = &query.agent_id
-        && let Err(e) = resolve::validate_agent_id(aid)
+        && let Err(e) = parse_agent_id(aid.as_str())
     {
         return map_err(e);
     }

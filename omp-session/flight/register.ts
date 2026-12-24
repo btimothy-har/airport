@@ -36,21 +36,20 @@ export function registerFlight(s: AirportSession): void {
 	let identified: string | undefined;
 	let lastRegisterOpts: { ompSessionId?: string; worktree?: string; transcriptPath?: string } = {};
 	const registerWith = async (opts: { ompSessionId?: string; worktree?: string; transcriptPath?: string }): Promise<void> => {
-		let result: { agentId: string; sessionId: string };
+		let agentId: string;
 		const payload = { terminal, runId: s.runId, ...opts };
 		try {
-			result = await store.registerSession(space, payload);
+			agentId = await store.registerSession(space, payload);
 		} catch (error) {
 			if (error instanceof AirportError && error.kind === "conflict" && error.message === "session run has ended") {
 				s.runId = newRunId();
 				identified = undefined;
-				result = await store.registerSession(space, { ...payload, runId: s.runId });
+				agentId = await store.registerSession(space, { ...payload, runId: s.runId });
 			} else {
 				throw error;
 			}
 		}
-		if (result.agentId.length > 0) s.agentId = result.agentId;
-		if (result.sessionId.length > 0) s.sessionId = result.sessionId;
+		if (agentId.length > 0) s.agentId = agentId;
 		registered = true;
 	};
 	/** Registers a session row with its omp session id and fixed home folder at start and on conversation switch. */

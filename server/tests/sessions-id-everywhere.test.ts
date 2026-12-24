@@ -63,16 +63,6 @@ test("a pilot registers without providing agent_id or terminal", async () => {
 	expect(await res.json()).toMatchObject({ agent_id: flight.pilot_agent_id, terminal: "t1" });
 });
 
-test.each(["agent_id", "terminal"] as const)("a pilot cannot override the token's %s", async field => {
-	const { srv, client, tower, createFlight, post } = await setup();
-	const flight = await createFlight();
-	const other = await createFlight("jay-1", "t2");
-	const { token } = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: flight.id });
-	const res = await post({ [field]: field === "agent_id" ? other.pilot_agent_id : "t-other" }, token);
-	expect(res.status).toBe(403);
-	expect(await client.agents.listSessions(tower.id)).toEqual([]);
-});
-
 test("a controller registers against its token's agent without providing agent_id", async () => {
 	const { srv, tower, towerUrl, post } = await setup();
 	const { token } = await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null });

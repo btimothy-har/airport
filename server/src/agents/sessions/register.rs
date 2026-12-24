@@ -4,11 +4,11 @@ use crate::agents::sessions::contract::{AgentId, RegisterSessionRequest, Session
 use crate::agents::sessions::log_store::{
     load_session_view_conn, map_session_write_err, validate_non_empty,
 };
-use crate::agents::sessions::resolve::{resolve_agent_by_id_conn, validate_agent_id};
+use crate::agents::sessions::resolve::resolve_agent_by_id_conn;
 use crate::agents::sessions::store::{insert_presence_event, project_session_key, validate_run_id};
 use crate::agents::towers::store::require_active_tower;
 use crate::contract::ServerEvent;
-use crate::identifiers::{format_flight_label, mint_session_id};
+use crate::identifiers::{format_flight_label, mint_session_id, parse_agent_id};
 use crate::store::{Store, StoreError, internal, now_ms};
 use airport_protocol::{AgentKind, Callsign, FlightId};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -107,7 +107,7 @@ pub(crate) fn register_session_at(
     let Some(agent_id) = req.agent_id else {
         return Err(StoreError::BadRequest("agent_id is required".into()));
     };
-    validate_agent_id(&agent_id)?;
+    parse_agent_id(agent_id.as_str())?;
     validate_non_empty("terminal", req.terminal.as_deref())?;
     validate_non_empty("worktree", req.worktree.as_deref())?;
     validate_non_empty("omp_session_id", req.omp_session_id.as_deref())?;

@@ -71,13 +71,7 @@ fn check_ticket_holder(
         return Ok(());
     }
     let Some(holder_fid) = ticket.holding_flight_id.as_ref() else {
-        return match ticket.holder.as_deref() {
-            None => Ok(()),
-            Some(holder) => Err(conflict(format!(
-                "ticket #{} is held by {holder}",
-                ticket.id
-            ))),
-        };
+        return Ok(());
     };
     if holder_fid == &flight.id {
         return Ok(());
