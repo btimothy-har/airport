@@ -188,8 +188,6 @@ mod paths {
     pub async fn list_sessions() {}
     #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/sessions", params(("tower_id" = String, Path)), request_body = RegisterSessionRequest, responses((status = 201, body = SessionView), (status = 400, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn register_session() {}
-    #[utoipa::path(patch, path = "/api/v1/towers/{tower_id}/sessions/{session_key}", params(("tower_id" = String, Path), ("session_key" = String, Path)), request_body = UpdateSessionRequest, responses((status = 200, body = SessionView), (status = 400, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
-    pub async fn update_session() {}
 
     #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/controller", params(("tower_id" = String, Path)), responses((status = 200, body = ControllerState), (status = 403, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn get_controller_state() {}
@@ -326,7 +324,7 @@ impl Modify for SecurityAddon {
         paths::list_scratchpad, paths::create_scratchpad_entry, paths::strike_scratchpad_entry,
         paths::list_checkpoints, paths::create_checkpoint, paths::get_checkpoint,
         paths::update_tower, paths::end_tower, paths::list_flights, paths::create_flight, paths::upsert_flight, paths::delete_flight,
-        paths::list_agents, paths::create_agent, paths::list_sessions, paths::register_session, paths::update_session,
+        paths::list_agents, paths::create_agent, paths::list_sessions, paths::register_session,
         paths::get_controller_state, paths::update_controller_state,
         paths::get_controller_inbox, paths::mark_inbox_read, paths::get_tower_status, paths::get_scrub_context,
         paths::act_on_plan,
@@ -372,7 +370,7 @@ impl Modify for SecurityAddon {
         AgentId, SessionId, AgentKind, AgentRecord, AgentListResponse, CreateAgentRequest,
         FlightId, Callsign, FlightStatus, FlightEffort, FlightCondition, InboxCondition, InboxConditionEntry, PlaceRef, WorkingCopyKind, WorkingCopyRecord, FlightRecord, UpsertFlightRequest,
         FlightListResponse, FlightView, FlightViewListResponse, ControllerRecord, UpdateTowerRequest, SessionRecord,
-        SessionListResponse, SessionPresence, SessionEndedReason, SessionActivity, SessionView, SessionViewListResponse, RegisterSessionRequest, UpdateSessionRequest,
+        SessionListResponse, SessionPresence, SessionEndedReason, SessionActivity, SessionView, SessionViewListResponse, RegisterSessionRequest,
         ConditionEntry, ControllerState, UpdateControllerStateRequest,
         InboxUnreadCounts, ControllerInboxResponse, MarkInboxReadRequest,
         TowerStatusTicketRef, TowerStatusPlanSummary, TowerStatusFlight, TowerStatusQueue, TowerStatusResponse,
@@ -435,7 +433,7 @@ mod tests {
             .values()
             .map(|item| item.as_object().expect("path item").len())
             .sum();
-        assert_eq!(op_count, 86);
+        assert_eq!(op_count, 85);
     }
 
     #[tokio::test]
@@ -530,7 +528,6 @@ mod tests {
             ("post", "/api/v1/towers/{tower_id}/agents"),
             ("get", "/api/v1/towers/{tower_id}/sessions"),
             ("post", "/api/v1/towers/{tower_id}/sessions"),
-            ("patch", "/api/v1/towers/{tower_id}/sessions/{session_key}"),
             ("patch", "/api/v1/towers/{tower_id}"),
             ("post", "/api/v1/towers/{tower_id}/end"),
             ("get", "/api/v1/towers/{tower_id}/controller"),

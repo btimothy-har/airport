@@ -117,20 +117,20 @@ async function setupWorld() {
 }
 
 describe("plan access, session ownership, and SSE isolation", () => {
-	test("a pilot cannot PATCH its own session to another flight's or tower's omp_session_id, and re-registering keeps the claim", async () => {
+	test("a pilot cannot POST a session with another flight's or tower's omp_session_id, and re-registering keeps the claim", async () => {
 		const { url, human, t1, t2, f1Id, ctrl1, pilot1, pilot2, pilotOtherTower, mint, putFlight } = await setupWorld();
 		for (const [label, tok, tower, key, terminal] of [
 			["same-tower other flight", pilot2, t1, `${t1}/f2@term-f2`, "term-f2"],
 			["other-tower pilot", pilotOtherTower, t2, `${t2}/f1@term-t2-f1`, "term-t2-f1"],
 		] as const) {
-			const patch = await fetch(`${url}/api/v1/towers/${tower}/sessions/${encodeURIComponent(key)}`, {
-				method: "PATCH",
+			const conflict = await fetch(`${url}/api/v1/towers/${tower}/sessions`, {
+				method: "POST",
 				headers: { ...bearer(tok), "content-type": "application/json" },
-				body: JSON.stringify({ terminal, omp_session_id: "sess-f1" }),
+				body: JSON.stringify({ key, terminal, omp_session_id: "sess-f1" }),
 			});
-			expect(patch.status, `PATCH: ${label}`).toBe(409);
-			const patchBody = (await patch.json()) as ErrorResponse;
-			expect(patchBody.message).toBe(`omp_session_id is already registered to flight f1 (${f1Id})`);
+			expect(conflict.status, `POST: ${label}`).toBe(409);
+			const conflictBody = (await conflict.json()) as ErrorResponse;
+			expect(conflictBody.message).toBe(`omp_session_id is already registered to flight f1 (${f1Id})`);
 		}
 
 		const rereg = await fetch(`${url}/api/v1/towers/${t1}/sessions`, {

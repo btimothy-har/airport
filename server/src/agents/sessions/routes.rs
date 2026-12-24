@@ -1,11 +1,8 @@
-use crate::agents::sessions::contract::{
-    AgentId, RegisterSessionRequest, SessionViewListResponse, UpdateSessionRequest,
-};
+use crate::agents::sessions::contract::{AgentId, RegisterSessionRequest, SessionViewListResponse};
 use crate::agents::sessions::{log_store, register, resolve};
 use crate::agents::{pilot_session_key_matches, require_tower_access};
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
-use crate::identifiers::is_session_id_shape;
 use crate::machine::reconcile::{ReconcileDeps, reconcile_terminal_ended};
 use crate::routes::{AppState, map_err};
 use crate::store::Store;
@@ -14,21 +11,16 @@ use axum::{
     extract::{Path, Query, State, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::{get, patch},
+    routing::get,
 };
 use serde::Deserialize;
 use std::sync::Arc;
 
 pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route(
-            "/api/v1/towers/{tower_id}/sessions",
-            get(list_sessions).post(register_session),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/sessions/{session_key}",
-            patch(update_session),
-        )
+    Router::new().route(
+        "/api/v1/towers/{tower_id}/sessions",
+        get(list_sessions).post(register_session),
+    )
 }
 
 #[derive(Deserialize)]
@@ -141,28 +133,6 @@ pub async fn register_session(
     }
 }
 
-pub async fn update_session(
-    State(state): State<AppState>,
-    auth: AuthUser,
-    Path((tower_id, session_key)): Path<(String, String)>,
-    payload: Result<Json<UpdateSessionRequest>, JsonRejection>,
-) -> Response {
-    if let Err(resp) = require_tower_access(&auth, &tower_id, true) {
-        return resp;
-    }
-    let Json(req) = match payload {
-        Ok(v) => v,
-        Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
-    };
-    if let Err(resp) = check_pilot_update_auth(&state.store, &auth, &tower_id, &session_key, &req) {
-        return resp;
-    }
-    match log_store::update_session(&state.store, &tower_id, &session_key, req) {
-        Ok(session) => (StatusCode::OK, Json(session)).into_response(),
-        Err(e) => map_err(e),
-    }
-}
-
 fn resolve_pilot_caller<'a>(
     store: &Store,
     auth: &'a AuthUser,
@@ -252,36 +222,4 @@ fn check_pilot_register_auth(
         }
     }
     Ok(())
-}
-
-fn check_pilot_update_auth(
-    store: &Store,
-    auth: &AuthUser,
-    tower_id: &str,
-    session_ref: &str,
-    req: &UpdateSessionRequest,
-) -> Result<(), Response> {
-    let Some((caller, own_term)) =
-        resolve_pilot_caller(store, auth, tower_id, req.terminal.as_deref())?
-    else {
-        return Ok(());
-    };
-    if !is_session_id_shape(session_ref)
-        && !pilot_session_key_matches(tower_id, Some(&caller.callsign), own_term, session_ref)
-    {
-        return Err(api_error(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "pilots can only update their own session key",
-        ));
-    }
-    match resolve::resolve_session_target_agent_id(store, tower_id, session_ref) {
-        Ok(Some(aid)) if aid == caller.agent_id => Ok(()),
-        Ok(_) => Err(api_error(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "pilots can only update their own agent session",
-        )),
-        Err(e) => Err(map_err(e)),
-    }
 }

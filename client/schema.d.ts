@@ -916,22 +916,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/towers/{tower_id}/sessions/{session_key}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch: operations["update_session"];
-        trace?: never;
-    };
     "/api/v1/towers/{tower_id}/status": {
         parameters: {
             query?: never;
@@ -2340,12 +2324,6 @@ export interface components {
         };
         UpdateLabelColourRequest: {
             colour: components["schemas"]["LabelColour"];
-        };
-        UpdateSessionRequest: {
-            omp_session_id?: string | null;
-            terminal?: string | null;
-            transcript_path?: string | null;
-            worktree?: string | null;
         };
         UpdateTowerRequest: {
             controller?: null | components["schemas"]["ControllerRecord"];
@@ -6016,64 +5994,6 @@ export interface operations {
                 };
             };
             400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    update_session: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                tower_id: string;
-                session_key: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateSessionRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionView"];
-                };
-            };
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };

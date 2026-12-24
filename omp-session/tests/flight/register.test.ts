@@ -151,16 +151,15 @@ describe("the flight's session", () => {
 		expect((await sessionRowOf(flight))?.worktree).toBe(flight.dir);
 	});
 
-	test("a flight's omp session id cannot be overwritten in place, and a new omp session id opens a new session row", async () => {
+	test("a flight's session facts are insert-only on same-conversation re-register, and a new omp session id opens a new session row", async () => {
 		const flight = await boot(FLIGHT_ENV);
 		await upsertAlphaFlight(flight);
 		await flight.fire("session_start");
 		const turn = () => flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
 		const firstRow = await sessionRowOf(flight);
 		expect(firstRow?.omp_session_id).toBe("omp-1");
-		await expect(
-			flight.server!.admin.agents.updateSession(flight.space, sessionKeyOf(flight), { terminal: "t7", omp_session_id: "other" }),
-		).rejects.toThrow(/cannot be overwritten/);
+		const rereg = await flight.server!.admin.agents.registerSession(flight.space, { key: sessionKeyOf(flight), terminal: "t7", run_id: firstRow!.run_id, worktree: "/tmp/other-wt", omp_session_id: "omp-1" });
+		expect(rereg).toMatchObject({ id: firstRow!.id, worktree: flight.dir, omp_session_id: "omp-1" });
 		await turn();
 		expect((await sessionRowOf(flight))?.id).toBe(firstRow!.id);
 		flight.sessionId = "omp-2";
@@ -179,7 +178,6 @@ describe("the flight's session", () => {
 		await flight.fire("session_switch");
 		expect((await sessionRowOf(flight))?.omp_session_id).toBe("omp-2");
 	});
-
 
 	test("a flight registers a process run_id, binds its SSE stream to run_id, and stays live across session_switch", async () => {
 		const flight = await boot(FLIGHT_ENV);
@@ -443,9 +441,11 @@ describe("the flight's session", () => {
 			})
 		).delivery;
 		const realFetch = globalThis.fetch;
+		let failedOnce = false;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			if (init?.method === "PATCH" && url.includes("/sessions/") && typeof init.body === "string" && init.body.includes("\"worktree\"")) {
+			if (!failedOnce && init?.method === "POST" && url.includes("/sessions") && typeof init.body === "string" && init.body.includes("\"worktree\"")) {
+				failedOnce = true;
 				return new Response(JSON.stringify({ code: "internal", message: "server busy" }), { status: 500, headers: { "content-type": "application/json" } });
 			}
 			return realFetch(input, init);
@@ -474,7 +474,7 @@ describe("the flight's session", () => {
 		let mode: "ok" | "conflict" | "error" = "conflict";
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			if (mode !== "ok" && (init?.method === "PATCH" || init?.method === "POST") && url.includes("/sessions") && typeof init.body === "string" && init.body.includes("\"worktree\"")) {
+			if (mode !== "ok" && init?.method === "POST" && url.includes("/sessions") && typeof init.body === "string" && init.body.includes("\"worktree\"")) {
 				return mode === "conflict"
 					? new Response(JSON.stringify({ code: "conflict", message: "working copy already held by flight falcon-10" }), { status: 409, headers: { "content-type": "application/json" } })
 					: new Response(JSON.stringify({ code: "internal", message: "server busy" }), { status: 500, headers: { "content-type": "application/json" } });

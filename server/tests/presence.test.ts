@@ -361,17 +361,16 @@ describe("server session presence", () => {
 		const p2 = await mint(url, humanToken, { role: "pilot", tower_id: otherTowerId, flight_id: "heron-20", terminal_key: "p2" });
 
 		expect(
-			(await registerSession(url, p1.raw, towerId, { key: `${towerId}/falcon-10@p1`, terminal: "p1", run_id: "r1", worktree: "/work/wt-shared" })).status,
-		).toBe(201);
-		expect(
 			(
-				await fetch(`${url}/api/v1/towers/${towerId}/sessions/${encodeURIComponent(`${towerId}/falcon-10@p1`)}`, {
-					method: "PATCH",
-					headers: jsonBearer(p1.raw),
-					body: JSON.stringify({ terminal: "p1", omp_session_id: "omp-10001" }),
+				await registerSession(url, p1.raw, towerId, {
+					key: `${towerId}/falcon-10@p1`,
+					terminal: "p1",
+					run_id: "r1",
+					worktree: "/work/wt-shared",
+					omp_session_id: "omp-10001",
 				})
 			).status,
-		).toBe(200);
+		).toBe(201);
 
 		// Cross-tower conflict names the flight without leaking the other tower's session key.
 		const otherKey = `${otherTowerId}/heron-20@p2`;
@@ -385,17 +384,6 @@ describe("server session presence", () => {
 			expect(postRes.body.message).toBe(expectedMsg);
 		}
 
-		expect((await registerSession(url, p2.raw, otherTowerId, { key: otherKey, terminal: "p2", run_id: "r2" })).status).toBe(201);
-		for (const [extra, expectedMsg] of conflictCases) {
-			const patchRes = await fetch(`${url}/api/v1/towers/${otherTowerId}/sessions/${encodeURIComponent(otherKey)}`, {
-				method: "PATCH",
-				headers: jsonBearer(p2.raw),
-				body: JSON.stringify({ terminal: "p2", ...extra }),
-			});
-			expect(patchRes.status).toBe(409);
-			const patchBody = (await patchRes.json()) as { message?: string };
-			expect(patchBody.message).toBe(expectedMsg);
-		}
 		// Same flight registering a new terminal in its own working copy and continuing its omp_session_id is allowed.
 		const p1New = await mint(url, humanToken, { role: "pilot", tower_id: towerId, flight_id: "falcon-10", terminal_key: "p1b" });
 		expect(
@@ -415,11 +403,13 @@ describe("server session presence", () => {
 		standIn.sendFinished("p1b");
 		await waitForSession(url, humanToken, towerId, `${towerId}/falcon-10@p1`, s => s.run_id === "r1" && s.presence === "ended");
 		await waitForSession(url, humanToken, towerId, `${towerId}/falcon-10@p1b`, s => s.run_id === "r1b" && s.presence === "ended");
-		const afterEnd = await fetch(`${url}/api/v1/towers/${otherTowerId}/sessions/${encodeURIComponent(`${otherTowerId}/heron-20@p2`)}`, {
-			method: "PATCH",
-			headers: jsonBearer(p2.raw),
-			body: JSON.stringify({ terminal: "p2", worktree: "/work/wt-shared", omp_session_id: "omp-10001" }),
+		const afterEnd = await registerSession(url, p2.raw, otherTowerId, {
+			key: otherKey,
+			terminal: "p2",
+			run_id: "r2",
+			worktree: "/work/wt-shared",
+			omp_session_id: "omp-10001",
 		});
-		expect(afterEnd.status).toBe(200);
+		expect(afterEnd.status).toBe(201);
 	});
 });
