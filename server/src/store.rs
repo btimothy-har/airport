@@ -536,7 +536,7 @@ mod tests {
     }
 
     #[test]
-    fn open_initializes_v24_and_reports_existing_on_reopen() {
+    fn open_initializes_schema_and_reports_existing_on_reopen() {
         let home = temp_dir("created-flag");
         let db_path = home.join("airport.db");
         let first =

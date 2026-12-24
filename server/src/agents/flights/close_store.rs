@@ -25,8 +25,8 @@ pub(crate) struct CloseSettlement {
 
 /// Atomically verifies the flight is still on `expected_terminal` (CAS), revokes its active pilot
 /// tokens, settles its non-ended sessions, releases exact-holder tickets with `"the flight was
-/// closed"`, ends its open plan, and deletes the flight row in one `Immediate` transaction.
-pub(crate) fn settle_and_delete_flight(
+/// closed"`, ends its open plan, and marks the flight closed in one `Immediate` transaction.
+pub(crate) fn settle_and_close_flight(
     store: &Store,
     tower_id: &str,
     flight_id: &airport_protocol::FlightId,
@@ -41,7 +41,7 @@ pub(crate) fn settle_and_delete_flight(
             .map_err(internal)?;
         let current: Option<(String, String)> = tx
             .query_row(
-                "SELECT fs.status, COALESCE(past.terminal, '')
+                "SELECT fs.status, past.terminal
                  FROM flights f
                  JOIN flight_state fs ON fs.flight_id = f.id
                  JOIN agents pa ON pa.flight_id = f.id AND pa.kind = 'pilot'

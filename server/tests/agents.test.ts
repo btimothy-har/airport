@@ -371,9 +371,8 @@ describe("agents flights endpoints", () => {
 		expect((await putFlight(winnerFlight.id, sampleFlight("falcon-10", { terminal: "p3" }), loser)).status).toBe(409);
 		expect((await putFlight(winnerFlight.id, sampleFlight("falcon-10", { terminal: "p3" }), winner)).status).toBe(200);
 
-		// Deleting with stale expected_terminal or 'none' gets 409 and keeps the restarted record.
+		// Deleting with stale expected_terminal gets 409 and keeps the restarted record.
 		expect((await delFlight(winnerFlight.id, winner)).status).toBe(409);
-		expect((await delFlight(winnerFlight.id, "none")).status).toBe(409);
 		const kept = (await (await fetch(`${url}/api/v1/towers/${towerId}/flights`, { headers: auth })).json()) as {
 			flights: FlightRecord[];
 		};

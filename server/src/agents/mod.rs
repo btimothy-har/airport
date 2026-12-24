@@ -135,13 +135,11 @@ pub(crate) fn require_pilot_session(
     if auth.identity.role != TokenRole::Pilot {
         return Ok(());
     }
-    let Some(own_term) = auth.identity.terminal_key.as_deref() else {
-        return Err(api_error(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "pilot token missing terminal_key",
-        ));
-    };
+    let own_term = auth
+        .identity
+        .terminal_key
+        .as_deref()
+        .expect("pilot token carries terminal_key");
     if terminal != own_term {
         return Err(api_error(
             StatusCode::FORBIDDEN,

@@ -110,11 +110,11 @@ macro_rules! actor_display_sql {
             ".tower_id",
             " ELSE ",
             $a,
-            ".tower_id || '/' || COALESCE(",
+            ".tower_id || '/' || ",
             $f,
-            ".callsign, '') || '@' || COALESCE(",
+            ".callsign || '@' || ",
             $st,
-            ".terminal, '')",
+            ".terminal",
             " END END"
         )
     };
@@ -125,7 +125,7 @@ pub(crate) const HOLDER_DISPLAY_SQL: &str = "
     CASE t.holder_kind
         WHEN 'human' THEN 'human'
         WHEN 'controller' THEN 'controller:' || ha.tower_id
-        WHEN 'flight' THEN hf.tower_id || '/' || hf.callsign || '@' || COALESCE(hast.terminal, '')
+        WHEN 'flight' THEN hf.tower_id || '/' || hf.callsign || '@' || hast.terminal
         ELSE NULL
     END";
 
@@ -135,7 +135,7 @@ pub(crate) const TICKET_SELECT: &str = concat!(
     ", CASE t.holder_kind
         WHEN 'human' THEN 'human'
         WHEN 'controller' THEN 'controller:' || ha.tower_id
-        WHEN 'flight' THEN hf.tower_id || '/' || hf.callsign || '@' || COALESCE(hast.terminal, '')
+        WHEN 'flight' THEN hf.tower_id || '/' || hf.callsign || '@' || hast.terminal
         ELSE NULL
     END,
     t.holder_kind,
@@ -339,7 +339,6 @@ pub fn resolve_caller(
 }
 
 /// Resolves an open flight for assignment by its opaque `FlightId`.
-/// Works even when the flight has no terminal recorded.
 pub(crate) fn resolve_open_flight_by_id(
     conn: &Connection,
     caller_tower_id: Option<&str>,

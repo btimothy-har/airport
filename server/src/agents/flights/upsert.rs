@@ -3,9 +3,7 @@
 use crate::agents::flights::contract::{
     FlightEffort, FlightEventData, FlightRecord, UpsertFlightRequest,
 };
-use crate::agents::flights::store::{
-    ExpectedTerminal, parse_expected_terminal, resolve_flight_conn,
-};
+use crate::agents::flights::store::{parse_expected_terminal, resolve_flight_conn};
 use crate::agents::identities::store::ensure_pilot_agent_tx;
 use crate::agents::towers::store::require_active_tower;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
@@ -232,20 +230,13 @@ pub fn upsert_flight(
                 "flight {flight_label} is closed"
             )));
         }
-        match expected {
-            ExpectedTerminal::None => {
-                return Err(StoreError::Conflict(format!(
-                    "flight {flight_label} already exists on terminal '{}'",
-                    cur.terminal
-                )));
-            }
-            ExpectedTerminal::Terminal(exp) if cur.terminal != exp => {
-                return Err(StoreError::Conflict(format!(
-                    "flight {flight_label} is on terminal '{}', expected '{exp}'",
-                    cur.terminal
-                )));
-            }
-            _ => {}
+        if let Some(exp) = expected
+            && cur.terminal != exp
+        {
+            return Err(StoreError::Conflict(format!(
+                "flight {flight_label} is on terminal '{}', expected '{exp}'",
+                cur.terminal
+            )));
         }
         if cur.callsign != req.callsign
             || cur.title != req.title

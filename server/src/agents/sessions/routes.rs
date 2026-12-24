@@ -142,13 +142,11 @@ fn resolve_pilot_caller<'a>(
     if auth.identity.role != TokenRole::Pilot {
         return Ok(None);
     }
-    let Some(own_term) = auth.identity.terminal_key.as_deref() else {
-        return Err(api_error(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "pilot token missing terminal_key",
-        ));
-    };
+    let own_term = auth
+        .identity
+        .terminal_key
+        .as_deref()
+        .expect("pilot token carries terminal_key");
     let Some(own_flight) = auth
         .identity
         .flight_id
