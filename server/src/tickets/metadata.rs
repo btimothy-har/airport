@@ -267,8 +267,12 @@ pub fn record_assignment(
             && stored.holding_flight_id.as_ref() != Some(&target_flight_id)
         {
             return Ok(RecordAssignmentOutcome {
-                recorded: false, ticket: stored.ticket, delivery_tower_id: None,
-                sent_back: false, text, rollback: None,
+                recorded: false,
+                ticket: stored.ticket,
+                delivery_tower_id: None,
+                sent_back: false,
+                text,
+                rollback: None,
             });
         }
         let delivery_tower_id = event_tower_for_place(&tx, caller, &stored.ticket.place_key)?;

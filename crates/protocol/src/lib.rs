@@ -254,6 +254,8 @@ pub struct TicketUpdate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author_flight_id: Option<FlightId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_agent_id: Option<AgentId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author_tower_id: Option<String>,
     #[cfg_attr(feature = "openapi", schema(max_length = 8000))]
     pub text: String,

@@ -173,7 +173,7 @@ pub(crate) const TICKET_FROM: &str = "
 pub(crate) const UPDATE_SELECT: &str = concat!(
     "u.id, u.ticket_id, u.state, u.kind, ",
     actor_display_sql!("u.author_kind", "ua", "uf", "uast"),
-    ", ua.flight_id, ua.tower_id, u.text, u.closed_as, u.at"
+    ", ua.flight_id, u.author_agent_id, ua.tower_id, u.text, u.closed_as, u.at"
 );
 
 pub(crate) const UPDATE_FROM: &str = "

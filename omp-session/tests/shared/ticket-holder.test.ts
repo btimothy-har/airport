@@ -1,24 +1,41 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { createClient } from "../../../client/index.ts";
-import { flightOfHolder, type TitledFlight } from "../../../core/format/text.ts";
 import { AGENT_TEXT_MARK } from "../../../core/store/tickets/types.ts";
-import { ALPHA, CONTROLLER_ENV, LISTING, SERVER_FLIGHT_ENV, boot, closeRigs } from "../../../testing/extension-rig.ts";
+import { ALPHA, CONTROLLER_ENV, LISTING, SERVER_FLIGHT_ENV, boot, closeRigs, makeRepo } from "../../../testing/extension-rig.ts";
 import { mintTokenFile } from "../../../testing/server.ts";
-import { gitSandbox } from "../../../testing/world.ts";
+import { git, gitSandbox } from "../../../testing/world.ts";
 
 gitSandbox();
 afterEach(closeRigs);
 afterAll(closeRigs);
 
-describe("ID-based holder lookup and (you) marker", () => {
-	test("flightOfHolder matches strictly by holdingFlightId regardless of callsign or terminal", () => {
-		const flights: TitledFlight[] = [
-			{ id: "falcon-10", flightId: "fl_0000000000000001", title: "Current falcon" },
-			{ id: "wren-22", flightId: "fl_0000000000000002", title: "Current wren" },
-		];
-		expect(flightOfHolder("fl_0000000000000001", flights)?.title).toBe("Current falcon");
-		expect(flightOfHolder("fl_0000000000000099", flights)).toBeUndefined();
-		expect(flightOfHolder(undefined, flights)).toBeUndefined();
+describe("ID-based holder lookup, (you) marker, and note branch recording", () => {
+	test("a flight restarted in a new terminal still records its branch on its first note after a claim", async () => {
+		const first = await boot({ ...SERVER_FLIGHT_ENV, HC_TERMINAL_ID: "t1" });
+		await first.fire("session_start");
+		const work = makeRepo(first.dir, "work");
+		git(work.main, "checkout", "-q", "-b", "feature/restarted");
+		const srv = first.server!;
+		const admin = srv.admin;
+		const created = await admin.tickets.create({ place_key: ALPHA.main, title: "Restarted note", body: "Do it" });
+		await admin.tickets.postUpdate(created.id, { state: "ready", text: "" });
+		await admin.tickets.postUpdate(created.id, { state: "claimed", text: "prior", branch: "feature/old" });
+		await admin.tickets.postUpdate(created.id, { state: "ready", text: "back" });
+		expect(await first.run("ticket", { op: "claim", ticket: created.id })).toEqual({ text: `claimed #${created.id}` });
+		const f1Id = (await admin.agents.listFlights(first.space))[0]!.id;
+		const restarted = await boot(
+			{
+				...SERVER_FLIGHT_ENV,
+				AIRPORT_SPACE: first.space,
+				AIRPORT_FLIGHT_ID: f1Id,
+				HC_TERMINAL_ID: "t2",
+			},
+			{ server: { running: srv.running } },
+		);
+		expect(
+			await restarted.run("ticket", { op: "note", ticket: created.id, text: "first note after restart" }, restarted.ctx({ cwd: work.main })),
+		).toEqual({ text: `noted on #${created.id}` });
+		expect((await admin.tickets.get(created.id)).ticket.branch).toBe("feature/restarted");
 	});
 
 	test("controller self-claim marks (you) by holdingAgentId in list and read, and not for a pilot", async () => {

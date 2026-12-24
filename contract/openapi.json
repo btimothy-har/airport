@@ -10196,6 +10196,16 @@
           "author": {
             "type": "string"
           },
+          "author_agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
           "author_flight_id": {
             "oneOf": [
               {

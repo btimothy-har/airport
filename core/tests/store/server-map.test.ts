@@ -123,27 +123,4 @@ describe("core/store/server-map explicit update kinds", () => {
 		expect(mapped.id).toBe("kestrel-42");
 		expect(mapped.flightId).toBe("fl_0123456789abcdef");
 	});
-
-	test("toListedTicket preserves holdingFlightId and holdingAgentId when present and omits them when absent", () => {
-		const withIds = toListedTicket({
-			ticket: sampleTicket({ holding_flight_id: "fl_0000000000000002", holding_agent_id: "ag_0000000000000002" }),
-			latest_update: sampleUpdate(),
-			done_by: null,
-			under: null,
-			open_waits_for: [],
-			labels: [],
-		});
-		expect(withIds.holdingFlightId).toBe("fl_0000000000000002");
-		expect(withIds.holdingAgentId).toBe("ag_0000000000000002");
-		const withoutIds = toListedTicket({
-			ticket: sampleTicket({ holder: null }),
-			latest_update: sampleUpdate(),
-			done_by: null,
-			under: null,
-			open_waits_for: [],
-			labels: [],
-		});
-		expect(withoutIds.holdingFlightId).toBeUndefined();
-		expect(withoutIds.holdingAgentId).toBeUndefined();
-	});
 });

@@ -136,7 +136,7 @@ export function registerTicketTool(s: AirportSession): void {
 			case "note":
 			case "done":
 			case "release": {
-				if (own) return `noted on #${(await store.noteTicket(space, ticket, self, text)).ticket}`;
+				if (own) return `noted on #${(await store.noteTicket(space, ticket, { flightId: s.flightId, agentId: s.agentId }, text)).ticket}`;
 				// The pilot may name the branch its work is on; else it is the branch of the folder the session runs in.
 				const given = branch?.trim();
 				if (given !== undefined && !/^[^\p{Cc}\u2028\u2029]{1,200}$/u.test(given)) throw new AirportError("branch must be one line of 1 to 200 characters");
@@ -145,7 +145,7 @@ export function registerTicketTool(s: AirportSession): void {
 				const where = given || (head?.code === 0 ? head.stdout.trim() : undefined);
 				if (op === "done") return `done: ${(await store.doneTickets(space, ids, text, { pull, branch: where })).map(item => `#${item.id}`).join(", ")}`;
 				if (op === "release") return `released #${(await store.releaseTicket(space, ticket, text, where, !!given)).id}: it is back in the queue`;
-				return `noted on #${(await store.noteTicket(space, ticket, self, text, where, !!given)).ticket}`;
+				return `noted on #${(await store.noteTicket(space, ticket, { flightId: s.flightId, agentId: s.agentId }, text, where, !!given)).ticket}`;
 			}
 			case "ready": {
 				const ordered = await store.readyTickets(space, (await store.getTicket(space, ids[0])).repo, ids, params.text);

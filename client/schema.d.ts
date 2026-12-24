@@ -2166,6 +2166,7 @@ export interface components {
             /** Format: int64 */
             at: number;
             author: string;
+            author_agent_id?: null | components["schemas"]["AgentId"];
             author_flight_id?: null | components["schemas"]["FlightId"];
             author_tower_id?: string | null;
             closed_as?: null | components["schemas"]["CloseReason"];

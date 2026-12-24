@@ -109,15 +109,20 @@ export function serverTickets(client: AirportClient): TicketsDomain {
 			}
 		},
 
-		async noteTicket(_space, id, by, text, branch, explicitBranch) {
+		async noteTicket(_space, id, caller, text, branch, explicitBranch) {
 			if (!text.trim()) throw new TicketError("a note needs a text");
 			try {
 				const current = await client.tickets.get(id);
+				const isSameAuthor = (u: { author_flight_id?: string | null; author_agent_id?: string | null }): boolean => {
+					if (caller.flightId) return u.author_flight_id === caller.flightId;
+					if (caller.agentId) return u.author_agent_id === caller.agentId;
+					return false;
+				};
 				const lastClaimIdx = current.updates.findLastIndex(u => u.kind === "claim" || u.kind === "takeover");
 				const firstNoteAfterClaim =
 					lastClaimIdx >= 0 &&
-					current.updates[lastClaimIdx].author === by &&
-					!current.updates.slice(lastClaimIdx + 1).some(u => u.author === by);
+					isSameAuthor(current.updates[lastClaimIdx]) &&
+					!current.updates.slice(lastClaimIdx + 1).some(isSameAuthor);
 				const sendBranch = explicitBranch || firstNoteAfterClaim || !current.ticket.branch ? branch : undefined;
 				const res = await client.tickets.postUpdate(id, {
 					state: current.ticket.state,

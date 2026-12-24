@@ -87,8 +87,11 @@ describe("relational callsign reservation on machine new flight", () => {
 		const inT2 = await tryNew(t2.id, "heron-13");
 		expect(inT2.status).toBe(503);
 
-		// Reopen and finish with wren-22, then close wren-22: heron-13 is free in tower 1, wren-22 is reserved.
+		// Reopening the done ticket to ready immediately frees heron-13 (not reserved on a non-done ticket).
 		await admin.tickets.postUpdate(tk.id, { state: "ready", text: "reopen" });
+		expect((await tryNew(t1.id, "heron-13")).status).toBe(503);
+
+		// Finishing with wren-22 and closing wren-22 reserves wren-22 while heron-13 stays free.
 		await pilotWren.tickets.postUpdate(tk.id, { state: "claimed", text: "" });
 		await pilotWren.tickets.postUpdate(tk.id, { state: "done", text: "second done" });
 		await admin.agents.deleteFlight(t1.id, fWren.id);
