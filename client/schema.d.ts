@@ -1658,9 +1658,9 @@ export interface components {
             kind: components["schemas"]["PlanStepKind"];
         };
         NewFlightRequest: {
+            callsign?: null | components["schemas"]["Callsign"];
             charter: string;
             effort?: null | components["schemas"]["FlightEffort"];
-            id?: null | components["schemas"]["Callsign"];
             repo?: string | null;
             title: string;
         };

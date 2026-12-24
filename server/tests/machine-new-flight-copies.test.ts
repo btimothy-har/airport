@@ -132,7 +132,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights copies, remotes, setup 
 
 		// Place setup_command writes a marker in the worktree + relative repo "." fetches origin/main.
 		await human.places.set({ folder: repoReal, setup_command: "echo ran > .setup-marker" });
-		const rRel = await postNew({ id: "rel-1", title: "Relative", charter: "Go", repo: "." });
+		const rRel = await postNew({ callsign: "rel-1", title: "Relative", charter: "Go", repo: "." });
 		expect(rRel.status).toBe(201);
 		const rel: NewFlightResponse = await rRel.json();
 		expect(rel.flight.copy.base).toBe("refs/remotes/origin/main");
@@ -140,13 +140,13 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights copies, remotes, setup 
 		expect(fs.readFileSync(path.join(rel.flight.copy.path, ".setup-marker"), "utf8").trim()).toBe("ran");
 
 		// Tilde repo "~/myrepo" is accepted.
-		const rTilde = await postNew({ id: "tilde-1", title: "Tilde", charter: "Go", repo: "~/myrepo" });
+		const rTilde = await postNew({ callsign: "tilde-1", title: "Tilde", charter: "Go", repo: "~/myrepo" });
 		expect(rTilde.status).toBe(201);
 
 		// Failing setup_command returns 502 worktree_failed, leaves no flight row and no worktree folder.
 		await human.places.set({ folder: repoReal, setup_command: "exit 1" });
 		const wtsBeforeFail = listWts();
-		const rSetupFail = await postNew({ id: "setup-bad", title: "Bad setup", charter: "Go" });
+		const rSetupFail = await postNew({ callsign: "setup-bad", title: "Bad setup", charter: "Go" });
 		expect(rSetupFail.status).toBe(502);
 		expect(((await rSetupFail.json()) as ErrorBody).error).toBe("worktree_failed");
 		expect((await human.agents.listFlights(tower.id)).map(f => f.callsign)).not.toContain("setup-bad");
@@ -155,7 +155,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights copies, remotes, setup 
 		// Clear setup_command, break origin URL -> fetch failure returns 502 worktree_failed, no row, no folder.
 		await human.places.remove(repoReal);
 		git(repoReal, "remote", "set-url", "origin", path.join(home, "nonexistent-origin.git"));
-		const rOriginFail = await postNew({ id: "origin-bad", title: "Bad origin", charter: "Go" });
+		const rOriginFail = await postNew({ callsign: "origin-bad", title: "Bad origin", charter: "Go" });
 		expect(rOriginFail.status).toBe(502);
 		expect(((await rOriginFail.json()) as ErrorBody).error).toBe("worktree_failed");
 		expect((await human.agents.listFlights(tower.id)).map(f => f.callsign)).not.toContain("origin-bad");
@@ -174,7 +174,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights copies, remotes, setup 
 		const r503 = await fetch(`${srvNoHerdr.url}/api/v1/machine/towers/${tower2.id}/flights`, {
 			method: "POST",
 			headers: { authorization: `Bearer ${srvNoHerdr.humanToken}`, "content-type": "application/json" },
-			body: JSON.stringify({ id: "no-herdr", title: "No Herdr", charter: "Go" }),
+			body: JSON.stringify({ callsign: "no-herdr", title: "No Herdr", charter: "Go" }),
 		});
 		expect(r503.status).toBe(503);
 		expect(((await r503.json()) as ErrorBody).error).toBe("herdr_unavailable");

@@ -318,17 +318,20 @@ pub(super) async fn ensure_controller(
         if controller.is_some() && !restore && found.is_none() {
             return Ok((EnsureOutcome::Kept, existing));
         }
-        let place_key = existing
-            .as_ref()
-            .map(server_place_key)
-            .unwrap_or_else(|| folder_place_key(Path::new(&space.folder)));
+        let resolved_new = match &existing {
+            Some(_) => None,
+            None => Some(resolve_space_folder(client, user_home, space, None).await?),
+        };
+        let place_key = existing.as_ref().map(server_place_key).unwrap_or_else(|| {
+            folder_place_key(Path::new(&resolved_new.as_ref().expect("resolved").folder))
+        });
         let now = now_ms();
         let held_token =
             ensure_folder_available(state, &place_key, Some(&space.id), spaces, known, live, now)?;
         let base = match existing {
             Some(t) => t,
             None => {
-                let cf = resolve_space_folder(client, user_home, space, None).await?;
+                let cf = resolved_new.expect("resolved");
                 state.store.create_tower(
                     CreateTowerRequest {
                         place_key,

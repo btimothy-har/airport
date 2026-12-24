@@ -45,7 +45,7 @@ describe("flight", () => {
 		}
 	};
 
-	test("new posts to the machine flights route with optional id, repo and effort, ignores caller abort, preserves scrubbed refusals, and hides 500 details", async () => {
+	test("new posts to the machine flights route with optional callsign, repo and effort, ignores caller abort, preserves scrubbed refusals, and hides 500 details", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const tool = controller.tools.find(found => found.name === "flight")!;
 		const suffix = `/api/v1/machine/towers/${controller.space}/flights`;
@@ -67,8 +67,8 @@ describe("flight", () => {
 			expect(seen).toEqual([
 				{ url, method: "POST", body: { title: "Ticket panel", charter }, aborted: false },
 				{ url, method: "POST", body: { title: "T", charter: "c" }, aborted: false },
-				{ url, method: "POST", body: { id: "parser", title: "Parser", charter: "c", repo: BRAVO.main, effort: "hi" }, aborted: false },
-				{ url, method: "POST", body: { id: " a ", title: " t ", charter: " c ", repo: "  ", effort: "lo" }, aborted: false },
+				{ url, method: "POST", body: { callsign: "parser", title: "Parser", charter: "c", repo: BRAVO.main, effort: "hi" }, aborted: false },
+				{ url, method: "POST", body: { callsign: " a ", title: " t ", charter: " c ", repo: "  ", effort: "lo" }, aborted: false },
 			]);
 
 			reply(() => jsonResponse({ error: "bad_request", message: "title must be one line\u0007" }, 400));

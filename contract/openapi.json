@@ -8307,6 +8307,16 @@
           "charter"
         ],
         "properties": {
+          "callsign": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Callsign"
+              }
+            ]
+          },
           "charter": {
             "type": "string"
           },
@@ -8320,16 +8330,6 @@
               }
             ]
           },
-          "id": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/Callsign"
-              }
-            ]
-          },
           "repo": {
             "type": [
               "string",
@@ -8339,7 +8339,8 @@
           "title": {
             "type": "string"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "NewFlightResponse": {
         "type": "object",

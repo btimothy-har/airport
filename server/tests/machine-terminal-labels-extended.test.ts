@@ -256,7 +256,7 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		);
 
 		const newRes = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights`, human, {
-			id: "wren-1",
+			callsign: "wren-1",
 			title: "Parent check",
 			charter: "work",
 		});

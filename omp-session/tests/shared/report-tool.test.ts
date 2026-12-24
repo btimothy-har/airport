@@ -188,7 +188,7 @@ describe("report", () => {
 		const db = new Database(path.join(rig.server!.running.home, "airport.db"));
 		try {
 			db.run("PRAGMA busy_timeout = 5000");
-			db.run("UPDATE towers SET folder = ? WHERE id = ?", [folder, rig.space]);
+			db.run("UPDATE towers SET place_key = ? WHERE id = ?", [folder, rig.space]);
 		} finally {
 			db.close();
 		}
@@ -205,9 +205,9 @@ describe("report", () => {
 		await admin.agents.upsertFlight(rig.space, "invoicing2", mkFlight("invoicing2", "Reconcile the invoices", billing, "t4"));
 		await admin.agents.upsertFlight(rig.space, "invoicing3", mkFlight("invoicing3", "Close the quarter", odd, "t5"));
 		await admin.agents.upsertFlight(rig.space, "kestrel-42", mkFlight("kestrel-42", "Settle the merchant ledger", ledger, "t6"));
-		await admin.tickets.create({ place_key: ALPHA.main, title: "Rework billing parser", body: "b" });
-		await admin.tickets.create({ place_key: ALPHA.main, title: "Fix login/logout flow", body: "b" });
-		const shut = (await admin.tickets.create({ place_key: ALPHA.main, title: "Retire old exporter", body: "b" })).id;
+		await admin.tickets.create({ place_key: folder, title: "Rework billing parser", body: "b" });
+		await admin.tickets.create({ place_key: folder, title: "Fix login/logout flow", body: "b" });
+		const shut = (await admin.tickets.create({ place_key: folder, title: "Retire old exporter", body: "b" })).id;
 		await admin.tickets.postUpdate(shut, { state: "closed", closed_as: "dropped", text: "" });
 		await admin.agents.registerSession(rig.space, { key: `${rig.space}/invoicing@t3`, terminal: "t3" });
 		await admin.agents.updateSession(rig.space, `${rig.space}/invoicing@t3`, { terminal: "t3", omp_session_id: "01JXFLIGHTSESSION" });

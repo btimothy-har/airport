@@ -116,7 +116,7 @@ describe("launch recording order and failure reporting", () => {
 			const createdRes = await fetch(`${srv.url}/api/v1/machine/towers/${towerId}/flights`, {
 				method: "POST",
 				headers: { ...bearer(srv.humanToken), "content-type": "application/json" },
-				body: JSON.stringify({ id: "snipe-4", title: "Start test", charter: "Work" }),
+				body: JSON.stringify({ callsign: "snipe-4", title: "Start test", charter: "Work" }),
 			});
 			expect(createdRes.status).toBe(201);
 			const created = (await createdRes.json()) as { flight: { id: string; terminal: string } };
@@ -203,7 +203,7 @@ describe("launch recording order and failure reporting", () => {
 			const failed = await fetch(`${srv.url}/api/v1/machine/towers/${twBody.id}/flights`, {
 				method: "POST",
 				headers: { ...bearer(srv.humanToken), "content-type": "application/json" },
-				body: JSON.stringify({ id: "gull-5", title: "Stuck launch", charter: "Work" }),
+				body: JSON.stringify({ callsign: "gull-5", title: "Stuck launch", charter: "Work" }),
 			});
 			expect(failed.status).toBe(502);
 			const body = (await failed.json()) as { message: string };

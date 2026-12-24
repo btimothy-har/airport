@@ -255,7 +255,7 @@ describe("tokens point at agents(id)", () => {
 			const failed = await fetch(`${srv.url}/api/v1/machine/towers/${towerId}/flights`, {
 				method: "POST",
 				headers: { ...bearer(srv.humanToken), "content-type": "application/json" },
-				body: JSON.stringify({ id: "petrel-7", title: "Failed launch", charter: "Work" }),
+				body: JSON.stringify({ callsign: "petrel-7", title: "Failed launch", charter: "Work" }),
 			});
 			expect(failed.status).toBe(502);
 			expect(capturedToken).toMatch(/^[0-9a-f]{64}$/);
@@ -274,7 +274,7 @@ describe("tokens point at agents(id)", () => {
 			const retried = await fetch(`${srv.url}/api/v1/machine/towers/${towerId}/flights`, {
 				method: "POST",
 				headers: { ...bearer(srv.humanToken), "content-type": "application/json" },
-				body: JSON.stringify({ id: "petrel-7", title: "Retry launch", charter: "Work" }),
+				body: JSON.stringify({ callsign: "petrel-7", title: "Retry launch", charter: "Work" }),
 			});
 			expect(retried.status).toBe(201);
 			const created = (await retried.json()) as { flight: { id: string; callsign: string; status: string } };

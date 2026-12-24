@@ -70,7 +70,7 @@ async fn callsign_pick_avoids_other_tower_flights_and_open_ticket_reserved_names
         h.state.clone(),
         "tw_1".into(),
         NewFlightRequest {
-            id: None,
+            callsign: None,
             title: "Auto".into(),
             charter: "Go".into(),
             repo: Some(main_s),
@@ -120,7 +120,7 @@ async fn callsign_pick_avoids_other_tower_flights_and_open_ticket_reserved_names
         h.state.clone(),
         "tw_1".into(),
         NewFlightRequest {
-            id: None,
+            callsign: None,
             title: "Auto".into(),
             charter: "Go".into(),
             repo: None,
@@ -193,7 +193,7 @@ async fn done_ticket_with_later_controller_note_still_reserves_finishing_flight_
         h.state.clone(),
         "tw_1".into(),
         NewFlightRequest {
-            id: Some(airport_protocol::Callsign::new("heron-13")),
+            callsign: Some(airport_protocol::Callsign::new("heron-13")),
             title: "Reuse".into(),
             charter: "Go".into(),
             repo: None,
@@ -303,7 +303,7 @@ async fn callsign_pick_prefers_bird_not_already_used_by_this_tower() {
             h.state.clone(),
             "tw_1".into(),
             NewFlightRequest {
-                id: None,
+                callsign: None,
                 title: "Auto".into(),
                 charter: "Go".into(),
                 repo: Some(main_s.clone()),
