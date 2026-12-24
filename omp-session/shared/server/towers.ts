@@ -57,12 +57,9 @@ export function serverTowers(client: AirportClient): TowersDomain {
 				sessionAirportError(error);
 			}
 		},
-		async sessionRow(space, query) {
+		async sessionRow(space, agentId) {
 			try {
-				const rows = await client.agents.listSessions(space, {
-					...(query.flightId !== undefined ? { flight_id: query.flightId } : {}),
-					...(query.agentId !== undefined ? { agent_id: query.agentId } : {}),
-				});
+				const rows = await client.agents.listSessions(space, { agent_id: agentId });
 				const exact = rows.find(rec => rec.presence === "live") ?? rows.at(-1);
 				return exact ? toSessionRow({ ...exact, terminal: exact.terminal ?? "" }) : undefined;
 			} catch (error) {

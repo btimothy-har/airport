@@ -82,7 +82,7 @@ export interface SessionStore {
 		space: string,
 		row: { agentId?: string; terminal?: string; runId?: string; ompSessionId?: string; worktree?: string; transcriptPath?: string },
 	): Promise<string>;
-	sessionRow(space: string, query: { flightId?: string; agentId?: string }): Promise<SessionRow | undefined>;
+	sessionRow(space: string, agentId: string): Promise<SessionRow | undefined>;
 	claimFolder(space: string): Promise<void>;
 	towerStatus(space: string, opts?: { signal?: AbortSignal }): Promise<TowerStatusResponse>;
 	serverCommit(): Promise<string | undefined>;

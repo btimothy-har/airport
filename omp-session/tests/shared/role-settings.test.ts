@@ -186,6 +186,7 @@ describe("per-role host settings overlays on pinned omp", () => {
 				{
 					id: "a",
 					flightId: "fl_000000000000000a",
+					pilotAgentId: "ag_000000000000000a",
 					title: "T",
 					charter: "C",
 					repo: ALPHA,

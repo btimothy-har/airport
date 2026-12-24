@@ -4,7 +4,7 @@ import { builtTemplates } from "../../../testing/templates.ts";
 import { CONTROLLER_SENDER, type FlightView, type QueueView, type StatusView, assignText, envelope, flightCharter, flightRole, fit, folderHeldMessage, promptLine, scrub, since, statusText, unfitNonce, unfitSender, unfitText, wrap } from "../../format/text.ts";
 
 const repo: Repo = { key: "/r/.git", label: "r", main: "/r" };
-const flightOf = (id: string, over: Partial<Flight> = {}): Flight => ({ id, flightId: `fl_${id.charCodeAt(0).toString(16).padStart(16, "0")}`, title: `Title ${id}`, charter: `Charter ${id}`, repo, terminal: "t1", launched: 1, copy: { path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" }, ...over });
+const flightOf = (id: string, over: Partial<Flight> = {}): Flight => ({ id, flightId: `fl_${id.charCodeAt(0).toString(16).padStart(16, "0")}`, pilotAgentId: `ag_${id.charCodeAt(0).toString(16).padStart(16, "0")}`, title: `Title ${id}`, charter: `Charter ${id}`, repo, terminal: "t1", launched: 1, copy: { path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" }, ...over });
 const viewOf = (flight: Flight, over: Partial<FlightView> = {}): FlightView => ({ flight, session: "live", activity: null, holds: [], given: [], ...over });
 const queueOf = (label: string, over: Partial<QueueView> = {}): QueueView => ({ label, ready: [], fresh: [], done: [], ...over });
 const statusOf = (over: Partial<StatusView> = {}): StatusView => ({ label: "alpha", version: "0.2.0 (0123456)", flights: [], queues: [], unreadable: false, ...over });
