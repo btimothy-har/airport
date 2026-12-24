@@ -1246,13 +1246,19 @@ export interface components {
             token_id: string;
             tower_id?: string | null;
         };
+        /** @enum {string} */
+        ControllerCheckoutErrorKind: "fetch_failed" | "no_default_branch" | "checkout_unreadable";
         ControllerCheckoutUpdatedData: {
+            /** Format: int32 */
+            ahead: number;
             /** Format: int32 */
             behind: number;
             branch?: string | null;
             checkout_path: string;
-            error?: string | null;
+            error_kind?: null | components["schemas"]["ControllerCheckoutErrorKind"];
             head?: string | null;
+            /** Format: int64 */
+            seq: number;
             target?: string | null;
             tower_id: string;
         };

@@ -147,15 +147,19 @@ describe("controller checkout fetch watcher SSE", () => {
 		await sHuman.waitFor(list => checkoutFrames(list).length >= 1);
 		const frame = checkoutFrames(sCtrl1.frames)[0]!;
 		expect(frame.id).toBeUndefined();
-		expect(parseCheckout(frame)).toMatchObject({
+		const parsed = parseCheckout(frame);
+		expect(parsed).toMatchObject({
 			id: 0, type: "controller_checkout_updated", tower_id: t1.id,
-			data: { tower_id: t1.id, checkout_path: t1.checkout, branch: "main", head: headA, target: headB, behind: 2, error: null },
+			data: { tower_id: t1.id, checkout_path: t1.checkout, branch: "main", head: headA, target: headB, ahead: 0, behind: 2, error_kind: null },
 		});
+		expect(parsed.data.seq).toBeGreaterThanOrEqual(1);
 
 		const sSnap = await openSse(`${srv.url}/api/v1/events?tower_id=${t1.id}&scope=controller_checkout_updated`, ctrl1);
 		await sSnap.waitFor(list => checkoutFrames(list).length === 1);
 		expect(sSnap.frames[0]!.id).toBeUndefined();
-		expect(parseCheckout(sSnap.frames[0]!).data.behind).toBe(2);
+		const snap = parseCheckout(sSnap.frames[0]!).data;
+		expect(snap.behind).toBe(2);
+		expect(snap.seq).toBe(parsed.data.seq);
 
 		await postJson(`${srv.url}/api/v1/towers/${t2Id}/flights`, srv.humanToken, { callsign: "f2", title: "f2", charter: "c", repo: { key: main, label: "app", main, folder: null }, effort: "med", terminal: "p2", launched: Date.now(), copy: { kind: "full", path: "/work/wt/f2", branch: "feat/y", base: "refs/remotes/origin/main" } });
 		await sCtrl2.waitFor(list => list.some(f => f.event === "flight_updated"));
@@ -169,7 +173,7 @@ describe("controller checkout fetch watcher SSE", () => {
 		expect(checkoutFrames(sReplay.frames)).toHaveLength(0);
 	});
 
-	test("reports broken origin once on the stream and clears on recovery", async () => {
+	test("reports broken origin with fixed error_kind and clears on recovery", async () => {
 		const home = mkHome();
 		const root = fs.realpathSync(home);
 		const { bare, main, headA } = makeOriginPair(root, "app");
@@ -180,18 +184,25 @@ describe("controller checkout fetch watcher SSE", () => {
 		const sOrigin = await openSse(`${srv.url}/api/v1/events?tower_id=${tOrigin.id}&scope=controller_checkout_updated`, cOrigin);
 
 		git(main, ["remote", "set-url", "origin", "file:///nonexistent-remote-path"]);
-		await sOrigin.waitFor(list => checkoutFrames(list).some(f => parseCheckout(f).data.error !== null));
-		expect(checkoutFrames(sOrigin.frames)).toHaveLength(1);
-		const errEv = parseCheckout(checkoutFrames(sOrigin.frames)[0]!).data;
-		expect({ branch: errEv.branch, head: errEv.head, target: errEv.target, behind: errEv.behind }).toEqual({
-			branch: null, head: headA, target: null, behind: 0,
+		await sOrigin.waitFor(list => checkoutFrames(list).some(f => parseCheckout(f).data.error_kind !== null));
+		const errFrame = checkoutFrames(sOrigin.frames).find(f => parseCheckout(f).data.error_kind !== null)!;
+		expect(errFrame.data).not.toContain("nonexistent-remote-path");
+		const errEv = parseCheckout(errFrame).data;
+		expect(errEv).toMatchObject({
+			tower_id: tOrigin.id, checkout_path: tOrigin.checkout, branch: null, head: headA, target: null, ahead: 0, behind: 0, error_kind: "fetch_failed",
 		});
-		expect(errEv.error!.length).toBeLessThanOrEqual(200);
 
 		git(main, ["remote", "set-url", "origin", bare]);
-		await sOrigin.waitFor(list => checkoutFrames(list).length >= 2);
-		expect(parseCheckout(checkoutFrames(sOrigin.frames)[1]!).data).toEqual({
-			tower_id: tOrigin.id, checkout_path: tOrigin.checkout, branch: "main", head: headA, target: headA, behind: 0, error: null,
+		await sOrigin.waitFor(list => checkoutFrames(list).some(f => {
+			const d = parseCheckout(f).data;
+			return d.error_kind === null && d.seq > errEv.seq;
+		}));
+		const recEv = parseCheckout(checkoutFrames(sOrigin.frames).find(f => {
+			const d = parseCheckout(f).data;
+			return d.error_kind === null && d.seq > errEv.seq;
+		})!).data;
+		expect(recEv).toMatchObject({
+			tower_id: tOrigin.id, checkout_path: tOrigin.checkout, branch: "main", head: headA, target: headA, ahead: 0, behind: 0, error_kind: null,
 		});
 	});
 });

@@ -195,7 +195,6 @@ pub async fn end_tower(
                     let _ = std::fs::remove_file(path);
                 }
             }
-            state.checkout_watcher.wake();
             (StatusCode::OK, Json(res.response)).into_response()
         }
         Err(e) => map_err(e),

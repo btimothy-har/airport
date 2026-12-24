@@ -132,6 +132,14 @@ pub struct ResyncData {
     pub latest_id: i64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ControllerCheckoutErrorKind {
+    FetchFailed,
+    NoDefaultBranch,
+    CheckoutUnreadable,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct ControllerCheckoutUpdatedData {
     pub tower_id: String,
@@ -139,8 +147,10 @@ pub struct ControllerCheckoutUpdatedData {
     pub branch: Option<String>,
     pub head: Option<String>,
     pub target: Option<String>,
+    pub ahead: u32,
     pub behind: u32,
-    pub error: Option<String>,
+    pub error_kind: Option<ControllerCheckoutErrorKind>,
+    pub seq: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -387,8 +397,10 @@ mod tests {
                     branch: Some("main".into()),
                     head: Some("1111111111111111111111111111111111111111".into()),
                     target: Some("2222222222222222222222222222222222222222".into()),
+                    ahead: 0,
                     behind: 2,
-                    error: None,
+                    error_kind: None,
+                    seq: 1,
                 }),
             ),
             (
@@ -399,8 +411,10 @@ mod tests {
                     branch: None,
                     head: Some("1111111111111111111111111111111111111111".into()),
                     target: None,
+                    ahead: 0,
                     behind: 0,
-                    error: Some("fetch failed: remote unreachable".into()),
+                    error_kind: Some(ControllerCheckoutErrorKind::FetchFailed),
+                    seq: 2,
                 }),
             ),
             (

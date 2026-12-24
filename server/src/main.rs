@@ -294,6 +294,7 @@ async fn serve() -> Result<(), String> {
         Arc::clone(&store),
         events_tx.clone(),
         shutdown_tx.subscribe(),
+        request_log.clone(),
     );
     let checkout_watcher_task = checkout_watcher.spawn();
     let app = build_router(AppState {

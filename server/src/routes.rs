@@ -454,7 +454,12 @@ async fn stream_events(
     tokio::spawn(async move {
         let _close_guard = close_guard;
         let _conn_guard = conn_guard;
+        let _watch_guard = (identity.role == TokenRole::Controller)
+            .then_some(identity.tower_id.as_deref())
+            .flatten()
+            .map(|ctrl_tower| checkout_watcher.watch_tower(ctrl_tower));
         let mut last_sent_id = plan.latest_id;
+        let mut last_checkout_seq: u64 = 0;
         let matches = |ev: &ServerEvent| {
             matches_event_for_caller(
                 &store,
@@ -501,9 +506,13 @@ async fn stream_events(
             && let Some(ctrl_tower) = identity.tower_id.as_deref()
             && let Some(ev) = checkout_watcher.initial_event(ctrl_tower)
             && matches(&ev)
-            && !send_or_shutdown(&tx, &mut shutdown_rx, &mut close_rx, sse_frame(&ev)).await
         {
-            return;
+            if let ServerEventData::ControllerCheckoutUpdated(d) = &ev.data {
+                last_checkout_seq = last_checkout_seq.max(d.seq);
+            }
+            if !send_or_shutdown(&tx, &mut shutdown_rx, &mut close_rx, sse_frame(&ev)).await {
+                return;
+            }
         }
 
         loop {
@@ -521,6 +530,14 @@ async fn stream_events(
                                 continue;
                             }
                             last_sent_id = ev.id;
+                        }
+                        if identity.role == TokenRole::Controller
+                            && let ServerEventData::ControllerCheckoutUpdated(d) = &ev.data
+                        {
+                            if d.seq <= last_checkout_seq {
+                                continue;
+                            }
+                            last_checkout_seq = d.seq;
                         }
                         if matches(&ev) && !send_or_shutdown(&tx, &mut shutdown_rx, &mut close_rx, sse_frame(&ev)).await {
                             break;
@@ -540,6 +557,18 @@ async fn stream_events(
                         last_sent_id = latest;
                         if !send_or_shutdown(&tx, &mut shutdown_rx, &mut close_rx, sse_frame(&resync_event(ResyncReason::Lagged, latest))).await {
                             break;
+                        }
+                        if identity.role == TokenRole::Controller
+                            && let Some(ctrl_tower) = identity.tower_id.as_deref()
+                            && let Some(ev) = checkout_watcher.initial_event(ctrl_tower)
+                            && matches(&ev)
+                        {
+                            if let ServerEventData::ControllerCheckoutUpdated(d) = &ev.data {
+                                last_checkout_seq = last_checkout_seq.max(d.seq);
+                            }
+                            if !send_or_shutdown(&tx, &mut shutdown_rx, &mut close_rx, sse_frame(&ev)).await {
+                                break;
+                            }
                         }
                     }
                     Err(broadcast::error::RecvError::Closed) => break,

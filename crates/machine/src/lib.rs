@@ -17,7 +17,7 @@ pub mod transcripts;
 pub use copies::{
     CheckoutStatus, ControllerCheckout, ControllerCheckoutState, DefaultBranchTarget,
     ResetCheckoutError, ResetCheckoutOutcome, check_controller_checkout, controller_checkout_path,
-    fetch_default_branch, inspect_checkout_status, make_controller_checkout, read_checkout_head,
+    inspect_checkout_status, make_controller_checkout, read_checkout_head,
     remove_controller_checkout_on_abort, reset_controller_checkout, try_fetch_default_branch,
 };
 pub use herdr::*;

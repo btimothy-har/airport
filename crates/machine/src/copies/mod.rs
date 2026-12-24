@@ -405,8 +405,8 @@ pub use controller_reset::{ResetCheckoutError, ResetCheckoutOutcome, reset_contr
 
 mod controller_fetch;
 pub use controller_fetch::{
-    CheckoutStatus, DefaultBranchTarget, fetch_default_branch, inspect_checkout_status,
-    read_checkout_head, try_fetch_default_branch,
+    CheckoutStatus, DefaultBranchTarget, inspect_checkout_status, read_checkout_head,
+    try_fetch_default_branch,
 };
 
 mod partial;

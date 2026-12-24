@@ -5978,14 +5978,29 @@
           }
         }
       },
+      "ControllerCheckoutErrorKind": {
+        "type": "string",
+        "enum": [
+          "fetch_failed",
+          "no_default_branch",
+          "checkout_unreadable"
+        ]
+      },
       "ControllerCheckoutUpdatedData": {
         "type": "object",
         "required": [
           "tower_id",
           "checkout_path",
-          "behind"
+          "ahead",
+          "behind",
+          "seq"
         ],
         "properties": {
+          "ahead": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
           "behind": {
             "type": "integer",
             "format": "int32",
@@ -6000,10 +6015,14 @@
           "checkout_path": {
             "type": "string"
           },
-          "error": {
-            "type": [
-              "string",
-              "null"
+          "error_kind": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ControllerCheckoutErrorKind"
+              }
             ]
           },
           "head": {
@@ -6011,6 +6030,11 @@
               "string",
               "null"
             ]
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           },
           "target": {
             "type": [
