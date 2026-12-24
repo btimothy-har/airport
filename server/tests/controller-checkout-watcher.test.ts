@@ -87,12 +87,9 @@ async function openSse(url: string, token: string, extraHeaders: Record<string, 
 		// Bound real-server SSE waits so a missing event fails promptly.
 		const t = setTimeout(() => reject(new Error(`SSE timeout; got ${JSON.stringify(frames)}`)), ms);
 		const check = () => {
-			if (pred(frames)) {
-				clearTimeout(t);
-				resolve();
-			} else {
-				waiters.push(check);
-			}
+			if (!pred(frames)) return void waiters.push(check);
+			clearTimeout(t);
+			resolve();
 		};
 		waiters.push(check);
 		return promise;
@@ -113,9 +110,7 @@ describe("controller checkout fetch watcher SSE", () => {
 	test("emits live-only notice with validated fields, enforces visibility, sends initial snapshot, and skips replay", async () => {
 		const home = mkHome();
 		const root = fs.realpathSync(home);
-		const bare = path.join(root, "app.git");
-		const peer = path.join(root, "app-peer");
-		const main = path.join(root, "app");
+		const [bare, peer, main] = [path.join(root, "app.git"), path.join(root, "app-peer"), path.join(root, "app")];
 		git(root, ["init", "--bare", "-q", "-b", "main", bare]);
 		git(root, ["clone", "-q", bare, peer]);
 		const headA = commitFile(peer, "a.txt", "init\n");
@@ -123,9 +118,7 @@ describe("controller checkout fetch watcher SSE", () => {
 		git(root, ["clone", "-q", bare, main]);
 
 		const standIn = await startStandIn(home, []);
-		const shim = makeHerdrAppShim(home, [{ id: "sp-1", folder: main, machine: null, active: true, tabs: [] }], {
-			newTabTerminal: "t10",
-		});
+		const shim = makeHerdrAppShim(home, [{ id: "sp-1", folder: main, machine: null, active: true, tabs: [] }], { newTabTerminal: "t10" });
 		const srv = await startServer(home, {
 			AIRPORT_FETCH_INTERVAL_MS: "100",
 			AIRPORT_HERDR_SOCKET: standIn.sockPath,
@@ -139,30 +132,19 @@ describe("controller checkout fetch watcher SSE", () => {
 		const openRes = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
 		expect(openRes.status, await openRes.clone().text()).toBe(200);
 		const t1Id = (await readJson<{ tower_id: string }>(openRes)).tower_id;
-		const t1Checkout = (
-			await readJson<{ controller_checkout_path: string }>(
-				await fetch(`${srv.url}/api/v1/towers/${t1Id}`, {
-					headers: { authorization: `Bearer ${srv.humanToken}` },
-				}),
-			)
-		).controller_checkout_path;
-		const t2Id = (
-			await readJson<{ id: string }>(
-				await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: path.join(root, "other") }),
-			)
-		).id;
+		const t1 = await readJson<{ controller_checkout_path: string }>(
+			await fetch(`${srv.url}/api/v1/towers/${t1Id}`, { headers: { authorization: `Bearer ${srv.humanToken}` } }),
+		);
+		const t2 = await readJson<{ id: string }>(
+			await postJson(`${srv.url}/api/v1/towers`, srv.humanToken, { place_key: path.join(root, "other") }),
+		);
 
 		const ctrl1 = (await mintTokenFile(srv, { role: "controller", tower_id: t1Id, flight_id: null })).token;
-		const ctrl2 = (await mintTokenFile(srv, { role: "controller", tower_id: t2Id, flight_id: null })).token;
+		const ctrl2 = (await mintTokenFile(srv, { role: "controller", tower_id: t2.id, flight_id: null })).token;
 		const makeFlight = (towerId: string, callsign: string, terminal: string, branch: string) =>
 			postJson(`${srv.url}/api/v1/towers/${towerId}/flights`, srv.humanToken, {
-				callsign,
-				title: callsign,
-				charter: "c",
+				callsign, title: callsign, charter: "c", effort: "med", terminal, launched: Date.now(),
 				repo: { key: main, label: "app", main, folder: null },
-				effort: "med",
-				terminal,
-				launched: Date.now(),
 				copy: { kind: "full", path: `/work/wt/${callsign}`, branch, base: "refs/remotes/origin/main" },
 			});
 		const f1 = await readJson<{ id: string; pilot_agent_id: string }>(await makeFlight(t1Id, "f1", "p1", "feat/x"));
@@ -170,7 +152,7 @@ describe("controller checkout fetch watcher SSE", () => {
 
 		const sCtrl1 = await openSse(`${srv.url}/api/v1/events?tower_id=${t1Id}&scope=controller_checkout_updated`, ctrl1);
 		const sHuman = await openSse(`${srv.url}/api/v1/events?scope=controller_checkout_updated`, srv.humanToken);
-		const sCtrl2 = await openSse(`${srv.url}/api/v1/events?tower_id=${t2Id}`, ctrl2);
+		const sCtrl2 = await openSse(`${srv.url}/api/v1/events?tower_id=${t2.id}`, ctrl2);
 		const sPilot1 = await openSse(`${srv.url}/api/v1/events?tower_id=${t1Id}`, pilot1);
 
 		commitFile(peer, "b.txt", "1\n");
@@ -183,18 +165,10 @@ describe("controller checkout fetch watcher SSE", () => {
 		expect(frame.id).toBeUndefined();
 		const parsed = parseCheckout(frame);
 		expect(parsed).toMatchObject({
-			id: 0,
-			type: "controller_checkout_updated",
-			tower_id: t1Id,
+			id: 0, type: "controller_checkout_updated", tower_id: t1Id,
 			data: {
-				tower_id: t1Id,
-				checkout_path: t1Checkout,
-				branch: "main",
-				head: headA,
-				target: headB,
-				ahead: 0,
-				behind: 2,
-				error_kind: null,
+				tower_id: t1Id, checkout_path: t1.controller_checkout_path,
+				branch: "main", head: headA, target: headB, ahead: 0, behind: 2, error_kind: null,
 			},
 		});
 		expect(parsed.data.seq).toBeGreaterThanOrEqual(1);
@@ -204,25 +178,18 @@ describe("controller checkout fetch watcher SSE", () => {
 		expect(sSnap.frames[0]!.id).toBeUndefined();
 		expect(parseCheckout(sSnap.frames[0]!).data).toMatchObject({ behind: 2, seq: parsed.data.seq });
 
-		await makeFlight(t2Id, "f2", "p2", "feat/y");
+		await makeFlight(t2.id, "f2", "p2", "feat/y");
 		await sCtrl2.waitFor(list => list.some(f => f.event === "flight_updated"));
 		expect(checkoutFrames(sCtrl2.frames)).toHaveLength(0);
 
 		const me = await readJson<{ agent_id: string }>(
 			await fetch(`${srv.url}/api/v1/auth/me`, { headers: { authorization: `Bearer ${ctrl1}` } }),
 		);
-		expect(
-			(
-				await postJson(`${srv.url}/api/v1/deliveries`, ctrl1, {
-					tower_id: t1Id,
-					recipient_agent_id: f1.pilot_agent_id,
-					kind: "direct",
-					sender_kind: "controller",
-					sender_agent_id: me.agent_id,
-					payload: "ping",
-				})
-			).status,
-		).toBe(201);
+		const deliv = await postJson(`${srv.url}/api/v1/deliveries`, ctrl1, {
+			tower_id: t1Id, recipient_agent_id: f1.pilot_agent_id, kind: "direct",
+			sender_kind: "controller", sender_agent_id: me.agent_id, payload: "ping",
+		});
+		expect(deliv.status).toBe(201);
 		await sPilot1.waitFor(list => list.some(f => f.event === "delivery_created"));
 		expect(checkoutFrames(sPilot1.frames)).toHaveLength(0);
 
