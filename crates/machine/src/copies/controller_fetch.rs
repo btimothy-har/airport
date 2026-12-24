@@ -1,6 +1,6 @@
-//! Fetch-only default-branch inspection for detached controller checkouts.
+//! Shared default-branch resolution and fetch for flights' copies and detached controller checkouts.
 
-use super::worktree_lock::{try_with_repo_fetch_lock, with_repo_fetch_lock};
+use super::worktree_lock::try_with_repo_fetch_lock;
 use super::{CopyContext, CopyError, Git, NET_TIMEOUT, Repo, first_line, git_exec, real};
 use crate::run::{CommandOutput, CommandRunner, DEFAULT_TIMEOUT};
 use std::path::Path;
@@ -84,24 +84,15 @@ fn run_default_fetch(git: &Git<'_>, branch: &str, quiet: &[(&str, String)]) -> C
     )
 }
 
-/// Fetches the repository's default branch ref on `place.main` without touching any checkout.
+/// Non-blocking fetch of the repository's default branch ref on `place.main` without touching any
+/// checkout, returning `Ok(None)` immediately when another operation already holds the
+/// repository's fetch lock.
 ///
-/// Serializes under the per-repository fetch lock. When `origin` is configured, resolves the
-/// default branch via `refs/remotes/origin/HEAD` (falling back to `git ls-remote --symref origin
-/// HEAD`, and retrying once via `ls-remote` without rewriting `origin/HEAD` when the recorded
-/// remote branch is missing). When `origin` does not exist (exit 2), resolves local `main` or
-/// `master` without fetching; any other `remote get-url` failure is an error.
-pub fn fetch_default_branch(
-    ctx: &CopyContext<'_>,
-    place: &Repo,
-) -> Result<DefaultBranchTarget, CopyError> {
-    with_repo_fetch_lock(&place.main, || {
-        resolve_default_branch_locked(ctx, place).map(ResolvedDefaultBranch::into_target)
-    })
-}
-
-/// Non-blocking variant of `fetch_default_branch` for background ticks: returns `Ok(None)`
-/// immediately when another operation already holds the repository's fetch lock.
+/// When `origin` is configured, resolves the default branch via `refs/remotes/origin/HEAD`
+/// (falling back to `git ls-remote --symref origin HEAD`, and retrying once via `ls-remote`
+/// without rewriting `origin/HEAD` when the recorded remote branch is missing). When `origin` does
+/// not exist (exit 2), resolves local `main` or `master` without fetching; any other `remote
+/// get-url` failure is an error.
 pub fn try_fetch_default_branch(
     ctx: &CopyContext<'_>,
     place: &Repo,
