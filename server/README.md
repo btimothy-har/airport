@@ -35,6 +35,6 @@ A checker has 60 minutes by default; its files lie in `<home>/plan-checks/` ([Wh
 - A browser signs in through a one-time link (`GET /auth?t=<token>`) that sets an `HttpOnly; SameSite=Strict; Path=/` cookie (`airport_session`) and redirects to `/`. Minted human tokens are revoked when exchanged at `/auth`; the bootstrap `human-token` link is single-use at `/auth` but remains a valid Bearer credential so CLI access is not locked out (prefer minting a dedicated human token for browser sign-in so the URL secret is spent on use). Cookie-authenticated mutations are refused when `Sec-Fetch-Site` is present and not `same-origin`, or `Origin` is present and does not match `http://<Host>` (requests omitting both headers are allowed).
 - **Threat model:** Tokens and same-origin checks guard against accidental wrong-role calls and cross-origin (including cross-port) browser requests to this server on loopback. Two limits apply honestly: (1) because the server, agents, and human all run as the same Unix user, `0600` files under `$AIRPORT_SERVER_HOME` are readable by any process of that same Unix user (tokens are not OS-level sandboxing against a same-user process); and (2) browsers do not isolate cookies by port, so `airport_session` is sent to any HTTP service on the same loopback host until you log out.
 
-## Workspace state
+## Workspace tables
 
-`workspace_channels` and `workspace_messages` in `airport.db` are mutable state tables (`workspace_messages.seen` is updated in place when messages are marked seen).
+`workspace_messages` in `airport.db` is a state table (`seen` changes in place when messages are marked seen); `workspace_channels` rows are written once.

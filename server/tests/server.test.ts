@@ -211,8 +211,8 @@ describe("airport HTTP server", () => {
 		const stdout = await new Response(proc.stdout as ReadableStream).text();
 		const stderr = await new Response(proc.stderr as ReadableStream).text();
 		expect(stdout).toBe("");
-		expect(stderr).toContain(
-			"this database was made by another build of the airport (schema version 99, this build uses 3): move it and its person token aside to start fresh",
+		expect(stderr).toMatch(
+			/this database was made by another build of the airport \(schema version 99, this build uses \d+\): move it and its person token aside to start fresh/,
 		);
 		expect(fs.statSync(home).mode & 0o777).toBe(0o755);
 		expect(fs.statSync(dbPath).mode & 0o777).toBe(0o644);

@@ -81,6 +81,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/towers/{tower_id}/workspace/unread", get(unread))
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ListQuery {
     word: Option<String>,
 }
@@ -124,8 +125,6 @@ async fn create_channel(
         Json(WriteWorkspaceMessageResponse {
             channel_id: message.channel_id,
             message,
-            delivery_id: None,
-            delivery_outcome: None,
         }),
     )
         .into_response())
@@ -167,8 +166,6 @@ async fn post_message(
         Json(WriteWorkspaceMessageResponse {
             channel_id: message.channel_id,
             message,
-            delivery_id: None,
-            delivery_outcome: None,
         }),
     )
         .into_response())

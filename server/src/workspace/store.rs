@@ -1,7 +1,7 @@
-//! Workspace channel and message state store.
+//! Workspace channel and message store.
 //!
-//! Both `workspace_channels` and `workspace_messages` are mutable state tables:
-//! `workspace_messages.seen` is updated in place as messages are marked seen.
+//! `workspace_messages` is a state table (`seen` changes in place); `workspace_channels` rows
+//! are written once.
 
 use crate::agents::towers::store::require_tower;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
@@ -146,7 +146,6 @@ pub(crate) fn emit_unread(
             tower_id: tower_id.to_string(),
             unread_messages,
             unread_channels,
-            waiting_channels: 0,
         }),
     )?);
     Ok(())
@@ -246,7 +245,6 @@ impl Store {
                 text: scrub_output(&body),
                 at,
                 seen: false,
-                moved_from: None,
             };
             events.push(insert_event_tx(
                 tx,
@@ -288,7 +286,6 @@ impl Store {
                         text: scrub_output(&r.get::<_, String>(3)?),
                         at: r.get(4)?,
                         seen: r.get::<_, i64>(5)? != 0,
-                        moved_from: None,
                     })
                 },
             )?;
@@ -297,11 +294,7 @@ impl Store {
                 tower_id: tower_id.to_string(),
                 subject: scrub_output(&row.subject),
                 ticket_id: row.ticket_id,
-                labels: Vec::new(),
-                waits: false,
-                archived: false,
                 messages,
-                moved: Vec::new(),
             })
         })
     }
@@ -371,13 +364,10 @@ impl Store {
                         tower_id: tower_id.to_string(),
                         subject: scrub_output(&r.subject),
                         ticket_id: r.ticket_id,
-                        labels: Vec::new(),
                         count: r.count,
                         last_message,
-                        waits: false,
                         unread_for_human: r.unread_for_human,
                         unread_for_controller: r.unread_for_controller,
-                        archived: false,
                     })
                 })
                 .collect()
@@ -452,7 +442,6 @@ impl Store {
             Ok(WorkspaceUnreadResponse {
                 unread_messages: items.len() as i64,
                 unread_channels,
-                waiting_channels: 0,
                 items,
             })
         })

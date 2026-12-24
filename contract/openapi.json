@@ -6951,7 +6951,8 @@
             ],
             "format": "int64"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "Delivery": {
         "type": "object",
@@ -9380,7 +9381,8 @@
           "text": {
             "type": "string"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "PutPlaceSettingsRequest": {
         "type": "object",
@@ -11394,18 +11396,12 @@
           "id",
           "tower_id",
           "subject",
-          "labels",
           "count",
           "last_message",
-          "waits",
           "unread_for_human",
-          "unread_for_controller",
-          "archived"
+          "unread_for_controller"
         ],
         "properties": {
-          "archived": {
-            "type": "boolean"
-          },
           "count": {
             "type": "integer",
             "format": "int64"
@@ -11413,12 +11409,6 @@
           "id": {
             "type": "integer",
             "format": "int64"
-          },
-          "labels": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
           },
           "last_message": {
             "$ref": "#/components/schemas/WorkspaceLastMessage"
@@ -11443,9 +11433,6 @@
           "unread_for_human": {
             "type": "integer",
             "format": "int64"
-          },
-          "waits": {
-            "type": "boolean"
           }
         }
       },
@@ -11467,36 +11454,17 @@
           "id",
           "tower_id",
           "subject",
-          "labels",
-          "waits",
-          "archived",
-          "messages",
-          "moved"
+          "messages"
         ],
         "properties": {
-          "archived": {
-            "type": "boolean"
-          },
           "id": {
             "type": "integer",
             "format": "int64"
-          },
-          "labels": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
           },
           "messages": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/WorkspaceMessage"
-            }
-          },
-          "moved": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/WorkspaceMovedOut"
             }
           },
           "subject": {
@@ -11511,9 +11479,6 @@
           },
           "tower_id": {
             "type": "string"
-          },
-          "waits": {
-            "type": "boolean"
           }
         }
       },
@@ -11563,16 +11528,6 @@
             "type": "integer",
             "format": "int64"
           },
-          "moved_from": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/WorkspaceMovedFrom"
-              }
-            ]
-          },
           "seen": {
             "type": "boolean"
           },
@@ -11597,63 +11552,12 @@
           }
         }
       },
-      "WorkspaceMovedFrom": {
-        "type": "object",
-        "required": [
-          "channel_id",
-          "subject",
-          "by"
-        ],
-        "properties": {
-          "by": {
-            "$ref": "#/components/schemas/WorkspaceAuthor"
-          },
-          "channel_id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "subject": {
-            "type": "string"
-          }
-        }
-      },
-      "WorkspaceMovedOut": {
-        "type": "object",
-        "required": [
-          "message_id",
-          "to_channel_id",
-          "to_subject",
-          "by",
-          "at"
-        ],
-        "properties": {
-          "at": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "by": {
-            "$ref": "#/components/schemas/WorkspaceAuthor"
-          },
-          "message_id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "to_channel_id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "to_subject": {
-            "type": "string"
-          }
-        }
-      },
       "WorkspaceUnreadEventData": {
         "type": "object",
         "required": [
           "tower_id",
           "unread_messages",
-          "unread_channels",
-          "waiting_channels"
+          "unread_channels"
         ],
         "properties": {
           "tower_id": {
@@ -11666,10 +11570,6 @@
           "unread_messages": {
             "type": "integer",
             "format": "int64"
-          },
-          "waiting_channels": {
-            "type": "integer",
-            "format": "int64"
           }
         }
       },
@@ -11678,7 +11578,6 @@
         "required": [
           "unread_messages",
           "unread_channels",
-          "waiting_channels",
           "items"
         ],
         "properties": {
@@ -11693,10 +11592,6 @@
             "format": "int64"
           },
           "unread_messages": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "waiting_channels": {
             "type": "integer",
             "format": "int64"
           }
@@ -11734,23 +11629,6 @@
           "channel_id": {
             "type": "integer",
             "format": "int64"
-          },
-          "delivery_id": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
-          },
-          "delivery_outcome": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/WaitOutcome"
-              }
-            ]
           },
           "message": {
             "$ref": "#/components/schemas/WorkspaceMessage"

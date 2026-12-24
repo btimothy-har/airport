@@ -2336,12 +2336,10 @@ export interface components {
             channels: components["schemas"]["WorkspaceChannelSummary"][];
         };
         WorkspaceChannelSummary: {
-            archived: boolean;
             /** Format: int64 */
             count: number;
             /** Format: int64 */
             id: number;
-            labels: string[];
             last_message: components["schemas"]["WorkspaceLastMessage"];
             subject: string;
             /** Format: int64 */
@@ -2351,24 +2349,19 @@ export interface components {
             unread_for_controller: number;
             /** Format: int64 */
             unread_for_human: number;
-            waits: boolean;
         };
         WorkspaceChannelUpdatedData: {
             /** Format: int64 */
             channel_id: number;
         };
         WorkspaceChannelView: {
-            archived: boolean;
             /** Format: int64 */
             id: number;
-            labels: string[];
             messages: components["schemas"]["WorkspaceMessage"][];
-            moved: components["schemas"]["WorkspaceMovedOut"][];
             subject: string;
             /** Format: int64 */
             ticket_id?: number | null;
             tower_id: string;
-            waits: boolean;
         };
         WorkspaceLastMessage: {
             /** Format: int64 */
@@ -2384,7 +2377,6 @@ export interface components {
             channel_id: number;
             /** Format: int64 */
             id: number;
-            moved_from?: null | components["schemas"]["WorkspaceMovedFrom"];
             seen: boolean;
             text: string;
         };
@@ -2393,30 +2385,12 @@ export interface components {
             channel_id: number;
             message: components["schemas"]["WorkspaceMessage"];
         };
-        WorkspaceMovedFrom: {
-            by: components["schemas"]["WorkspaceAuthor"];
-            /** Format: int64 */
-            channel_id: number;
-            subject: string;
-        };
-        WorkspaceMovedOut: {
-            /** Format: int64 */
-            at: number;
-            by: components["schemas"]["WorkspaceAuthor"];
-            /** Format: int64 */
-            message_id: number;
-            /** Format: int64 */
-            to_channel_id: number;
-            to_subject: string;
-        };
         WorkspaceUnreadEventData: {
             tower_id: string;
             /** Format: int64 */
             unread_channels: number;
             /** Format: int64 */
             unread_messages: number;
-            /** Format: int64 */
-            waiting_channels: number;
         };
         WorkspaceUnreadResponse: {
             items: components["schemas"]["WorkspaceUnseenItem"][];
@@ -2424,8 +2398,6 @@ export interface components {
             unread_channels: number;
             /** Format: int64 */
             unread_messages: number;
-            /** Format: int64 */
-            waiting_channels: number;
         };
         WorkspaceUnseenItem: {
             /** Format: int64 */
@@ -2438,9 +2410,6 @@ export interface components {
         WriteWorkspaceMessageResponse: {
             /** Format: int64 */
             channel_id: number;
-            /** Format: int64 */
-            delivery_id?: number | null;
-            delivery_outcome?: null | components["schemas"]["WaitOutcome"];
             message: components["schemas"]["WorkspaceMessage"];
         };
     };
