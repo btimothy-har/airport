@@ -87,7 +87,7 @@ impl CheckoutProbe for SystemCheckoutProbe {
 
 #[derive(Debug, Clone)]
 pub enum Cache {
-    UpToDate,
+    UpToDate(ControllerCheckoutUpdatedData),
     Moved(ControllerCheckoutUpdatedData),
     Failed(ControllerCheckoutUpdatedData),
 }
@@ -137,22 +137,27 @@ pub fn transition(
             let valid_branch = validate_branch_name(&s.branch);
             let (head, target) = (s.head, s.target);
             if head == target {
-                let emit = matches!(prev, Some(Cache::Moved(_) | Cache::Failed(_))).then(|| {
-                    ControllerCheckoutUpdatedData {
-                        tower_id: tower_id.into(),
-                        checkout_path: checkout_path.into(),
-                        branch: valid_branch,
-                        head: Some(head),
-                        target: Some(target),
-                        ahead: 0,
-                        behind: 0,
-                        error_kind: None,
-                        seq: next_seq(),
-                    }
-                });
+                if let Some(Cache::UpToDate(prev_data)) = prev {
+                    return Transition {
+                        next: Cache::UpToDate(prev_data.clone()),
+                        emit: None,
+                        log_detail: None,
+                    };
+                }
+                let data = ControllerCheckoutUpdatedData {
+                    tower_id: tower_id.into(),
+                    checkout_path: checkout_path.into(),
+                    branch: valid_branch,
+                    head: Some(head),
+                    target: Some(target),
+                    ahead: 0,
+                    behind: 0,
+                    error_kind: None,
+                    seq: next_seq(),
+                };
                 return Transition {
-                    next: Cache::UpToDate,
-                    emit,
+                    next: Cache::UpToDate(data.clone()),
+                    emit: Some(data),
                     log_detail: None,
                 };
             }
@@ -165,9 +170,9 @@ pub fn transition(
                         && p.ahead == s.ahead
                         && p.behind == s.behind
             );
-            if same {
+            if same && let Some(prev_cache) = prev {
                 return Transition {
-                    next: prev.cloned().unwrap_or(Cache::UpToDate),
+                    next: prev_cache.clone(),
                     emit: None,
                     log_detail: None,
                 };
@@ -190,9 +195,11 @@ pub fn transition(
             }
         }
         ProbeOutcome::FetchFailed { kind, head, detail } => {
-            if matches!(prev, Some(Cache::Failed(p)) if p.error_kind == Some(kind)) {
+            if let Some(Cache::Failed(p)) = prev
+                && p.error_kind == Some(kind)
+            {
                 return Transition {
-                    next: prev.cloned().unwrap_or(Cache::UpToDate),
+                    next: Cache::Failed(p.clone()),
                     emit: None,
                     log_detail: None,
                 };
@@ -221,15 +228,13 @@ pub fn transition(
         } => {
             let valid_branch = validate_branch_name(&branch);
             let valid_target = Some(target);
-            if matches!(
-                prev,
-                Some(Cache::Failed(p))
-                    if p.error_kind == Some(ControllerCheckoutErrorKind::CheckoutUnreadable)
-                        && p.branch == valid_branch
-                        && p.target == valid_target
-            ) {
+            if let Some(Cache::Failed(p)) = prev
+                && p.error_kind == Some(ControllerCheckoutErrorKind::CheckoutUnreadable)
+                && p.branch == valid_branch
+                && p.target == valid_target
+            {
                 return Transition {
-                    next: prev.cloned().unwrap_or(Cache::UpToDate),
+                    next: Cache::Failed(p.clone()),
                     emit: None,
                     log_detail: None,
                 };

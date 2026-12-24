@@ -2,7 +2,7 @@
 
 use super::controller::{ControllerCheckoutState, check_controller_checkout};
 use super::worktree_lock::with_repo_worktree_lock;
-use super::{CopyContext, Git, Repo, TREE_TIMEOUT, first_line, real, start_point};
+use super::{CopyContext, Git, Repo, TREE_TIMEOUT, controller_start_point, first_line, real};
 use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +37,7 @@ fn branch_display_name(start_ref: &str) -> String {
     start_ref
         .strip_prefix("refs/remotes/origin/")
         .or_else(|| start_ref.strip_prefix("refs/heads/"))
-        .unwrap_or(start_ref)
+        .unwrap_or("")
         .to_string()
 }
 
@@ -130,8 +130,8 @@ pub fn reset_controller_checkout(
 ) -> Result<ResetCheckoutOutcome, ResetCheckoutError> {
     check_complete_checkout(ctx, place, checkout_path)?;
 
-    let base =
-        start_point(ctx, place).map_err(|err| ResetCheckoutError::FetchFailed(err.message))?;
+    let base = controller_start_point(ctx, place)
+        .map_err(|err| ResetCheckoutError::FetchFailed(err.message))?;
     let branch = branch_display_name(&base);
 
     let main_git = Git {

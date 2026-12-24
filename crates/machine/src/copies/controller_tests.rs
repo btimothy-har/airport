@@ -210,6 +210,8 @@ fn check_controller_checkout_table_and_incomplete_vs_complete_make() {
             "refs/remotes/origin/main",
         ],
     );
+    let empty_plain = s.wt_root.join("controller-empty");
+    fs::create_dir_all(&empty_plain).unwrap();
     let plain = s.wt_root.join("controller-plain");
     fs::create_dir_all(&plain).unwrap();
     fs::write(plain.join("keep.txt"), "keep").unwrap();
@@ -222,6 +224,11 @@ fn check_controller_checkout_table_and_incomplete_vs_complete_make() {
         (
             "missing",
             s.wt_root.join("controller-missing"),
+            Some(ControllerCheckoutState::Missing),
+        ),
+        (
+            "empty plain directory",
+            empty_plain.clone(),
             Some(ControllerCheckoutState::Missing),
         ),
         (
@@ -263,6 +270,14 @@ fn check_controller_checkout_table_and_incomplete_vs_complete_make() {
     assert!(make_ctrl(&s, "plain", &s.main_dir, Some(&place)).is_err());
     assert_eq!(fs::read_to_string(plain.join("keep.txt")).unwrap(), "keep");
 
+    // Empty plain directory left by a crash counts as missing and is replaced by a complete checkout.
+    let from_empty = make_ctrl(&s, "empty", &s.main_dir, Some(&place)).unwrap();
+    assert_eq!(from_empty.path, empty_plain);
+    assert_eq!(
+        check_controller_checkout(&ctx, &repo, &from_empty.path).unwrap(),
+        ControllerCheckoutState::Complete
+    );
+
     // Incomplete linked worktree is re-made and marked Complete.
     let remade = make_ctrl(&s, "tw_half", &s.main_dir, Some(&place)).unwrap();
     assert_eq!(remade.path, half);
@@ -291,7 +306,7 @@ fn stale_prune_and_atomic_claim_race() {
                 let _ = tx.send(());
             }
             if let Some(rx) = rel_rx.lock().unwrap().take() {
-                let _ = rx.recv();
+                let _ = rx.recv_timeout(Duration::from_secs(5));
             }
         }
         None

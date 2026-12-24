@@ -117,10 +117,11 @@ pub fn event_visible_to(
     if ev.event_type == EventType::Resync {
         return true;
     }
-    if matches!(
-        ev.event_type,
-        EventType::InboxUnreadUpdated | EventType::ControllerCheckoutUpdated
-    ) {
+    if ev.event_type == EventType::ControllerCheckoutUpdated {
+        return id.role == TokenRole::Controller
+            && ev.tower_id.as_deref() == id.tower_id.as_deref();
+    }
+    if ev.event_type == EventType::InboxUnreadUpdated {
         return match id.role {
             TokenRole::Human => true,
             TokenRole::Controller => ev.tower_id.as_deref() == id.tower_id.as_deref(),

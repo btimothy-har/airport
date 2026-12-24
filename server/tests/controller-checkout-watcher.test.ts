@@ -151,17 +151,28 @@ describe("controller checkout fetch watcher SSE", () => {
 		const pilot1 = (await mintTokenFile(srv, { role: "pilot", tower_id: t1Id, flight_id: f1.id })).token;
 
 		const sCtrl1 = await openSse(`${srv.url}/api/v1/events?tower_id=${t1Id}&scope=controller_checkout_updated`, ctrl1);
-		const sHuman = await openSse(`${srv.url}/api/v1/events?scope=controller_checkout_updated`, srv.humanToken);
+		const sHuman = await openSse(`${srv.url}/api/v1/events`, srv.humanToken);
 		const sCtrl2 = await openSse(`${srv.url}/api/v1/events?tower_id=${t2.id}`, ctrl2);
 		const sPilot1 = await openSse(`${srv.url}/api/v1/events?tower_id=${t1Id}`, pilot1);
+
+		// First observation emits the initial up-to-date state to the tower's own controller.
+		await sCtrl1.waitFor(list => checkoutFrames(list).length >= 1);
+		const initialFrame = checkoutFrames(sCtrl1.frames)[0]!;
+		expect(initialFrame.id).toBeUndefined();
+		expect(parseCheckout(initialFrame)).toMatchObject({
+			id: 0, type: "controller_checkout_updated", tower_id: t1Id,
+			data: {
+				tower_id: t1Id, checkout_path: t1.controller_checkout_path,
+				branch: "main", head: headA, target: headA, ahead: 0, behind: 0, error_kind: null,
+			},
+		});
 
 		commitFile(peer, "b.txt", "1\n");
 		const headB = commitFile(peer, "c.txt", "2\n");
 		git(peer, ["push", "-q", "origin", "main"]);
 
-		await sCtrl1.waitFor(list => checkoutFrames(list).length >= 1);
-		await sHuman.waitFor(list => checkoutFrames(list).length >= 1);
-		const frame = checkoutFrames(sCtrl1.frames)[0]!;
+		await sCtrl1.waitFor(list => checkoutFrames(list).some(f => parseCheckout(f).data.behind === 2));
+		const frame = checkoutFrames(sCtrl1.frames).find(f => parseCheckout(f).data.behind === 2)!;
 		expect(frame.id).toBeUndefined();
 		const parsed = parseCheckout(frame);
 		expect(parsed).toMatchObject({
@@ -171,17 +182,17 @@ describe("controller checkout fetch watcher SSE", () => {
 				branch: "main", head: headA, target: headB, ahead: 0, behind: 2, error_kind: null,
 			},
 		});
-		expect(parsed.data.seq).toBeGreaterThanOrEqual(1);
+		expect(parsed.data.seq).toBeGreaterThan(parseCheckout(initialFrame).data.seq);
 
 		const sSnap = await openSse(`${srv.url}/api/v1/events?tower_id=${t1Id}&scope=controller_checkout_updated`, ctrl1);
 		await sSnap.waitFor(list => checkoutFrames(list).length === 1);
 		expect(sSnap.frames[0]!.id).toBeUndefined();
 		expect(parseCheckout(sSnap.frames[0]!).data).toMatchObject({ behind: 2, seq: parsed.data.seq });
-
 		await makeFlight(t2.id, "f2", "p2", "feat/y");
 		await sCtrl2.waitFor(list => list.some(f => f.event === "flight_updated"));
+		await sHuman.waitFor(list => list.some(f => f.event === "flight_updated"));
 		expect(checkoutFrames(sCtrl2.frames)).toHaveLength(0);
-
+		expect(checkoutFrames(sHuman.frames)).toHaveLength(0);
 		const me = await readJson<{ agent_id: string }>(
 			await fetch(`${srv.url}/api/v1/auth/me`, { headers: { authorization: `Bearer ${ctrl1}` } }),
 		);

@@ -71,17 +71,45 @@ describe("controller flight reset and running-task guard", () => {
 			name: "502 fetch_failed",
 			status: 502,
 			error: "fetch_failed",
-			message: "git fetch failed: offline\u0007",
-			expected: "git fetch failed: offline\uFFFD",
+			message: "git fetch failed: fatal: secret-remote-stderr\u0007",
+			expected: "could not fetch the default branch",
 		},
 		{
-			name: "500 internal_error carrying post-checkout counts",
+			name: "409 checkout_invalid",
+			status: 409,
+			error: "checkout_invalid",
+			message: "/abs/path/controller-tw_1 is not a valid linked worktree",
+			expected: "the checkout could not be read",
+		},
+		{
+			name: "409 checkout_missing",
+			status: 409,
+			error: "checkout_missing",
+			message: "controller checkout /abs/path does not exist",
+			expected: "the controller checkout is missing",
+		},
+		{
+			name: "409 subfolder_missing",
+			status: 409,
+			error: "subfolder_missing",
+			message: "subfolder web does not exist in <hc>evil</hc> (aaaa)",
+			expected: "the tower subfolder does not exist in the target commit",
+		},
+		{
+			name: "409 tower_ended",
+			status: 409,
+			error: "tower_ended",
+			message: "tower 'tw_1' has ended",
+			expected: "the tower has ended",
+		},
+		{
+			name: "500 internal_error",
 			status: 500,
 			error: "internal_error",
-			message: "git clean failed after checkout moved HEAD from aaaa (discarded 1 tracked, 0 untracked, 1 detached commits): perm\u0007",
-			expected: "git clean failed after checkout moved HEAD from aaaa (discarded 1 tracked, 0 untracked, 1 detached commits): perm\uFFFD",
+			message: "git clean failed after checkout moved HEAD from aaaa: perm\u0007",
+			expected: "the reset failed; the server log has the detail",
 		},
-	])("forwards scrubbed server refusal text on $name", async row => {
+	])("maps $name to fixed words without forwarding server or git text", async row => {
 		const controller = await boot(CONTROLLER_ENV);
 		await withResetStub(controller, async ({ reply }) => {
 			reply(() => jsonResponse({ error: row.error, message: row.message }, row.status));
@@ -171,7 +199,7 @@ describe("controller flight reset and running-task guard", () => {
 			expect(calls).toHaveLength(1);
 
 			gate.resolve(jsonResponse({ error: "fetch_failed", message: "git fetch failed: offline" }, 502));
-			expect(await pending).toEqual(refused("git fetch failed: offline"));
+			expect(await pending).toEqual(refused("could not fetch the default branch"));
 			reply(() => jsonResponse(okResetBody));
 			expect(await controller.run("flight", { op: "reset" })).toEqual({ text: okResetBody.text, isError: undefined });
 			expect(calls).toHaveLength(2);

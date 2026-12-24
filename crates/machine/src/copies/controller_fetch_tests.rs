@@ -314,8 +314,8 @@ fn fetch_failure_cases_fail_closed() {
 }
 
 #[test]
-fn no_origin_resolves_local_main_and_master_without_fetch() {
-    for (branch_name, want_ok) in [("main", true), ("master", true), ("dev", false)] {
+fn no_origin_resolves_local_main_master_or_head_without_fetch() {
+    for (branch_name, want_branch) in [("main", "main"), ("master", "master"), ("dev", "")] {
         let s = Scratch::new(&format!("ctrl-fetch-local-{branch_name}"));
         run_git(&s.main_dir, &["remote", "remove", "origin"]);
         if branch_name != "main" {
@@ -326,11 +326,6 @@ fn no_origin_resolves_local_main_and_master_without_fetch() {
         let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
         let ctx = s.ctx(&runner, &env, &clock, &RandomUuid);
 
-        if !want_ok {
-            assert!(fetch_default_branch(&ctx, &s.repo("app")).is_err());
-            continue;
-        }
-
         let checkout = make_checkout(&s, &format!("tw_local_{branch_name}"));
         let head_before = run_git(&checkout, &["rev-parse", "HEAD"]);
         let tip = commit_file(&s.main_dir, "local.txt", "local\n");
@@ -340,7 +335,7 @@ fn no_origin_resolves_local_main_and_master_without_fetch() {
         assert_eq!(
             target,
             DefaultBranchTarget {
-                branch: branch_name.into(),
+                branch: want_branch.into(),
                 target_sha: tip.clone(),
             }
         );
@@ -359,7 +354,7 @@ fn no_origin_resolves_local_main_and_master_without_fetch() {
             CheckoutStatus {
                 head: head_before,
                 target: tip,
-                branch: branch_name.into(),
+                branch: want_branch.into(),
                 ahead: 0,
                 behind: 1,
             }

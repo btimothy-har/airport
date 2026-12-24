@@ -4,7 +4,6 @@ use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
 use crate::machine::contract::ResetControllerCheckoutResponse;
 use crate::machine::controller_checkout::{controller_launch_dir, with_copy_ctx};
-use crate::machine::live::load_active_tower;
 use crate::routes::AppState;
 use airport_machine::copies::{Repo, ResetCheckoutError, reset_controller_checkout, subfolder_of};
 use axum::{
@@ -35,7 +34,6 @@ pub async fn reset_checkout(
         Ok(t) => t,
         Err(res) => return res,
     };
-
     let (Some(repo_ref), Some(checkout_str)) = (
         tower.repo.as_ref(),
         tower.controller_checkout_path.as_deref(),
@@ -54,10 +52,13 @@ pub async fn reset_checkout(
     let checkout_path = PathBuf::from(checkout_str);
     let subfolder = subfolder_of(FsPath::new(&repo_ref.main), FsPath::new(&tower.place_key));
     let Some(user_home) = state.machine.user_home.clone() else {
+        state
+            .request_log
+            .log_job_error("checkout_reset", "cannot determine user home directory");
         return api_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal_error",
-            "cannot determine user home directory",
+            "the reset failed; the server log has the detail",
         );
     };
 
@@ -72,25 +73,54 @@ pub async fn reset_checkout(
     let outcome = match joined {
         Ok(Ok(outcome)) => outcome,
         Ok(Err(ResetCheckoutError::CheckoutMissing(msg))) => {
-            return api_error(StatusCode::CONFLICT, "checkout_missing", msg);
+            state.request_log.log_job_error("checkout_reset", &msg);
+            return api_error(
+                StatusCode::CONFLICT,
+                "checkout_missing",
+                "the controller checkout is missing",
+            );
         }
         Ok(Err(ResetCheckoutError::CheckoutInvalid(msg))) => {
-            return api_error(StatusCode::CONFLICT, "checkout_invalid", msg);
+            state.request_log.log_job_error("checkout_reset", &msg);
+            return api_error(
+                StatusCode::CONFLICT,
+                "checkout_invalid",
+                "the checkout could not be read",
+            );
         }
         Ok(Err(ResetCheckoutError::SubfolderMissing(msg))) => {
-            return api_error(StatusCode::CONFLICT, "subfolder_missing", msg);
+            state.request_log.log_job_error("checkout_reset", &msg);
+            return api_error(
+                StatusCode::CONFLICT,
+                "subfolder_missing",
+                "the tower subfolder does not exist in the target commit",
+            );
         }
         Ok(Err(ResetCheckoutError::FetchFailed(msg))) => {
-            return api_error(StatusCode::BAD_GATEWAY, "fetch_failed", msg);
+            state.request_log.log_job_error("checkout_reset", &msg);
+            return api_error(
+                StatusCode::BAD_GATEWAY,
+                "fetch_failed",
+                "could not fetch the default branch",
+            );
         }
         Ok(Err(ResetCheckoutError::Internal(msg))) => {
-            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", msg);
-        }
-        Err(err) => {
+            state.request_log.log_job_error("checkout_reset", &msg);
             return api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "internal_error",
-                format!("checkout reset task failed: {err}"),
+                "the reset failed; the server log has the detail",
+            );
+        }
+        Err(err) => {
+            state.request_log.log_job_error(
+                "checkout_reset",
+                &format!("checkout reset task failed: {err}"),
+            );
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "the reset failed; the server log has the detail",
             );
         }
     };
@@ -98,8 +128,8 @@ pub async fn reset_checkout(
     let launch_dir = controller_launch_dir(&tower).to_string_lossy().into_owned();
     let short_head = &outcome.head[..outcome.head.len().min(7)];
     let mut text = format!(
-        "reset controller checkout to {} ({}); discarded {} tracked, {} untracked",
-        outcome.branch, short_head, outcome.discarded_tracked, outcome.discarded_untracked
+        "reset controller checkout to {short_head}; discarded {} tracked, {} untracked",
+        outcome.discarded_tracked, outcome.discarded_untracked
     );
     if outcome.discarded_commits > 0 {
         let noun = if outcome.discarded_commits == 1 {

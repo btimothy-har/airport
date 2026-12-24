@@ -162,8 +162,7 @@ impl CheckoutWatcher {
 
     pub fn initial_event(&self, tower_id: &str) -> Option<ServerEvent> {
         match self.cache().get(tower_id)? {
-            Cache::Moved(d) | Cache::Failed(d) => Some(to_event(d.clone())),
-            Cache::UpToDate => None,
+            Cache::UpToDate(d) | Cache::Moved(d) | Cache::Failed(d) => Some(to_event(d.clone())),
         }
     }
 

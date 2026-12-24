@@ -263,7 +263,18 @@ pub fn subfolder_of(root: &Path, target: &Path) -> Option<String> {
 
 pub(crate) fn start_point(ctx: &CopyContext<'_>, place: &Repo) -> Result<String, CopyError> {
     with_repo_fetch_lock(&place.main, || {
-        controller_fetch::resolve_default_branch_locked(ctx, place)
+        controller_fetch::resolve_default_branch_locked(ctx, place, false)
+            .map(|r| r.target_ref)
+            .map_err(CopyError::from)
+    })
+}
+
+pub(crate) fn controller_start_point(
+    ctx: &CopyContext<'_>,
+    place: &Repo,
+) -> Result<String, CopyError> {
+    with_repo_fetch_lock(&place.main, || {
+        controller_fetch::resolve_default_branch_locked(ctx, place, true)
             .map(|r| r.target_ref)
             .map_err(CopyError::from)
     })
