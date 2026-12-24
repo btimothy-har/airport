@@ -34,9 +34,6 @@ impl HerdrFeed {
     }
 
     fn is_gone_with(&self, terminal: &str, owned: impl FnOnce(&Terminal) -> bool) -> bool {
-        if terminal.starts_with("controller:") {
-            return false;
-        }
         self.read_table(|t| {
             t.is_connected()
                 && match t.get(terminal) {
@@ -47,32 +44,31 @@ impl HerdrFeed {
         })
     }
 
-    /// Returns `true` iff `terminal` is a Herdr address, the feed is connected, and `terminal` is
-    /// absent or `Finished` (never `Live` or `Other`), read atomically under one table lock.
+    /// Returns `true` iff the feed is connected and `terminal` is absent or `Finished`
+    /// (never `Live` or `Other`), read atomically under one table lock.
     pub fn is_terminal_gone(&self, terminal: &str) -> bool {
         self.is_gone_with(terminal, |_| true)
     }
 
-    /// Returns `true` iff `terminal` is a Herdr address, the feed is connected, and `terminal` is
-    /// absent, `Finished`, or carries labels that do not name `(tower_id, kind, callsign)`.
+    /// Returns `true` iff `terminal` is `Some` (a session with no Herdr terminal is never gone),
+    /// the feed is connected, and the terminal is absent, `Finished`, or carries labels that do
+    /// not name `(tower_id, kind, callsign)`.
     pub fn is_session_terminal_gone(
         &self,
         tower_id: &str,
         kind: AgentKind,
         callsign: Option<&Callsign>,
-        terminal: &str,
+        terminal: Option<&str>,
     ) -> bool {
-        self.is_gone_with(terminal, |term| {
-            is_session_terminal(term, tower_id, kind, callsign)
-        })
+        let Some(term) = terminal else {
+            return false;
+        };
+        self.is_gone_with(term, |t| is_session_terminal(t, tower_id, kind, callsign))
     }
 
-    /// Returns `true` iff `terminal` is a Herdr address, the feed is connected, and Herdr
-    /// positively reports `terminal` as `Finished` (never `None` / absent, `Live`, or `Other`).
+    /// Returns `true` iff the feed is connected and Herdr positively reports `terminal` as
+    /// `Finished` (never `None` / absent, `Live`, or `Other`).
     pub fn is_terminal_finished(&self, terminal: &str) -> bool {
-        if terminal.starts_with("controller:") {
-            return false;
-        }
         self.read_table(|t| {
             t.is_connected()
                 && matches!(

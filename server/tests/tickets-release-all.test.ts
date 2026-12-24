@@ -254,7 +254,7 @@ describe("tickets release-all and lifecycle role matrix", () => {
 			bearer(w.ctrl1),
 			{
 				flight_id: f2Id,
-				seen_holder: `${w.t1}/f1@term1`,
+				seen_holding_flight_id: f1Id,
 				text: "take over from ended session",
 			},
 		);

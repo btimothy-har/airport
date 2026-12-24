@@ -2,7 +2,9 @@ use crate::auth::TokenRole;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::events::insert_event_tx;
 use crate::store::{Store, StoreError, internal, now_ms};
-use crate::tickets::actors::resolve_open_flight_by_id;
+use crate::tickets::actors::{
+    resolve_open_flight_by_id, seen_holder_matches, validate_seen_holder,
+};
 use crate::tickets::contract::{
     AssignTicketRequest, LabelColour, LabelInUse, LabelName, Ticket, TicketAssignedEventData,
     TicketLabel, TicketMetadataUpdateRequest, TicketMetadataUpdatedEventData, TicketState,
@@ -215,7 +217,7 @@ pub fn record_assignment(
     if caller.role == TokenRole::Pilot {
         return Err(StoreError::Forbidden("pilots cannot assign tickets".into()));
     }
-    let flight_id_req = req.flight_id.clone();
+    validate_seen_holder(&req)?;
     let text = match req.text.as_deref() {
         Some(raw) => {
             let s = raw.trim();
@@ -248,7 +250,7 @@ pub fn record_assignment(
             (caller.role == TokenRole::Controller)
                 .then_some(caller.tower_id.as_deref())
                 .flatten(),
-            &flight_id_req,
+            &req.flight_id,
         )?;
         if holder_belongs_to_other_tower(caller, &stored) {
             return Err(StoreError::Forbidden(format!(
@@ -260,17 +262,13 @@ pub fn record_assignment(
                 "ticket #{ticket_id} is new: promote it with `ticket ready` first"
             )));
         }
-        if let Some(holder) = &stored.ticket.holder
-            && req.seen_holder.as_deref() != Some(holder.as_str())
+        if stored.holder_kind.is_some()
+            && !seen_holder_matches(&stored, &req)
             && stored.holding_flight_id.as_ref() != Some(&target_flight_id)
         {
             return Ok(RecordAssignmentOutcome {
-                recorded: false,
-                ticket: stored.ticket,
-                delivery_tower_id: None,
-                sent_back: false,
-                text,
-                rollback: None,
+                recorded: false, ticket: stored.ticket, delivery_tower_id: None,
+                sent_back: false, text, rollback: None,
             });
         }
         let delivery_tower_id = event_tower_for_place(&tx, caller, &stored.ticket.place_key)?;

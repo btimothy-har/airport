@@ -158,6 +158,34 @@ pub struct TicketLabel {
     pub colour: LabelColour,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum HolderKind {
+    Flight,
+    Controller,
+    Human,
+}
+
+impl HolderKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Flight => "flight",
+            Self::Controller => "controller",
+            Self::Human => "human",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "flight" => Some(Self::Flight),
+            "controller" => Some(Self::Controller),
+            "human" => Some(Self::Human),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Ticket {
@@ -176,7 +204,11 @@ pub struct Ticket {
     pub filed_by: String,
     pub holder: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holder_kind: Option<HolderKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub holding_flight_id: Option<FlightId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holding_agent_id: Option<AgentId>,
     pub assigned_to: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assigned_flight_id: Option<FlightId>,
@@ -376,8 +408,12 @@ pub struct AssignTicketRequest {
     #[serde(default)]
     #[cfg_attr(feature = "openapi", schema(max_length = 2000))]
     pub text: Option<String>,
-    #[serde(default)]
-    pub seen_holder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_holder_kind: Option<HolderKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_holding_flight_id: Option<FlightId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_holding_agent_id: Option<AgentId>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

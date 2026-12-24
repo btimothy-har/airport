@@ -344,7 +344,7 @@ impl Modify for SecurityAddon {
         CreateWorkspaceChannelRequest, PostWorkspaceMessageRequest, WriteWorkspaceMessageResponse,
         MarkWorkspaceSeenRequest, WorkspaceUnseenItem,
         WorkspaceUnreadResponse,
-        TicketState, TicketUpdateKind, CloseReason, LabelColour, LabelName, TicketLabel,
+        HolderKind, TicketState, TicketUpdateKind, CloseReason, LabelColour, LabelName, TicketLabel,
         LabelInUse, LabelListResponse, UpdateLabelColourRequest, Ticket, TicketLinkKind,
         TicketLink, TicketUpdate, TicketRef, TicketWaitRef, TicketUnderCount,
         ListedTicket, TicketListResponse, TicketView, TicketPlace, TicketPlaceListResponse,

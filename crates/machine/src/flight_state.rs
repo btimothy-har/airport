@@ -1,4 +1,4 @@
-//! Shared flight session state, worktree normalization, session-key, and delivery wait helpers.
+//! Shared flight session state, worktree normalization, and delivery wait helpers.
 
 use crate::copies::real;
 use airport_protocol::{FlightRecord, WaitOutcome};
@@ -79,17 +79,6 @@ pub fn is_main_for_repo(repo: &airport_protocol::PlaceRef, dir: &Path) -> bool {
 
 pub fn is_main(flight: &FlightRecord, dir: &Path) -> bool {
     is_main_for_repo(&flight.repo, dir)
-}
-
-pub fn tower_session_prefix(space: &str) -> String {
-    [space, "/"].concat()
-}
-
-pub fn flight_of_session(name: &str) -> &str {
-    match (name.find('/'), name.rfind('@')) {
-        (Some(s), Some(a)) if s < a => &name[s + 1..a],
-        _ => name,
-    }
 }
 
 fn may_have_arrived_message(flight_label: &str) -> String {

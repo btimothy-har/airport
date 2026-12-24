@@ -118,7 +118,7 @@ export function registerTicketTool(s: AirportSession): void {
 				].join("\n");
 			}
 			case "read":
-				return ticketText(await store.getTicket(space, ticket), self, await holderLabeller());
+				return ticketText(await store.getTicket(space, ticket), { flightId: s.flightId, agentId: s.agentId }, await holderLabeller());
 			case "file": {
 				const target: Pick<Repo, "key" | "label"> = own ? (named ?? { key: own.placeKey!, label: own.label }) : { key: value("AIRPORT_REPO"), label: value("AIRPORT_REPO_LABEL") };
 				const filed = await store.fileTicket(space, { repo: target.key, repoLabel: target.label, title, body: text, by: self, parent, after, labels });

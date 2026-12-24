@@ -78,13 +78,12 @@ describe("the controller's session", () => {
 			expect(switchedRows[1]!.id).not.toBe(r1!.id);
 			await first.fire("session_shutdown");
 
-			// Restarted in place (no HC_TERMINAL_ID falls back to controller:<space>): new run_id, live again.
+			// Restarted in place (no HC_TERMINAL_ID registers with terminal: null): new run_id, live again.
 			const beforeRestart = sseCalls.length;
 			const second = await boot({ ...CONTROLLER_ENV, AIRPORT_SPACE: first.space }, { server: { running: first.server!.running } });
 			await second.fire("session_start");
 			const r2 = await sessionRow(second);
-			expect(r2).toMatchObject({ key: `controller:${first.space}`, terminal: `controller:${first.space}`, omp_session_id: "omp-1", presence: "live", ended_reason: null });
-			expect(r2?.run_id).toMatch(/^run_[0-9a-f]{16}$/);
+			expect(r2).toMatchObject({ key: `controller:${first.space}`, terminal: null, omp_session_id: "omp-1", presence: "live", ended_reason: null });
 			expect(r2?.run_id).not.toBe(r1!.run_id);
 			for (let i = 0; i < 60 && sseCalls.length === beforeRestart; i++) await Bun.sleep(25);
 			expect(sseCalls.some(c => c.url.includes(`run_id=${r2!.run_id}`) && c.status === 200)).toBe(true);

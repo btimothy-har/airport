@@ -1,8 +1,9 @@
 pub use airport_protocol::{
-    AssignTicketRequest, AssignTicketResponse, CloseReason, LabelColour, LabelName, ListedTicket,
-    ReleaseAllTicketsRequest, ReleaseAllTicketsResponse, Ticket, TicketLabel, TicketLink,
-    TicketLinkKind, TicketListResponse, TicketPlace, TicketPlaceListResponse, TicketRef,
-    TicketState, TicketUnderCount, TicketUpdate, TicketUpdateKind, TicketView, TicketWaitRef,
+    AssignTicketRequest, AssignTicketResponse, CloseReason, HolderKind, LabelColour, LabelName,
+    ListedTicket, ReleaseAllTicketsRequest, ReleaseAllTicketsResponse, Ticket, TicketLabel,
+    TicketLink, TicketLinkKind, TicketListResponse, TicketPlace, TicketPlaceListResponse,
+    TicketRef, TicketState, TicketUnderCount, TicketUpdate, TicketUpdateKind, TicketView,
+    TicketWaitRef,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;

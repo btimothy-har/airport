@@ -49,50 +49,45 @@ pub(crate) fn latest_done_flight_id(
         _ => None,
     })
 }
-/// Returns every open ticket's active actor (`holder`, or `latest_done_author` when `state = 'done'`)
-/// whose session key starts with `prefix`.
-pub fn open_ticket_actors_with_prefix(
+/// Returns the callsigns of pilots of `tower_id` who either hold an open ticket or authored the
+/// latest `done` update on an open ticket without a holder.
+pub fn reserved_callsigns_in_tower(
     store: &Store,
-    prefix: &str,
+    tower_id: &str,
 ) -> Result<HashSet<String>, StoreError> {
     store.with_conn(|conn| {
         let mut stmt = conn
             .prepare(
-                "SELECT t.id, t.state,
-                        CASE t.holder_kind
-                            WHEN 'human' THEN 'human'
-                            WHEN 'controller' THEN 'controller:' || ha.tower_id
-                            WHEN 'flight' THEN hf.tower_id || '/' || hf.callsign || '@' || hast.terminal
-                            ELSE NULL
-                        END
+                "SELECT hf.callsign
                  FROM tickets t
-                 LEFT JOIN agents ha ON ha.id = t.holding_agent_id
-                 LEFT JOIN agent_state hast ON hast.agent_id = ha.id
-                 LEFT JOIN flights hf ON hf.id = ha.flight_id
-                 WHERE t.state IN ('new', 'ready', 'claimed', 'blocked', 'done')",
+                 JOIN agents ha ON ha.id = t.holding_agent_id
+                 JOIN flights hf ON hf.id = ha.flight_id
+                 WHERE t.state IN ('new', 'ready', 'claimed', 'blocked', 'done')
+                   AND t.holder_kind = 'flight'
+                   AND ha.kind = 'pilot'
+                   AND hf.tower_id = ?1
+                 UNION
+                 SELECT uf.callsign
+                 FROM tickets t
+                 JOIN ticket_updates u ON u.id = (
+                     SELECT u2.id
+                     FROM ticket_updates u2
+                     WHERE u2.ticket_id = t.id AND u2.kind = 'done'
+                     ORDER BY u2.id DESC
+                     LIMIT 1
+                 )
+                 JOIN agents ua ON ua.id = u.author_agent_id
+                 JOIN flights uf ON uf.id = ua.flight_id
+                 WHERE t.state = 'done'
+                   AND t.holder_kind IS NULL
+                   AND u.author_kind = 'agent'
+                   AND ua.kind = 'pilot'
+                   AND uf.tower_id = ?1",
             )
             .map_err(internal)?;
-        let rows: Vec<(i64, String, Option<String>)> = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        stmt.query_map(params![tower_id], |r| r.get(0))
             .map_err(internal)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(internal)?;
-        drop(stmt);
-        let mut out = HashSet::new();
-        for (tid, state, holder) in rows {
-            let actor = if let Some(h) = holder {
-                Some(h)
-            } else if state == "done" {
-                latest_done_author(conn, tid)?
-            } else {
-                None
-            };
-            if let Some(a) = actor
-                && a.starts_with(prefix)
-            {
-                out.insert(a);
-            }
-        }
-        Ok(out)
+            .collect::<Result<HashSet<String>, _>>()
+            .map_err(internal)
     })
 }
