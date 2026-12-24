@@ -262,75 +262,9 @@ pub fn subfolder_of(root: &Path, target: &Path) -> Option<String> {
 }
 
 pub(crate) fn start_point(ctx: &CopyContext<'_>, place: &Repo) -> Result<String, CopyError> {
-    with_repo_fetch_lock(&place.main, || start_point_locked(ctx, place))
-}
-
-fn start_point_locked(ctx: &CopyContext<'_>, place: &Repo) -> Result<String, CopyError> {
-    let git = Git {
-        ctx,
-        dir: &place.main,
-    };
-    if git.run(&["remote", "get-url", "origin"]).code != 0 {
-        for name in ["main", "master"] {
-            let r = format!("refs/heads/{name}");
-            if git.run(&["show-ref", "--verify", "--quiet", &r]).code == 0 {
-                return Ok(r);
-            }
-        }
-        return Err(CopyError::new(format!(
-            "{} has no origin and no local main or master branch to start from",
-            place.main.display()
-        )));
-    }
-    let sym = git.run(&["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
-    let mut branch = sym
-        .stdout
-        .trim()
-        .strip_prefix("origin/")
-        .unwrap_or(sym.stdout.trim())
-        .to_string();
-    let ssh_base = ctx
-        .env
-        .get("GIT_SSH_COMMAND")
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            let cfg = git.run(&["config", "--get", "core.sshCommand"]);
-            let val = cfg.stdout.trim();
-            (cfg.code == 0 && !val.is_empty()).then(|| val.to_string())
-        })
-        .unwrap_or_else(|| "ssh".into());
-    let quiet = [("GIT_SSH_COMMAND", format!("{ssh_base} -o BatchMode=yes"))];
-    if branch.is_empty() {
-        let asked = git.exec(
-            &["ls-remote", "--symref", "origin", "HEAD"],
-            Some(NET_TIMEOUT),
-            &quiet,
-        );
-        if asked.code != 0 {
-            return Err(CopyError::new(format!(
-                "git ls-remote --symref origin HEAD failed: {}",
-                first_line(&asked.stderr)
-            )));
-        }
-        branch = asked
-            .stdout
-            .lines()
-            .find_map(|l| l.strip_prefix("ref: refs/heads/")?.strip_suffix("\tHEAD"))
-            .unwrap_or("")
-            .to_string();
-        if branch.is_empty() {
-            return Err(CopyError::new("origin has no default branch to start from"));
-        }
-    }
-    let refspec = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
-    let fetched = git.exec(&["fetch", "origin", &refspec], Some(NET_TIMEOUT), &quiet);
-    if fetched.code != 0 {
-        return Err(CopyError::new(format!(
-            "git fetch origin {refspec} failed: {}",
-            first_line(&fetched.stderr)
-        )));
-    }
-    Ok(format!("refs/remotes/origin/{branch}"))
+    with_repo_fetch_lock(&place.main, || {
+        controller_fetch::resolve_default_branch_locked(ctx, place).map(|r| r.target_ref)
+    })
 }
 
 pub(crate) fn claim_folder(
@@ -468,6 +402,12 @@ pub use controller::{
 };
 mod controller_reset;
 pub use controller_reset::{ResetCheckoutError, ResetCheckoutOutcome, reset_controller_checkout};
+
+mod controller_fetch;
+pub use controller_fetch::{
+    CheckoutStatus, DefaultBranchTarget, fetch_default_branch, inspect_checkout_status,
+    read_checkout_head, try_fetch_default_branch,
+};
 
 mod partial;
 pub use partial::{PlaceSettings, ServerCopyOptions, make_copy};
