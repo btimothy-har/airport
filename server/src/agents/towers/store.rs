@@ -439,7 +439,7 @@ pub(crate) fn evaluate_flight_conditions(
 ) -> Result<Vec<InboxConditionEntry>, StoreError> {
     let mut stmt = conn
         .prepare(
-            "SELECT f.id, f.callsign, COALESCE(past.terminal, ''), fs.launched,
+            "SELECT f.id, f.callsign, past.terminal, fs.launched,
                     CASE
                         WHEN past.present = 1 THEN 'live'
                         WHEN EXISTS (
