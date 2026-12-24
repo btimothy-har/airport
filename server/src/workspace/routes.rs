@@ -1,12 +1,11 @@
 use crate::auth::{AuthUser, TokenRole};
-use crate::contract::{api_error, not_implemented};
+use crate::contract::api_error;
 use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::routes::{AppState, map_err};
 use crate::store::now_ms;
 use crate::workspace::contract::{
     CreateWorkspaceChannelRequest, MarkWorkspaceSeenRequest, PostWorkspaceMessageRequest,
-    WorkspaceAuthor, WorkspaceChannelListResponse, WorkspaceShowFilter,
-    WriteWorkspaceMessageResponse,
+    WorkspaceAuthor, WorkspaceChannelListResponse, WriteWorkspaceMessageResponse,
 };
 use axum::{
     Json, Router,
@@ -64,10 +63,6 @@ impl FromRequestParts<AppState> for WorkspaceCaller {
     }
 }
 
-async fn workspace_not_implemented(_caller: WorkspaceCaller) -> Response {
-    not_implemented().await
-}
-
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(
@@ -76,28 +71,19 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}",
-            get(get_channel).patch(workspace_not_implemented),
+            get(get_channel),
         )
         .route(
             "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/messages",
             post(post_message),
         )
-        .route(
-            "/api/v1/towers/{tower_id}/workspace/channels/{channel_id}/archive",
-            post(workspace_not_implemented),
-        )
-        .route(
-            "/api/v1/towers/{tower_id}/workspace/messages/{message_id}/move",
-            post(workspace_not_implemented),
-        )
         .route("/api/v1/towers/{tower_id}/workspace/seen", post(mark_seen))
         .route("/api/v1/towers/{tower_id}/workspace/unread", get(unread))
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ListQuery {
-    show: Option<WorkspaceShowFilter>,
     word: Option<String>,
-    label: Option<String>,
 }
 
 async fn list_channels(
@@ -105,14 +91,6 @@ async fn list_channels(
     caller: WorkspaceCaller,
     ApiQuery(query): ApiQuery<ListQuery>,
 ) -> Result<Response, Response> {
-    if query.label.is_some()
-        || matches!(
-            query.show,
-            Some(WorkspaceShowFilter::Archived | WorkspaceShowFilter::All)
-        )
-    {
-        return Ok(not_implemented().await);
-    }
     let channels = state
         .store
         .workspace_list_channels(&caller.tower_id, query.word.as_deref())
@@ -129,9 +107,6 @@ async fn create_channel(
     caller: WorkspaceCaller,
     ApiJson(req): ApiJson<CreateWorkspaceChannelRequest>,
 ) -> Result<Response, Response> {
-    if req.sent_now == Some(true) {
-        return Ok(not_implemented().await);
-    }
     let message = state
         .store
         .workspace_write_at(
@@ -150,8 +125,6 @@ async fn create_channel(
         Json(WriteWorkspaceMessageResponse {
             channel_id: message.channel_id,
             message,
-            delivery_id: None,
-            delivery_outcome: None,
         }),
     )
         .into_response())
@@ -175,9 +148,6 @@ async fn post_message(
     ApiPath((_, channel_id)): ApiPath<(String, i64)>,
     ApiJson(req): ApiJson<PostWorkspaceMessageRequest>,
 ) -> Result<Response, Response> {
-    if req.sent_now == Some(true) {
-        return Ok(not_implemented().await);
-    }
     let message = state
         .store
         .workspace_write_at(
@@ -196,8 +166,6 @@ async fn post_message(
         Json(WriteWorkspaceMessageResponse {
             channel_id: message.channel_id,
             message,
-            delivery_id: None,
-            delivery_outcome: None,
         }),
     )
         .into_response())

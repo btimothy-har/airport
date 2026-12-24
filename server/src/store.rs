@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
 /// Schema version stored in `PRAGMA user_version`. Raise by 1 on any schema change.
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 const CORE_DDL: &str = "
 CREATE TABLE towers (
@@ -418,6 +418,7 @@ pub(crate) fn workspace_conflict(
         _ => None,
     }
 }
+
 pub(crate) const TOWER_SELECT: &str = "SELECT t.id, t.place_key, t.label, t.created_at, ts.ended_at, ts.workspace_id, ts.space_folder, ts.repo_json, ts.reports_enabled, ca.id, cs.terminal, cs.tab, cs.since, cs.launched, ts.controller_checkout_path FROM towers t JOIN tower_state ts ON ts.tower_id = t.id LEFT JOIN agents ca ON ca.tower_id = t.id AND ca.kind = 'controller' LEFT JOIN agent_state cs ON cs.agent_id = ca.id";
 
 pub(crate) fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
@@ -433,16 +434,17 @@ pub(crate) fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
             })
         })
         .transpose()?;
+    let ctrl_term: Option<String> = r.get(10)?;
     let ctrl_launched: Option<i64> = r.get(13)?;
     let controller = r
         .get::<_, Option<String>>(9)?
-        .zip(r.get::<_, Option<String>>(10)?)
+        .zip(ctrl_term.as_ref())
         .zip(r.get::<_, Option<String>>(11)?)
         .zip(r.get::<_, Option<i64>>(12)?)
         .map(
             |(((aid, terminal), tab), since)| airport_protocol::ControllerRecord {
                 agent_id: Some(airport_protocol::AgentId::new(aid)),
-                terminal,
+                terminal: terminal.clone(),
                 tab,
                 since,
                 launched: ctrl_launched.unwrap_or(since),

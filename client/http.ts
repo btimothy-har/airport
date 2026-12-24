@@ -1,5 +1,5 @@
 import * as fs from "node:fs";
-import { ClientError, type ClientErrorConstructor, NotImplementedError } from "./errors.ts";
+import { ClientError, type ClientErrorConstructor } from "./errors.ts";
 import type { components } from "./schema.d.ts";
 
 export type ErrorResponse = components["schemas"]["ErrorResponse"];
@@ -141,8 +141,6 @@ export function buildQuery(params?: Record<string, QueryValue>): string {
 
 export async function parseErrorResponse(
 	res: Response,
-	method: string,
-	path: string,
 	errorClass: ClientErrorConstructor = ClientError,
 ): Promise<ClientError> {
 	let code = "http_error";
@@ -161,9 +159,6 @@ export async function parseErrorResponse(
 		} catch {
 			message = text;
 		}
-	}
-	if (res.status === 501) {
-		return new NotImplementedError(message, method, path);
 	}
 	return new errorClass(message, res.status, code);
 }
@@ -284,7 +279,7 @@ export class HttpClient {
 	async request<T>(opts: RequestOptions): Promise<T> {
 		const { res, timeout } = await this.sendWithRetry(opts);
 		if (!res.ok) {
-			throw await parseErrorResponse(res, opts.method, opts.path, opts.errorClass);
+			throw await parseErrorResponse(res, opts.errorClass);
 		}
 		let text: string;
 		try {

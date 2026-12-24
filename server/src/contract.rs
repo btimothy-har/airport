@@ -44,14 +44,6 @@ pub fn api_error(
     resp
 }
 
-pub async fn not_implemented() -> axum::response::Response {
-    api_error(
-        StatusCode::NOT_IMPLEMENTED,
-        "not_implemented",
-        "not implemented in this stage",
-    )
-}
-
 pub use airport_protocol::API_VERSION;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -261,9 +253,7 @@ mod tests {
                         channel_id: 1,
                         author_kind: WorkspaceAuthor::Human,
                         text: "hi".into(),
-                        sent_now: false,
                         seen: true,
-                        moved_from: None,
                         at: 1,
                     },
                 }),
@@ -280,7 +270,6 @@ mod tests {
                     tower_id: "t1".into(),
                     unread_messages: 1,
                     unread_channels: 1,
-                    waiting_channels: 0,
                 }),
             ),
             (
