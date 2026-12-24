@@ -1,7 +1,6 @@
 /**
  * Error hierarchy for the airport HTTP client.
- * Domain subclasses mirror today's `core/store/` error names so callers rewire cleanly,
- * while `NotImplementedError` surfaces HTTP 501 stub routes uniformly.
+ * Domain subclasses mirror today's `core/store/` error names so callers rewire cleanly.
  */
 
 export class ClientError extends Error {
@@ -17,16 +16,6 @@ export class ClientError extends Error {
 }
 
 export type ClientErrorConstructor = new (message: string, status: number, code: string) => ClientError;
-
-export class NotImplementedError extends ClientError {
-	constructor(
-		message: string,
-		readonly method: string,
-		readonly path: string,
-	) {
-		super(message, 501, "not_implemented");
-	}
-}
 
 export class AirportError extends ClientError {
 	readonly kind: string;

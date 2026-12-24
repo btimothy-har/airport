@@ -223,7 +223,7 @@ describe("events stream", () => {
 	test("stops dispatching buffered frames after close(), does not advance cursor on handler throw, and aborts leaked stream", async () => {
 		const enc = new TextEncoder();
 		const frame = (id: number) =>
-			`id: ${id}\nevent: tower_created\ndata: ${JSON.stringify({ id, type: "tower_created", tower_id: "t1", at: 1000, data: { id: "t1"} })}\n\n`;
+			`id: ${id}\nevent: tower_created\ndata: ${JSON.stringify({ id, type: "tower_created", tower_id: "t1", at: 1000, data: { place_key: "/work/app", label: "app", reports_enabled: false } })}\n\n`;
 
 		let attempt = 0;
 		const aborted: boolean[] = [];
@@ -324,7 +324,7 @@ describe("events stream", () => {
 			flight_id: flight.id,
 		});
 		const pilotClient = createClient({ baseUrl: srv.url, tokenFile: pilot.tokenFile });
-		await pilotClient.agents.registerSession(tower.id, { key: `${tower.id}/f1@p1`, terminal: "p1", run_id: "run_0000000000000011" });
+		await pilotClient.agents.registerSession(tower.id, { terminal: "p1", run_id: "run_0000000000000011" });
 
 		const live = pilotClient.events({
 			towerId: tower.id,
@@ -334,14 +334,14 @@ describe("events stream", () => {
 		});
 		try {
 			await live.ready;
-			const rows = await human.agents.listSessions(tower.id, `${tower.id}/f1@p1`);
+			const rows = await human.agents.listSessions(tower.id, { flight_id: flight.id });
 			expect(rows[0]).toMatchObject({ run_id: "run_0000000000000011", presence: "live" });
 		} finally {
 			live.close();
 			await live.closed;
 		}
 
-		await pilotClient.agents.registerSession(tower.id, { key: `${tower.id}/f1@p1`, terminal: "p1", run_id: "run_0000000000000022" });
+		await pilotClient.agents.registerSession(tower.id, { terminal: "p1", run_id: "run_0000000000000022" });
 
 		const errors: Error[] = [];
 		const stale = pilotClient.events({

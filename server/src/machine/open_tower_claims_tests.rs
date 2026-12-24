@@ -68,9 +68,9 @@ fn stale_claim_release_uses_cas_on_token_and_preserves_newer_claim() {
             conn.execute_batch(
                 "ALTER TABLE folder_claims RENAME TO folder_claims_real;
                  CREATE VIEW folder_claims AS
-                   SELECT place_key, tower_id, 'tok-old' AS token_id, 1000 AS claimed_at FROM folder_claims_real
+                   SELECT tower_id, 'tok-old' AS token_id, 1000 AS claimed_at FROM folder_claims_real
                    UNION ALL
-                   SELECT '/repos/cas-concurrent', tower_id, token_id, claimed_at FROM folder_claims_real;
+                   SELECT tower_id, token_id, claimed_at FROM folder_claims_real;
                  CREATE TRIGGER tr_cas_del INSTEAD OF DELETE ON folder_claims
                  BEGIN
                    DELETE FROM folder_claims_real
@@ -110,9 +110,9 @@ fn stale_claim_release_uses_cas_on_token_and_preserves_newer_claim() {
 }
 
 #[test]
-fn claim_before_open_handles_lost_race_to_other_tower_and_own_earlier_token_reclaim() {
-    let (state, dir, airport_home) = test_state("claim-race");
-    let place = "/repos/race-alpha";
+fn claim_before_open_handles_own_earlier_token_reclaim() {
+    let (state, dir, airport_home) = test_state("claim-reclaim");
+    let place = "/repos/reclaim-alpha";
     let t_a = state
         .store
         .create_tower(
@@ -143,67 +143,7 @@ fn claim_before_open_handles_lost_race_to_other_tower_and_own_earlier_token_recl
         ClaimOutcome::Claimed(_)
     ));
 
-    // 1. Another tower losing the race: refuses with FolderClaimed, never releases t_a's claim,
-    //    revokes its own newly minted token, and removes its controller.token symlink.
-    let t_b = state
-        .store
-        .create_tower(
-            CreateTowerRequest {
-                place_key: "/repos/race-other".into(),
-                label: Some("other".into()),
-                reports_enabled: None,
-                workspace_id: Some("sp-b".into()),
-                space_folder: None,
-                repo: None,
-                controller: None,
-            },
-            &state.events_tx,
-        )
-        .unwrap();
-    // Point t_a's claim at t_b's place_key so t_b's claim_before_open loses the race to t_a.
-    state
-        .store
-        .with_conn(|conn| {
-            conn.execute(
-                "UPDATE folder_claims SET place_key = '/repos/race-other' WHERE tower_id = ?1",
-                rusqlite::params![&t_a.id],
-            )
-            .unwrap();
-            Ok(())
-        })
-        .unwrap();
-    let p_b = SpacePaths::new(&airport_home, &t_b.id).unwrap();
-    let err = claim_before_open(&state, &p_b, &t_b, None).unwrap_err();
-    assert!(
-        err.is_folder_claimed(),
-        "expected FolderClaimed, got {err:?}"
-    );
-    assert!(err.message().contains("workspace sp-a"));
-    let claims_after_b =
-        towers_store::list_folder_claims(&state.store, Some("/repos/race-other")).unwrap();
-    assert_eq!(claims_after_b.len(), 1);
-    assert_eq!(claims_after_b[0].tower_id, t_a.id);
-    assert_eq!(claims_after_b[0].token_id, tok_a.token_id);
-    assert!(!p_b.dir.join("controller.token").exists());
-    let b_tokens: Vec<_> = auth_store::list_tokens(&state.store)
-        .unwrap()
-        .into_iter()
-        .filter(|tok| tok.tower_id.as_deref() == Some(t_b.id.as_str()))
-        .collect();
-    assert!(b_tokens.is_empty(), "newly minted token must be revoked");
-
-    // 2. Own tower with an earlier token (no symlink on disk) CAS-releases old token and re-claims.
-    state
-        .store
-        .with_conn(|conn| {
-            conn.execute(
-                "UPDATE folder_claims SET place_key = ?1 WHERE tower_id = ?2",
-                rusqlite::params![place, &t_a.id],
-            )
-            .unwrap();
-            Ok(())
-        })
-        .unwrap();
+    // Own tower with an earlier token (no symlink on disk) CAS-releases old token and re-claims.
     let p_a = SpacePaths::new(&airport_home, &t_a.id).unwrap();
     let ticket = claim_before_open(&state, &p_a, &t_a, None).unwrap();
     assert!(ticket.minted_here);

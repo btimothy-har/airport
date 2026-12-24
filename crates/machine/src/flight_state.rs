@@ -1,7 +1,7 @@
 //! Shared flight session state, worktree normalization, session-key, and delivery wait helpers.
 
 use crate::copies::real;
-use airport_protocol::{Callsign, FlightRecord, WaitOutcome};
+use airport_protocol::{FlightRecord, WaitOutcome};
 use std::path::{Path, PathBuf};
 
 /// How long a terminal may run without an agent showing before its session counts as ended.
@@ -81,17 +81,6 @@ pub fn is_main(flight: &FlightRecord, dir: &Path) -> bool {
     is_main_for_repo(&flight.repo, dir)
 }
 
-pub fn callsign_of_session(key: &str) -> Callsign {
-    Callsign::new(flight_of_session(key))
-}
-
-pub fn flight_session_key(space: &str, callsign: &Callsign, terminal: &str) -> String {
-    [space, "/", callsign.as_str(), "@", terminal].concat()
-}
-pub fn flight_session_prefix(space: &str, callsign: &Callsign) -> String {
-    [space, "/", callsign.as_str(), "@"].concat()
-}
-
 pub fn tower_session_prefix(space: &str) -> String {
     [space, "/"].concat()
 }
@@ -103,27 +92,9 @@ pub fn flight_of_session(name: &str) -> &str {
     }
 }
 
-pub fn terminal_of_session(name: &str) -> Option<&str> {
-    name.rfind('@').map(|at| &name[at + 1..])
-}
-
-pub fn may_take(taker: &str, holder: &str, flights: &[&str]) -> bool {
-    let part = match taker.rfind('@') {
-        Some(at) => &taker[..=at],
-        None => "",
-    };
-    if !part.is_empty() && holder.starts_with(part) {
-        return true;
-    }
-    let Some(slash) = taker.find('/') else {
-        return false;
-    };
-    holder.starts_with(&taker[..=slash]) && !flights.contains(&flight_of_session(holder))
-}
-
-fn may_have_arrived_message(flight_id: &str) -> String {
+fn may_have_arrived_message(flight_label: &str) -> String {
     format!(
-        "flight {flight_id} took the message but did not confirm it: it may have arrived; check its status before you send it again"
+        "flight {flight_label} took the message but did not confirm it: it may have arrived; check its status before you send it again"
     )
 }
 
@@ -136,7 +107,7 @@ pub fn is_delivered(outcome: Option<WaitOutcome>) -> bool {
 
 pub fn wait_outcome_error(
     outcome: Option<WaitOutcome>,
-    flight_id: &str,
+    flight_label: &str,
     from_flight: bool,
 ) -> Result<(), String> {
     if is_delivered(outcome) {
@@ -149,13 +120,13 @@ pub fn wait_outcome_error(
     };
     match outcome {
         Some(WaitOutcome::Withdrawn) => Err(format!(
-            "flight {flight_id} did not take the message within {} s: it was withdrawn and will not arrive; {tail}",
+            "flight {flight_label} did not take the message within {} s: it was withdrawn and will not arrive; {tail}",
             DELIVERY_MS / 1000
         )),
         Some(WaitOutcome::Failed) => Err(format!(
-            "flight {flight_id}'s session could not take the message: not delivered; {tail}"
+            "flight {flight_label}'s session could not take the message: not delivered; {tail}"
         )),
-        _ => Err(may_have_arrived_message(flight_id)),
+        _ => Err(may_have_arrived_message(flight_label)),
     }
 }
 
@@ -203,21 +174,6 @@ mod tests {
             wait_outcome_error(None, "a", false).unwrap_err(),
             may_have_arrived
         );
-    }
-
-    #[test]
-    fn may_take_allows_same_flight_or_unlisted_same_tower_only() {
-        assert!(may_take("sp1/a@t2", "sp1/a@t1", &["a", "b"]));
-        assert!(may_take("sp1/a@t2", "sp1/closed@t9", &["a", "b"]));
-        assert!(!may_take("sp1/a@t2", "sp1/b@t9", &["a", "b"]));
-        assert!(!may_take("sp1/a@t2", "sp2/c@t9", &["a", "b"]));
-    }
-
-    #[test]
-    fn extracts_terminal_after_last_at_sign() {
-        assert_eq!(terminal_of_session("sp1/owl-1@t9"), Some("t9"));
-        assert_eq!(terminal_of_session("sp1/a@b@t9"), Some("t9"));
-        assert_eq!(terminal_of_session("controller:sp1"), None);
     }
 
     #[test]

@@ -3,7 +3,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use airport_machine::flight_state::{flight_of_session, flight_session_key, tower_session_prefix};
 use airport_machine::host::ProcessEnv;
 use airport_machine::sessions_format::{
     DEFAULT_SESSIONS, MAX_SESSIONS, SESSIONS_MARK, entry_lines, file_title, title_of,
@@ -19,7 +18,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
 use crate::agents::flights::store::list_flights;
-use crate::agents::sessions::store::list_sessions as list_session_rows;
+use crate::agents::sessions::log_store::list_pilot_sessions_for_tower;
 use crate::contract::api_error;
 use crate::machine::live::tower_label;
 use crate::routes::{AppState, map_err};
@@ -80,9 +79,10 @@ fn claimed_tickets_by_flight(
     store.with_conn(|conn| {
         let mut stmt = conn
             .prepare(
-                "SELECT id, holding_flight_id FROM tickets
-                 WHERE state = 'claimed' AND holding_flight_id IS NOT NULL
-                 ORDER BY id ASC",
+                "SELECT t.id, ha.flight_id FROM tickets t
+                 JOIN agents ha ON ha.id = t.holding_agent_id
+                 WHERE t.state = 'claimed' AND ha.flight_id IS NOT NULL
+                 ORDER BY t.id ASC",
             )
             .map_err(internal)?;
         let mut held: HashMap<airport_protocol::FlightId, Vec<i64>> = HashMap::new();
@@ -99,30 +99,6 @@ fn claimed_tickets_by_flight(
             held.entry(fid).or_default().push(id);
         }
         Ok(held)
-    })
-}
-
-fn agent_flight_ids(
-    store: &Store,
-) -> Result<HashMap<airport_protocol::AgentId, airport_protocol::FlightId>, StoreError> {
-    store.with_conn(|conn| {
-        let mut stmt = conn
-            .prepare("SELECT id, flight_id FROM agents WHERE flight_id IS NOT NULL")
-            .map_err(internal)?;
-        let mut map = HashMap::new();
-        for row in stmt
-            .query_map([], |r| {
-                Ok((
-                    airport_protocol::AgentId::new(r.get::<_, String>(0)?),
-                    airport_protocol::FlightId::new(r.get::<_, String>(1)?),
-                ))
-            })
-            .map_err(internal)?
-        {
-            let (aid, fid) = row.map_err(internal)?;
-            map.insert(aid, fid);
-        }
-        Ok(map)
     })
 }
 
@@ -143,21 +119,20 @@ fn build_sessions(
         .filter(|t| t.place_key == tower.place_key)
     {
         let flights = list_flights(store, &t.id)?;
-        let rows = list_session_rows(store, &t.id, Some(&tower_session_prefix(&t.id)))?;
+        let rows = list_pilot_sessions_for_tower(store, &t.id)?;
         places.push((t, flights, rows));
     }
 
     let omp_ids: Vec<&str> = places
         .iter()
         .flat_map(|(_, _, r)| r.iter())
-        .filter_map(|r| r.omp_session_id.as_deref().filter(|s| !s.is_empty()))
+        .filter_map(|(r, _, _)| r.omp_session_id.as_deref().filter(|s| !s.is_empty()))
         .collect();
     let files = session_files(
         &omp_sessions_folder(&ProcessEnv, None).map_err(internal)?,
         &omp_ids,
     );
 
-    let agent_flights = agent_flight_ids(store)?;
     let mut entries = Vec::new();
     for (listed, flights, rows) in places {
         let shown_space = listed.workspace_id.as_deref().unwrap_or(&listed.id);
@@ -187,20 +162,15 @@ fn build_sessions(
                         held_tickets: Vec::new(),
                     },
                     shown_space.to_string(),
-                    None,
                     Some(file),
                     0_i64,
                 ));
             }
         }
-        for row in rows {
-            if !row.key.contains('@') {
-                continue;
-            }
-            let name = flight_of_session(&row.key).to_string();
-            let stored = flights.iter().find(|f| f.pilot_agent_id == row.agent_id);
-            let current = stored
-                .filter(|f| flight_session_key(&listed.id, &f.callsign, &f.terminal) == row.key);
+        for (row, flight_id, callsign) in rows {
+            let name = callsign.as_str().to_string();
+            let stored = flights.iter().find(|f| f.id == flight_id);
+            let current = stored.filter(|f| row.terminal.as_deref() == Some(f.terminal.as_str()));
             let kind = match (stored, current) {
                 (None, _) => MachineSessionKind::Closed,
                 (Some(_), Some(_)) => MachineSessionKind::Listed,
@@ -217,7 +187,7 @@ fn build_sessions(
             entries.push((
                 MachineSessionEntry {
                     name,
-                    flight_id: agent_flights.get(&row.agent_id).cloned(),
+                    flight_id: Some(flight_id),
                     kind,
                     title: current.map(|f| title_of(&f.title)),
                     tower_id: listed.id.clone(),
@@ -230,7 +200,6 @@ fn build_sessions(
                     held_tickets: Vec::new(),
                 },
                 shown_space.to_string(),
-                Some(row.agent_id),
                 file,
                 row.started_at,
             ));
@@ -243,7 +212,7 @@ fn build_sessions(
         MachineSessionKind::Closed => 2,
         MachineSessionKind::Controller => 3,
     };
-    entries.sort_by_key(|(e, _, _, _, run_started_at)| {
+    entries.sort_by_key(|(e, _, _, run_started_at)| {
         (
             std::cmp::Reverse(e.started_at),
             kind_rank(e.kind),
@@ -252,7 +221,7 @@ fn build_sessions(
     });
     let mut seen_omp: HashSet<String> = HashSet::new();
     let mut seen_file: HashSet<String> = HashSet::new();
-    entries.retain(|(e, _, _, _, _)| {
+    entries.retain(|(e, _, _, _)| {
         let dup_omp = e
             .omp_session_id
             .as_deref()
@@ -274,7 +243,7 @@ fn build_sessions(
     });
     let any = !entries.is_empty();
     if let Some(f) = flight {
-        entries.retain(|(e, _, _, _, _)| {
+        entries.retain(|(e, _, _, _)| {
             if f == "controller" {
                 e.kind == MachineSessionKind::Controller
             } else {
@@ -302,7 +271,7 @@ fn build_sessions(
         prompt_line(tower_label(&tower))
     )];
     let mut sessions = Vec::with_capacity(entries.len());
-    for (mut entry, workspace, agent_id, path, _) in entries {
+    for (mut entry, workspace, path, _) in entries {
         if matches!(
             entry.kind,
             MachineSessionKind::Closed | MachineSessionKind::Earlier
@@ -316,10 +285,7 @@ fn build_sessions(
             entry.title = Some(t);
         }
         if entry.kind != MachineSessionKind::Earlier
-            && let Some(ids) = agent_id
-                .as_ref()
-                .and_then(|aid| agent_flights.get(aid))
-                .and_then(|fid| held.get(fid))
+            && let Some(ids) = entry.flight_id.as_ref().and_then(|fid| held.get(fid))
         {
             entry.held_tickets = ids.clone();
         }

@@ -127,6 +127,7 @@ mod tests {
             created_at: 1_000,
             space_folder: None,
             repo: None,
+            controller_checkout_path: None,
             controller: Some(ControllerRecord {
                 agent_id: None,
                 terminal: term.into(),

@@ -53,16 +53,14 @@ CREATE TABLE IF NOT EXISTS sessions (
     ended_at INTEGER,
     ended_reason TEXT CHECK (ended_reason IS NULL OR ended_reason IN ('process_gone', 'replaced', 'closed', 'tower_ended', 'switched'))
 );
-CREATE INDEX IF NOT EXISTS idx_sessions_agent_started ON sessions (agent_id, started_at, id);
+CREATE INDEX IF NOT EXISTS idx_sessions_agent_started ON sessions (agent_id, started_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_live_agent ON sessions (agent_id) WHERE ended_at IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_live_omp_id
     ON sessions (omp_session_id) WHERE omp_session_id IS NOT NULL AND ended_at IS NULL;
 CREATE TABLE IF NOT EXISTS agent_state (
     agent_id TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE RESTRICT,
-    present INTEGER NOT NULL DEFAULT 0 CHECK (present IN (0, 1)),
     since INTEGER NOT NULL,
     launched INTEGER,
-    current_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
     terminal TEXT,
     tab TEXT
 );
@@ -83,8 +81,7 @@ CREATE TABLE IF NOT EXISTS controller_condition_acks (
     PRIMARY KEY (agent_id, flight_id, condition)
 );
 CREATE TABLE IF NOT EXISTS folder_claims (
-    place_key TEXT PRIMARY KEY,
-    tower_id TEXT NOT NULL UNIQUE REFERENCES towers(id) ON DELETE CASCADE,
+    tower_id TEXT PRIMARY KEY REFERENCES towers(id) ON DELETE CASCADE,
     token_id TEXT NOT NULL REFERENCES tokens(token_id) ON DELETE CASCADE,
     claimed_at INTEGER NOT NULL
 );
@@ -111,51 +108,6 @@ pub(crate) fn require_tower_access(
             StatusCode::FORBIDDEN,
             "forbidden",
             "cannot access another tower",
-        ));
-    }
-    Ok(())
-}
-
-pub(crate) fn pilot_session_key_matches(
-    tower_id: &str,
-    flight_id: Option<&str>,
-    terminal: &str,
-    key: &str,
-) -> bool {
-    match flight_id {
-        Some(flight_id) => key == format!("{tower_id}/{flight_id}@{terminal}"),
-        None => key.starts_with(&format!("{tower_id}/")) && key.ends_with(&format!("@{terminal}")),
-    }
-}
-
-pub(crate) fn require_pilot_session(
-    auth: &AuthUser,
-    tower_id: &str,
-    key: &str,
-    terminal: &str,
-) -> Result<(), Response> {
-    if auth.identity.role != TokenRole::Pilot {
-        return Ok(());
-    }
-    let Some(own_term) = auth.identity.terminal_key.as_deref() else {
-        return Err(api_error(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "pilot token missing terminal_key",
-        ));
-    };
-    if terminal != own_term {
-        return Err(api_error(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "pilots can only update their own terminal session",
-        ));
-    }
-    if !pilot_session_key_matches(tower_id, auth.identity.callsign(), own_term, key) {
-        return Err(api_error(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "pilots can only update their own session key",
         ));
     }
     Ok(())

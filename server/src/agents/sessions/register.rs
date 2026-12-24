@@ -4,13 +4,11 @@ use crate::agents::sessions::contract::{AgentId, RegisterSessionRequest, Session
 use crate::agents::sessions::log_store::{
     load_session_view_conn, map_session_write_err, validate_non_empty,
 };
-use crate::agents::sessions::resolve::{
-    parse_pilot_key, resolve_agent_by_id_conn, resolve_agent_by_key_conn,
-};
+use crate::agents::sessions::resolve::resolve_agent_by_id_conn;
 use crate::agents::sessions::store::{insert_presence_event, project_session_key, validate_run_id};
 use crate::agents::towers::store::require_active_tower;
 use crate::contract::ServerEvent;
-use crate::identifiers::{format_flight_label, mint_session_id};
+use crate::identifiers::{format_flight_label, mint_session_id, parse_agent_id};
 use crate::store::{Store, StoreError, internal, now_ms};
 use airport_protocol::{AgentKind, Callsign, FlightId};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -96,35 +94,27 @@ pub fn register_session(
     tower_id: &str,
     req: RegisterSessionRequest,
 ) -> Result<(SessionView, Option<String>, bool), StoreError> {
-    if req.agent_id.is_none() && req.key.is_none() {
-        return Err(StoreError::BadRequest(
-            "either agent_id or key is required".into(),
-        ));
-    }
-    validate_non_empty("key", req.key.as_deref())?;
+    register_session_at(store, events_tx, tower_id, req, now_ms())
+}
+
+pub(crate) fn register_session_at(
+    store: &Store,
+    events_tx: &broadcast::Sender<ServerEvent>,
+    tower_id: &str,
+    req: RegisterSessionRequest,
+    now: i64,
+) -> Result<(SessionView, Option<String>, bool), StoreError> {
+    let Some(agent_id) = req.agent_id else {
+        return Err(StoreError::BadRequest("agent_id is required".into()));
+    };
+    parse_agent_id(agent_id.as_str())?;
     validate_non_empty("terminal", req.terminal.as_deref())?;
     validate_non_empty("worktree", req.worktree.as_deref())?;
     validate_non_empty("omp_session_id", req.omp_session_id.as_deref())?;
     validate_non_empty("transcript_path", req.transcript_path.as_deref())?;
     let req_run_id = validate_run_id(req.run_id)?;
-    let effective_terminal = if let Some(key) = req.key.as_deref()
-        && let Some((_callsign, key_term)) = parse_pilot_key(tower_id, key)
-    {
-        match req.terminal.as_deref() {
-            Some(t) if t != key_term => {
-                return Err(StoreError::BadRequest(format!(
-                    "terminal '{t}' does not match session key terminal '{key_term}'"
-                )));
-            }
-            Some(_) => req.terminal,
-            None if !key_term.trim().is_empty() => Some(key_term.to_string()),
-            None => None,
-        }
-    } else {
-        req.terminal
-    };
+    let effective_terminal = req.terminal;
     let cfg = store.cfg();
-    let now = now_ms();
 
     let (view, replaced_run, events) = store.with_conn(|conn| {
         let tx = conn
@@ -132,27 +122,7 @@ pub fn register_session(
             .map_err(internal)?;
         require_active_tower(&tx, tower_id)?;
 
-        let agent = match (&req.agent_id, req.key.as_deref()) {
-            (Some(aid), Some(key)) => {
-                let by_id = resolve_agent_by_id_conn(&tx, tower_id, aid)?;
-                let by_key = resolve_agent_by_key_conn(&tx, tower_id, key)?;
-                match by_key {
-                    Some(k) if k.id == by_id.id => by_id,
-                    _ => {
-                        return Err(StoreError::BadRequest(format!(
-                            "agent_id '{aid}' does not match session key '{key}'"
-                        )));
-                    }
-                }
-            }
-            (Some(aid), None) => resolve_agent_by_id_conn(&tx, tower_id, aid)?,
-            (None, Some(key)) => resolve_agent_by_key_conn(&tx, tower_id, key)?.ok_or_else(|| {
-                StoreError::NotFound(format!(
-                    "agent for session key '{key}' not found in tower '{tower_id}'"
-                ))
-            })?,
-            (None, None) => unreachable!("checked above"),
-        };
+        let agent = resolve_agent_by_id_conn(&tx, tower_id, &agent_id)?;
         if agent.flight_status.as_deref() == Some("closed") {
             return Err(StoreError::Conflict("target flight is closed".into()));
         }
@@ -220,22 +190,22 @@ pub fn register_session(
                         live_id.as_str()
                     )));
                 }
-                let conflict_wt = if live_worktree.is_none() {
-                    req.worktree.as_deref()
-                } else {
-                    None
-                };
-                check_session_conflicts(
-                    &tx,
-                    tower_id,
-                    &agent.id,
-                    conflict_wt,
-                    req.omp_session_id.as_deref(),
-                )?;
                 let is_conversation_switch = live_omp.is_some()
                     && req.omp_session_id.is_some()
                     && req.omp_session_id != live_omp;
                 if is_conversation_switch {
+                    let conflict_wt = if live_worktree.is_none() {
+                        req.worktree.as_deref()
+                    } else {
+                        None
+                    };
+                    check_session_conflicts(
+                        &tx,
+                        tower_id,
+                        &agent.id,
+                        conflict_wt,
+                        req.omp_session_id.as_deref(),
+                    )?;
                     // Conversation switch in the same process: end current row with 'switched'
                     // (preserving its omp_session_id and home worktree) and open a brand-new row with unbroken presence.
                     tx.execute(
@@ -261,29 +231,11 @@ pub fn register_session(
                         ],
                     )
                     .map_err(map_session_write_err)?;
-                    tx.execute(
-                        "UPDATE agent_state SET present = 1, current_session_id = ?2 WHERE agent_id = ?1",
-                        params![agent.id.as_str(), new_id.as_str()],
-                    )
-                    .map_err(internal)?;
                     let view = load_session_view_conn(&tx, &new_id)?;
                     let evs = vec![insert_presence_event(&tx, cfg, tower_id, &view, now)?];
                     (view, None, evs)
                 } else {
-                    // Same conversation: a session's home worktree is fixed once set; leave already-set fields untouched.
-                    tx.execute(
-                        "UPDATE sessions SET worktree = COALESCE(worktree, ?2),
-                         omp_session_id = COALESCE(omp_session_id, ?3),
-                         transcript_path = COALESCE(transcript_path, ?4)
-                         WHERE id = ?1",
-                        params![
-                            live_id.as_str(),
-                            req.worktree,
-                            req.omp_session_id,
-                            req.transcript_path
-                        ],
-                    )
-                    .map_err(map_session_write_err)?;
+                    // Same conversation: session facts are insert-only, so return the live row unchanged.
                     (load_session_view_conn(&tx, &live_id)?, None, Vec::new())
                 }
             }
@@ -323,11 +275,6 @@ pub fn register_session(
                     ],
                 )
                 .map_err(map_session_write_err)?;
-                tx.execute(
-                    "UPDATE agent_state SET present = 1, current_session_id = ?2 WHERE agent_id = ?1",
-                    params![agent.id.as_str(), new_id.as_str()],
-                )
-                .map_err(internal)?;
                 if agent.kind == AgentKind::Pilot
                     && let Some(fid) = agent.flight_id.as_deref()
                 {

@@ -21,7 +21,7 @@ function truncateCodePoints(text: string, maxChars: number): { text: string; tru
 
 /** Subscribes a main controller or pilot session to omp's automatic compaction events and saves summaries to the tower. */
 export function registerCompactionCheckpoints(s: AirportSession): void {
-	const { pi, space, self, role, store, value } = s;
+	const { pi, space, role, store, value } = s;
 	let pending: PendingAutoCompaction | undefined;
 
 	pi.on("auto_compaction_start", (event, ctx) => {
@@ -62,7 +62,6 @@ export function registerCompactionCheckpoints(s: AirportSession): void {
 
 		const rawShort = (entry.shortSummary ?? event.result.shortSummary ?? "").trim().toWellFormed();
 		const firstKept = (entry.firstKeptEntryId ?? event.result.firstKeptEntryId ?? "").trim() || undefined;
-		const ompSessionId = ctx.sessionManager?.getSessionId?.()?.trim() || undefined;
 		const rawTokensBefore = entry.tokensBefore ?? event.result.tokensBefore;
 		if (typeof rawTokensBefore !== "number" || !Number.isFinite(rawTokensBefore)) return;
 		const rawTokensAfter = entry.tokensAfter;
@@ -76,9 +75,7 @@ export function registerCompactionCheckpoints(s: AirportSession): void {
 		const summaryTruncated = summaryCut.truncated || shortCut.truncated;
 		const flightId = value("AIRPORT_FLIGHT_ID");
 		const req: CreateCompactionCheckpointRequest = {
-			session_key: self,
 			...(role === "flight" && /^fl_[0-9a-f]{16}$/.test(flightId) ? { flight_id: flightId } : {}),
-			...(ompSessionId ? { omp_session_id: ompSessionId } : {}),
 			compaction_entry_id: compactionEntryId,
 			...(firstKept ? { first_kept_entry_id: firstKept } : {}),
 			reason: captured.reason,

@@ -14,5 +14,11 @@ pub mod sessions_format;
 pub mod text;
 pub mod transcripts;
 
+pub use copies::{
+    CheckoutStatus, ControllerCheckout, ControllerCheckoutState, DefaultBranchTarget,
+    ResetCheckoutError, ResetCheckoutOutcome, check_controller_checkout, controller_checkout_path,
+    inspect_checkout_status, make_controller_checkout, read_checkout_head,
+    reset_controller_checkout, try_fetch_default_branch,
+};
 pub use herdr::*;
 pub use host::{Clock, Env, ProcessEnv, SystemClock, env_of, user_home_dir, user_home_from_env};

@@ -10,7 +10,6 @@ import {
 	createClient,
 	DeliveryError,
 	type FetchLike,
-	NotImplementedError,
 	PlanError,
 	readUrlFile,
 	ScratchpadError,
@@ -179,27 +178,6 @@ describe("http client", () => {
 		expect(dirReads).toBe(1);
 	}, 10_000);
 
-	test("501 not_implemented responses throw NotImplementedError with method and path", async () => {
-		const client = createClient({
-			baseUrl: "http://127.0.0.1:1",
-			fetch: async () => Response.json({ error: "not_implemented", message: "not implemented in this stage" }, { status: 501 }),
-		});
-
-		let caught: unknown;
-		try {
-			await client.tickets.list();
-		} catch (error) {
-			caught = error;
-		}
-		expect(caught).toBeInstanceOf(NotImplementedError);
-		expect(caught).toBeInstanceOf(ClientError);
-		const err = caught as NotImplementedError;
-		expect(err.status).toBe(501);
-		expect(err.code).toBe("not_implemented");
-		expect(err.method).toBe("GET");
-		expect(err.path).toBe("/api/v1/tickets");
-	});
-
 	test("non-JSON error responses and network failures map to ClientError", async () => {
 		const badJson = createClient({
 			baseUrl: "http://127.0.0.1:1",
@@ -230,7 +208,7 @@ describe("http client", () => {
 		["tickets -> TicketError", (c: AirportClient) => c.tickets.list(), TicketError],
 		["scratchpad -> ScratchpadError", (c: AirportClient) => c.scratchpad.list("t1"), ScratchpadError],
 		["plans -> PlanError", (c: AirportClient) => c.plans.getByFlight("fl_0000000000000001"), PlanError],
-	])("maps non-501 errors to domain subclass (%s)", async (_name, call, ExpectedError) => {
+	])("maps errors to domain subclass (%s)", async (_name, call, ExpectedError) => {
 		const client = createClient({
 			baseUrl: "http://127.0.0.1:1",
 			fetch: async () =>

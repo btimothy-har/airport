@@ -160,8 +160,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/messages", () => {
 		const sub = path.join(crafted, "sub");
 		fs.mkdirSync(sub, { recursive: true });
 		fs.mkdirSync(path.join(crafted, ".git"), { recursive: true });
-		expect((await api(srv, pilotA, "POST", `/api/v1/towers/${towerId}/sessions`, { key: `${towerId}/owl-1@t1`, terminal: "t1", worktree: crafted })).status).toBe(201);
-		expect((await api(srv, pilotB, "POST", `/api/v1/towers/${towerId}/sessions`, { key: `${towerId}/wren-2@t2`, terminal: "t2", worktree: sub })).status).toBe(201);
+		expect((await api(srv, pilotA, "POST", `/api/v1/towers/${towerId}/sessions`, { terminal: "t1", worktree: crafted })).status).toBe(201);
+		expect((await api(srv, pilotB, "POST", `/api/v1/towers/${towerId}/sessions`, { terminal: "t2", worktree: sub })).status).toBe(201);
 		const res = await api<Err>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: owl.id, text: "ping" });
 		expect(res.status).toBe(409);
 		expect(res.body.message).toContain("shares its worktree");

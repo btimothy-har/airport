@@ -110,24 +110,16 @@ macro_rules! actor_display_sql {
             ".tower_id",
             " ELSE ",
             $a,
-            ".tower_id || '/' || COALESCE(",
+            ".tower_id || '/' || ",
             $f,
-            ".callsign, '') || '@' || COALESCE(",
+            ".callsign || '@' || ",
             $st,
-            ".terminal, '')",
+            ".terminal",
             " END END"
         )
     };
 }
 pub(crate) use actor_display_sql;
-
-pub(crate) const HOLDER_DISPLAY_SQL: &str = "
-    CASE t.holder_kind
-        WHEN 'human' THEN 'human'
-        WHEN 'controller' THEN 'controller:' || ha.tower_id
-        WHEN 'flight' THEN hf.tower_id || '/' || hf.callsign || '@' || COALESCE(hast.terminal, '')
-        ELSE NULL
-    END";
 
 pub(crate) const TICKET_SELECT: &str = concat!(
     "t.id, t.place_key, t.title, t.body, t.state, t.rank, ",
@@ -135,11 +127,11 @@ pub(crate) const TICKET_SELECT: &str = concat!(
     ", CASE t.holder_kind
         WHEN 'human' THEN 'human'
         WHEN 'controller' THEN 'controller:' || ha.tower_id
-        WHEN 'flight' THEN hf.tower_id || '/' || hf.callsign || '@' || COALESCE(hast.terminal, '')
+        WHEN 'flight' THEN hf.tower_id || '/' || hf.callsign || '@' || hast.terminal
         ELSE NULL
     END,
     t.holder_kind,
-    t.holding_flight_id,
+    ha.flight_id,
     t.holding_agent_id,
     ha.tower_id,
     af.callsign,
@@ -158,13 +150,13 @@ pub(crate) const TICKET_FROM: &str = "
     LEFT JOIN flights ff ON ff.id = fa.flight_id
     LEFT JOIN agents ha ON ha.id = t.holding_agent_id
     LEFT JOIN agent_state hast ON hast.agent_id = ha.id
-    LEFT JOIN flights hf ON hf.id = t.holding_flight_id
+    LEFT JOIN flights hf ON hf.id = ha.flight_id
     LEFT JOIN flights af ON af.id = t.assigned_flight_id";
 
 pub(crate) const UPDATE_SELECT: &str = concat!(
     "u.id, u.ticket_id, u.state, u.kind, ",
     actor_display_sql!("u.author_kind", "ua", "uf", "uast"),
-    ", u.text, u.closed_as, u.at"
+    ", ua.flight_id, ua.tower_id, u.text, u.closed_as, u.at"
 );
 
 pub(crate) const UPDATE_FROM: &str = "
@@ -216,17 +208,15 @@ pub(crate) fn row_to_stored_ticket(r: &rusqlite::Row<'_>) -> rusqlite::Result<St
     })
 }
 
-pub(crate) fn caller_holder_cols(caller: &CallerScope) -> (HolderKind, Option<&str>, Option<&str>) {
+pub(crate) fn caller_holder_cols(caller: &CallerScope) -> (HolderKind, Option<&str>) {
     match caller.role {
-        TokenRole::Human => (HolderKind::Human, None, None),
+        TokenRole::Human => (HolderKind::Human, None),
         TokenRole::Controller => (
             HolderKind::Controller,
-            None,
             caller.agent_id.as_ref().map(AgentId::as_str),
         ),
         TokenRole::Pilot => (
             HolderKind::Flight,
-            caller.flight_id.as_ref().map(FlightId::as_str),
             caller.agent_id.as_ref().map(AgentId::as_str),
         ),
     }
@@ -341,7 +331,6 @@ pub fn resolve_caller(
 }
 
 /// Resolves an open flight for assignment by its opaque `FlightId`.
-/// Works even when the flight has no terminal recorded.
 pub(crate) fn resolve_open_flight_by_id(
     conn: &Connection,
     caller_tower_id: Option<&str>,
@@ -412,7 +401,7 @@ pub(crate) fn load_tower_status_tickets(
 ) -> Result<Vec<TowerStatusTicketRow>, StoreError> {
     let mut stmt = conn
         .prepare(
-            "SELECT t.id, t.title, t.state, t.holder_kind IS NOT NULL, t.holding_flight_id,
+            "SELECT t.id, t.title, t.state, t.holder_kind IS NOT NULL, ha.flight_id,
                     t.assigned_flight_id, af.callsign, t.place_key
              FROM tickets t
              LEFT JOIN agents ha ON ha.id = t.holding_agent_id

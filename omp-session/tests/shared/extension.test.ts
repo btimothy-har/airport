@@ -137,7 +137,7 @@ describe("roles", () => {
 		expect(line(flight!, "label")).toContain("sets the labels of a ticket of your place");
 	});
 
-	test("a controller handles session start and switch, turn preparation, turn ends and shutdown; a flight handles start, switch (two), turn preparation, tool calls, the messages omp starts and shutdown", async () => {
+	test("a controller handles session start and switch, turn preparation, tool calls/results, turn ends and shutdown; a flight handles start, switch (two), turn preparation, tool calls, the messages omp starts and shutdown", async () => {
 		const handled = (rig: Rig): Record<string, number> => Object.fromEntries([...rig.handlers].map(([event, list]) => [event, list.length]));
 		// The first start handler of each names the session.
 		expect(handled(await boot(CONTROLLER_ENV))).toEqual({
@@ -145,7 +145,9 @@ describe("roles", () => {
 			session_start: 3,
 			before_agent_start: 1,
 			session_shutdown: 2,
-			agent_end: 1,
+			agent_end: 2,
+			tool_call: 1,
+			tool_result: 1,
 			auto_compaction_start: 1,
 			session_compact: 1,
 			auto_compaction_end: 1,
@@ -241,8 +243,8 @@ describe("the environment", () => {
 		for (const name of ROLE_VARS) process.env[name] = name === "AIRPORT_ROLE" ? "controller" : "changed";
 		await flight.fire("session_start");
 		const sessionName = `${flight.space}/a@t7`;
-		const sessions = await flight.server!.admin.agents.listSessions(flight.space, sessionName);
-		expect(sessions.find(s => s.key === sessionName)).toMatchObject({ key: sessionName, terminal: "t7", worktree: flight.dir, omp_session_id: "omp-1" });
+		const flightId = (await flight.server!.admin.agents.listFlights(flight.space)).find(f => f.callsign === "a")!.id;
+		expect((await flight.server!.admin.agents.listSessions(flight.space, { flight_id: flightId })).at(-1)).toMatchObject({ key: sessionName, terminal: "t7", worktree: flight.dir, omp_session_id: "omp-1" });
 		expect(await flight.run("ticket", { op: "file", title: "t", text: "b" })).toEqual({ text: "filed #1: the controller decides when it is ready" });
 		expect((await flight.server!.admin.tickets.get(1)).ticket).toMatchObject({ place_key: ALPHA.main, place_label: "alpha", filed_by: sessionName });
 		await flight.server!.admin.tickets.postUpdate(1, { state: "ready", text: "" });

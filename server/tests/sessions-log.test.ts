@@ -157,11 +157,7 @@ describe("append-only sessions log, omp uniqueness, and condition ack resets", (
 			body: JSON.stringify({ agent_id: f2.pilot_agent_id, terminal: "t2", run_id: "r2a", omp_session_id: "omp-1" }),
 		});
 		expect(ompConflict.status).toBe(409);
-		// PATCH omp_session_id collision against another live session also returns 409 (B7).
 		const jh = { ...bearer(token), "content-type": "application/json" };
-		const s2f2 = (await (await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, { method: "POST", headers: jh, body: JSON.stringify({ agent_id: f2.pilot_agent_id, terminal: "t2", run_id: "r2b", omp_session_id: "omp-2" }) })).json()) as SessionView;
-		expect((await fetch(`${url}/api/v1/towers/${tower.id}/sessions/${s2f2.id}`, { method: "PATCH", headers: jh, body: JSON.stringify({ omp_session_id: "omp-1" }) })).status).toBe(409);
-
 		// Put falcon-11 into a real `held` condition, ack it, then same-run re-register (run_id: "r1") keeps the ack (B5).
 		const f1TokFile = ((await (await fetch(`${url}/api/v1/tokens`, { method: "POST", headers: jh, body: JSON.stringify({ role: "pilot", tower_id: tower.id, flight_id: f1.id }) })).json()) as { token_file: string }).token_file;
 		const f1Jh = { ...bearer(fs.readFileSync(f1TokFile, "utf8").trim()), "content-type": "application/json" };
@@ -195,7 +191,7 @@ describe("append-only sessions log, omp uniqueness, and condition ack resets", (
 		expect(history.sessions[0]!.ended_reason).toBe("replaced");
 		expect(history.sessions[1]!.id).toBe(s2.id);
 		expect(history.sessions[1]!.ended_at).toBeNull();
-		// Once s1 ended, omp-1 can be reused by f2; re-registering ended r1 or patching s1 returns 409; DELETE /sessions returns 405.
+		// Once s1 ended, omp-1 can be reused by f2; re-registering ended r1 returns 409; DELETE /sessions returns 405.
 		expect(
 			(
 				await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, {
@@ -214,15 +210,6 @@ describe("append-only sessions log, omp uniqueness, and condition ack resets", (
 				})
 			).status,
 		).toBe(409);
-		expect(
-			(
-				await fetch(`${url}/api/v1/towers/${tower.id}/sessions/${s1.id}`, {
-					method: "PATCH",
-					headers: { ...bearer(token), "content-type": "application/json" },
-					body: JSON.stringify({ worktree: "/wt/other" }),
-				})
-			).status,
-		).toBe(409);
 		expect((await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, { method: "DELETE", headers: bearer(token) })).status).toBe(405);
 
 		// Closing f1 ends s2 with ended_reason="closed" without deleting it and clears agent present/current_session_id.
@@ -238,7 +225,7 @@ describe("append-only sessions log, omp uniqueness, and condition ack resets", (
 		expect(agAfterClose.agents[0]!.current_session_id).toBeNull();
 	});
 
-	test("enforces pilot auth on agent_id/run_id, controller:{tower} key, launch immutability, and 400 on contradictory register fields", async () => {
+	test("enforces pilot auth on agent_id, controller session key projection, and launch immutability", async () => {
 		const { url, token } = await startServer();
 		const jsonHdrs = (tok: string) => ({ ...bearer(tok), "content-type": "application/json" });
 		const tower = (await (
@@ -255,35 +242,31 @@ describe("append-only sessions log, omp uniqueness, and condition ack resets", (
 		expect(f2Res.status).toBe(201);
 		const f2 = (await f2Res.json()) as FlightRecord;
 
-		// Point #2: single controller session key spelling `controller:{tower}` (reject `{tower}/controller`).
-		expect((await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, { method: "POST", headers: jsonHdrs(token), body: JSON.stringify({ key: `${tower.id}/controller`, terminal: "ctrl-other" }) })).status).toBe(404);
-		const ctrlRes = await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, { method: "POST", headers: jsonHdrs(token), body: JSON.stringify({ key: `controller:${tower.id}`, terminal: "ctrl-other" }) });
+		const agRes = await fetch(`${url}/api/v1/towers/${tower.id}/agents`, { headers: bearer(token) });
+		const agBody = (await agRes.json()) as AgentListResponse;
+		const ctrlAgentId = agBody.agents.find(a => a.kind === "controller")!.id;
+		// Controller session registers by agent_id and projects `controller:{tower}` as its display key.
+		const ctrlRes = await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, { method: "POST", headers: jsonHdrs(token), body: JSON.stringify({ agent_id: ctrlAgentId, terminal: "ctrl-other" }) });
 		expect(ctrlRes.status).toBe(201);
 		const ctrlSess = (await ctrlRes.json()) as SessionView;
 		expect(ctrlSess.key).toBe(`controller:${tower.id}`);
-		const ctrlListed = (await (await fetch(`${url}/api/v1/towers/${tower.id}/sessions?prefix=${encodeURIComponent(`controller:${tower.id}`)}`, { headers: bearer(token) })).json()) as SessionViewListResponse;
+		const ctrlListed = (await (await fetch(`${url}/api/v1/towers/${tower.id}/sessions?agent_id=${ctrlAgentId}`, { headers: bearer(token) })).json()) as SessionViewListResponse;
 		expect(ctrlListed.sessions.map(s => s.key)).toEqual([`controller:${tower.id}`]);
 
-		// Point #6 & #7: registering `T/a@zz` uses `zz` on the session without altering launch terminal or controller launched/since.
-		const zzRes = await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, { method: "POST", headers: jsonHdrs(token), body: JSON.stringify({ key: `${tower.id}/falcon-11@zz` }) });
+		// Registering a session on terminal `zz` uses `zz` on the session without altering launch terminal or controller launched/since.
+		const zzRes = await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, { method: "POST", headers: jsonHdrs(token), body: JSON.stringify({ agent_id: f1.pilot_agent_id, terminal: "zz" }) });
 		expect(zzRes.status).toBe(201);
 		const zzSess = (await zzRes.json()) as SessionView;
 		expect(zzSess.terminal).toBe("zz");
 		expect(zzSess.key).toBe(`${tower.id}/falcon-11@zz`);
-		expect((await fetch(`${url}/api/v1/towers/${tower.id}/sessions/${zzSess.id}`, { method: "PATCH", headers: jsonHdrs(token), body: JSON.stringify({ terminal: "yy" }) })).status).toBe(404);
 		const flightsAfter = (await (await fetch(`${url}/api/v1/towers/${tower.id}/flights`, { headers: bearer(token) })).json()) as { flights: FlightRecord[] };
 		expect(flightsAfter.flights.find(f => f.id === f1.id)?.terminal).toBe("t1");
 		const towerAfter = (await (await fetch(`${url}/api/v1/towers/${tower.id}`, { headers: bearer(token) })).json()) as Tower;
 		expect(towerAfter.controller).toMatchObject({ terminal: "ctrl-launch", launched: 1000, since: 1000 });
 
-		// Point #7: mismatched agent_id+key or mismatched key terminal vs req.terminal returns 400.
-		expect((await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, { method: "POST", headers: jsonHdrs(token), body: JSON.stringify({ agent_id: f1.pilot_agent_id, key: `${tower.id}/heron-22@t2`, terminal: "t2" }) })).status).toBe(400);
-		expect((await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, { method: "POST", headers: jsonHdrs(token), body: JSON.stringify({ key: `${tower.id}/falcon-11@t1`, terminal: "t2" }) })).status).toBe(400);
-
-		// Point #1: pilot A gets 403 on POST with pilot B's agent_id and 403 on PATCH with controller's SessionId.
+		// Pilot A gets 403 on POST with pilot B's agent_id.
 		const minted = (await (await fetch(`${url}/api/v1/tokens`, { method: "POST", headers: jsonHdrs(token), body: JSON.stringify({ role: "pilot", tower_id: tower.id, flight_id: f1.id }) })).json()) as { token_file: string };
 		const pilotATok = fs.readFileSync(minted.token_file, "utf8").trim();
 		expect((await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, { method: "POST", headers: jsonHdrs(pilotATok), body: JSON.stringify({ agent_id: f2.pilot_agent_id, terminal: "t1" }) })).status).toBe(403);
-		expect((await fetch(`${url}/api/v1/towers/${tower.id}/sessions/${ctrlSess.id}`, { method: "PATCH", headers: jsonHdrs(pilotATok), body: JSON.stringify({ worktree: "/wt/hijack" }) })).status).toBe(403);
 	});
 });

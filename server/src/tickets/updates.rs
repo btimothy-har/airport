@@ -430,26 +430,25 @@ pub fn post_ticket_update(
                 } else {
                     now
                 };
-                let (hkind, hfid, haid) = caller_holder_cols(caller);
+                let (hkind, haid) = caller_holder_cols(caller);
                 tx.execute(
-                    "UPDATE tickets SET state = 'claimed', holder_kind = ?1, holding_flight_id = ?2,
-                            holding_agent_id = ?3, assigned_flight_id = NULL,
-                            claimed_at = ?4, updated_at = ?5
-                     WHERE id = ?6",
-                    params![hkind.as_str(), hfid, haid, claimed_at, now, ticket_id],
+                    "UPDATE tickets SET state = 'claimed', holder_kind = ?1,
+                            holding_agent_id = ?2, assigned_flight_id = NULL,
+                            claimed_at = ?3, updated_at = ?4
+                     WHERE id = ?5",
+                    params![hkind.as_str(), haid, claimed_at, now, ticket_id],
                 )
                 .map_err(internal)?;
             }
             TransitionAction::HolderState => {
-                let (hkind, hfid, haid) = caller_holder_cols(caller);
+                let (hkind, haid) = caller_holder_cols(caller);
                 tx.execute(
-                    "UPDATE tickets SET state = ?1, holder_kind = ?2, holding_flight_id = ?3,
-                            holding_agent_id = ?4, updated_at = ?5
-                     WHERE id = ?6",
+                    "UPDATE tickets SET state = ?1, holder_kind = ?2,
+                            holding_agent_id = ?3, updated_at = ?4
+                     WHERE id = ?5",
                     params![
                         state_to_str(req.state),
                         hkind.as_str(),
-                        hfid,
                         haid,
                         now,
                         ticket_id
@@ -459,7 +458,7 @@ pub fn post_ticket_update(
             }
             TransitionAction::Done => {
                 tx.execute(
-                    "UPDATE tickets SET state = 'done', holder_kind = NULL, holding_flight_id = NULL,
+                    "UPDATE tickets SET state = 'done', holder_kind = NULL,
                             holding_agent_id = NULL, assigned_flight_id = NULL, claimed_at = NULL,
                             updated_at = ?1
                      WHERE id = ?2",
@@ -469,7 +468,7 @@ pub fn post_ticket_update(
             }
             TransitionAction::Release { .. } => {
                 tx.execute(
-                    "UPDATE tickets SET state = 'ready', holder_kind = NULL, holding_flight_id = NULL,
+                    "UPDATE tickets SET state = 'ready', holder_kind = NULL,
                             holding_agent_id = NULL, assigned_flight_id = NULL, claimed_at = NULL,
                             updated_at = ?1,
                             rank = COALESCE(rank, (SELECT COALESCE(MAX(rank), 0) + 1 FROM tickets WHERE place_key = ?2 AND state = 'ready'))
@@ -484,7 +483,7 @@ pub fn post_ticket_update(
             TransitionAction::Close(reason) => {
                 tx.execute(
                     "UPDATE tickets SET state = 'closed', closed_as = ?1,
-                            holder_kind = NULL, holding_flight_id = NULL, holding_agent_id = NULL,
+                            holder_kind = NULL, holding_agent_id = NULL,
                             assigned_flight_id = NULL, claimed_at = NULL, updated_at = ?2
                      WHERE id = ?3",
                     params![close_to_str(reason), now, ticket_id],
@@ -613,7 +612,7 @@ pub(crate) fn release_stored_tickets_tx(
         let tid = stored.ticket.id;
         let hfid = stored.holding_flight_id.as_ref().map(FlightId::as_str);
         tx.execute(
-            "UPDATE tickets SET state = 'ready', holder_kind = NULL, holding_flight_id = NULL,
+            "UPDATE tickets SET state = 'ready', holder_kind = NULL,
                     holding_agent_id = NULL,
                     assigned_flight_id = CASE WHEN assigned_flight_id = ?4 THEN NULL ELSE assigned_flight_id END,
                     claimed_at = NULL, updated_at = ?1,

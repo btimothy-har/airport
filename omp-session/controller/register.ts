@@ -15,6 +15,7 @@ import { registerFlightTool } from "./flight-tool.ts";
 import { registerFlightplanTool } from "./flightplan-tool.ts";
 import { registerScratchpadTool } from "./scratchpad-tool.ts";
 import { registerScratchpadCommand } from "./scratchpad-command.ts";
+import { registerResetGuard } from "./reset-guard.ts";
 
 /** omp's closing block tells an agent to go on until the task is complete and to verify by running it; a controller ends its turn once its flights are started. */
 const OMP_CRITICAL = /\n*<critical>\n- Each response MUST advance the task[\s\S]*?<\/critical>/;
@@ -52,13 +53,13 @@ export function registerController(s: AirportSession): void {
 			const id = ctx.sessionManager.getSessionId();
 			if (!registered || identified !== id) {
 				const transcriptPath = ctx.sessionManager.getSessionFile?.()?.trim() || undefined;
-				await store.registerSession(space, {
-					key: self,
+				const agentId = await store.registerSession(space, {
 					terminal: ctrlTerminal,
 					runId: s.runId,
 					...(id ? { ompSessionId: id } : {}),
 					...(transcriptPath ? { transcriptPath } : {}),
 				});
+				if (agentId) s.agentId = agentId;
 				registered = true;
 				identified = id;
 			}
@@ -124,7 +125,8 @@ export function registerController(s: AirportSession): void {
 		connectStream(stream?.lastEventId);
 	};
 	const look = registerLook(s);
-	registerFlightTool(s, look);
+	const resetGuard = registerResetGuard(pi);
+	registerFlightTool(s, look, resetGuard);
 	registerFlightplanTool(s);
 	registerScratchpadTool(s);
 	pi.on("before_agent_start", async (event, ctx) => {

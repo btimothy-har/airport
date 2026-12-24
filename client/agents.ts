@@ -1,6 +1,6 @@
 import { AirportError, ClientError } from "./errors.ts";
 import { encodeSegment, type HttpClient, parseErrorResponse } from "./http.ts";
-import type { components } from "./schema.d.ts";
+import type { components, operations } from "./schema.d.ts";
 
 export type Tower = components["schemas"]["Tower"];
 export type TowerListResponse = components["schemas"]["TowerListResponse"];
@@ -41,7 +41,7 @@ export type SessionViewListResponse = components["schemas"]["SessionViewListResp
 export type SessionPresence = components["schemas"]["SessionPresence"];
 export type SessionEndedReason = components["schemas"]["SessionEndedReason"];
 export type RegisterSessionRequest = components["schemas"]["RegisterSessionRequest"];
-export type UpdateSessionRequest = components["schemas"]["UpdateSessionRequest"];
+export type ListSessionsQuery = NonNullable<operations["list_sessions"]["parameters"]["query"]>;
 export type SessionActivity = components["schemas"]["SessionActivity"];
 export type FolderClaim = components["schemas"]["FolderClaim"];
 export type FolderClaimHolder = components["schemas"]["FolderClaimHolder"];
@@ -78,9 +78,8 @@ export interface AgentsClient {
 	): Promise<FlightRecord>;
 	deleteFlight(towerId: string, flightId: string, opts?: { expectedTerminal?: string }): Promise<void>;
 
-	listSessions(towerId: string, prefix?: string): Promise<SessionView[]>;
+	listSessions(towerId: string, query?: ListSessionsQuery): Promise<SessionView[]>;
 	registerSession(towerId: string, req: RegisterSessionRequest): Promise<SessionView>;
-	updateSession(towerId: string, sessionKey: string, req: UpdateSessionRequest): Promise<SessionView>;
 
 	getControllerState(towerId: string): Promise<ControllerState>;
 	updateControllerState(towerId: string, req: UpdateControllerStateRequest): Promise<ControllerState>;
@@ -179,11 +178,11 @@ export function createAgentsClient(http: HttpClient): AgentsClient {
 			});
 		},
 
-		async listSessions(towerId, prefix) {
+		async listSessions(towerId, query) {
 			const res = await http.request<SessionViewListResponse>({
 				method: "GET",
 				path: `/api/v1/towers/${encodeSegment(towerId)}/sessions`,
-				query: { prefix },
+				query,
 				errorClass: AirportError,
 			});
 			return res.sessions;
@@ -193,15 +192,6 @@ export function createAgentsClient(http: HttpClient): AgentsClient {
 			return http.request<SessionView>({
 				method: "POST",
 				path: `/api/v1/towers/${encodeSegment(towerId)}/sessions`,
-				body: req,
-				errorClass: AirportError,
-			});
-		},
-
-		updateSession(towerId, sessionKey, req) {
-			return http.request<SessionView>({
-				method: "PATCH",
-				path: `/api/v1/towers/${encodeSegment(towerId)}/sessions/${encodeSegment(sessionKey)}`,
 				body: req,
 				errorClass: AirportError,
 			});
@@ -277,7 +267,7 @@ export function createAgentsClient(http: HttpClient): AgentsClient {
 				throw new AirportError(text || "folder is already claimed", 409, "folder_claimed");
 			}
 			if (!res.ok) {
-				throw await parseErrorResponse(res, "POST", path, AirportError);
+				throw await parseErrorResponse(res, AirportError);
 			}
 			try {
 				return (await res.json()) as FolderClaim;

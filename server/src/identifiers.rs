@@ -48,8 +48,8 @@ pub fn validate_terminal_key(label: &str, raw: &str) -> Result<(), String> {
 }
 
 /// Validates a canonical folder `place_key`: rejects control characters, empty input,
-/// leading or trailing whitespace, the legacy `folder:` prefix, relative paths, trailing
-/// slashes, unnormalised segments (`//`, `.`, `..`), and any `.git` path segment.
+/// leading or trailing whitespace, relative paths, trailing slashes, unnormalised segments
+/// (`//`, `.`, `..`), and any `.git` path segment.
 pub fn validate_place_key(label: &str, raw: &str) -> Result<String, String> {
     if raw.chars().any(char::is_control) {
         return Err(format!("{label} must not contain control characters"));
@@ -61,9 +61,6 @@ pub fn validate_place_key(label: &str, raw: &str) -> Result<String, String> {
         return Err(format!(
             "{label} must not have leading or trailing whitespace"
         ));
-    }
-    if raw.starts_with("folder:") {
-        return Err(format!("{label} must not use the legacy 'folder:' prefix"));
     }
     if !raw.starts_with('/') {
         return Err(format!("{label} must be an absolute path"));
@@ -170,6 +167,18 @@ pub fn is_agent_id_shape(raw: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// Validates that `raw` is a server-minted `AgentId` (`ag_` + 16 lowercase hex chars),
+/// returning `StoreError::BadRequest` otherwise.
+pub fn parse_agent_id(raw: &str) -> Result<airport_protocol::AgentId, crate::store::StoreError> {
+    if is_agent_id_shape(raw) {
+        Ok(airport_protocol::AgentId::new(raw))
+    } else {
+        Err(crate::store::StoreError::BadRequest(format!(
+            "'{raw}' is not an agent id (ag_ and 16 hex digits)"
+        )))
+    }
+}
+
 /// Mints a globally unique session run identity (`run_` + 16 lowercase hex digits).
 pub fn mint_session_id() -> Result<airport_protocol::SessionId, crate::store::StoreError> {
     let mut bytes = [0u8; 8];
@@ -190,6 +199,20 @@ pub fn is_session_id_shape(raw: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// Validates that `raw` is a server-minted `SessionId` (`run_` + 16 lowercase hex chars),
+/// returning `StoreError::BadRequest` otherwise.
+pub fn parse_session_id(
+    raw: &str,
+) -> Result<airport_protocol::SessionId, crate::store::StoreError> {
+    if is_session_id_shape(raw) {
+        Ok(airport_protocol::SessionId::new(raw))
+    } else {
+        Err(crate::store::StoreError::BadRequest(format!(
+            "'{raw}' is not a session id (run_ and 16 hex digits)"
+        )))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{validate_place_key, validate_tower_identifier};
@@ -197,7 +220,7 @@ mod tests {
     fn accepts_valid_normalised_folder_paths() {
         for (raw, expected) in [
             ("/work/repo", "/work/repo"),
-            ("/work/monorepo/packages/app", "/work/monorepo/packages/app"),
+            ("/work/app/packages/web", "/work/app/packages/web"),
             ("/work/my.project", "/work/my.project"),
             ("/work/site.git", "/work/site.git"),
         ] {
@@ -210,7 +233,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_and_legacy_place_keys() {
+    fn rejects_invalid_place_keys() {
         for (case, raw, expected_fragment) in [
             ("empty", "", "place_key must be non-empty"),
             ("whitespace only", "   ", "place_key must be non-empty"),
@@ -227,7 +250,7 @@ mod tests {
             ("newline", "/work/repo\n", "control characters"),
             ("nul byte", "/work/\0repo", "control characters"),
             ("tab", "/work/\trepo", "control characters"),
-            ("legacy folder prefix", "folder:/work/notes", "folder:"),
+            ("folder prefix", "folder:/work/notes", "absolute path"),
             ("bare name", "repo-a", "absolute path"),
             ("relative path", "work/repo", "absolute path"),
             ("dot relative", "./repo", "absolute path"),

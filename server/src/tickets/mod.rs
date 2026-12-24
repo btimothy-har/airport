@@ -1,5 +1,6 @@
 pub(crate) mod actors;
 pub mod contract;
+pub(crate) mod filters;
 pub(crate) mod links;
 #[cfg(test)]
 mod links_tests;

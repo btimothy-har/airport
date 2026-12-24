@@ -380,6 +380,9 @@ impl<T: Transport, C: Clock> HttpClient<T, C> {
 }
 
 fn classify_transport_error(err: ureq::Error) -> TransportError {
+    if matches!(&err, ureq::Error::Timeout(_)) {
+        return TransportError::Fatal(ClientError::new(0, "timeout", err.to_string()));
+    }
     if let ureq::Error::Io(io_err) = &err
         && io_err.kind() == io::ErrorKind::ConnectionRefused
     {
@@ -389,11 +392,7 @@ fn classify_transport_error(err: ureq::Error) -> TransportError {
 }
 
 pub fn parse_error_response(status: u16, reason: &str, body: &str) -> ClientError {
-    let mut code = if status == 501 {
-        "not_implemented".to_string()
-    } else {
-        "http_error".to_string()
-    };
+    let mut code = "http_error".to_string();
     let mut message = if reason.is_empty() {
         format!("HTTP {status}")
     } else {
@@ -403,8 +402,7 @@ pub fn parse_error_response(status: u16, reason: &str, body: &str) -> ClientErro
     if !body.is_empty() {
         match serde_json::from_str::<serde_json::Value>(body) {
             Ok(val) => {
-                if status != 501
-                    && let Some(err) = val.get("error").and_then(serde_json::Value::as_str)
+                if let Some(err) = val.get("error").and_then(serde_json::Value::as_str)
                     && !err.is_empty()
                 {
                     code = err.to_string();
@@ -733,15 +731,6 @@ mod tests {
             parse_error_response(400, "Bad Request", r#"{"error":"bad_input","message":42}"#);
         assert_eq!(bad_msg_type.code, "bad_input");
         assert!(!bad_msg_type.message.is_empty());
-
-        let e501 = parse_error_response(
-            501,
-            "Not Implemented",
-            r#"{"error":"x","message":"not yet"}"#,
-        );
-        assert_eq!(e501.status, 501);
-        assert_eq!(e501.code, "not_implemented");
-        assert_eq!(e501.message, "not yet");
 
         let eplain = parse_error_response(502, "Bad Gateway", "upstream down");
         assert_eq!(eplain.code, "http_error");

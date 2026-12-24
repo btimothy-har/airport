@@ -188,7 +188,6 @@ export async function setupFlight(
 	const ctrlAgentId = ctrlAgents[0]!.id;
 	const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: putFl.body.id })).token;
 	expect((await api(srv, pilot, "POST", `/api/v1/towers/${tower.id}/sessions`, {
-		key: `${tower.id}/owl-1@t1`,
 		terminal: "t1",
 		worktree: wt,
 		omp_session_id: "omp-owl-1",
@@ -231,22 +230,24 @@ export function mutatePlanDoc(home: string, planId: number, fn: (doc: Record<str
 	const db = new Database(path.join(home, "airport.db"));
 	try {
 		const planRow = db.query("SELECT state FROM plans WHERE id = ?").get(planId) as { state: string };
-		const stepRows = db.query("SELECT id, state, start_tree, check_state_json FROM steps WHERE plan_id = ? ORDER BY position ASC")
-			.all(planId) as Array<{ id: string; state: string; start_tree: string | null; check_state_json: string | null }>;
+		const stepRows = db.query("SELECT id, state, start_tree, check_state_json, checker_agent_id FROM steps WHERE plan_id = ? ORDER BY position ASC")
+			.all(planId) as Array<{ id: string; state: string; start_tree: string | null; check_state_json: string | null; checker_agent_id: string | null }>;
 		const steps: Array<Record<string, unknown>> = stepRows.map(s => ({
 			id: s.id,
 			state: s.state,
 			...(s.start_tree !== null ? { start_tree: s.start_tree } : {}),
 			...(s.check_state_json !== null ? { check_state: JSON.parse(s.check_state_json) } : {}),
+			...(s.checker_agent_id !== null ? { checker_agent_id: s.checker_agent_id } : {}),
 		}));
 		const doc: Record<string, unknown> = { state: planRow.state, steps };
 		fn(doc);
 		db.query("UPDATE plans SET state = ? WHERE id = ?").run(doc.state as string, planId);
 		for (const s of steps) {
-			db.query("UPDATE steps SET state = ?, start_tree = ?, check_state_json = ? WHERE plan_id = ? AND id = ?").run(
+			db.query("UPDATE steps SET state = ?, start_tree = ?, check_state_json = ?, checker_agent_id = ? WHERE plan_id = ? AND id = ?").run(
 				s.state as string,
 				(s.start_tree as string | undefined) ?? null,
 				s.check_state ? JSON.stringify(s.check_state) : null,
+				(s.checker_agent_id as string | undefined) ?? null,
 				planId,
 				s.id as string,
 			);

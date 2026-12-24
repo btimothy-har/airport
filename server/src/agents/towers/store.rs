@@ -2,8 +2,8 @@ use crate::agents::flights::{InboxCondition, InboxConditionEntry, store::list_fl
 use crate::agents::identities::store::ensure_controller_agent_tx;
 use crate::agents::sessions::{SessionActivity, SessionPresence};
 use crate::agents::towers::contract::{
-    ControllerInboxResponse, EndTowerResponse, FolderClaim, FolderClaimHolder,
-    ScrubContextResponse, Tower, TowerStatusFlight, TowerStatusPlanSummary, TowerStatusQueue,
+    ControllerInboxResponse, FolderClaim, FolderClaimHolder, ScrubContextResponse, Tower,
+    TowerCreatedEventData, TowerStatusFlight, TowerStatusPlanSummary, TowerStatusQueue,
     TowerStatusResponse, TowerStatusTicketRef, UpdateTowerRequest,
 };
 use crate::contract::{EventType, ServerEvent, ServerEventData};
@@ -222,7 +222,7 @@ pub fn create_tower(
             EventType::TowerCreated,
             Some(tower.id.clone()),
             at,
-            ServerEventData::TowerCreated(tower.clone()),
+            ServerEventData::TowerCreated(TowerCreatedEventData::from(&tower)),
         )?;
         tx.commit().map_err(internal)?;
         let _ = events_tx.send(event);
@@ -344,90 +344,6 @@ pub fn update_tower(
     })
 }
 
-pub struct EndTowerResult {
-    pub response: EndTowerResponse,
-    pub revoked_tokens: Vec<(String, Option<String>)>,
-}
-
-pub fn end_tower(
-    store: &Store,
-    events_tx: &broadcast::Sender<ServerEvent>,
-    tower_id: &str,
-) -> Result<EndTowerResult, StoreError> {
-    let select_sql = format!("{TOWER_SELECT} WHERE t.id = ?1");
-    let cfg = store.cfg();
-    store.with_conn(|conn| {
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(internal)?;
-        let Some(existing) = tx
-            .query_row(&select_sql, params![tower_id], row_to_tower)
-            .optional()
-            .map_err(internal)?
-        else {
-            return Err(StoreError::NotFound(format!("tower '{tower_id}' not found")));
-        };
-        if existing.ended_at.is_some() {
-            return Ok(EndTowerResult {
-                response: EndTowerResponse { tower: existing, ended: false, released_tickets: Vec::new() },
-                revoked_tokens: Vec::new(),
-            });
-        }
-        let flight_count: i64 = tx
-            .query_row(
-                "SELECT COUNT(*) FROM flights f JOIN flight_state fs ON fs.flight_id = f.id WHERE f.tower_id = ?1 AND fs.status = 'open'",
-                params![tower_id],
-                |r| r.get(0),
-            )
-            .map_err(internal)?;
-        if flight_count > 0 {
-            return Err(StoreError::Conflict(format!(
-                "tower '{tower_id}' still has {flight_count} flight(s): close them before ending the tower"
-            )));
-        }
-
-        let now = now_ms();
-        tx.execute("UPDATE tower_state SET ended_at = ?2, workspace_id = NULL WHERE tower_id = ?1", params![tower_id, now])
-            .map_err(internal)?;
-        tx.execute("DELETE FROM folder_claims WHERE tower_id = ?1", params![tower_id]).map_err(internal)?;
-        let revoked_tokens = crate::auth::store::revoke_tower_tokens_tx(&tx, tower_id, now)?;
-        tx.execute(
-            "UPDATE sessions
-             SET ended_at = ?2, ended_reason = 'tower_ended'
-             WHERE ended_at IS NULL
-               AND agent_id IN (SELECT id FROM agents WHERE tower_id = ?1)",
-            params![tower_id, now],
-        )
-        .map_err(internal)?;
-        tx.execute(
-            "UPDATE agent_state
-             SET present = 0, current_session_id = NULL, tab = NULL,
-                 since = CASE WHEN present = 1 THEN ?2 ELSE since END
-             WHERE agent_id IN (SELECT id FROM agents WHERE tower_id = ?1)",
-            params![tower_id, now],
-        )
-        .map_err(internal)?;
-
-        let (mut released_tickets, events) = crate::tickets::release::release_tickets_for_tower_tx(
-            &tx,
-            cfg,
-            tower_id,
-            &crate::tickets::actors::ActorRef::Human,
-            "tower ended",
-            now,
-        )?;
-        released_tickets.sort_unstable();
-
-        let updated = tx.query_row(&select_sql, params![tower_id], row_to_tower).map_err(internal)?;
-        tx.commit().map_err(internal)?;
-        for ev in events {
-            let _ = events_tx.send(ev);
-        }
-        Ok(EndTowerResult {
-            response: EndTowerResponse { tower: updated, ended: true, released_tickets },
-            revoked_tokens,
-        })
-    })
-}
-
 /// Evaluate server-owned flight conditions for a tower from current SQLite state (pure read).
 pub(crate) fn evaluate_flight_conditions(
     conn: &Connection,
@@ -439,12 +355,12 @@ pub(crate) fn evaluate_flight_conditions(
 ) -> Result<Vec<InboxConditionEntry>, StoreError> {
     let mut stmt = conn
         .prepare(
-            "SELECT f.id, f.callsign, COALESCE(past.terminal, ''), fs.launched,
+            "SELECT f.id, f.callsign, past.terminal, fs.launched,
                     CASE
-                        WHEN past.present = 1 THEN 'live'
+                        WHEN EXISTS (SELECT 1 FROM sessions s WHERE s.agent_id = pa.id AND s.ended_at IS NULL) THEN 'live'
                         WHEN EXISTS (
                             SELECT 1 FROM sessions s
-                            WHERE s.agent_id = pa.id AND s.terminal IS past.terminal
+                            WHERE s.agent_id = pa.id AND s.terminal = past.terminal
                         ) THEN 'ended'
                         ELSE NULL
                     END AS presence,
@@ -455,8 +371,9 @@ pub(crate) fn evaluate_flight_conditions(
                             ELSE t.updated_at
                         END)
                         FROM tickets t
+                        LEFT JOIN agents ha ON ha.id = t.holding_agent_id
                         WHERE (t.state IN ('claimed', 'blocked')
-                               AND t.holding_flight_id = f.id)
+                              AND ha.flight_id = f.id)
                            OR (t.place_key = ?2
                                AND t.state = 'ready'
                                AND t.holder_kind IS NULL
@@ -615,10 +532,9 @@ pub(crate) fn read_tower_status_conn(
 
     let controller_presence = conn
         .query_row(
-            "SELECT ast.present,
+            "SELECT EXISTS(SELECT 1 FROM sessions s WHERE s.agent_id = ca.id AND s.ended_at IS NULL),
                     EXISTS(SELECT 1 FROM sessions s WHERE s.agent_id = ca.id)
              FROM agents ca
-             JOIN agent_state ast ON ast.agent_id = ca.id
              WHERE ca.tower_id = ?1 AND ca.kind = 'controller'",
             params![tower_id],
             |r| Ok((r.get::<_, i64>(0)? != 0, r.get::<_, i64>(1)? != 0)),
@@ -995,8 +911,10 @@ pub fn list_folder_claims(
         Some(key) => {
             let found = conn
                 .query_row(
-                    "SELECT place_key, tower_id, token_id, claimed_at
-                     FROM folder_claims WHERE place_key = ?1",
+                    "SELECT t.place_key, c.tower_id, c.token_id, c.claimed_at
+                     FROM folder_claims c
+                     JOIN towers t ON t.id = c.tower_id
+                     WHERE t.place_key = ?1",
                     params![key],
                     row_to_claim,
                 )
@@ -1007,8 +925,10 @@ pub fn list_folder_claims(
         None => {
             let mut stmt = conn
                 .prepare(
-                    "SELECT place_key, tower_id, token_id, claimed_at
-                     FROM folder_claims ORDER BY claimed_at ASC, place_key ASC",
+                    "SELECT t.place_key, c.tower_id, c.token_id, c.claimed_at
+                     FROM folder_claims c
+                     JOIN towers t ON t.id = c.tower_id
+                     ORDER BY c.claimed_at ASC, t.place_key ASC",
                 )
                 .map_err(internal)?;
             stmt.query_map([], row_to_claim)
@@ -1043,8 +963,11 @@ pub fn claim_folder(
         let place_key = tower_place_key(&tx, tower_id)?;
         let existing = tx
             .query_row(
-                "SELECT c.place_key, c.tower_id, c.token_id, c.claimed_at, ts.workspace_id
-                 FROM folder_claims c JOIN tower_state ts ON ts.tower_id = c.tower_id WHERE c.place_key = ?1",
+                "SELECT t.place_key, c.tower_id, c.token_id, c.claimed_at, ts.workspace_id
+                 FROM folder_claims c
+                 JOIN towers t ON t.id = c.tower_id
+                 JOIN tower_state ts ON ts.tower_id = c.tower_id
+                 WHERE t.place_key = ?1",
                 params![place_key],
                 |r| Ok((row_to_claim(r)?, r.get(4)?)),
             )
@@ -1067,14 +990,9 @@ pub fn claim_folder(
             claimed_at: now_ms(),
         };
         tx.execute(
-            "INSERT INTO folder_claims (place_key, tower_id, token_id, claimed_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![
-                claim.place_key,
-                claim.tower_id,
-                claim.token_id,
-                claim.claimed_at
-            ],
+            "INSERT INTO folder_claims (tower_id, token_id, claimed_at)
+             VALUES (?1, ?2, ?3)",
+            params![claim.tower_id, claim.token_id, claim.claimed_at],
         )
         .map_err(internal)?;
         tx.commit().map_err(internal)?;

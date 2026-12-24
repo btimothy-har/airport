@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use airport_machine::copies::{CopyContext, RandomUuid, Repo, WorkingCopy, remove_copy};
-use airport_machine::flight_state::{flight_session_key, flight_session_prefix};
 use airport_machine::host::{ProcessEnv, SystemClock, user_home_from_env};
 use airport_machine::run::SystemRunner;
 use airport_machine::transcripts::{omp_sessions_folder, session_files};
@@ -99,27 +98,23 @@ pub async fn close_flight(
         }
     }
 
-    let key = flight_session_key(&tower.id, &flight.callsign, &flight.terminal);
-    let prefix = flight_session_prefix(&tower.id, &flight.callsign);
-    let omp_id = sessions_store::list_sessions(&state.store, &tower.id, Some(&prefix))
-        .ok()
-        .and_then(|rows| {
-            let own: Vec<_> = rows
-                .into_iter()
-                .filter(|r| r.agent_id == flight.pilot_agent_id)
-                .collect();
-            own.iter()
-                .find(|r| {
-                    r.key == key && r.omp_session_id.as_deref().is_some_and(|s| !s.is_empty())
-                })
-                .and_then(|r| r.omp_session_id.clone())
-                .or_else(|| {
-                    own.into_iter()
-                        .find_map(|r| r.omp_session_id.filter(|s| !s.is_empty()))
-                })
-        });
+    let omp_id =
+        sessions_store::list_sessions_for_agent(&state.store, &tower.id, &flight.pilot_agent_id)
+            .ok()
+            .and_then(|own| {
+                own.iter()
+                    .find(|r| {
+                        r.terminal.as_deref() == Some(flight.terminal.as_str())
+                            && r.omp_session_id.as_deref().is_some_and(|s| !s.is_empty())
+                    })
+                    .and_then(|r| r.omp_session_id.clone())
+                    .or_else(|| {
+                        own.into_iter()
+                            .find_map(|r| r.omp_session_id.filter(|s| !s.is_empty()))
+                    })
+            });
 
-    let settled = match close_store::settle_and_delete_flight(
+    let settled = match close_store::settle_and_close_flight(
         &state.store,
         &tower.id,
         &flight.id,
@@ -142,11 +137,11 @@ pub async fn close_flight(
     let _ = std::fs::remove_file(
         space_dir.join(format!("flight-{}.token-id", flight.callsign.as_str())),
     );
-    for (sess_key, run_id) in settled.ended_sessions {
+    for (agent_id, run_id) in settled.ended_sessions {
         if !run_id.is_empty() {
             state
                 .connections
-                .close_session_run(&tower.id, &sess_key, &run_id);
+                .close_session_run(&tower.id, &agent_id, &run_id);
         }
     }
     for ev in settled.events {

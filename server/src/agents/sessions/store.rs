@@ -5,7 +5,7 @@ use crate::agents::sessions::contract::{
     AgentId, RegisterSessionRequest, SessionEndedReason, SessionPresence, SessionPresenceEventData,
     SessionView,
 };
-use crate::agents::sessions::{log_store, register, resolve};
+use crate::agents::sessions::{log_store, register};
 use crate::agents::towers::TowerView;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::events::insert_event_tx;
@@ -124,12 +124,12 @@ pub(crate) fn insert_presence_event(
     )
 }
 
-pub fn list_sessions(
+pub fn list_sessions_for_agent(
     store: &Store,
     tower_id: &str,
-    prefix: Option<&str>,
+    agent_id: &AgentId,
 ) -> Result<Vec<SessionView>, StoreError> {
-    let mut rows = log_store::list_sessions(store, tower_id, None, prefix, true)?;
+    let mut rows = log_store::list_sessions(store, tower_id, Some(agent_id), None, true)?;
     rows.reverse();
     Ok(rows)
 }
@@ -145,18 +145,14 @@ pub fn register_session(
 
 pub fn check_sse_session_run(
     store: &Store,
-    tower_id: &str,
-    session_key: &str,
+    agent_id: &AgentId,
     req_run_id: Option<&str>,
 ) -> Result<Option<String>, StoreError> {
     store.with_conn(|conn| {
-        let Some(agent) = resolve::resolve_agent_by_key_conn(conn, tower_id, session_key)? else {
-            return Ok(None);
-        };
         let live_run: Option<String> = conn
             .query_row(
                 "SELECT run_id FROM sessions WHERE agent_id = ?1 AND ended_at IS NULL",
-                params![agent.id.as_str()],
+                params![agent_id.as_str()],
                 |r| r.get(0),
             )
             .optional()
@@ -165,7 +161,7 @@ pub fn check_sse_session_run(
             let has_ended: bool = conn
                 .query_row(
                     "SELECT 1 FROM sessions WHERE agent_id = ?1 LIMIT 1",
-                    params![agent.id.as_str()],
+                    params![agent_id.as_str()],
                     |_| Ok(()),
                 )
                 .optional()
@@ -201,7 +197,7 @@ pub fn attach_flight_presence(
                  JOIN agents a ON a.id = s.agent_id
                  WHERE a.tower_id = ?1 AND a.kind = 'pilot'
                  ORDER BY CASE WHEN s.ended_at IS NULL THEN 1 ELSE 0 END ASC,
-                          s.started_at ASC, s.id ASC",
+                          s.started_at ASC, s.rowid ASC",
             )
             .map_err(internal)?;
         let mut out = HashMap::new();
@@ -257,10 +253,10 @@ pub fn attach_tower_presence(
     let map: HashMap<String, SessionPresence> = store.with_conn(|conn| {
         let mut stmt = conn
             .prepare(
-                "SELECT a.tower_id, s.present,
+                "SELECT a.tower_id,
+                        EXISTS(SELECT 1 FROM sessions sess WHERE sess.agent_id = a.id AND sess.ended_at IS NULL),
                         EXISTS(SELECT 1 FROM sessions sess WHERE sess.agent_id = a.id)
                  FROM agents a
-                 JOIN agent_state s ON s.agent_id = a.id
                  WHERE a.kind = 'controller'",
             )
             .map_err(internal)?;
@@ -298,4 +294,105 @@ pub fn attach_tower_presence(
 pub fn attach_single_tower_presence(store: &Store, tower: Tower) -> Result<TowerView, StoreError> {
     let mut out = attach_tower_presence(store, vec![tower])?;
     Ok(out.pop().unwrap())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::flights::store::{close_flight, list_flights_with_closed};
+    use crate::agents::flights::upsert::create_flight;
+    use crate::agents::sessions::contract::RegisterSessionRequest;
+    use crate::agents::sessions::register::register_session_at;
+    use crate::agents::towers::CreateTowerRequest;
+    use crate::store::StoreConfig;
+    use airport_protocol::{
+        Callsign, PlaceRef, UpsertFlightRequest, WorkingCopyKind, WorkingCopyRecord,
+    };
+    use tokio::sync::broadcast;
+
+    #[test]
+    fn attach_flight_presence_breaks_same_millisecond_ties_by_insertion_order() {
+        let dir = std::env::temp_dir().join(format!("airport-presence-tie-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store =
+            Store::open_for_test(&dir.join("server.db"), &dir, StoreConfig::default()).unwrap();
+        let (tx, _) = broadcast::channel(64);
+        let tower = store
+            .create_tower(
+                CreateTowerRequest {
+                    place_key: "/work/app".into(),
+                    label: None,
+                    reports_enabled: None,
+                    workspace_id: None,
+                    space_folder: None,
+                    repo: None,
+                    controller: None,
+                },
+                &tx,
+            )
+            .unwrap();
+        let flight = create_flight(
+            &store,
+            &tx,
+            &tower.id,
+            UpsertFlightRequest {
+                callsign: Callsign::new("plover-1"),
+                title: "Tie test".into(),
+                charter: "scope".into(),
+                repo: PlaceRef {
+                    key: "/work/app".into(),
+                    label: "app".into(),
+                    main: "/work/app".into(),
+                    folder: None,
+                },
+                effort: None,
+                terminal: "t1".into(),
+                launched: 1_000,
+                copy: WorkingCopyRecord {
+                    kind: WorkingCopyKind::Full,
+                    path: "/work/wt".into(),
+                    branch: "wt/tie".into(),
+                    base: "main".into(),
+                    subfolder: None,
+                },
+            },
+            None,
+        )
+        .unwrap();
+        let fixed_now = 1_000_000;
+        let mut max_earlier_id = String::new();
+        let mut last_run = String::new();
+        for idx in 0..64 {
+            let run_id = format!("run-{idx}");
+            let (view, _, _) = register_session_at(
+                &store,
+                &tx,
+                &tower.id,
+                RegisterSessionRequest {
+                    agent_id: Some(flight.pilot_agent_id.clone()),
+                    terminal: Some("t1".into()),
+                    run_id: Some(run_id.clone()),
+                    worktree: None,
+                    omp_session_id: Some(format!("omp-{idx}")),
+                    transcript_path: None,
+                },
+                fixed_now,
+            )
+            .unwrap();
+            last_run = run_id;
+            if idx > 0 && view.id.as_str() < max_earlier_id.as_str() {
+                break;
+            }
+            if view.id.as_str() > max_earlier_id.as_str() {
+                max_earlier_id = view.id.as_str().to_string();
+            }
+        }
+        close_flight(&store, &tx, &tower.id, &flight.id, None).unwrap();
+        let flights = list_flights_with_closed(&store, &tower.id, true).unwrap();
+        let views = attach_flight_presence(&store, &tower.id, flights).unwrap();
+        assert_eq!(views[0].presence, Some(SessionPresence::Ended));
+        assert_eq!(views[0].run_id.as_deref(), Some(last_run.as_str()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

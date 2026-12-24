@@ -2,6 +2,8 @@ import { AirportError } from "./errors.ts";
 import { encodeSegment, type HttpClient } from "./http.ts";
 import type { components } from "./schema.d.ts";
 
+/** Request timeout (ms) for `openTower` (120 s fetch + 600 s setup_command + 60 s margin). */
+export const MACHINE_OPEN_TOWER_TIMEOUT_MS = 780_000;
 /** Request timeout (ms) for slow machine actions that create/remove working copies or launch/end terminals. */
 export const MACHINE_LONG_TIMEOUT_MS = 120_000;
 /** Request timeout (ms) for delivery-waiting machine actions (`send`, `assign`, `plans/{plan_id}/answer`), well above the 5 s delivery TTL + 5 s grace window. */
@@ -23,6 +25,7 @@ export type AssignFlightRequest = components["schemas"]["AssignFlightRequest"];
 export type AssignFlightResponse = components["schemas"]["AssignFlightResponse"];
 export type AnswerPlanRequest = components["schemas"]["AnswerPlanRequest"];
 export type AnswerPlanResponse = components["schemas"]["AnswerPlanResponse"];
+export type ResetControllerCheckoutResponse = components["schemas"]["ResetControllerCheckoutResponse"];
 
 export interface MachineClient {
 	openTower(req: OpenTowerRequest, opts?: { signal?: AbortSignal }): Promise<OpenTowerResponse>;
@@ -50,6 +53,8 @@ export interface MachineClient {
 		req: AnswerPlanRequest,
 		opts?: { signal?: AbortSignal },
 	): Promise<AnswerPlanResponse>;
+	/** Takes no caller `AbortSignal` and no client timeout so the request runs to completion against the server's own step bounds. */
+	resetControllerCheckout(towerId: string): Promise<ResetControllerCheckoutResponse>;
 }
 
 export function createMachineClient(http: HttpClient): MachineClient {
@@ -60,7 +65,7 @@ export function createMachineClient(http: HttpClient): MachineClient {
 				path: "/api/v1/machine/towers/open",
 				body: req,
 				signal: opts?.signal,
-				timeoutMs: MACHINE_LONG_TIMEOUT_MS,
+				timeoutMs: MACHINE_OPEN_TOWER_TIMEOUT_MS,
 				errorClass: AirportError,
 			});
 		},
@@ -141,6 +146,15 @@ export function createMachineClient(http: HttpClient): MachineClient {
 				body: req,
 				signal: opts?.signal,
 				timeoutMs: MACHINE_DELIVERY_TIMEOUT_MS,
+				errorClass: AirportError,
+			});
+		},
+
+		resetControllerCheckout(towerId) {
+			return http.request<ResetControllerCheckoutResponse>({
+				method: "POST",
+				path: `/api/v1/machine/towers/${encodeSegment(towerId)}/checkout/reset`,
+				timeoutMs: null,
 				errorClass: AirportError,
 			});
 		},

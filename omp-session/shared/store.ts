@@ -39,7 +39,7 @@ export interface SessionInbox {
 	status?: TowerStatusResponse;
 }
 
-export type DeliveryStreamOptions = Pick<EventStreamOptions, "lastEventId" | "sessionKey" | "runId" | "onEvent" | "onResync" | "onError">;
+export type DeliveryStreamOptions = Pick<EventStreamOptions, "lastEventId" | "runId" | "onEvent" | "onResync" | "onError">;
 
 export interface SessionStoreOptions {
 	/** HTTP request deadline in milliseconds (defaults to `DEFAULT_REQUEST_TIMEOUT_MS`). */
@@ -80,9 +80,9 @@ export interface SessionStore {
 	reportsOff(space: string): Promise<boolean>;
 	registerSession(
 		space: string,
-		row: { key: string; terminal: string; runId?: string; ompSessionId?: string; worktree?: string; transcriptPath?: string },
-	): Promise<string | void>;
-	sessionRow(space: string, key: string): Promise<SessionRow | undefined>;
+		row: { agentId?: string; terminal?: string; runId?: string; ompSessionId?: string; worktree?: string; transcriptPath?: string },
+	): Promise<string>;
+	sessionRow(space: string, agentId: string): Promise<SessionRow | undefined>;
 	claimFolder(space: string): Promise<void>;
 	towerStatus(space: string, opts?: { signal?: AbortSignal }): Promise<TowerStatusResponse>;
 	serverCommit(): Promise<string | undefined>;
@@ -132,7 +132,7 @@ export interface SessionStore {
 	colourLabel(space: string, name: string, colour: LabelColour): Promise<Label>;
 	closeTicket(space: string, id: number, as: CloseReason, text?: string): Promise<Ticket>;
 	labelsInUse(space: string, repos: readonly string[]): Promise<LabelInUse[]>;
-	placesFiledBy(space: string, author: string): Promise<{ key: string; label: string }[]>;
+	placesFiledBy(space: string, author?: string): Promise<{ key: string; label: string }[]>;
 
 	// Inbox & controller state
 	inbox(space: string, opts?: { includeStatus?: boolean }): Promise<SessionInbox>;
@@ -149,6 +149,7 @@ export interface SessionStore {
 	closeFlight(space: string, flightId: string): Promise<string>;
 	newFlight(space: string, req: NewFlightRequest): Promise<string>;
 	startFlight(space: string, flightId: string): Promise<string>;
+	resetControllerCheckout(space: string): Promise<string>;
 }
 
 /** Opens the session store using the server configured in the session environment. */

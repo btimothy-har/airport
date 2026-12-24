@@ -13,7 +13,7 @@ import {
 } from "../../testing/open-tower-standin.ts";
 import { cleanupTestServers, mintTokenFile, mkHome, startServer } from "../../testing/server.ts";
 import {
-	cleanupStandIns,
+	cleanupStandIns, flightAgentId,
 	hdrs,
 	isolatedEnv,
 	makeGitWorktree,
@@ -73,9 +73,9 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		const pStale = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: staleId })).token;
 		const pBare = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: bareId })).token;
 
-		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/keep-1@t-keep`, terminal: "t-keep", run_id: "r1" });
-		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/stale-1@t-stale`, terminal: "t-stale", run_id: "r1" });
-		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/bare-1@t-bare`, terminal: "t-bare", run_id: "r1" });
+		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, pKeep, { terminal: "t-keep", run_id: "r1" });
+		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, pStale, { terminal: "t-stale", run_id: "r1" });
+		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, pBare, { terminal: "t-bare", run_id: "r1" });
 
 		const makeClaimed = async (pilot: string, title: string) => {
 			const tk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, title, body: "b" }));
@@ -131,7 +131,7 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		const rivalId = await putFlight(srv, tw1, repo, "rival-1", "t-rival", wt);
 		const pHolder = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: holderId })).token;
 		const pTarget = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: targetId })).token;
-		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, pTarget, { key: `${tw1}/target-1@t-target`, terminal: "t-target", run_id: "r1", worktree: wt });
+		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, pTarget, { terminal: "t-target", run_id: "r1", worktree: wt });
 
 		const tkHeld = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, title: "held", body: "b" }));
 		await post(`${srv.url}/api/v1/tickets/${tkHeld.id}/updates`, human, { state: "ready", text: "go" });
@@ -206,10 +206,10 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		const human = srv.humanToken;
 		const tw1 = await createTower(srv, human, { place_key: repo });
 
-		await putFlight(srv, tw1, repo, "owl-1", "t-owl", wt);
-		await putFlight(srv, tw1, repo, "sentinel-1", "t-sentinel", wt);
-		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/owl-1@t-owl`, terminal: "t-owl", run_id: "r1" });
-		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/sentinel-1@t-sentinel`, terminal: "t-sentinel", run_id: "r1" });
+		const owlId = await putFlight(srv, tw1, repo, "owl-1", "t-owl", wt);
+		const sentinelId = await putFlight(srv, tw1, repo, "sentinel-1", "t-sentinel", wt);
+		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { agent_id: await flightAgentId(srv, tw1, owlId), terminal: "t-owl", run_id: "r1" });
+		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { agent_id: await flightAgentId(srv, tw1, sentinelId), terminal: "t-sentinel", run_id: "r1" });
 		// Push foreign t-owl BEFORE labelled t-sentinel; waiting on sentinel-1 proves t-owl is in TerminalTable without triggering reconcile_snapshot.
 		standIn.standIn.sendStarted("t-owl", { app: "omp", state: "blocked" }, Date.now(), { "airport.tower": tw1, "airport.flight": "other-9" });
 		standIn.standIn.sendStarted("t-sentinel", { app: "omp", state: "working" }, Date.now(), { "airport.tower": tw1, "airport.flight": "sentinel-1" });
@@ -284,15 +284,16 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		});
 		await standIn.waitConnected();
 		const backdated = Date.now() - 120_000;
-		const rival = await createTower(srv, srv.humanToken, { place_key: "/other", workspace_id: "sp-gone" });
+		const rival = await createTower(srv, srv.humanToken, { place_key: repo, workspace_id: "sp-gone" });
 		const rivalTok = await mintTokenFile(srv, { role: "controller", tower_id: rival, flight_id: null });
 		expect((await fetch(`${srv.url}/api/v1/towers/${rival}`, {
 			method: "PATCH",
 			headers: hdrs(srv.humanToken),
 			body: JSON.stringify({ controller: { terminal: "t-rival", tab: "tb-r", since: backdated, launched: backdated } }),
 		})).status).toBe(200);
+		expect((await fetch(`${srv.url}/api/v1/towers/${rival}/claim`, { method: "POST", headers: hdrs(rivalTok.token) })).status).toBe(200);
 		const db = new Database(path.join(home, "airport.db"));
-		db.run("INSERT INTO folder_claims (place_key, tower_id, token_id, claimed_at) VALUES (?, ?, ?, ?)", [repo, rival, rivalTok.tokenId, backdated]);
+		db.run("UPDATE folder_claims SET claimed_at = ? WHERE tower_id = ?", [backdated, rival]);
 		db.close();
 
 		await standIn.syncSnapshot([{ address: "t-rival", state: "live", labels: { "airport.tower": "someone-else", "airport.role": "controller" } }], 2);

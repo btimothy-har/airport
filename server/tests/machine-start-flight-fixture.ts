@@ -112,13 +112,7 @@ export function makeGitWorktree(home: string, wtName: string) {
 }
 
 export async function putFlight(
-	srv: RunningServer,
-	towerId: string,
-	repo: string,
-	id: string,
-	terminal: string,
-	copyPath: string,
-	opts: { launched?: number } = {},
+	srv: RunningServer, towerId: string, repo: string, id: string, terminal: string, copyPath: string, opts: { launched?: number } = {},
 ) {
 	const res = await fetch(`${srv.url}/api/v1/towers/${towerId}/flights`, {
 		method: "POST",
@@ -136,6 +130,12 @@ export async function putFlight(
 	});
 	expect(res.status).toBe(201);
 	return (await readJson<{ id: string }>(res)).id;
+}
+
+export async function flightAgentId(srv: RunningServer, towerId: string, flightId: string): Promise<string> {
+	const res = await fetch(`${srv.url}/api/v1/towers/${towerId}/flights`, { headers: hdrs(srv.humanToken) });
+	const body = await readJson<{ flights: Array<{ id: string; pilot_agent_id: string }> }>(res);
+	return body.flights.find(f => f.id === flightId)!.pilot_agent_id;
 }
 
 export const isolatedEnv = (home: string, extra: Record<string, string> = {}) => {

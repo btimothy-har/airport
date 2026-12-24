@@ -228,8 +228,8 @@ test("serve refuses a database of another schema version without changing its by
 	const result = Bun.spawnSync([BIN, "serve"], { env: testServerEnv(home), timeout: 2000 });
 
 	expect(result.exitCode).toBe(1);
-	expect(result.stderr.toString()).toBe(
-		"airport-server serve: this database was made by another build of the airport (schema version 18, this build uses 1): move it and its person token aside to start fresh\n",
+	expect(result.stderr.toString()).toMatch(
+		/^airport-server serve: this database was made by another build of the airport \(schema version 18, this build uses \d+\): move it and its person token aside to start fresh\n$/,
 	);
 	expect(readFileSync(dbPath)).toEqual(before);
 });
@@ -261,7 +261,7 @@ test("ending a tower enforces auth and flights, cleans state atomically, is idem
 
 	expect((await request(`/towers/${t1}/claim`, "POST", undefined, ctrl.token)).status).toBe(200);
 	expect((await patch(t1, { controller: { terminal: "p1", tab: "tab1", since: 1, launched: 1 } })).status).toBe(200);
-	expect((await request(`/towers/${t1}/sessions`, "POST", { key: `controller:${t1}`, terminal: "p1" }, ctrl.token)).status).toBe(201);
+	expect((await request(`/towers/${t1}/sessions`, "POST", { terminal: "p1" }, ctrl.token)).status).toBe(201);
 	const withFlights = await request(`/towers/${t1}/end`, "POST");
 	expect(withFlights.status).toBe(409);
 	expect(await withFlights.json()).toHaveProperty("message", `tower '${t1}' still has 1 flight(s): close them before ending the tower`);
@@ -315,7 +315,7 @@ test("ending a tower enforces auth and flights, cleans state atomically, is idem
 
 	expect((await patch(t1, { workspace_id: "x" })).status).toBe(409);
 	expect((await request(`/towers/${t1}/flights`, "POST", flightBody)).status).toBe(409);
-	expect((await request(`/towers/${t1}/sessions`, "POST", { key: `controller:${t1}`, terminal: "p1" })).status).toBe(409);
+	expect((await request(`/towers/${t1}/sessions`, "POST", { agent_id: "ag_0000000000000001", terminal: "p1" })).status).toBe(409);
 	expect((await request("/tokens", "POST", { role: "controller", tower_id: t1 })).status).toBe(409);
 	const delivery = await request("/deliveries", "POST", {
 		tower_id: t1, recipient_agent_id: "ag_0000000000000001", kind: "workspace_send_now", sender_kind: "human",

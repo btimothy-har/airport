@@ -371,9 +371,8 @@ describe("agents flights endpoints", () => {
 		expect((await putFlight(winnerFlight.id, sampleFlight("falcon-10", { terminal: "p3" }), loser)).status).toBe(409);
 		expect((await putFlight(winnerFlight.id, sampleFlight("falcon-10", { terminal: "p3" }), winner)).status).toBe(200);
 
-		// Deleting with stale expected_terminal or 'none' gets 409 and keeps the restarted record.
+		// Deleting with stale expected_terminal gets 409 and keeps the restarted record.
 		expect((await delFlight(winnerFlight.id, winner)).status).toBe(409);
-		expect((await delFlight(winnerFlight.id, "none")).status).toBe(409);
 		const kept = (await (await fetch(`${url}/api/v1/towers/${towerId}/flights`, { headers: auth })).json()) as {
 			flights: FlightRecord[];
 		};
@@ -386,124 +385,65 @@ describe("agents flights endpoints", () => {
 });
 
 describe("agents sessions endpoints", () => {
-	test("sessions enforce newest-first order, re-register preservation, literal prefix matching, terminal-matched PATCH, and forget", async () => {
+	test("sessions enforce append-only order, re-register preservation, and refuse DELETE", async () => {
 		const home = mkHome();
 		const first = await startServer(home);
 		const { url, auth } = first;
 		const { id: towerId } = await createTower(url, auth);
 
-		const register = async (key: string, terminal: string, run_id?: string) => {
+		const createFlightRec = async (callsign: string, terminal: string) => {
+			const res = await fetch(`${url}/api/v1/towers/${towerId}/flights`, {
+				method: "POST",
+				headers: { ...auth, "content-type": "application/json" },
+				body: JSON.stringify(sampleFlight(callsign, { terminal })),
+			});
+			expect(res.status).toBe(201);
+			return (await res.json()) as FlightRecord;
+		};
+
+		const register = async (agent_id: string, terminal: string, run_id?: string, extra?: Record<string, unknown>) => {
 			const res = await fetch(`${url}/api/v1/towers/${towerId}/sessions`, {
 				method: "POST",
 				headers: { ...auth, "content-type": "application/json" },
-				body: JSON.stringify({ key, terminal, ...(run_id ? { run_id } : {}) }),
+				body: JSON.stringify({ agent_id, terminal, ...(run_id ? { run_id } : {}), ...extra }),
 			});
 			expect(res.status).toBe(201);
 			return (await res.json()) as SessionRecord;
 		};
 
-		await putTestFlight(url, auth, towerId, "fix-build", { terminal: "s1" });
-		await putTestFlight(url, auth, towerId, "fixxbuild", { terminal: "s5" });
-		const s1 = await register(`${towerId}/fix-build@s1`, "s1", "r1");
-		await register(`${towerId}/fixxbuild@s5`, "s5", "r5");
-		await register(`${towerId}/fix-build@s2`, "s2", "r2");
-
-		// PATCH updates worktree and omp_session_id independently on the live session.
-		const encKey2 = encodeURIComponent(`${towerId}/fix-build@s2`);
-		const p1 = await fetch(`${url}/api/v1/towers/${towerId}/sessions/${encKey2}`, {
-			method: "PATCH",
-			headers: { ...auth, "content-type": "application/json" },
-			body: JSON.stringify({ terminal: "s2", worktree: "/tmp/wt-s2" }),
-		});
-		expect(p1.status).toBe(200);
-		expect((await p1.json()) as SessionRecord).toMatchObject({
-			key: `${towerId}/fix-build@s2`,
-			terminal: "s2",
-			worktree: "/tmp/wt-s2",
-			omp_session_id: null,
-		});
-
-		const p2 = await fetch(`${url}/api/v1/towers/${towerId}/sessions/${encKey2}`, {
-			method: "PATCH",
-			headers: { ...auth, "content-type": "application/json" },
-			body: JSON.stringify({ terminal: "s2", omp_session_id: "omp-2" }),
-		});
-		expect(p2.status).toBe(200);
-		expect((await p2.json()) as SessionRecord).toMatchObject({
+		const fixBuild = await createFlightRec("fix-build", "s1");
+		const fixxBuild = await createFlightRec("fixxbuild", "s5");
+		await register(fixBuild.pilot_agent_id, "s1", "r1");
+		await register(fixxBuild.pilot_agent_id, "s5", "r5");
+		const s2 = await register(fixBuild.pilot_agent_id, "s2", "r2", { worktree: "/tmp/wt-s2", omp_session_id: "omp-2" });
+		expect(s2).toMatchObject({
 			key: `${towerId}/fix-build@s2`,
 			terminal: "s2",
 			worktree: "/tmp/wt-s2",
 			omp_session_id: "omp-2",
 		});
 
-		// PATCH on an ended session ID returns 409 and does not overwrite.
-		const endedPatch = await fetch(`${url}/api/v1/towers/${towerId}/sessions/${encodeURIComponent(s1.id!)}`, {
-			method: "PATCH",
-			headers: { ...auth, "content-type": "application/json" },
-			body: JSON.stringify({ worktree: "/tmp/bad" }),
-		});
-		expect(endedPatch.status).toBe(409);
-
 		// Re-registering the live session preserves existing fields rather than clearing them.
-		const rereg = await register(`${towerId}/fix-build@s2`, "s2");
+		const rereg = await register(fixBuild.pilot_agent_id, "s2");
 		expect(rereg).toMatchObject({ key: `${towerId}/fix-build@s2`, terminal: "s2", worktree: "/tmp/wt-s2", omp_session_id: "omp-2" });
-		await register(`${towerId}/fix-build@s3`, "s3", "r3");
+		await register(fixBuild.pilot_agent_id, "s3", "r3");
 
-		// Prefix filter returns matching sessions in append-only (started_at ASC, id ASC) order.
-		const filtered = await fetch(
-			`${url}/api/v1/towers/${towerId}/sessions?prefix=${encodeURIComponent(`${towerId}/fix-build@`)}`,
-			{ headers: auth },
-		);
-		expect(filtered.status).toBe(200);
-		const filteredRows = ((await filtered.json()) as SessionListResponse).sessions;
-		expect(filteredRows.map((s) => s.key)).toEqual([
-			`${towerId}/fix-build@s1`,
-			`${towerId}/fix-build@s2`,
-			`${towerId}/fix-build@s3`,
-		]);
-		expect(filteredRows[1]).toMatchObject({ key: `${towerId}/fix-build@s2`, terminal: "s2", worktree: "/tmp/wt-s2", omp_session_id: "omp-2" });
-
-		// DELETE /sessions is removed (405 Method Not Allowed).
-		expect((await fetch(`${url}/api/v1/towers/${towerId}/sessions?prefix=${encodeURIComponent(`${towerId}/fix-build@`)}`, { method: "DELETE", headers: auth })).status).toBe(405);
+		// DELETE /sessions is removed (405 Method Not Allowed); invalid POST fields return 400.
 		expect((await fetch(`${url}/api/v1/towers/${towerId}/sessions`, { method: "DELETE", headers: auth })).status).toBe(405);
-		expect(
-			(
-				await fetch(`${url}/api/v1/towers/${towerId}/sessions`, {
-					method: "POST",
-					headers: { ...auth, "content-type": "application/json" },
-					body: JSON.stringify({ key: "   ", terminal: "s9" }),
-				})
-			).status,
-		).toBe(400);
-		expect(
-			(
-				await fetch(`${url}/api/v1/towers/${towerId}/sessions`, {
-					method: "POST",
-					headers: { ...auth, "content-type": "application/json" },
-					body: JSON.stringify({ key: `${towerId}/a@s9`, terminal: "   " }),
-				})
-			).status,
-		).toBe(400);
-		expect(
-			(
-				await fetch(`${url}/api/v1/towers/${towerId}/sessions/${encodeURIComponent(`${towerId}/fixxbuild@s5`)}`, {
-					method: "PATCH",
-					headers: { ...auth, "content-type": "application/json" },
-					body: JSON.stringify({ terminal: "s5", worktree: "   " }),
-				})
-			).status,
-		).toBe(400);
-		expect(
-			(
-				await fetch(`${url}/api/v1/towers/${towerId}/sessions/${encodeURIComponent(`${towerId}/fixxbuild@s5`)}`, {
-					method: "PATCH",
-					headers: { ...auth, "content-type": "application/json" },
-					body: JSON.stringify({ terminal: "s5", omp_session_id: "   " }),
-				})
-			).status,
-		).toBe(400);
+		for (const badBody of [
+			{ agent_id: "   ", terminal: "s9" },
+			{ agent_id: fixxBuild.pilot_agent_id, terminal: "   " },
+			{ agent_id: fixxBuild.pilot_agent_id, terminal: "s5", worktree: "   " },
+			{ agent_id: fixxBuild.pilot_agent_id, terminal: "s5", omp_session_id: "   " },
+		]) {
+			const bad = await fetch(`${url}/api/v1/towers/${towerId}/sessions`, {
+				method: "POST",
+				headers: { ...auth, "content-type": "application/json" },
+				body: JSON.stringify(badBody),
+			});
+			expect(bad.status, JSON.stringify(badBody)).toBe(400);
+		}
 		expect((await fetch(`${url}/api/v1/towers/missing/sessions`, { headers: auth })).status).toBe(404);
-
 		// Sessions persist across SIGKILL and restart.
 		first.proc.kill("SIGKILL");
 		await first.proc.exited;
@@ -602,7 +542,6 @@ describe("agents flights and sessions role matrix", () => {
 		const { ctrl1, ctrl2, pilot1 } = roles;
 
 		const f = { ...sampleFlight("falcon-10"), terminal: "p1" };
-		const encKey = encodeURIComponent(`${towerId}/falcon-10@p1`);
 
 		// Seed one flight and one session via controller 1 so GET/PATCH/DELETE hit real rows.
 		const putRes = await fetch(`${url}/api/v1/towers/${towerId}/flights/${roles.f1Id}`, {
@@ -612,15 +551,18 @@ describe("agents flights and sessions role matrix", () => {
 		});
 		expect(putRes.status).toBe(200);
 		const falcon = (await putRes.json()) as { pilot_agent_id: string };
-		expect(
-			(
-				await fetch(`${url}/api/v1/towers/${towerId}/sessions`, {
-					method: "POST",
-					headers: { ...pilot1, "content-type": "application/json" },
-					body: JSON.stringify({ key: `${towerId}/falcon-10@p1`, terminal: "p1" }),
-				})
-			).status,
-		).toBe(201);
+		const otherFlightRes = await fetch(`${url}/api/v1/towers/${towerId}/flights`, {
+			method: "POST",
+			headers: { ...ctrl1, "content-type": "application/json" },
+			body: JSON.stringify({ ...sampleFlight("heron-20"), terminal: "p2" }),
+		});
+		expect(otherFlightRes.status).toBe(201);
+		const otherFlight = (await otherFlightRes.json()) as { pilot_agent_id: string };
+		expect((await fetch(`${url}/api/v1/towers/${towerId}/sessions`, {
+			method: "POST",
+			headers: { ...pilot1, "content-type": "application/json" },
+			body: JSON.stringify({ terminal: "p1" }),
+		})).status).toBe(201);
 
 		const matrix: RoleCase[] = [
 			["GET flights", "GET", `/api/v1/towers/${towerId}/flights`, undefined, 401, 200, 200, 200, 403],
@@ -630,63 +572,34 @@ describe("agents flights and sessions role matrix", () => {
 				"POST session own terminal",
 				"POST",
 				`/api/v1/towers/${towerId}/sessions`,
-				{ key: `${towerId}/falcon-10@p1`, terminal: "p1" },
+				{ agent_id: falcon.pilot_agent_id, terminal: "p1" },
 				401,
 				201,
 				201,
 				201,
-				403,
-			],
-			[
-				"PATCH session own terminal",
-				"PATCH",
-				`/api/v1/towers/${towerId}/sessions/${encKey}`,
-				{ terminal: "p1", worktree: "/tmp/wt" },
-				401,
-				200,
-				200,
-				200,
 				403,
 			],
 		];
 
 		await assertRoleMatrix(url, roles, matrix);
 
-		// Pilot cannot register or update another terminal's session in the same tower.
+		// Pilot cannot register another terminal's session in the same tower.
 		expect(
 			(
 				await fetch(`${url}/api/v1/towers/${towerId}/sessions`, {
 					method: "POST",
 					headers: { ...pilot1, "content-type": "application/json" },
-					body: JSON.stringify({ key: `${towerId}/other@t9`, terminal: "t9" }),
+					body: JSON.stringify({ terminal: "t9" }),
 				})
 			).status,
 		).toBe(403);
-		expect(
-			(
-				await fetch(`${url}/api/v1/towers/${towerId}/sessions/${encKey}`, {
-					method: "PATCH",
-					headers: { ...pilot1, "content-type": "application/json" },
-					body: JSON.stringify({ terminal: "t9", worktree: "/tmp/wt" }),
-				})
-			).status,
-		).toBe(403);
-		// Pilot cannot register or update another flight's session key even with its own terminal.
+		// Pilot cannot register another flight's agent_id even with its own terminal.
 		expect(
 			(
 				await fetch(`${url}/api/v1/towers/${towerId}/sessions`, {
 					method: "POST",
 					headers: { ...pilot1, "content-type": "application/json" },
-					body: JSON.stringify({ key: `${towerId}/heron-20@p2`, terminal: "p1" }),
-				})
-			).status,
-		).toBe(403);
-		expect(
-			(
-				await fetch(`${url}/api/v1/towers/${towerId}/sessions/${encodeURIComponent(`${towerId}/heron-20@p2`)}`, {
-					method: "PATCH",
-					headers: { ...pilot1, "content-type": "application/json" },
-					body: JSON.stringify({ terminal: "p1", worktree: "/tmp/hijack" }),
+					body: JSON.stringify({ agent_id: otherFlight.pilot_agent_id, terminal: "p1" }),
 				})
 			).status,
 		).toBe(403);
@@ -953,7 +866,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 				repo: { key: "/tmp/repo-a/.git", label: "repo-a", main: "/work/repo-t1", folder: null },
 			}),
 		});
-		await fetch(`${url}/api/v1/towers/${towerId}/flights`, {
+		const falconRes = await fetch(`${url}/api/v1/towers/${towerId}/flights`, {
 			method: "POST",
 			headers: { ...auth, "content-type": "application/json" },
 			body: JSON.stringify(
@@ -963,6 +876,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 				}),
 			),
 		});
+		const falcon = (await falconRes.json()) as FlightRecord;
 		await fetch(`${url}/api/v1/towers/${towerId}/flights`, {
 			method: "POST",
 			headers: { ...auth, "content-type": "application/json" },
@@ -976,12 +890,7 @@ describe("agents towers, controller, and scrub-context endpoints", () => {
 		await fetch(`${url}/api/v1/towers/${towerId}/sessions`, {
 			method: "POST",
 			headers: { ...auth, "content-type": "application/json" },
-			body: JSON.stringify({ key: `${towerId}/falcon-10@p1`, terminal: "p1" }),
-		});
-		await fetch(`${url}/api/v1/towers/${towerId}/sessions/${encodeURIComponent(`${towerId}/falcon-10@p1`)}`, {
-			method: "PATCH",
-			headers: { ...auth, "content-type": "application/json" },
-			body: JSON.stringify({ terminal: "p1", worktree: "/tmp/wt/extra" }),
+			body: JSON.stringify({ agent_id: falcon.pilot_agent_id, terminal: "p1", worktree: "/tmp/wt/extra" }),
 		});
 
 		const res = await fetch(`${url}/api/v1/towers/${towerId}/scrub-context`, { headers: auth });

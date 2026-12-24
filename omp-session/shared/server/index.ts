@@ -23,7 +23,7 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
  *
  * Exceptions: a flight plan refusal (`why`, 400/409), a scratchpad rule refusal (400/404/409), a ticket rule refusal
  * (400/403/409), and a machine refusal (400/403/404/409 or
- * `herdr_unavailable`/`herdr_app_error`/`herdr_error`/`worktree_failed`/`launch_failed`) carry the server's own rule/program text passed through `scrub(...)`. Scratchpad and ticket
+ * `herdr_unavailable`/`herdr_app_error`/`herdr_error`/`worktree_failed`/`launch_failed`/`fetch_failed`) carry the server's own rule/program text passed through `scrub(...)`. Scratchpad and ticket
  * refusals echo no agent text; plan refusals may quote the caller's own step IDs.
  */
 export function fixedServerErrorMessage(error: ClientError): string {
@@ -45,14 +45,11 @@ export function fixedServerErrorMessage(error: ClientError): string {
 		case "invalid_input":
 		case "validation_error":
 			return "the airport server refused the request";
-		case "not_implemented":
-			return "this operation is not available on the airport server";
 	}
 	if (error.status === 401) return "the airport server refused this session's token";
 	if (error.status === 403) return "the airport server refused this action";
 	if (error.status === 404) return "not found on the airport server";
 	if (error.status === 409) return "the airport server reported a conflict";
-	if (error.status === 501) return "this operation is not available on the airport server";
 	if (error.status >= 400 && error.status < 500) return "the airport server refused the request";
 	return "the airport server returned an error";
 }

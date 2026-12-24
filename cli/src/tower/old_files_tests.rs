@@ -73,6 +73,7 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
         label: label.into(),
         space_folder: Some("/r".into()),
         repo: None,
+        controller_checkout_path: None,
         controller: Some(ControllerRecord {
             agent_id: None,
             terminal: term.into(),
@@ -132,7 +133,7 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
             mk_fl("fl_0000000000000006", "f6", "t-wrong-tower"),
             mk_fl("fl_0000000000000007", "f7", "t-wrong-role"),
             mk_fl("fl_0000000000000008", "f8", "t-wrong-flight"),
-            mk_fl("fl_0000000000000009", "f9", "t-legacy")
+            mk_fl("fl_0000000000000009", "f9", "t-unprefixed")
         ]
     }))
     .unwrap();
@@ -157,7 +158,7 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
                     {"address":"t-wrong-tower","state":"live","status":"idle"},
                     {"address":"t-wrong-role","state":"live","status":"idle"},
                     {"address":"t-wrong-flight","state":"live","status":"idle"},
-                    {"address":"t-legacy","state":"live","status":"idle"}
+                    {"address":"t-unprefixed","state":"live","status":"idle"}
                 ]}"#),
             // Non-string extra label must not hide controller or flight terminals.
             "get" if args[1] == "t-ctrl" => ok(&format!(
@@ -191,7 +192,7 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
             "get" if args[1] == "t-wrong-flight" => ok(
                 r#"{"labels":{"airport.tower":"sp1","airport.role":"flight","airport.flight":"f1"}}"#,
             ),
-            "get" if args[1] == "t-legacy" => ok(r#"{"labels":{"flight":"f9"}}"#),
+            "get" if args[1] == "t-unprefixed" => ok(r#"{"labels":{"flight":"f9"}}"#),
             _ => fail("gone"),
         },
     };

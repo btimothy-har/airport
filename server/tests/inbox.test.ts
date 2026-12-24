@@ -178,9 +178,9 @@ describe("controller inbox read and mark", () => {
 		await sendDirectMessage(url, pilot, t1, "controller", "need ruling");
 
 		// 3. Herdr finishes the registered session -> unread ended condition.
-		const reg = await req<{ run_id: string }>(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
+		const reg = await req<{ run_id: string }>(`${url}/api/v1/towers/${t1}/sessions`, pilot, {
 			method: "POST",
-			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" }),
+			body: JSON.stringify({ terminal: "p1", run_id: "r1" }),
 		});
 		expect(reg.status).toBe(201);
 		await finishPilotAndWait(standIn, url, t1, ctrl);
@@ -252,9 +252,9 @@ describe("controller inbox read and mark", () => {
 
 		const flightId = await putTestFlight(url, humanToken, t1, "f1", { title: "ended flight" });
 		const otherFlightId = await putTestFlight(url, humanToken, t1, "f3", { terminal: "p3" });
-		await req(`${url}/api/v1/towers/${t1}/sessions`, humanToken, {
+		await req(`${url}/api/v1/towers/${t1}/sessions`, await mintToken(url, humanToken, "pilot", t1, flightId), {
 			method: "POST",
-			body: JSON.stringify({ key: `${t1}/f1@p1`, terminal: "p1", run_id: "r1" }),
+			body: JSON.stringify({ terminal: "p1", run_id: "r1" }),
 		});
 		await finishPilotAndWait(standIn, url, t1, ctrl);
 

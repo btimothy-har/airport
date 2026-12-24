@@ -34,8 +34,6 @@ pub struct RegisterSessionRequest {
     #[serde(default)]
     pub agent_id: Option<AgentId>,
     #[serde(default)]
-    pub key: Option<String>,
-    #[serde(default)]
     pub terminal: Option<String>,
     #[serde(default)]
     pub run_id: Option<String>,
@@ -47,18 +45,6 @@ pub struct RegisterSessionRequest {
     pub transcript_path: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct UpdateSessionRequest {
-    #[serde(default)]
-    pub terminal: Option<String>,
-    #[serde(default)]
-    pub worktree: Option<String>,
-    #[serde(default)]
-    pub omp_session_id: Option<String>,
-    #[serde(default)]
-    pub transcript_path: Option<String>,
-}
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SessionPresenceEventData {
     pub tower_id: String,

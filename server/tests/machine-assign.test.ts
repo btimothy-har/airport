@@ -156,8 +156,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/assign", ()
 			{ address: "t2", state: "live", status: { app: "omp", state: "idle" } },
 		]);
 		const [wt1, wt2] = await Promise.all([putFlight("owl-1", "t1"), putFlight("wren-2", "t2")]);
-		expect((await api(srv, pilotA, "POST", `/api/v1/towers/${towerId}/sessions`, { key: `${towerId}/owl-1@t1`, terminal: "t1", worktree: wt1 })).status).toBe(201);
-		expect((await api(srv, pilotB, "POST", `/api/v1/towers/${towerId}/sessions`, { key: `${towerId}/wren-2@t2`, terminal: "t2", worktree: wt2 })).status).toBe(201);
+		expect((await api(srv, pilotA, "POST", `/api/v1/towers/${towerId}/sessions`, { terminal: "t1", worktree: wt1 })).status).toBe(201);
+		expect((await api(srv, pilotB, "POST", `/api/v1/towers/${towerId}/sessions`, { terminal: "t2", worktree: wt2 })).status).toBe(201);
 		const tid = await mkTicket("ready");
 
 		// Assign to owl-1
@@ -232,9 +232,9 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/assign", ()
 		});
 		expect(otherFl.status).toBe(201);
 		const otherPilot = await mint("pilot", tw2, otherFl.body.id);
-		expect((await api(srv, pilotA, "POST", `/api/v1/towers/${towerId}/sessions`, { key: `${towerId}/owl-1@t1`, terminal: "t1", worktree: wt1 })).status).toBe(201);
-		expect((await api(srv, pilotB, "POST", `/api/v1/towers/${towerId}/sessions`, { key: `${towerId}/wren-2@t2`, terminal: "t2", worktree: wt2 })).status).toBe(201);
-		expect((await api(srv, pilotD, "POST", `/api/v1/towers/${towerId}/sessions`, { key: `${towerId}/hawk-4@t4`, terminal: "t4", worktree: place })).status).toBe(201);
+		expect((await api(srv, pilotA, "POST", `/api/v1/towers/${towerId}/sessions`, { terminal: "t1", worktree: wt1 })).status).toBe(201);
+		expect((await api(srv, pilotB, "POST", `/api/v1/towers/${towerId}/sessions`, { terminal: "t2", worktree: wt2 })).status).toBe(201);
+		expect((await api(srv, pilotD, "POST", `/api/v1/towers/${towerId}/sessions`, { terminal: "t4", worktree: place })).status).toBe(201);
 
 		const newTid = await mkTicket("new");
 		const otherPlaceTid = await mkTicket("ready", `${place}-other`);
@@ -286,8 +286,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/assign", ()
 		const sub = path.join(crafted, "sub");
 		fs.mkdirSync(sub, { recursive: true });
 		fs.mkdirSync(path.join(crafted, ".git"), { recursive: true });
-		expect((await api(srv, pilotA, "POST", `/api/v1/towers/${towerId}/sessions`, { key: `${towerId}/owl-1@t1`, terminal: "t1", worktree: crafted })).status).toBe(201);
-		expect((await api(srv, pilotB, "POST", `/api/v1/towers/${towerId}/sessions`, { key: `${towerId}/wren-2@t2`, terminal: "t2", worktree: sub })).status).toBe(201);
+		expect((await api(srv, pilotA, "POST", `/api/v1/towers/${towerId}/sessions`, { terminal: "t1", worktree: crafted })).status).toBe(201);
+		expect((await api(srv, pilotB, "POST", `/api/v1/towers/${towerId}/sessions`, { terminal: "t2", worktree: sub })).status).toBe(201);
 		const res = await api<Err>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/flights/${flightIds.get("owl-1")!}/assign`, { ticket: tid });
 		expect(res.status).toBe(409);
 		expect(res.body.message).toContain("shares its worktree");

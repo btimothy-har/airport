@@ -187,12 +187,12 @@ describe("server-backed flight updates", () => {
 		expect(third).toEqual({ text: "No unread updates." });
 	});
 
-	test.each([
-		["a message without a sender id uses its callsign alone", undefined, "owl-1"],
-		["a closed sender keeps its id after callsign reuse", "fl_0000000000000001", "owl-1 (fl_0000000000000001)"],
-	])("pilot and program message headings: %s", async (_case, senderFlightId, senderLabel) => {
-		const controller = await boot({ ...CONTROLLER_ENV, AIRPORT_SERVER_URL: "http://127.0.0.1:1" }, { server: false });
-		const now = Date.now();
+	async function runScriptedInbox(
+		controller: Rig,
+		inbox: Record<string, unknown>,
+		flights: Record<string, unknown>[] = [],
+		includeStatus = false,
+	): Promise<{ text: string; isError?: boolean; markedBody: unknown }> {
 		let markedBody: unknown;
 		const realFetch = globalThis.fetch;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -202,46 +202,8 @@ describe("server-backed flight updates", () => {
 			if (method === "GET" && url.endsWith(`/towers/${controller.space}`)) {
 				return json({ id: controller.space, place_key: ALPHA.main, place_path: ALPHA.main, repo_label: ALPHA.label, label: "alpha", reports_enabled: true, created_at: 1000, ended_at: null });
 			}
-			if (method === "GET" && url.endsWith(`/towers/${controller.space}/flights`)) {
-				return json({ flights: [{
-					id: "fl_0000000000000002",
-					callsign: "owl-1",
-					title: "New flight's work",
-					terminal: "t9",
-					status: "open",
-					repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
-					copy: { kind: "full", path: "/work/wt/owl-1", branch: "wt/owl-1", base: "main" },
-				}] });
-			}
-			if (method === "GET" && url.includes(`/towers/${controller.space}/inbox`)) {
-				return json({
-					counts: { total: 2, updates: 0, messages: 2, conditions: 0 },
-					updates: [],
-					messages: [
-						{
-							id: 10,
-							tower_id: controller.space,
-							sender_kind: "pilot",
-							sender: "owl-1",
-							sender_flight_id: senderFlightId,
-							recipient: "controller",
-							text: "Need a ruling.",
-							at: now,
-						},
-						{
-							id: 11,
-							tower_id: controller.space,
-							sender_kind: "program",
-							recipient: "controller",
-							text: "Flight owl-1 build passed its estimate.\nCheck the diff size.",
-							at: now,
-						},
-					],
-					conditions: [],
-					cursor: 0,
-					message_cursor: 11,
-				});
-			}
+			if (method === "GET" && url.endsWith(`/towers/${controller.space}/flights`)) return json({ flights });
+			if (method === "GET" && url.includes(`/towers/${controller.space}/inbox`)) return json(inbox);
 			if (method === "POST" && url.includes(`/towers/${controller.space}/inbox/read`)) {
 				markedBody = JSON.parse(String(init?.body));
 				return json({ total: 0, updates: 0, messages: 0, conditions: 0 });
@@ -249,17 +211,41 @@ describe("server-backed flight updates", () => {
 			return realFetch(input, init);
 		}) as typeof fetch;
 		try {
-			const out = await controller.run("flight", { op: "updates" });
-			expect(out.isError).toBeUndefined();
-			expect(out.text).toContain("2 unread updates, now marked read");
-			expect(out.text).toContain(`- From flight ${senderLabel}, just now:\n  | Need a ruling.`);
-			expect(out.text).not.toContain("fl_0000000000000002");
-			expect(out.text).not.toContain("New flight's work");
-			expect(out.text).toContain("- From airport, just now:\n  | Flight owl-1 build passed its estimate.\n  | Check the diff size.");
-			expect(markedBody).toEqual({ cursor: 0, message_cursor: 11, conditions: [] });
+			const out = await controller.run("flight", { op: "updates", ...(includeStatus ? { status: true } : {}) });
+			return { ...out, markedBody };
 		} finally {
 			globalThis.fetch = realFetch;
 		}
+	}
+
+	test.each([
+		["a message without a sender id uses its callsign alone", undefined, "owl-1"],
+		["a closed sender keeps its id after callsign reuse", "fl_0000000000000001", "owl-1 (fl_0000000000000001)"],
+	])("pilot and program message headings: %s", async (_case, senderFlightId, senderLabel) => {
+		const controller = await boot({ ...CONTROLLER_ENV, AIRPORT_SERVER_URL: "http://127.0.0.1:1" }, { server: false });
+		const now = Date.now();
+		const out = await runScriptedInbox(
+			controller,
+			{
+				counts: { total: 2, updates: 0, messages: 2, conditions: 0 },
+				updates: [],
+				messages: [
+					{ id: 10, tower_id: controller.space, sender_kind: "pilot", sender: "owl-1", sender_flight_id: senderFlightId, recipient: "controller", text: "Need a ruling.", at: now },
+					{ id: 11, tower_id: controller.space, sender_kind: "program", recipient: "controller", text: "Flight owl-1 build passed its estimate.\nCheck the diff size.", at: now },
+				],
+				conditions: [],
+				cursor: 0,
+				message_cursor: 11,
+			},
+			[{ id: "fl_0000000000000002", callsign: "owl-1", title: "New flight's work", terminal: "t9", status: "open", repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main }, copy: { kind: "full", path: "/work/wt/owl-1", branch: "wt/owl-1", base: "main" } }],
+		);
+		expect(out.isError).toBeUndefined();
+		expect(out.text).toContain("2 unread updates, now marked read");
+		expect(out.text).toContain(`- From flight ${senderLabel}, just now:\n  | Need a ruling.`);
+		expect(out.text).not.toContain("fl_0000000000000002");
+		expect(out.text).not.toContain("New flight's work");
+		expect(out.text).toContain("- From airport, just now:\n  | Flight owl-1 build passed its estimate.\n  | Check the diff size.");
+		expect(out.markedBody).toEqual({ cursor: 0, message_cursor: 11, conditions: [] });
 	});
 
 	test("stops showing long multi-byte messages before PULL_LIMIT bytes and reports remaining unread", async () => {
@@ -276,19 +262,6 @@ describe("server-backed flight updates", () => {
 		expect(shown).toBeLessThan(PULL_COUNT);
 		expect(Buffer.byteLength(out.text)).toBeLessThan(31_000);
 		expect(out.text).toContain(`${6 - shown} more unread: run \`flight updates\` again.`);
-	});
-
-	test("an earlier-session author never gets a currently listed flight's title when status: true", async () => {
-		const controller = await boot(CONTROLLER_ENV);
-		// An earlier closed flight 'a' at t7 filed a ticket, then a new flight 'a' launched at t9.
-		const oldFlight = await addFlight(controller, "a", "Old session title", "t7");
-		const earlierPilot = await pilotClient(controller, "a", "t7");
-		await earlierPilot.tickets.create({ place_key: ALPHA.main, title: "Old session work", body: "b" });
-		await controller.server!.admin.agents.deleteFlight(controller.space, oldFlight.id);
-		const currentFlight = await addFlight(controller, "a", "Current session title", "t9");
-		const out = await controller.run("flight", { op: "updates", status: true });
-		expect(out.text).toContain("Flight a (an earlier session) filed #");
-		expect(out.text).not.toContain(`Flight a (${currentFlight.id}) · Current session title filed`);
 	});
 
 	test("an aborted flight updates call throws without marking anything read", async () => {

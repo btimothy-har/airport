@@ -4,12 +4,10 @@ use crate::contract::api_error;
 use crate::identifiers::{format_flight_label, parse_flight_id};
 use crate::routes::{AppState, map_err};
 use crate::store::now_ms;
-use airport_machine::flight_state::{
-    SessionState, flight_session_key, is_main, session_state_of_parts,
-};
+use airport_machine::flight_state::{SessionState, is_main, session_state_of_parts};
 use airport_machine::text::prompt_line;
 use airport_machine::{Terminal, TerminalState};
-use airport_protocol::{FlightId, FlightRecord, Tower};
+use airport_protocol::{AgentKind, Callsign, FlightId, FlightRecord, Tower};
 use axum::http::StatusCode;
 use axum::response::Response;
 use std::collections::HashMap;
@@ -56,17 +54,18 @@ pub(crate) fn is_controller_terminal(term: &Terminal, tower_id: &str) -> bool {
         && term.labels.get("airport.role").map(String::as_str) == Some("controller")
 }
 
-/// True iff `term`'s labels name `session_key` in `tower_id` (controller labels when
-/// `session_key` is `controller:<tower_id>`, else flight labels).
-pub(crate) fn is_session_terminal(term: &Terminal, tower_id: &str, session_key: &str) -> bool {
-    if session_key.strip_prefix("controller:") == Some(tower_id) {
-        is_controller_terminal(term, tower_id)
-    } else {
-        is_flight_terminal(
-            term,
-            tower_id,
-            &airport_machine::flight_state::callsign_of_session(session_key),
-        )
+/// True iff `term`'s labels name the given agent role in `tower_id` (controller labels when
+/// `kind == AgentKind::Controller`, else flight labels for `callsign`).
+pub(crate) fn is_session_terminal(
+    term: &Terminal,
+    tower_id: &str,
+    kind: AgentKind,
+    callsign: Option<&Callsign>,
+) -> bool {
+    match kind {
+        AgentKind::Controller => is_controller_terminal(term, tower_id),
+        AgentKind::Pilot => callsign.is_some_and(|cs| is_flight_terminal(term, tower_id, cs)),
+        AgentKind::Checker => false,
     }
 }
 
@@ -242,12 +241,12 @@ pub(crate) fn live_flight<'a>(
         }
         SessionState::Live => {}
     }
-    let key = flight_session_key(&tower.id, &flight.callsign, &flight.terminal);
     let sessions =
-        sessions_store::list_sessions(&state.store, &tower.id, Some(&key)).map_err(map_err)?;
+        sessions_store::list_sessions_for_agent(&state.store, &tower.id, &flight.pilot_agent_id)
+            .map_err(map_err)?;
     if let Some(wt) = sessions
         .into_iter()
-        .find(|s| s.key == key)
+        .find(|s| s.terminal.as_deref() == Some(flight.terminal.as_str()))
         .and_then(|s| s.worktree)
         .filter(|w| !w.is_empty())
         && !is_main(flight, Path::new(&wt))

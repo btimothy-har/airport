@@ -209,7 +209,7 @@ describe("server open event connection registry", () => {
 		expect(await waitForCount(url, humanToken, t1, 0)).toEqual([]);
 	});
 
-	test("validates session_key on /events and enforces role matrix on /connections", async () => {
+	test("tracks controller SSE connection and enforces role matrix on /connections", async () => {
 		const { url, humanToken } = await startServer();
 		const t1 = await mkTower(url, humanToken, "t1");
 		const t2 = await mkTower(url, humanToken, "t2");
@@ -229,11 +229,6 @@ describe("server open event connection registry", () => {
 			tower_id: t1,
 			flight_id: f1,
 		});
-
-		expect((await openSse(url, humanToken, `?session_key=${t1}/f1@p1`)).res.status).toBe(400);
-		expect((await openSse(url, ctrl1.raw, "?session_key=%20")).res.status).toBe(400);
-		expect((await openSse(url, pilot1.raw, `?session_key=${t1}/f2@p2`)).res.status).toBe(403);
-		expect((await openSse(url, ctrl1.raw, `?session_key=${t1}/f1@p1`)).res.status).toBe(403);
 
 		const ctrlStream = await openSse(url, ctrl1.raw, `?tower_id=${t1}`);
 		expect(ctrlStream.res.status).toBe(200);

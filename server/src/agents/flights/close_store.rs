@@ -18,15 +18,15 @@ use crate::tickets::updates::release_tickets_for_target_tx;
 pub(crate) struct CloseSettlement {
     pub released_tickets: Vec<i64>,
     pub revoked_tokens: Vec<(String, Option<String>)>,
-    pub ended_sessions: Vec<(String, String)>,
+    pub ended_sessions: Vec<(AgentId, String)>,
     pub ended_plan: Option<i64>,
     pub events: Vec<ServerEvent>,
 }
 
 /// Atomically verifies the flight is still on `expected_terminal` (CAS), revokes its active pilot
 /// tokens, settles its non-ended sessions, releases exact-holder tickets with `"the flight was
-/// closed"`, ends its open plan, and deletes the flight row in one `Immediate` transaction.
-pub(crate) fn settle_and_delete_flight(
+/// closed"`, ends its open plan, and marks the flight closed in one `Immediate` transaction.
+pub(crate) fn settle_and_close_flight(
     store: &Store,
     tower_id: &str,
     flight_id: &airport_protocol::FlightId,
@@ -41,7 +41,7 @@ pub(crate) fn settle_and_delete_flight(
             .map_err(internal)?;
         let current: Option<(String, String)> = tx
             .query_row(
-                "SELECT fs.status, COALESCE(past.terminal, '')
+                "SELECT fs.status, past.terminal
                  FROM flights f
                  JOIN flight_state fs ON fs.flight_id = f.id
                  JOIN agents pa ON pa.flight_id = f.id AND pa.kind = 'pilot'
@@ -92,7 +92,7 @@ pub(crate) fn settle_and_delete_flight(
         let mut ended_sessions = Vec::new();
         for row in &ended_rows {
             events.push(insert_presence_event(&tx, cfg, tower_id, row, now)?);
-            ended_sessions.push((row.key.clone(), row.run_id.clone()));
+            ended_sessions.push((row.agent_id.clone(), row.run_id.clone()));
         }
         let (tickets, ticket_evs) = release_tickets_for_target_tx(
             &tx,
@@ -151,7 +151,7 @@ pub(crate) fn settle_and_delete_flight(
 
 pub(crate) struct RestartSettlement {
     pub released_tickets: Vec<i64>,
-    pub ended_sessions: Vec<(String, String)>,
+    pub ended_sessions: Vec<(AgentId, String)>,
     pub events: Vec<ServerEvent>,
 }
 
@@ -198,7 +198,7 @@ pub(crate) fn settle_session_for_restart(
         let mut ended_sessions = Vec::new();
         for row in &ended_rows {
             events.push(insert_presence_event(&tx, cfg, tower_id, row, now)?);
-            ended_sessions.push((row.key.clone(), row.run_id.clone()));
+            ended_sessions.push((row.agent_id.clone(), row.run_id.clone()));
         }
         let mut released_tickets = Vec::new();
         for (fid, _) in &pairs {

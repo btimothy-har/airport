@@ -1,7 +1,9 @@
 //! `POST /api/v1/machine/towers/open`.
 
+use crate::agents::towers::checkout_store::set_controller_checkout_path;
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
+use crate::machine::controller_checkout::{ensure_checkout_on_disk, remove_checkout};
 use crate::machine::live::read_live_terminals;
 use crate::machine::open_tower_claims::{OpenError, ensure_folder_available};
 use crate::machine::open_tower_tab::{
@@ -10,12 +12,12 @@ use crate::machine::open_tower_tab::{
 };
 use crate::routes::AppState;
 use crate::store::now_ms;
+use airport_machine::HerdrClient;
 use airport_machine::claims::folder_place_key;
 use airport_machine::copies::real;
 use airport_machine::herdr_app::{focus_pane, list_spaces, new_space, new_tab};
 use airport_machine::repo::server_plain_place_text;
 use airport_machine::run::SystemRunner;
-use airport_machine::{HerdrClient, Terminal};
 use airport_protocol::{OpenTowerRequest, OpenTowerResponse, Tower};
 use axum::Json;
 use axum::extract::{State, rejection::JsonRejection};
@@ -25,6 +27,11 @@ use std::collections::HashMap;
 use std::path::Path;
 
 const PLAIN_TAB: &str = "omp";
+
+enum OpenStep {
+    Done(OpenTowerResponse),
+    Checkout(String, Box<Tower>),
+}
 
 fn known_map(towers: Vec<Tower>) -> HashMap<String, Tower> {
     towers.into_iter().map(|t| (t.id.clone(), t)).collect()
@@ -61,7 +68,22 @@ async fn run_open_tower(
     chosen_folder: Option<String>,
     restore: bool,
 ) -> Result<OpenTowerResponse, OpenError> {
-    let live = read_live_terminals(state).map_err(|_| OpenError::HerdrUnavailable(None))?;
+    read_live_terminals(state).map_err(|_| OpenError::HerdrUnavailable(None))?;
+    let (place_key, initial_workspace) = if let Some(folder) = &chosen_folder {
+        (folder_place_key(Path::new(folder)), None)
+    } else {
+        let spaces = run_blocking_app(state, |env| list_spaces(&SystemRunner, env)).await?;
+        let active = spaces
+            .iter()
+            .find(|s| s.active)
+            .ok_or_else(|| OpenError::BadRequest("open tower needs a workspace".into()))?;
+        (
+            folder_place_key(Path::new(&active.folder)),
+            Some(active.id.clone()),
+        )
+    };
+    let _place = state.machine.place_lock(&place_key).lock_owned().await;
+    let open = state.machine.open_tower_lock().lock_owned().await;
     let client = state.machine.herdr_client()?;
     let user_home = state
         .machine
@@ -71,6 +93,7 @@ async fn run_open_tower(
 
     let mut made_space: Option<String> = None;
     if let Some(folder) = chosen_folder.as_deref() {
+        let live = read_live_terminals(state).map_err(|_| OpenError::HerdrUnavailable(None))?;
         let before = run_blocking_app(state, |env| list_spaces(&SystemRunner, env)).await?;
         let before_known = known_map(state.store.list_towers(None, None)?);
         ensure_folder_available(
@@ -88,14 +111,66 @@ async fn run_open_tower(
         made_space = Some(created_ws);
     }
 
-    let result = run_open_in_space(
-        state,
-        &client,
-        user_home,
-        &live,
-        made_space.as_deref(),
-        restore,
-    )
+    let result = async {
+        let (workspace, tower) = match run_open_in_space(
+            state,
+            &client,
+            user_home,
+            made_space.as_deref(),
+            restore,
+            initial_workspace
+                .as_deref()
+                .map(|id| (id, place_key.as_str())),
+            false,
+        )
+        .await?
+        {
+            OpenStep::Done(response) => return Ok(response),
+            OpenStep::Checkout(workspace, tower) => (workspace, tower),
+        };
+        // Keep the place reserved, but let other places open and let this tower end during setup.
+        drop(open);
+        let checkout = {
+            let _tower = state.machine.tower_lock(&tower.id).lock_owned().await;
+            ensure_checkout_on_disk(state, &tower).await?
+        };
+        let open = state.machine.open_tower_lock().lock_owned().await;
+        if !state
+            .store
+            .get_tower(&tower.id)?
+            .is_some_and(|t| t.ended_at.is_none())
+        {
+            drop(open);
+            if let Some((path, true)) = checkout
+                && let Some(repo) = tower.repo
+            {
+                remove_checkout(state, &tower.id, repo, path).await;
+            }
+            return Err(OpenError::Conflict(
+                "tower was ended while preparing its checkout".into(),
+            ));
+        }
+        if let Some((path, _)) = checkout {
+            let path = path.to_string_lossy();
+            if tower.controller_checkout_path.as_deref() != Some(&path) {
+                set_controller_checkout_path(&state.store, &tower.id, &path)?;
+            }
+        }
+        match run_open_in_space(
+            state,
+            &client,
+            user_home,
+            Some(&workspace),
+            restore,
+            None,
+            true,
+        )
+        .await?
+        {
+            OpenStep::Done(response) => Ok(response),
+            OpenStep::Checkout(..) => Err(OpenError::Internal("checkout already prepared".into())),
+        }
+    }
     .await;
 
     match result {
@@ -131,11 +206,22 @@ async fn run_open_in_space(
     state: &AppState,
     client: &HerdrClient,
     user_home: &Path,
-    live: &HashMap<String, Terminal>,
     target_ws: Option<&str>,
     restore: bool,
-) -> Result<OpenTowerResponse, OpenError> {
+    initial_active: Option<(&str, &str)>,
+    checkout_ready: bool,
+) -> Result<OpenStep, OpenError> {
+    let live = read_live_terminals(state).map_err(|_| OpenError::HerdrUnavailable(None))?;
     let spaces = run_blocking_app(state, |env| list_spaces(&SystemRunner, env)).await?;
+    if let Some((id, key)) = initial_active
+        && !spaces
+            .iter()
+            .any(|s| s.active && s.id == id && folder_place_key(Path::new(&s.folder)) == key)
+    {
+        return Err(OpenError::Conflict(
+            "the active workspace changed: try again".into(),
+        ));
+    }
     let space = match target_ws {
         None => spaces.iter().find(|s| s.active),
         Some(target) => spaces.iter().find(|s| s.id == target),
@@ -172,7 +258,7 @@ async fn run_open_in_space(
                 })
                 .await?;
             }
-            return Ok(OpenTowerResponse {
+            return Ok(OpenStep::Done(OpenTowerResponse {
                 tower_id: None,
                 workspace_id: Some(space.id.clone()),
                 terminal: None,
@@ -182,35 +268,37 @@ async fn run_open_in_space(
                     "{} A plain omp session is open there.",
                     server_plain_place_text(Path::new(&cf.folder))
                 ),
-            });
+            }));
         }
     }
 
     let known = known_map(state.store.list_towers(None, None)?);
     let (outcome, tower) = ensure_controller(
-        state, client, user_home, space, &spaces, existing, &known, live, restore,
+        state,
+        client,
+        user_home,
+        space,
+        &spaces,
+        existing,
+        &known,
+        &live,
+        restore,
+        checkout_ready,
     )
     .await?;
 
-    let Some(tower) = tower else {
-        return Ok(OpenTowerResponse {
-            tower_id: None,
-            workspace_id: Some(space.id.clone()),
-            terminal: None,
-            created: false,
-            plain_omp: false,
-            text: String::new(),
-        });
-    };
+    if outcome == EnsureOutcome::NeedsCheckout {
+        return Ok(OpenStep::Checkout(space.id.clone(), Box::new(tower)));
+    }
     let Some(ctrl) = tower.controller.as_ref() else {
-        return Ok(OpenTowerResponse {
+        return Ok(OpenStep::Done(OpenTowerResponse {
             tower_id: Some(tower.id),
             workspace_id: Some(space.id.clone()),
             terminal: None,
             created: false,
             plain_omp: false,
             text: String::new(),
-        });
+        }));
     };
 
     if outcome != EnsureOutcome::Created && restore {
@@ -230,14 +318,14 @@ async fn run_open_in_space(
     } else {
         String::new()
     };
-    Ok(OpenTowerResponse {
+    Ok(OpenStep::Done(OpenTowerResponse {
         tower_id: Some(tower.id),
         workspace_id: Some(space.id.clone()),
         terminal: Some(ctrl.terminal.clone()),
         created: outcome == EnsureOutcome::Created,
         plain_omp: false,
         text,
-    })
+    }))
 }
 
 pub async fn open_tower(
@@ -257,10 +345,7 @@ pub async fn open_tower(
         Err(err) => return err.into_response(),
     };
     let restore = req.restore;
-    let handle = tokio::spawn(async move {
-        let _guard = state.machine.open_tower_lock().lock_owned().await;
-        run_open_tower(&state, chosen_folder, restore).await
-    });
+    let handle = tokio::spawn(async move { run_open_tower(&state, chosen_folder, restore).await });
     match handle.await {
         Ok(Ok(resp)) => (StatusCode::OK, Json(resp)).into_response(),
         Ok(Err(err)) => err.into_response(),

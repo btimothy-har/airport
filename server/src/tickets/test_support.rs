@@ -25,7 +25,7 @@ pub(crate) fn seed_flight_with_agent(
         seq += 1;
     }
     let fid = format!("fl_{seq:016x}");
-    let aid = format!("ag_p{seq:015x}");
+    let aid = format!("ag_f{seq:015x}");
     let status = if open { "open" } else { "closed" };
     let closed_at: Option<i64> = (!open).then_some(1500);
     conn.execute(
@@ -47,9 +47,9 @@ pub(crate) fn seed_flight_with_agent(
     )
     .map_err(internal)?;
     conn.execute(
-        "INSERT INTO agent_state (agent_id, present, since, terminal)
-         VALUES (?1, ?2, 1000, ?3)",
-        params![aid, i64::from(open), terminal],
+        "INSERT INTO agent_state (agent_id, since, terminal)
+         VALUES (?1, 1000, ?2)",
+        params![aid, terminal],
     )
     .map_err(internal)?;
     Ok((fid, aid))
@@ -78,7 +78,7 @@ pub(crate) fn seed_test_world(
         )
         .map_err(internal)?;
         conn.execute(
-            "INSERT INTO agent_state (agent_id, present, since, terminal) VALUES (?1, 1, 1000, ?2)",
+            "INSERT INTO agent_state (agent_id, since, terminal) VALUES (?1, 1000, ?2)",
             params![ag, format!("ctrl-{}", i + 1)],
         )
         .map_err(internal)?;

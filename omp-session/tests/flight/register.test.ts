@@ -16,9 +16,9 @@ afterEach(closeRigs);
 afterAll(closeRigs);
 
 const sessionKeyOf = (rig: Rig, flight = "a", terminal = "t7") => `${rig.space}/${flight}@${terminal}`;
-const controllerKeyOf = (rig: Rig) => `controller:${rig.space}`;
-const sessionRowOf = async (rig: Rig, space = rig.space, key = sessionKeyOf(rig)) => {
-	const rows = (await rig.server!.admin.agents.listSessions(space, key)).filter(row => row.key === key);
+const sessionRowOf = async (rig: Rig, space = rig.space, flightId?: string) => {
+	const id = flightId ?? (await rig.server!.admin.agents.listFlights(space)).find(f => f.callsign === "a" && f.status === "open")?.id;
+	const rows = id ? await rig.server!.admin.agents.listSessions(space, { flight_id: id }) : [];
 	return rows.find(row => row.ended_at == null) ?? rows.at(-1);
 };
 const controllerAgentIdOf = async (rig: Rig): Promise<string> => {
@@ -54,18 +54,18 @@ describe("the flight's session", () => {
 		] as const;
 		for (const [env, name, terminal] of cases) {
 			const flight = await boot({ ...FLIGHT_ENV, ...env });
-			await upsertAlphaFlight(flight, name, terminal);
+			const rec = await upsertAlphaFlight(flight, name, terminal);
 			const key = sessionKeyOf(flight, name, terminal);
 			await flight.fire("session_start");
-			expect(await sessionRowOf(flight, flight.space, key)).toMatchObject({ key, terminal, worktree: flight.dir, omp_session_id: "omp-1" });
+			expect(await sessionRowOf(flight, flight.space, rec.id)).toMatchObject({ key, terminal, worktree: flight.dir, omp_session_id: "omp-1" });
 		}
 		const second = await boot(FLIGHT_ENV);
 		const otherTower = (await second.server!.admin.agents.createTower({ place_key: `${ALPHA.main}-2`, label: ALPHA.label })).id;
 		const otherFlight = await boot({ ...FLIGHT_ENV, AIRPORT_SPACE: otherTower }, { server: { running: second.server!.running } });
-		await upsertAlphaFlight(otherFlight);
+		const otherRec = await upsertAlphaFlight(otherFlight);
 		const otherKey = sessionKeyOf(otherFlight);
 		await otherFlight.fire("session_start");
-		expect(await sessionRowOf(otherFlight, otherTower, otherKey)).toMatchObject({ key: otherKey, terminal: "t7", worktree: otherFlight.dir, omp_session_id: "omp-1" });
+		expect(await sessionRowOf(otherFlight, otherTower, otherRec.id)).toMatchObject({ key: otherKey, terminal: "t7", worktree: otherFlight.dir, omp_session_id: "omp-1" });
 	});
 
 	test("a flight records its home folder once at registration as the real path; later turns in a different folder send no update, leave the row unchanged, and break nothing", async () => {
@@ -77,13 +77,13 @@ describe("the flight's session", () => {
 		});
 		const link = path.join(flight.dir, "link");
 		fs.symlinkSync(first, link);
-		await upsertAlphaFlight(flight, "a", "t7");
-		await upsertAlphaFlight(flight, "b", "t7");
-		await upsertAlphaFlight(flight, "c", "t9");
+		const recA = await upsertAlphaFlight(flight, "a", "t7");
+		const recB = await upsertAlphaFlight(flight, "b", "t7");
+		const recC = await upsertAlphaFlight(flight, "c", "t9");
 		await flight.fire("session_start", {}, flight.ctx({ cwd: link }));
-		await flight.server!.admin.agents.registerSession(flight.space, { key: sessionKeyOf(flight, "c", "t9"), terminal: "t9" });
-		await flight.server!.admin.agents.registerSession(flight.space, { key: sessionKeyOf(flight, "b", "t7"), terminal: "t7" });
-		const initialRow = await sessionRowOf(flight);
+		await flight.server!.admin.agents.registerSession(flight.space, { agent_id: recC.pilot_agent_id, terminal: "t9" });
+		await flight.server!.admin.agents.registerSession(flight.space, { agent_id: recB.pilot_agent_id, terminal: "t7" });
+		const initialRow = await sessionRowOf(flight, flight.space, recA.id);
 		expect(initialRow).toMatchObject({ worktree: first, omp_session_id: "omp-1", presence: "live" });
 
 		const sessionCalls: string[] = [];
@@ -102,13 +102,13 @@ describe("the flight's session", () => {
 			globalThis.fetch = realFetch;
 		}
 
-		const rows = (await flight.server!.admin.agents.listSessions(flight.space, sessionKeyOf(flight))).filter(r => r.key === sessionKeyOf(flight));
+		const rows = await flight.server!.admin.agents.listSessions(flight.space, { flight_id: recA.id });
 		expect(rows).toHaveLength(1);
 		expect(rows[0]).toMatchObject({ id: initialRow!.id, worktree: first, omp_session_id: "omp-1", presence: "live" });
 		expect(flight.notifications).toEqual([]);
 		// The rows of another flight in another terminal, and of another flight in this one, are not touched.
-		expect((await sessionRowOf(flight, flight.space, sessionKeyOf(flight, "c", "t9")))?.worktree).toBeNull();
-		expect((await sessionRowOf(flight, flight.space, sessionKeyOf(flight, "b", "t7")))?.worktree).toBeNull();
+		expect((await sessionRowOf(flight, flight.space, recC.id))?.worktree).toBeNull();
+		expect((await sessionRowOf(flight, flight.space, recB.id))?.worktree).toBeNull();
 	});
 
 	test("a worktree whose recording failed is recorded again at the next turn with its run_id and omp session id", async () => {
@@ -151,21 +151,18 @@ describe("the flight's session", () => {
 		expect((await sessionRowOf(flight))?.worktree).toBe(flight.dir);
 	});
 
-	test("a flight's omp session id cannot be overwritten in place, and a new omp session id opens a new session row", async () => {
+	test("a turn keeps the row; a new omp session id opens a new row", async () => {
 		const flight = await boot(FLIGHT_ENV);
-		await upsertAlphaFlight(flight);
+		const rec = await upsertAlphaFlight(flight);
 		await flight.fire("session_start");
 		const turn = () => flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
-		const firstRow = await sessionRowOf(flight);
+		const firstRow = await sessionRowOf(flight, flight.space, rec.id);
 		expect(firstRow?.omp_session_id).toBe("omp-1");
-		await expect(
-			flight.server!.admin.agents.updateSession(flight.space, sessionKeyOf(flight), { terminal: "t7", omp_session_id: "other" }),
-		).rejects.toThrow(/cannot be overwritten/);
 		await turn();
-		expect((await sessionRowOf(flight))?.id).toBe(firstRow!.id);
+		expect((await sessionRowOf(flight, flight.space, rec.id))?.id).toBe(firstRow!.id);
 		flight.sessionId = "omp-2";
 		await turn();
-		const rows = (await flight.server!.admin.agents.listSessions(flight.space, sessionKeyOf(flight))).filter(r => r.key === sessionKeyOf(flight));
+		const rows = await flight.server!.admin.agents.listSessions(flight.space, { flight_id: rec.id });
 		expect(rows).toHaveLength(2);
 		expect(rows[0]).toMatchObject({ id: firstRow!.id, omp_session_id: "omp-1", presence: "ended", ended_reason: "switched" });
 		expect(rows[1]).toMatchObject({ omp_session_id: "omp-2", presence: "live", ended_reason: null, run_id: firstRow!.run_id });
@@ -179,7 +176,6 @@ describe("the flight's session", () => {
 		await flight.fire("session_switch");
 		expect((await sessionRowOf(flight))?.omp_session_id).toBe("omp-2");
 	});
-
 
 	test("a flight registers a process run_id, binds its SSE stream to run_id, and stays live across session_switch", async () => {
 		const flight = await boot(FLIGHT_ENV);
@@ -225,7 +221,7 @@ describe("the flight's session", () => {
 		}) as typeof fetch;
 		try {
 			const flight = await boot(FLIGHT_ENV);
-			await upsertAlphaFlight(flight);
+			const rec = await upsertAlphaFlight(flight);
 			await flight.fire("session_start");
 			const waitFor = async (pred: (row: { run_id: string; presence: string } | undefined) => boolean) => {
 				for (let i = 0; i < 80; i++) {
@@ -259,7 +255,7 @@ describe("the flight's session", () => {
 			expect(flight.sent).toHaveLength(1);
 
 			// Case A: another process replaces run2 with run3 -> old process stays quiet at its next turn.
-			await flight.server!.admin.agents.registerSession(flight.space, { key: sessionKeyOf(flight), terminal: "t7", run_id: "run_0000000000000099" });
+			await flight.server!.admin.agents.registerSession(flight.space, { agent_id: rec.pilot_agent_id, terminal: "t7", run_id: "run_0000000000000099" });
 			await Bun.sleep(150); // Let old SSE reconnect observe 409 "stale session run".
 			await flight.fire("before_agent_start", { systemPrompt: [] }, flight.ctx({ cwd: flight.dir }));
 			expect((await sessionRowOf(flight))?.run_id).toBe("run_0000000000000099");
@@ -443,9 +439,11 @@ describe("the flight's session", () => {
 			})
 		).delivery;
 		const realFetch = globalThis.fetch;
+		let failedOnce = false;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			if (init?.method === "PATCH" && url.includes("/sessions/") && typeof init.body === "string" && init.body.includes("\"worktree\"")) {
+			if (!failedOnce && init?.method === "POST" && url.includes("/sessions") && typeof init.body === "string" && init.body.includes("\"worktree\"")) {
+				failedOnce = true;
 				return new Response(JSON.stringify({ code: "internal", message: "server busy" }), { status: 500, headers: { "content-type": "application/json" } });
 			}
 			return realFetch(input, init);
@@ -474,7 +472,7 @@ describe("the flight's session", () => {
 		let mode: "ok" | "conflict" | "error" = "conflict";
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			if (mode !== "ok" && (init?.method === "PATCH" || init?.method === "POST") && url.includes("/sessions") && typeof init.body === "string" && init.body.includes("\"worktree\"")) {
+			if (mode !== "ok" && init?.method === "POST" && url.includes("/sessions") && typeof init.body === "string" && init.body.includes("\"worktree\"")) {
 				return mode === "conflict"
 					? new Response(JSON.stringify({ code: "conflict", message: "working copy already held by flight falcon-10" }), { status: 409, headers: { "content-type": "application/json" } })
 					: new Response(JSON.stringify({ code: "internal", message: "server busy" }), { status: 500, headers: { "content-type": "application/json" } });

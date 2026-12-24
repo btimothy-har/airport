@@ -148,7 +148,7 @@ pub(super) fn close_failed_new_flight(
             created.terminal
         ));
     }
-    match crate::agents::flights::close_store::settle_and_delete_flight(
+    match crate::agents::flights::close_store::settle_and_close_flight(
         &state.store,
         tower_id,
         &created.id,
@@ -162,8 +162,10 @@ pub(super) fn close_failed_new_flight(
                     let _ = fs::remove_file(path);
                 }
             }
-            for (sk, rid) in settlement.ended_sessions {
-                state.connections.close_session_run(tower_id, &sk, &rid);
+            for (agent_id, rid) in settlement.ended_sessions {
+                state
+                    .connections
+                    .close_session_run(tower_id, &agent_id, &rid);
             }
             for ev in settlement.events {
                 let _ = state.events_tx.send(ev);
@@ -271,8 +273,8 @@ mod tests {
                        VALUES ('fl_0000000000000010', 'open', '{\"kind\":\"full\",\"path\":\"/repo-wt\",\"branch\":\"flight/falcon-10\",\"base\":\"main\"}', 1000);
                      INSERT INTO agents (id, tower_id, flight_id, kind, created_at)
                        VALUES ('ag_0000000000000010', 'tw_1', 'fl_0000000000000010', 'pilot', 1000);
-                     INSERT INTO agent_state (agent_id, present, since, terminal)
-                       VALUES ('ag_0000000000000010', 0, 1000, 't_new');",
+                    INSERT INTO agent_state (agent_id, since, terminal)
+                      VALUES ('ag_0000000000000010', 1000, 't_new');",
                 )
                 .map_err(internal)
             })

@@ -211,7 +211,7 @@ describe("live pinned omp automatic compaction checkpoint capture", () => {
 
 		await rpc.waitForFrame("rpc ready frame", () => rpc.frames.some(f => f.type === "ready"));
 		await until("controller session registered on server", async () =>
-			(await human.agents.listSessions(tower.id, `controller:${tower.id}`)).some(row => row.key === `controller:${tower.id}`),
+			(await human.agents.listSessions(tower.id)).some(row => row.key === `controller:${tower.id}`),
 		);
 
 		send({ id: "turn-1", type: "prompt", message: `First turn prompt with enough words to compact: ${"planning ".repeat(120)}` });
@@ -221,6 +221,10 @@ describe("live pinned omp automatic compaction checkpoint capture", () => {
 		await rpc.waitForFrame("auto_compaction_end frame", () => rpc.frames.some(f => f.type === "auto_compaction_end"));
 		await until("checkpoint C1 stored on server", async () => (await human.checkpoints.list(tower.id)).checkpoints.length >= 1);
 
+		const sessions = await human.agents.listSessions(tower.id);
+		const controllerSession = sessions.find(row => row.key === `controller:${tower.id}`);
+		expect((controllerSession?.omp_session_id ?? "").length).toBeGreaterThan(0);
+
 		const listed = await human.checkpoints.list(tower.id);
 		expect(listed.checkpoints).toHaveLength(1);
 		expect(listed.more).toBe(0);
@@ -229,11 +233,11 @@ describe("live pinned omp automatic compaction checkpoint capture", () => {
 		expect(summary.flight_id ?? null).toBeNull();
 		expect(summary.callsign ?? null).toBeNull();
 		expect(summary.compaction_entry_id.length).toBeGreaterThan(0);
-		expect((summary.omp_session_id ?? "").length).toBeGreaterThan(0);
+		expect(summary.omp_session_id).toBe(controllerSession?.omp_session_id);
 
 		const full = await human.checkpoints.get(tower.id, 1);
 		expect(full.summary).toContain(SUMMARY_TEXT);
-		expect(full).toMatchObject({ compaction_entry_id: summary.compaction_entry_id, reason: "threshold", omp_session_id: summary.omp_session_id });
+		expect(full).toMatchObject({ compaction_entry_id: summary.compaction_entry_id, reason: "threshold", omp_session_id: controllerSession?.omp_session_id });
 
 		proc.kill();
 		await proc.exited;

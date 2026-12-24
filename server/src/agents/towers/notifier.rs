@@ -319,8 +319,8 @@ mod tests {
                     )
                     .map_err(crate::store::internal)?;
                     tx.execute(
-                        "INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab)
-                         VALUES (?1, 0, ?2, NULL, NULL, NULL)",
+                        "INSERT INTO agent_state (agent_id, since, terminal, tab)
+                         VALUES (?1, ?2, NULL, NULL)",
                         params![cid, now],
                     )
                     .map_err(crate::store::internal)?;
@@ -331,7 +331,7 @@ mod tests {
                     .map_err(crate::store::internal)?;
                     if i < 5 {
                         let fid = format!("fl_{i:016x}");
-                        let pid = format!("ag_p{i:015x}");
+                        let pid = format!("ag_f{i:015x}");
                         tx.execute(
                             "INSERT INTO flights (id, tower_id, callsign, title, charter, repo_json, effort, created_at)
                              VALUES (?1, ?2, 'f1', 'flight', 'c', '{\"key\":\"/k\",\"label\":\"p\",\"main\":\"/m\"}', 'med', ?3)",
@@ -351,14 +351,14 @@ mod tests {
                         )
                         .map_err(crate::store::internal)?;
                         tx.execute(
-                            "INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab)
-                             VALUES (?1, 0, ?2, NULL, 'p1', NULL)",
+                            "INSERT INTO agent_state (agent_id, since, terminal, tab)
+                             VALUES (?1, ?2, 'p1', NULL)",
                             params![pid, now - 300_000],
                         )
                         .map_err(crate::store::internal)?;
                     }
                     let (akind, aagent): (&str, Option<String>) = if i < 5 {
-                        ("agent", Some(format!("ag_p{i:015x}")))
+                        ("agent", Some(format!("ag_f{i:015x}")))
                     } else {
                         ("human", None)
                     };
@@ -412,8 +412,7 @@ mod tests {
             &sess_tx,
             "t0",
             crate::agents::sessions::RegisterSessionRequest {
-                agent_id: None,
-                key: Some("t0/f1@p1".into()),
+                agent_id: Some(airport_protocol::AgentId::new("ag_f000000000000000")),
                 terminal: Some("p1".into()),
                 worktree: None,
                 omp_session_id: None,
