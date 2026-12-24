@@ -10,35 +10,10 @@ use super::{
     io_error_code, real,
 };
 use crate::text::prompt_line;
-use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
-
-static IN_FLIGHT_CONTROLLERS: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Mutex::default);
-
-struct InFlightGuard(PathBuf);
-
-impl InFlightGuard {
-    fn try_acquire(path: &Path) -> Option<Self> {
-        let mut set = IN_FLIGHT_CONTROLLERS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let owned = path.to_path_buf();
-        set.insert(owned.clone()).then(|| Self(owned))
-    }
-}
-
-impl Drop for InFlightGuard {
-    fn drop(&mut self) {
-        IN_FLIGHT_CONTROLLERS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&self.0);
-    }
-}
 
 const READY_MARKER: &str = "airport-controller-ready";
 
@@ -109,7 +84,7 @@ fn worktree_git_dir(ctx: &CopyContext<'_>, folder: &Path) -> Result<PathBuf, Cop
 
 /// Inspects `path` as a controller checkout of `place.main`.
 ///
-/// - `Ok(Missing)` when `path` does not exist on disk.
+/// - `Ok(Missing)` when `path` does not exist on disk or is an empty plain directory.
 /// - `Ok(Complete)` when `path` is a real linked worktree of `place.main` and carries the ready
 ///   marker inside its private git dir.
 /// - `Ok(Incomplete)` when `path` is a real linked worktree of `place.main` without the ready
@@ -196,12 +171,6 @@ pub(super) fn make_controller_checkout_with_setup_timeout(
     let base = controller_start_point(ctx, place)?;
     let real_dir = ensure_worktree_root_dir(ctx, place, server)?;
     let folder = real_dir.join(format!("controller-{tower_id}"));
-    let Some(_in_flight) = InFlightGuard::try_acquire(&folder) else {
-        return Err(CopyError::new(format!(
-            "controller checkout path {} already exists",
-            folder.display()
-        )));
-    };
     match check_controller_checkout(ctx, place, &folder)? {
         ControllerCheckoutState::Complete => {
             return Err(CopyError::new(format!(

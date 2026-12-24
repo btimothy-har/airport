@@ -137,13 +137,10 @@ pub fn transition(
             let valid_branch = validate_branch_name(&s.branch);
             let (head, target) = (s.head, s.target);
             if head == target {
-                if let Some(Cache::UpToDate(prev_data)) = prev {
-                    return Transition {
-                        next: Cache::UpToDate(prev_data.clone()),
-                        emit: None,
-                        log_detail: None,
-                    };
-                }
+                let (seq, emit) = match prev {
+                    Some(Cache::UpToDate(prev_data)) => (prev_data.seq, false),
+                    _ => (next_seq(), true),
+                };
                 let data = ControllerCheckoutUpdatedData {
                     tower_id: tower_id.into(),
                     checkout_path: checkout_path.into(),
@@ -153,11 +150,11 @@ pub fn transition(
                     ahead: 0,
                     behind: 0,
                     error_kind: None,
-                    seq: next_seq(),
+                    seq,
                 };
                 return Transition {
                     next: Cache::UpToDate(data.clone()),
-                    emit: Some(data),
+                    emit: emit.then_some(data),
                     log_detail: None,
                 };
             }

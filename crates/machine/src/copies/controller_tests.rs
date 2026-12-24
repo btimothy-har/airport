@@ -5,9 +5,6 @@ use crate::copies::test_support::{
 use crate::copies::{PlaceSettings, RandomUuid};
 use crate::host::env_of;
 use crate::run::CommandRunner;
-use std::sync::Mutex;
-use std::sync::mpsc;
-use std::thread;
 use std::time::Instant;
 
 fn make_ctrl_with(
@@ -288,44 +285,14 @@ fn check_controller_checkout_table_and_incomplete_vs_complete_make() {
 }
 
 #[test]
-fn stale_prune_and_atomic_claim_race() {
-    let s = Scratch::new("ctrl-race");
+fn stale_prune_remakes_deleted_checkout() {
+    let s = Scratch::new("ctrl-prune");
     let place = place_of(&s, Some(&s.wt_root), &[], None);
     let first = make_ctrl(&s, "tw_prune", &s.main_dir, Some(&place)).unwrap();
     fs::remove_dir_all(&first.path).unwrap();
     let second = make_ctrl(&s, "tw_prune", &s.main_dir, Some(&place)).unwrap();
     assert_eq!(second.path, first.path);
     assert!(second.path.join("a.txt").is_file());
-
-    let (ent_tx, ent_rx) = mpsc::channel();
-    let (rel_tx, rel_rx) = mpsc::channel();
-    let (ent_tx, rel_rx) = (Mutex::new(Some(ent_tx)), Mutex::new(Some(rel_rx)));
-    let pause_add = Intercept::new(|p, a, _| {
-        if p == "git" && a.contains(&"worktree") && a.contains(&"add") {
-            if let Some(tx) = ent_tx.lock().unwrap().take() {
-                let _ = tx.send(());
-            }
-            if let Some(rx) = rel_rx.lock().unwrap().take() {
-                let _ = rx.recv_timeout(Duration::from_secs(5));
-            }
-        }
-        None
-    });
-    thread::scope(|scope| {
-        let winner =
-            scope.spawn(|| make_ctrl_with(&s, &pause_add, "tw_race", &s.main_dir, Some(&place)));
-        ent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(make_ctrl(&s, "tw_race", &s.main_dir, Some(&place)).is_err());
-        assert!(s.wt_root.join("controller-tw_race").is_dir());
-        rel_tx.send(()).unwrap();
-        let checkout = winner.join().unwrap().unwrap();
-        let (env, clock) = (env_of(&[]), FixedClock(fixed_time()));
-        let ctx = s.ctx(&SandboxRunner, &env, &clock, &RandomUuid);
-        assert_eq!(
-            check_controller_checkout(&ctx, &s.repo("app"), &checkout.path).unwrap(),
-            ControllerCheckoutState::Complete
-        );
-    });
 }
 
 #[test]
