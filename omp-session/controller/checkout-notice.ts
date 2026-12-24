@@ -1,13 +1,9 @@
 /**
- * The controller's moved-branch and failed-fetch checkout notifier:
- * delivers `controller_checkout_updated` SSE events as displayed custom aside messages,
- * deduplicated by event `seq`, once per distinct `(head, target)` move (behind, ahead, or diverged)
- * and once per consecutive run of failures (fixed `error_kind`, no raw git/remote text),
- * never as user text and independent of `flight watch` inbox muting.
+ * Controller checkout notifier for `controller_checkout_updated` SSE events:
+ * delivers displayed custom aside messages (no remote text), once per distinct move or failure run.
  */
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import type { ControllerCheckoutErrorKind, ControllerCheckoutUpdatedData } from "../../client/index.ts";
-import { scrub } from "../../core/format/text.ts";
 import type { AirportSession } from "../shared/session.ts";
 import { AFTER_TURN_MS, ASIDE_CUSTOM_DELIVERY, endsTurn } from "../shared/turns.ts";
 
@@ -26,6 +22,7 @@ type PendingNotice =
 export interface CheckoutNotice {
 	onCheckoutUpdated: (ctx: ExtensionContext, data: ControllerCheckoutUpdatedData) => void;
 	onReset: (ctx: ExtensionContext) => void;
+	onSwitch: (ctx: ExtensionContext) => void;
 	onTurnStart: (ctx: ExtensionContext) => void;
 	stop: (ctx: ExtensionContext) => void;
 }
@@ -33,44 +30,35 @@ export interface CheckoutNotice {
 const commitCount = (n: number): string => (n === 1 ? "1 commit" : `${n} commits`);
 
 function formatMoved(data: ControllerCheckoutUpdatedData): string {
-	const rawBranch = data.branch?.trim() ?? "";
-	const branchLabel = rawBranch !== "" ? scrub(rawBranch) : "the default branch";
-	const hint = `run \`flight { op: "reset" }\` when no subagent tasks are running to update it.`;
-	if (data.behind > 0 && data.ahead > 0) {
-		return `Your checkout has diverged from ${branchLabel} (${data.behind} behind, ${data.ahead} ahead); ${hint}`;
-	}
-	if (data.behind > 0) {
-		return `Your checkout is ${commitCount(data.behind)} behind ${branchLabel}; ${hint}`;
-	}
 	if (data.ahead > 0) {
-		return `Your checkout is ${commitCount(data.ahead)} ahead of ${branchLabel} (default branch moved); ${hint}`;
+		const verb = data.ahead === 1 ? "is" : "are";
+		const behind = data.behind > 0 ? ` and is ${data.behind} behind it` : "";
+		return `Your checkout has ${commitCount(data.ahead)} that ${verb} not on the default branch${behind}. A reset (\`flight { op: "reset" }\`) would permanently discard them along with any uncommitted changes.`;
 	}
-	return `Your checkout differs from ${branchLabel}; ${hint}`;
+	return `The default branch has moved: your checkout is ${commitCount(data.behind)} behind it. To update it, run \`flight { op: "reset" }\` once no subagent task is running; a reset permanently discards uncommitted changes and any commits in your checkout.`;
 }
 
 export function registerCheckoutNotice(s: AirportSession): CheckoutNotice {
 	const { pi, space } = s;
 	let lastSeq: number | undefined;
 	let lastMovedKey: string | undefined;
+	let lastKnown: PendingNotice | undefined;
 	let failedNotified = false;
 	let pending: PendingNotice | undefined;
 	let afterTurn: Timer | undefined;
-	let afterTurnCtx: ExtensionContext | undefined;
 	let postTurn = false;
+	let sendRetries = 0;
 
-	const cancelTimer = (ctx?: ExtensionContext): void => {
+	const cancelTimer = (ctx: ExtensionContext): void => {
 		if (!afterTurn) return;
-		(ctx ?? afterTurnCtx)?.clearTimer(afterTurn);
+		ctx.clearTimer(afterTurn);
 		afterTurn = undefined;
-		afterTurnCtx = undefined;
 	};
 
 	const armAfterTurn = (ctx: ExtensionContext, delayMs = AFTER_TURN_MS): void => {
 		cancelTimer(ctx);
-		afterTurnCtx = ctx;
 		afterTurn = ctx.setTimeout(() => {
 			afterTurn = undefined;
-			afterTurnCtx = undefined;
 			if (!ctx.isIdle()) {
 				armAfterTurn(ctx, delayMs);
 				return;
@@ -79,46 +67,48 @@ export function registerCheckoutNotice(s: AirportSession): CheckoutNotice {
 			if (!pending) return;
 			const next = pending;
 			pending = undefined;
-			deliver(next);
+			deliver(ctx, next);
 		}, delayMs);
 	};
 
-	const deliver = (notice: PendingNotice): void => {
-		if (notice.kind === "moved" && notice.key === lastMovedKey) return;
-		if (notice.kind === "failed" && failedNotified) return;
+	const deliver = (ctx: ExtensionContext, notice: PendingNotice): void => {
 		try {
 			pi.sendMessage(
 				{ customType: CHECKOUT_CUSTOM_TYPE, content: notice.content, display: true, attribution: "agent" },
 				ASIDE_CUSTOM_DELIVERY,
 			);
+			sendRetries = 0;
 			if (notice.kind === "moved") lastMovedKey = notice.key;
 			else failedNotified = true;
 		} catch {
-			// Keep the notice pending without tearing down the shared SSE stream; no retry loop.
+			// Keep the notice pending without tearing down the shared SSE stream; retry once after AFTER_TURN_MS.
 			pending = notice;
+			if (sendRetries < 1) {
+				sendRetries++;
+				armAfterTurn(ctx);
+			}
 		}
 	};
 
-	const clearState = (ctx: ExtensionContext, resetSession: boolean): void => {
+	const clearNoticeState = (ctx: ExtensionContext): void => {
 		cancelTimer(ctx);
 		pending = undefined;
 		lastMovedKey = undefined;
 		failedNotified = false;
-		if (resetSession) {
-			lastSeq = undefined;
-			postTurn = false;
-		}
+		sendRetries = 0;
 	};
 
 	const onCheckoutUpdated = (ctx: ExtensionContext, data: ControllerCheckoutUpdatedData): void => {
 		if (data.tower_id !== space) return;
-		if (lastSeq !== undefined && data.seq <= lastSeq) return;
+		// Drop only an equal seq; a lower seq means the server restarted and its counter began again.
+		if (data.seq === lastSeq) return;
 		lastSeq = data.seq;
 
 		let notice: PendingNotice;
 		if (data.error_kind != null) {
-			if (failedNotified) return;
 			notice = { kind: "failed", content: FAILURE_TEXT[data.error_kind] };
+			lastKnown = notice;
+			if (failedNotified) return;
 		} else {
 			// Every error-free event ends any failure run and drops a deferred failure before move dedup.
 			failedNotified = false;
@@ -126,16 +116,18 @@ export function registerCheckoutNotice(s: AirportSession): CheckoutNotice {
 				pending = undefined;
 				cancelTimer(ctx);
 			}
-			const moved = data.behind > 0 || data.ahead > 0 || (data.head != null && data.target != null && data.head !== data.target);
-			if (!moved) {
-				clearState(ctx, false);
+			if (data.behind <= 0 && data.ahead <= 0) {
+				lastKnown = undefined;
+				clearNoticeState(ctx);
 				return;
 			}
 			const key = `${data.head ?? ""}->${data.target ?? ""}`;
-			if (key === lastMovedKey) return;
 			notice = { kind: "moved", key, content: formatMoved(data) };
+			lastKnown = notice;
+			if (key === lastMovedKey) return;
 		}
 
+		sendRetries = 0;
 		if (postTurn && !ctx.isIdle()) {
 			pending = notice;
 			armAfterTurn(ctx);
@@ -146,11 +138,18 @@ export function registerCheckoutNotice(s: AirportSession): CheckoutNotice {
 			cancelTimer(ctx);
 		}
 		pending = undefined;
-		deliver(notice);
+		deliver(ctx, notice);
 	};
 
 	const onReset = (ctx: ExtensionContext): void => {
-		clearState(ctx, false);
+		lastKnown = undefined;
+		clearNoticeState(ctx);
+	};
+
+	const onSwitch = (ctx: ExtensionContext): void => {
+		clearNoticeState(ctx);
+		postTurn = false;
+		if (lastKnown) deliver(ctx, lastKnown);
 	};
 
 	const onTurnStart = (ctx: ExtensionContext): void => {
@@ -159,11 +158,14 @@ export function registerCheckoutNotice(s: AirportSession): CheckoutNotice {
 		if (!pending) return;
 		const next = pending;
 		pending = undefined;
-		deliver(next);
+		deliver(ctx, next);
 	};
 
 	const stop = (ctx: ExtensionContext): void => {
-		clearState(ctx, true);
+		lastKnown = undefined;
+		lastSeq = undefined;
+		postTurn = false;
+		clearNoticeState(ctx);
 	};
 
 	pi.on("agent_end", (event, ctx) => {
@@ -172,5 +174,5 @@ export function registerCheckoutNotice(s: AirportSession): CheckoutNotice {
 		if (pending) armAfterTurn(ctx);
 	});
 
-	return { onCheckoutUpdated, onReset, onTurnStart, stop };
+	return { onCheckoutUpdated, onReset, onSwitch, onTurnStart, stop };
 }

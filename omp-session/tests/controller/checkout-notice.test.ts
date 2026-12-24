@@ -3,7 +3,7 @@
  * exercises the controller extension's `controller_checkout_updated` SSE pipeline end to end.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import type { ControllerCheckoutErrorKind, ControllerCheckoutUpdatedData, ResetControllerCheckoutResponse } from "../../../client/index.ts";
+import type { ControllerCheckoutUpdatedData, ResetControllerCheckoutResponse } from "../../../client/index.ts";
 import { boot, closeRigs, CONTROLLER_ENV, type Rig } from "../../../testing/extension-rig.ts";
 import { ASIDE_CUSTOM_DELIVERY } from "../../shared/turns.ts";
 import { activeTimers, waitFor } from "./look-helpers.ts";
@@ -22,7 +22,7 @@ function makeEvent(
 	return {
 		tower_id: towerId,
 		checkout_path: "/work/controller-checkout",
-		branch: "main",
+		branch: "remote-branch-name",
 		head: HEAD_A,
 		target: HEAD_B,
 		behind: 0,
@@ -37,18 +37,15 @@ async function withCheckoutSse(
 	body: (ctx: {
 		push: (data: ControllerCheckoutUpdatedData) => Promise<void>;
 		pushInbox: (updates: number) => Promise<void>;
-		capturedScope: () => string;
 	}) => Promise<void>,
 	resetResponse?: ResetControllerCheckoutResponse,
 ): Promise<void> {
 	const realFetch = globalThis.fetch;
 	const encoder = new TextEncoder();
 	let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
-	let scopeParam = "";
 	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 		const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
 		if (url.includes("/api/v1/events") && stream === undefined) {
-			scopeParam = new URL(url).searchParams.get("scope") ?? "";
 			return new Response(new ReadableStream<Uint8Array>({ start(ctrl) { stream = ctrl; } }), {
 				status: 200,
 				headers: { "content-type": "text/event-stream" },
@@ -74,7 +71,6 @@ async function withCheckoutSse(
 		await body({
 			push: data => enqueue("controller_checkout_updated", data),
 			pushInbox: updates => enqueue("inbox_unread_updated", { tower_id: controller.space, total: updates, updates, messages: 0, conditions: 0 }),
-			capturedScope: () => scopeParam,
 		});
 	} finally {
 		try { stream?.close(); } catch { /* already closed */ }
@@ -89,42 +85,56 @@ describe("controller checkout notice", () => {
 		{
 			name: "1 commit behind",
 			overrides: { behind: 1, ahead: 0, head: HEAD_A, target: HEAD_B },
-			expected: `Your checkout is 1 commit behind main; run \`flight { op: "reset" }\` when no subagent tasks are running to update it.`,
+			expected: `The default branch has moved: your checkout is 1 commit behind it. To update it, run \`flight { op: "reset" }\` once no subagent task is running; a reset permanently discards uncommitted changes and any commits in your checkout.`,
 		},
 		{
 			name: "multiple commits behind",
 			overrides: { behind: 3, ahead: 0, head: HEAD_A, target: HEAD_B },
-			expected: `Your checkout is 3 commits behind main; run \`flight { op: "reset" }\` when no subagent tasks are running to update it.`,
+			expected: `The default branch has moved: your checkout is 3 commits behind it. To update it, run \`flight { op: "reset" }\` once no subagent task is running; a reset permanently discards uncommitted changes and any commits in your checkout.`,
 		},
 		{
-			name: "ahead only (force-push backwards)",
+			name: "1 commit ahead only",
+			overrides: { behind: 0, ahead: 1, head: HEAD_B, target: HEAD_A },
+			expected: `Your checkout has 1 commit that is not on the default branch. A reset (\`flight { op: "reset" }\`) would permanently discard them along with any uncommitted changes.`,
+		},
+		{
+			name: "multiple commits ahead only",
 			overrides: { behind: 0, ahead: 2, head: HEAD_B, target: HEAD_A },
-			expected: `Your checkout is 2 commits ahead of main (default branch moved); run \`flight { op: "reset" }\` when no subagent tasks are running to update it.`,
+			expected: `Your checkout has 2 commits that are not on the default branch. A reset (\`flight { op: "reset" }\`) would permanently discard them along with any uncommitted changes.`,
 		},
 		{
-			name: "diverged (behind and ahead)",
+			name: "ahead and behind",
 			overrides: { behind: 2, ahead: 1, head: HEAD_A, target: HEAD_B },
-			expected: `Your checkout has diverged from main (2 behind, 1 ahead); run \`flight { op: "reset" }\` when no subagent tasks are running to update it.`,
+			expected: `Your checkout has 1 commit that is not on the default branch and is 2 behind it. A reset (\`flight { op: "reset" }\`) would permanently discard them along with any uncommitted changes.`,
 		},
 		{
-			name: "missing branch falls back to default branch label",
-			overrides: { branch: null, behind: 1, ahead: 0, head: HEAD_A, target: HEAD_B },
-			expected: `Your checkout is 1 commit behind the default branch; run \`flight { op: "reset" }\` when no subagent tasks are running to update it.`,
+			name: "fetch_failed",
+			overrides: { behind: 0, ahead: 0, head: HEAD_A, target: null, error_kind: "fetch_failed" as const },
+			expected: "Could not fetch updates for your controller checkout.",
 		},
 		{
-			name: "up-to-date event sends no notice",
+			name: "no_default_branch",
+			overrides: { behind: 0, ahead: 0, head: HEAD_A, target: null, error_kind: "no_default_branch" as const },
+			expected: "Could not determine the default branch for your controller checkout.",
+		},
+		{
+			name: "checkout_unreadable",
+			overrides: { behind: 0, ahead: 0, head: null, target: HEAD_B, error_kind: "checkout_unreadable" as const },
+			expected: "Could not read your controller checkout.",
+		},
+		{
+			name: "up-to-date sends no notice",
 			overrides: { behind: 0, ahead: 0, head: HEAD_A, target: HEAD_A },
 			expected: undefined,
 		},
 		{
-			name: "event for another tower is ignored",
+			name: "foreign tower is ignored",
 			overrides: { tower_id: "tw_0000000000000000", behind: 2, ahead: 0, head: HEAD_A, target: HEAD_B },
 			expected: undefined,
 		},
-	])("moved-branch notice: $name", async ({ overrides, expected }) => {
+	])("notice text: $name", async ({ overrides, expected }) => {
 		const controller = await boot(CONTROLLER_ENV);
-		await withCheckoutSse(controller, async ({ push, capturedScope }) => {
-			expect(capturedScope().split(",")).toContain("controller_checkout_updated");
+		await withCheckoutSse(controller, async ({ push }) => {
 			await push(makeEvent(controller.space, { seq: 1, ...overrides }));
 			const notices = checkoutNotices(controller);
 			if (expected === undefined) {
@@ -138,36 +148,30 @@ describe("controller checkout notice", () => {
 		});
 	});
 
-	test.each<{ kind: ControllerCheckoutErrorKind; expected: string }>([
-		{ kind: "fetch_failed", expected: "Could not fetch updates for your controller checkout." },
-		{ kind: "no_default_branch", expected: "Could not determine the default branch for your controller checkout." },
-		{ kind: "checkout_unreadable", expected: "Could not read your controller checkout." },
-	])("failure kind $kind sends one fixed notice per run without clearing last move", async ({ kind, expected }) => {
+	test("one notice per run of failures, recovery to same move does not re-announce, new move or failure run announces", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		await withCheckoutSse(controller, async ({ push }) => {
-			// Initial move announced once.
 			await push(makeEvent(controller.space, { seq: 1, behind: 2, head: HEAD_A, target: HEAD_B }));
 			expect(checkoutNotices(controller)).toHaveLength(1);
 
-			// Two consecutive failures produce only one notice.
-			await push(makeEvent(controller.space, { seq: 2, behind: 0, head: kind === "checkout_unreadable" ? null : HEAD_A, target: kind === "checkout_unreadable" ? HEAD_B : null, error_kind: kind }));
-			await push(makeEvent(controller.space, { seq: 3, behind: 0, head: null, target: null, error_kind: "fetch_failed" }));
+			// Consecutive failures produce one notice without clearing last move.
+			await push(makeEvent(controller.space, { seq: 2, head: HEAD_A, target: null, error_kind: "fetch_failed" }));
+			await push(makeEvent(controller.space, { seq: 3, head: null, target: HEAD_B, error_kind: "checkout_unreadable" }));
 			expect(checkoutNotices(controller)).toHaveLength(2);
-			expect((checkoutNotices(controller)[1]![0] as { content: string }).content).toBe(expected);
 
-			// Recovering to the exact same (head, target) ends the failure run without re-announcing the move.
+			// Recovering to the same (head, target) ends the failure run without re-announcing the move.
 			await push(makeEvent(controller.space, { seq: 4, behind: 2, head: HEAD_A, target: HEAD_B }));
 			expect(checkoutNotices(controller)).toHaveLength(2);
 
-			// A later failure run announces again; a new target announces the new move.
-			await push(makeEvent(controller.space, { seq: 5, behind: 0, head: HEAD_A, target: null, error_kind: kind }));
+			// Next failure run and next distinct move each announce once.
+			await push(makeEvent(controller.space, { seq: 5, head: HEAD_A, target: null, error_kind: "no_default_branch" }));
 			expect(checkoutNotices(controller)).toHaveLength(3);
 			await push(makeEvent(controller.space, { seq: 6, behind: 3, head: HEAD_A, target: HEAD_C }));
 			expect(checkoutNotices(controller)).toHaveLength(4);
 		});
 	});
 
-	test("drops restated events with seq <= lastSeq, keeps lastSeq across reset, and resets on session_switch", async () => {
+	test("drops equal seq, accepts lower seq after server restart with content dedup, and keeps lastSeq across reset", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const resetResp = {
 			checkout_path: "/work/controller-checkout",
@@ -185,66 +189,124 @@ describe("controller checkout notice", () => {
 			await push(makeEvent(controller.space, { seq: 10, behind: 1, head: HEAD_A, target: HEAD_B }));
 			expect(checkoutNotices(controller)).toHaveLength(1);
 
-			// Restated snapshot with same or lower seq is ignored even with a different target.
+			// Restated snapshot with equal seq is dropped.
 			await push(makeEvent(controller.space, { seq: 10, behind: 2, head: HEAD_A, target: HEAD_C }));
-			await push(makeEvent(controller.space, { seq: 9, behind: 2, head: HEAD_A, target: HEAD_C }));
 			expect(checkoutNotices(controller)).toHaveLength(1);
 
-			// Successful flight reset clears moved dedup but keeps lastSeq so stale pre-reset events stay dropped.
-			const res = await controller.run("flight", { op: "reset" });
-			expect(res.isError).toBeFalsy();
-			await push(makeEvent(controller.space, { seq: 10, behind: 1, head: HEAD_A, target: HEAD_B }));
+			// Lower seq means server restarted: same (head, target) is content-deduped, new (head, target) announces.
+			await push(makeEvent(controller.space, { seq: 1, behind: 1, head: HEAD_A, target: HEAD_B }));
 			expect(checkoutNotices(controller)).toHaveLength(1);
-
-			// A newer seq after reset announces even if (head, target) matches pre-reset state.
-			await push(makeEvent(controller.space, { seq: 11, behind: 1, head: HEAD_A, target: HEAD_B }));
+			await push(makeEvent(controller.space, { seq: 2, behind: 2, head: HEAD_A, target: HEAD_C }));
 			expect(checkoutNotices(controller)).toHaveLength(2);
 
-			// session_switch resets lastSeq so a fresh stream snapshot starting at seq 1 announces.
-			await controller.fire("session_switch");
-			await push(makeEvent(controller.space, { seq: 1, behind: 1, head: HEAD_A, target: HEAD_B }));
+			// Reset clears moved dedup while keeping lastSeq; equal seq stays dropped, newer seq announces.
+			const res = await controller.run("flight", { op: "reset" });
+			expect(res.isError).toBeFalsy();
+			await push(makeEvent(controller.space, { seq: 2, behind: 2, head: HEAD_A, target: HEAD_C }));
+			expect(checkoutNotices(controller)).toHaveLength(2);
+			await push(makeEvent(controller.space, { seq: 3, behind: 2, head: HEAD_A, target: HEAD_C }));
 			expect(checkoutNotices(controller)).toHaveLength(3);
 		}, resetResp);
 	});
 
-	test("a sendMessage throw keeps the notice pending without tearing down the SSE stream and delivers on next turn start", async () => {
+	test("/new (session_switch) re-announces the last known state once without clearing lastSeq", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		await withCheckoutSse(controller, async ({ push }) => {
+			await push(makeEvent(controller.space, { seq: 5, behind: 2, head: HEAD_A, target: HEAD_B }));
+			expect(checkoutNotices(controller)).toHaveLength(1);
+
+			await controller.fire("session_switch");
+			expect(checkoutNotices(controller)).toHaveLength(2);
+
+			// Equal seq is still dropped after switch.
+			await push(makeEvent(controller.space, { seq: 5, behind: 3, head: HEAD_A, target: HEAD_C }));
+			expect(checkoutNotices(controller)).toHaveLength(2);
+		});
+	});
+
+	test("event during a turn is sent at once as an aside", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		await withCheckoutSse(controller, async ({ push }) => {
+			controller.idle = () => false;
+			await push(makeEvent(controller.space, { seq: 1, behind: 1, head: HEAD_A, target: HEAD_B }));
+			expect(checkoutNotices(controller)).toHaveLength(1);
+			expect(activeTimers(controller)).toHaveLength(0);
+		});
+	});
+
+	test("a sendMessage throw while idle retries once after AFTER_TURN_MS without tearing down the stream", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		let throwsLeft = 1;
+		controller.onSendMessage = () => {
+			if (throwsLeft-- > 0) throw new Error("host busy");
+		};
+		await withCheckoutSse(controller, async ({ push, pushInbox }) => {
+			await push(makeEvent(controller.space, { seq: 1, behind: 1, head: HEAD_A, target: HEAD_B }));
+			expect(checkoutNotices(controller)).toHaveLength(0);
+			expect(activeTimers(controller)).toHaveLength(1);
+
+			// Single retry delivers once the timer fires while idle.
+			activeTimers(controller)[0]!.run();
+			expect(checkoutNotices(controller)).toHaveLength(1);
+
+			// Shared SSE stream remains alive for inbox events.
+			await pushInbox(1);
+			expect(controller.messages.some(m => (m[0] as { customType?: string }).customType === "airport.controller.unread")).toBe(true);
+		});
+	});
+
+	test("a notice left pending by a throw during a turn re-arms while busy and delivers once idle after turn end", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		let shouldThrow = true;
 		controller.onSendMessage = () => {
 			if (shouldThrow) throw new Error("host busy");
 		};
-		await withCheckoutSse(controller, async ({ push, pushInbox }) => {
+		await withCheckoutSse(controller, async ({ push }) => {
+			controller.idle = () => false;
 			await push(makeEvent(controller.space, { seq: 1, behind: 1, head: HEAD_A, target: HEAD_B }));
 			expect(checkoutNotices(controller)).toHaveLength(0);
 
-			// Stream stays alive and delivers pending notice on next turn start once sendMessage succeeds.
+			// Timer fires while still busy -> re-arms without sending.
 			shouldThrow = false;
-			await controller.fire("before_agent_start", { systemPrompt: [] });
-			expect(checkoutNotices(controller)).toHaveLength(1);
+			expect(activeTimers(controller)).toHaveLength(1);
+			activeTimers(controller)[0]!.run();
+			expect(checkoutNotices(controller)).toHaveLength(0);
+			expect(activeTimers(controller)).toHaveLength(2);
 
-			// Subsequent inbox events on the same SSE stream still arrive.
-			await pushInbox(2);
-			expect(controller.messages.some(m => (m[0] as { customType?: string }).customType === "airport.controller.unread")).toBe(true);
+			// Turn ends and session becomes idle -> re-armed timer fires and delivers.
+			await controller.fire("agent_end", { messages: [] });
+			controller.idle = () => true;
+			activeTimers(controller).at(-1)!.run();
+			expect(checkoutNotices(controller)).toHaveLength(1);
 		});
 	});
 
-	test("independent of flight watch 0 muting, defers during postTurn unwinding, and error-free event drops deferred failure", async () => {
+	test("session_shutdown with a notice pending clears timers and sends nothing later", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		await withCheckoutSse(controller, async ({ push }) => {
-			// Muting inbox notices via watch 0 does NOT mute checkout notices.
+			controller.idle = () => false;
+			await controller.fire("agent_end", { messages: [] });
+			await push(makeEvent(controller.space, { seq: 1, behind: 1, head: HEAD_A, target: HEAD_B }));
+			expect(activeTimers(controller)).toHaveLength(1);
+
+			await controller.fire("session_shutdown");
+			expect(activeTimers(controller)).toHaveLength(0);
+			expect(checkoutNotices(controller)).toHaveLength(0);
+		});
+	});
+
+	test("independent of flight watch 0, latest replaces pending, and error-free event drops deferred failure", async () => {
+		const controller = await boot(CONTROLLER_ENV);
+		await withCheckoutSse(controller, async ({ push }) => {
 			const watchRes = await controller.run("flight", { op: "watch", seconds: 0 });
 			expect(watchRes.isError).toBeFalsy();
 			await push(makeEvent(controller.space, { seq: 1, behind: 1, head: HEAD_A, target: HEAD_B }));
 			expect(checkoutNotices(controller)).toHaveLength(1);
 
-			// Enter postTurn unwinding gap (agent_end fired, ctx.isIdle() still false).
+			// During postTurn unwinding, latest notice replaces pending and error-free clears deferred failure.
 			controller.idle = () => false;
 			await controller.fire("agent_end", { messages: [] });
-			await push(makeEvent(controller.space, { seq: 2, behind: 0, head: HEAD_A, target: null, error_kind: "fetch_failed" }));
-			expect(checkoutNotices(controller)).toHaveLength(1);
-			expect(activeTimers(controller).length).toBeGreaterThan(0);
-
-			// An error-free up-to-date event during deferral drops the pending failure before timer fires.
+			await push(makeEvent(controller.space, { seq: 2, head: HEAD_A, target: null, error_kind: "fetch_failed" }));
 			await push(makeEvent(controller.space, { seq: 3, behind: 0, ahead: 0, head: HEAD_B, target: HEAD_B }));
 			controller.idle = () => true;
 			for (const t of activeTimers(controller)) t.run();

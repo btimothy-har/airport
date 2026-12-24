@@ -162,7 +162,7 @@ export function registerController(s: AirportSession): void {
 		if (ctx.agent.kind !== "main") return;
 		lastCtx = ctx;
 		look.stop(ctx);
-		checkoutNotice.stop(ctx);
+		checkoutNotice.onSwitch(ctx);
 		await tryRecord(ctx);
 		look.refresh(ctx, true);
 	});
