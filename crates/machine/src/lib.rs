@@ -16,9 +16,9 @@ pub mod transcripts;
 
 pub use copies::{
     CheckoutStatus, ControllerCheckout, ControllerCheckoutState, DefaultBranchTarget,
-    check_controller_checkout, controller_checkout_path, fetch_default_branch,
-    inspect_checkout_status, make_controller_checkout, read_checkout_head,
-    remove_controller_checkout_on_abort,
+    ResetCheckoutError, ResetCheckoutOutcome, check_controller_checkout, controller_checkout_path,
+    fetch_default_branch, inspect_checkout_status, make_controller_checkout, read_checkout_head,
+    remove_controller_checkout_on_abort, reset_controller_checkout,
 };
 pub use herdr::*;
 pub use host::{Clock, Env, ProcessEnv, SystemClock, env_of, user_home_dir, user_home_from_env};

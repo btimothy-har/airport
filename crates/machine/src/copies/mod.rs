@@ -466,6 +466,8 @@ pub use controller::{
     ControllerCheckout, ControllerCheckoutState, check_controller_checkout,
     controller_checkout_path, make_controller_checkout, remove_controller_checkout_on_abort,
 };
+mod controller_reset;
+pub use controller_reset::{ResetCheckoutError, ResetCheckoutOutcome, reset_controller_checkout};
 
 mod controller_fetch;
 pub use controller_fetch::{
