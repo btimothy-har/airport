@@ -84,12 +84,12 @@ async function workspaceFixture() {
 		mint: async (role: "controller" | "pilot", tower_id: string, existingFlightId?: string) => {
 			let flightId = existingFlightId ?? "owl-1";
 			if (role === "pilot" && !existingFlightId) {
-				const r = await request(`/towers/${tower_id}/flights/${flightId}`, "PUT", {
+				const r = await request(`/towers/${tower_id}/flights`, "POST", {
 					callsign: flightId, title: flightId, charter: "c", terminal: "terminal", launched: 1000,
 					repo: { key: `/work/${tower_id}`, label: "repo", main: `/work/${tower_id}` },
 					copy: { kind: "full", path: `/work/${tower_id}/wt`, branch: `wt/${flightId}`, base: "main" },
 				});
-				expect(r.status).toBe(200);
+				expect(r.status).toBe(201);
 				const body = (await r.json()) as { id: string };
 				flightId = body.id;
 			}
@@ -247,8 +247,8 @@ test("ending a tower enforces auth and flights, cleans state atomically, is idem
 		repo: { key: "/work/repo", label: "repo", main: "/work/repo" },
 		copy: { kind: "full", path: "/tmp/wt", branch: "wt/owl-10", base: "main" },
 	};
-	const putRes = await request(`/towers/${t1}/flights/owl-10`, "PUT", flightBody);
-	expect(putRes.status).toBe(200);
+	const putRes = await request(`/towers/${t1}/flights`, "POST", flightBody);
+	expect(putRes.status).toBe(201);
 	const owlFl = (await putRes.json()) as { id: string };
 	const ctrl = await mint("controller", t1);
 	const pilot = await mint("pilot", t1, owlFl.id);
@@ -272,13 +272,13 @@ test("ending a tower enforces auth and flights, cleans state atomically, is idem
 		expect((await request(`/tickets/${made.id}/updates`, "POST", { state: "claimed", text: "" }, holderToken)).status).toBe(201);
 		return made.id;
 	};
-	expect((await request(`/towers/${t2}/flights/owl-10`, "PUT", { ...flightBody, repo: { key: "/work/other", label: "other", main: "/work/other" } })).status).toBe(200);
+	expect((await request(`/towers/${t2}/flights`, "POST", { ...flightBody, repo: { key: "/work/other", label: "other", main: "/work/other" } })).status).toBe(201);
 	const orphanId = await claimTicket("/work/repo", "Orphan", pilot.token);
 	const controllerHeldId = await claimTicket("/work/repo", "Controller-held", ctrl.token);
 	const blockedId = await claimTicket("/work/repo", "Blocked", pilot.token);
 	expect((await request(`/tickets/${blockedId}/updates`, "POST", { state: "blocked", text: "waiting" }, pilot.token)).status).toBe(201);
 	const otherId = await claimTicket("/work/other", "Other", otherPilot.token);
-	expect((await request(`/towers/${t1}/flights/owl-10`, "DELETE")).status).toBe(204);
+	expect((await request(`/towers/${t1}/flights/${owlFl.id}`, "DELETE")).status).toBe(204);
 
 	const sseRes = await fetch(`${server.url}/api/v1/events?tower_id=${t1}`, {
 		headers: { authorization: `Bearer ${ctrl.token}` },
@@ -314,7 +314,7 @@ test("ending a tower enforces auth and flights, cleans state atomically, is idem
 	expect(await repeat.json()).toMatchObject({ ended: false, released_tickets: [], tower: { ended_at: endBody.tower.ended_at } });
 
 	expect((await patch(t1, { workspace_id: "x" })).status).toBe(409);
-	expect((await request(`/towers/${t1}/flights/owl-10`, "PUT", flightBody)).status).toBe(409);
+	expect((await request(`/towers/${t1}/flights`, "POST", flightBody)).status).toBe(409);
 	expect((await request(`/towers/${t1}/sessions`, "POST", { key: `controller:${t1}`, terminal: "p1" })).status).toBe(409);
 	expect((await request("/tokens", "POST", { role: "controller", tower_id: t1 })).status).toBe(409);
 	const delivery = await request("/deliveries", "POST", {

@@ -30,8 +30,8 @@ async function upsertFlight(
 	terminal: string,
 	worktree: string,
 ): Promise<{ id: string; pilot_agent_id: string }> {
-	const res = await fetch(`${url}/api/v1/towers/${towerId}/flights/${callsign}`, {
-		method: "PUT",
+	const res = await fetch(`${url}/api/v1/towers/${towerId}/flights`, {
+		method: "POST",
 		headers: { ...bearer(human), "content-type": "application/json" },
 		body: JSON.stringify({
 			callsign,
@@ -43,7 +43,7 @@ async function upsertFlight(
 			copy: { kind: "full", path: worktree, branch: `wt/${callsign}`, base: "main" },
 		}),
 	});
-	expect(res.status).toBe(200);
+	expect(res.status).toBe(201);
 	return (await res.json()) as { id: string; pilot_agent_id: string };
 }
 

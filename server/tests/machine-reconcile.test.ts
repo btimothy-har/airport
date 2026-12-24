@@ -110,9 +110,12 @@ async function holdTicket(
 	return tk;
 }
 
-async function putFlight(url: string, token: string, towerId: string, callsign: string, terminal: string) {
-	const res = await fetch(`${url}/api/v1/towers/${towerId}/flights/${callsign}`, {
-		method: "PUT",
+async function putFlight(url: string, token: string, towerId: string, callsign: string, terminal: string, existingFlightId?: string) {
+	const endpoint = existingFlightId
+		? `${url}/api/v1/towers/${towerId}/flights/${existingFlightId}`
+		: `${url}/api/v1/towers/${towerId}/flights`;
+	const res = await fetch(endpoint, {
+		method: existingFlightId ? "PUT" : "POST",
 		headers: hdrs(token),
 		body: JSON.stringify({
 			callsign, title: callsign, charter: "test",
@@ -121,7 +124,7 @@ async function putFlight(url: string, token: string, towerId: string, callsign: 
 			copy: { kind: "full", path: `/tmp/wt-${towerId}-${callsign}`, branch: `wt/${callsign}`, base: "main" },
 		}),
 	});
-	expect(res.status).toBe(200);
+	expect(res.status).toBe(existingFlightId ? 200 : 201);
 	const body = (await res.json()) as { id: string };
 	return body.id;
 }
@@ -156,7 +159,7 @@ describe("Herdr feed automatic reconciliation", () => {
 
 		const tk1 = await holdTicket(srv.url, tok, pilot1, "/tmp/p1", "claimed", { flight_id: f1, seen_holder: `${t1}/f1@p1` });
 		const tk2 = await holdTicket(srv.url, tok, pilot1, "/tmp/p1", "blocked", { flight_id: f2, seen_holder: `${t1}/f1@p1` });
-		await putFlight(srv.url, tok, t1, "fo", "p1");
+		await putFlight(srv.url, tok, t1, "fo", "p1", fo);
 		const tkOrphan = await holdTicket(srv.url, tok, pilotOrphan, "/tmp/p1", "blocked");
 		const tk3 = await holdTicket(srv.url, tok, pilot2, "/tmp/p1", "claimed", { flight_id: f2, seen_holder: `${t1}/f2@p2` });
 		const tk4 = await holdTicket(srv.url, tok, pilot3, "/tmp/p1", "claimed");
@@ -231,8 +234,8 @@ describe("Herdr feed automatic reconciliation", () => {
 		const { id: tOld } = (await (await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p_old" })).json()) as { id: string };
 
 		const mint = async (f: string, term: string) => {
-			const r = await fetch(`${srv.url}/api/v1/towers/${t1}/flights/${f}`, {
-				method: "PUT",
+			const r = await fetch(`${srv.url}/api/v1/towers/${t1}/flights`, {
+				method: "POST",
 				headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
 				body: JSON.stringify({
 					callsign: f, title: f, charter: "c", terminal: term, launched: 1000,
@@ -240,7 +243,7 @@ describe("Herdr feed automatic reconciliation", () => {
 					copy: { kind: "full", path: `/tmp/wt/${f}`, branch: `wt/${f}`, base: "main" },
 				}),
 			});
-			expect(r.status).toBe(200);
+			expect(r.status).toBe(201);
 			const fl = (await r.json()) as { id: string };
 			return (await mintTokenFile(srv, { role: "pilot", tower_id: t1, flight_id: fl.id })).token;
 		};
@@ -319,8 +322,8 @@ describe("Herdr feed automatic reconciliation", () => {
 		const t1Res = await post(`${srv.url}/api/v1/towers`, tok, { place_key: "/tmp/p1" });
 		expect(t1Res.status).toBe(201);
 		const t1 = ((await t1Res.json()) as { id: string }).id;
-		const putFinRes = await fetch(`${srv.url}/api/v1/towers/${t1}/flights/f1`, {
-			method: "PUT",
+		const putFinRes = await fetch(`${srv.url}/api/v1/towers/${t1}/flights`, {
+			method: "POST",
 			headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
 			body: JSON.stringify({
 				callsign: "f1", title: "f1", charter: "c", terminal: "p_fin", launched: 1000,
@@ -328,7 +331,7 @@ describe("Herdr feed automatic reconciliation", () => {
 				copy: { kind: "full", path: "/tmp/wt/f1", branch: "wt/f1", base: "main" },
 			}),
 		});
-		expect(putFinRes.status).toBe(200);
+		expect(putFinRes.status).toBe(201);
 		const finFl = (await putFinRes.json()) as { id: string };
 		const pilotFin = (await mintTokenFile(srv, { role: "pilot", tower_id: t1, flight_id: finFl.id })).token;
 		const tk = await holdTicket(srv.url, tok, pilotFin, "/tmp/p1", "claimed");

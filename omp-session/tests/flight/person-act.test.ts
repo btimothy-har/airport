@@ -44,7 +44,7 @@ describe("person /flightplan resume and stop against a real airport-server", () 
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 		const tower = await human.agents.createTower({ place_key: "/work/repo", label: "repo" });
-		const flight = await human.agents.upsertFlight(tower.id, "owl-1", {
+		const flight = await human.agents.createFlight(tower.id, {
 			callsign: "owl-1",
 			title: "Plan ops",
 			charter: "c",

@@ -136,13 +136,27 @@ fn flight_keyed_store_enforces_ownership_writes_updates_and_skips_noop_events() 
         Err(StoreError::Forbidden(_))
     ));
 
-    let created =
-        create_flight_plan(&store, &tx, req("bird-5"), owner.clone(), true, |_| true).unwrap();
+    let created = create_flight_plan(
+        &store,
+        &tx,
+        req("fl_0000000000000005"),
+        owner.clone(),
+        true,
+        |_| true,
+    )
+    .unwrap();
     let ev = rx.try_recv().unwrap();
     assert_eq!(ev.event_type, EventType::PlanUpdated);
 
     assert!(matches!(
-        create_flight_plan(&store, &tx, req("bird-5"), owner.clone(), true, |_| true),
+        create_flight_plan(
+            &store,
+            &tx,
+            req("fl_0000000000000005"),
+            owner.clone(),
+            true,
+            |_| true,
+        ),
         Err(StoreError::Conflict(_))
     ));
 
@@ -185,9 +199,13 @@ fn flight_keyed_store_enforces_ownership_writes_updates_and_skips_noop_events() 
     .unwrap();
     assert_eq!(rx.try_recv().unwrap().event_type, EventType::PlanUpdated);
 
-    let fetched = get_plan_by_flight(&store, Some("tw_1"), "bird-5")
-        .unwrap()
-        .unwrap();
+    let fetched = get_plan_by_flight(
+        &store,
+        Some("tw_1"),
+        &airport_protocol::FlightId::new("fl_0000000000000005"),
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(fetched.plan.id, updated.id);
     assert_eq!(fetched.plan.steps[0].items.len(), 1);
     assert_eq!(fetched.plan.steps[0].items[0].id, "B1");

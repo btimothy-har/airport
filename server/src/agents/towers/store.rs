@@ -601,7 +601,7 @@ pub(crate) fn read_tower_status_conn(
     clock: ClockConfig,
     herdr: &crate::machine::HerdrFeed,
     include_place: bool,
-    pilot_flight_id: Option<&str>,
+    pilot_flight_id: Option<&airport_protocol::FlightId>,
 ) -> Result<TowerStatusResponse, StoreError> {
     let tower: Tower = conn
         .query_row(
@@ -724,7 +724,7 @@ pub(crate) fn read_tower_status_conn(
             }
             None => (None, None, None, None, None, None, None),
         };
-        let can_see_plan = pilot_flight_id.is_none_or(|pfid| pfid == fr.callsign.as_str());
+        let can_see_plan = pilot_flight_id.is_none_or(|pfid| *pfid == fr.id);
         let plan = if can_see_plan {
             let row = conn
                 .query_row(
@@ -866,7 +866,7 @@ pub fn get_tower_status(
     clock: ClockConfig,
     herdr: &crate::machine::HerdrFeed,
     include_place: bool,
-    pilot_flight_id: Option<&str>,
+    pilot_flight_id: Option<&airport_protocol::FlightId>,
 ) -> Result<TowerStatusResponse, StoreError> {
     store.with_conn(|conn| {
         read_tower_status_conn(conn, tower_id, clock, herdr, include_place, pilot_flight_id)

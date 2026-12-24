@@ -9,7 +9,7 @@ use crate::agents::sessions::store::{project_session_key, reason_to_str, str_to_
 use crate::agents::towers::store::require_tower;
 use crate::identifiers::is_session_id_shape;
 use crate::store::{Store, StoreError, internal};
-use airport_protocol::AgentKind;
+use airport_protocol::{AgentKind, Callsign, FlightId};
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
 };
@@ -131,6 +131,43 @@ pub fn list_sessions(
             rows.retain(|v| v.key.starts_with(p));
         }
         Ok(rows)
+    })
+}
+
+pub(crate) struct PilotWorktreeSession {
+    pub flight_id: FlightId,
+    pub callsign: Callsign,
+    pub terminal: String,
+    pub worktree: String,
+}
+
+pub(crate) fn pilot_worktree_sessions(
+    store: &Store,
+    tower_id: &str,
+) -> Result<Vec<PilotWorktreeSession>, StoreError> {
+    store.with_conn(|conn| {
+        let mut stmt = conn
+            .prepare(
+                "SELECT a.flight_id, f.callsign, s.terminal, s.worktree
+             FROM sessions s
+             JOIN agents a ON a.id = s.agent_id
+             JOIN flights f ON f.id = a.flight_id
+             WHERE a.tower_id = ?1 AND a.kind = 'pilot' AND s.ended_at IS NULL
+               AND s.terminal <> '' AND s.worktree <> ''
+             ORDER BY s.started_at DESC, s.rowid DESC",
+            )
+            .map_err(internal)?;
+        stmt.query_map([tower_id], |r| {
+            Ok(PilotWorktreeSession {
+                flight_id: FlightId::new(r.get::<_, String>(0)?),
+                callsign: Callsign::new(r.get::<_, String>(1)?),
+                terminal: r.get(2)?,
+                worktree: r.get(3)?,
+            })
+        })
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)
     })
 }
 

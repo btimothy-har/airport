@@ -201,10 +201,10 @@ describe("report", () => {
 			launched: NOW,
 			copy: { kind: "full" as const, path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" },
 		});
-		await admin.agents.upsertFlight(rig.space, "invoicing", mkFlight("invoicing", "Migrate invoicing exports", ledger, "t3"));
-		await admin.agents.upsertFlight(rig.space, "invoicing2", mkFlight("invoicing2", "Reconcile the invoices", billing, "t4"));
-		await admin.agents.upsertFlight(rig.space, "invoicing3", mkFlight("invoicing3", "Close the quarter", odd, "t5"));
-		await admin.agents.upsertFlight(rig.space, "kestrel-42", mkFlight("kestrel-42", "Settle the merchant ledger", ledger, "t6"));
+		await admin.agents.createFlight(rig.space, mkFlight("invoicing", "Migrate invoicing exports", ledger, "t3"));
+		await admin.agents.createFlight(rig.space, mkFlight("invoicing2", "Reconcile the invoices", billing, "t4"));
+		await admin.agents.createFlight(rig.space, mkFlight("invoicing3", "Close the quarter", odd, "t5"));
+		await admin.agents.createFlight(rig.space, mkFlight("kestrel-42", "Settle the merchant ledger", ledger, "t6"));
 		await admin.tickets.create({ place_key: folder, title: "Rework billing parser", body: "b" });
 		await admin.tickets.create({ place_key: folder, title: "Fix login/logout flow", body: "b" });
 		const shut = (await admin.tickets.create({ place_key: folder, title: "Retire old exporter", body: "b" })).id;

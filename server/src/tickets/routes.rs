@@ -75,9 +75,21 @@ fn parse_list_query(pairs: Vec<(String, String)>) -> Result<ListTicketsFilter, R
                 }
             },
             "holder" => filter.holder = Some(v),
-            "assigned_to" => filter.assigned_to = Some(v),
+            "assigned_flight_id" => {
+                let trimmed = v.trim();
+                if !trimmed.is_empty() {
+                    let fid = crate::identifiers::parse_flight_id(trimmed).map_err(map_err)?;
+                    filter.assigned_flight_id = Some(fid);
+                }
+            }
             "label" => filter.label = Some(v),
-            _ => {}
+            _ => {
+                return Err(api_error(
+                    StatusCode::BAD_REQUEST,
+                    "bad_request",
+                    format!("unknown query parameter '{k}'"),
+                ));
+            }
         }
     }
     Ok(filter)

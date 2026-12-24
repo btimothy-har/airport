@@ -141,20 +141,31 @@ async function mintToken(
 }
 
 async function putFlight(baseUrl: string, token: string, towerId: string, id: string, terminal: string): Promise<string> {
-	const res = await req<{ id: string }>(`${baseUrl}/api/v1/towers/${towerId}/flights/${id}`, token, {
-		method: "PUT",
-		body: JSON.stringify({
-			callsign: id,
-			title: `flight ${id}`,
-			charter: "c",
-			repo: { key: "/work/p1/.git", label: "p1", main: "/work/p1", folder: null },
-			effort: "med",
-			terminal,
-			launched: Date.now(),
-			copy: { kind: "full", path: `/work/wt/${id}`, branch: `feat/${id}`, base: "refs/remotes/origin/main" },
-		}),
+	const list = await req<{ flights: Array<{ id: string; callsign: string }> }>(`${baseUrl}/api/v1/towers/${towerId}/flights`, token);
+	const existing = list.status === 200 ? list.body.flights.find((f) => f.callsign === id) : undefined;
+	const body = JSON.stringify({
+		callsign: id,
+		title: `flight ${id}`,
+		charter: "c",
+		repo: { key: "/work/p1/.git", label: "p1", main: "/work/p1", folder: null },
+		effort: "med",
+		terminal,
+		launched: Date.now(),
+		copy: { kind: "full", path: `/work/wt/${id}`, branch: `feat/${id}`, base: "refs/remotes/origin/main" },
 	});
-	expect(res.status).toBe(200);
+	if (existing) {
+		const res = await req<{ id: string }>(`${baseUrl}/api/v1/towers/${towerId}/flights/${existing.id}`, token, {
+			method: "PUT",
+			body,
+		});
+		expect(res.status).toBe(200);
+		return res.body.id;
+	}
+	const res = await req<{ id: string }>(`${baseUrl}/api/v1/towers/${towerId}/flights`, token, {
+		method: "POST",
+		body,
+	});
+	expect(res.status).toBe(201);
 	return res.body.id;
 }
 

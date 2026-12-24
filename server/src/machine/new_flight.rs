@@ -25,6 +25,7 @@ use crate::agents::flights::store::list_flights;
 use crate::agents::require_tower_access;
 use crate::auth::AuthUser;
 use crate::contract::api_error;
+use crate::identifiers::format_flight_label;
 use crate::machine::flight_repo::resolve_target_repo;
 use crate::machine::launch::{LaunchErrorKind, LaunchSpec, launch_flight};
 use crate::machine::live::{
@@ -139,8 +140,11 @@ pub async fn handle_new_flight(
                 PRODUCT_WORDS.join(", ")
             ));
         }
-        if flights.iter().any(|f| f.callsign == *id) {
-            return conflict(format!("flight {id} exists already"));
+        if let Some(existing) = flights.iter().find(|f| f.callsign == *id) {
+            return conflict(format!(
+                "flight {} exists already",
+                format_flight_label(&existing.callsign, &existing.id)
+            ));
         }
         if reserved.contains(id.as_str()) {
             return conflict(format!(
@@ -305,13 +309,11 @@ pub async fn handle_new_flight(
             &minted_flight_id,
             &draft,
             spec,
-            move |next| match crate::agents::flights::upsert::upsert_flight_with_id(
+            move |next| match crate::agents::flights::upsert::create_flight(
                 &store_cb,
                 &events_cb,
                 &tower_id_cb,
-                next.callsign.as_str(),
                 next.clone(),
-                Some("none"),
                 Some(fid_cb),
             ) {
                 Ok(saved) => {
@@ -321,11 +323,7 @@ pub async fn handle_new_flight(
                 }
                 Err(StoreError::Conflict(msg)) => {
                     conflict_cb.store(true, Ordering::SeqCst);
-                    if msg.contains("already exists") {
-                        Err(format!("flight {} exists already", next.callsign))
-                    } else {
-                        Err(msg)
-                    }
+                    Err(msg)
                 }
                 Err(err) => Err(store_err_msg(&err).to_string()),
             },
@@ -339,7 +337,10 @@ pub async fn handle_new_flight(
                     .unwrap()
                     .take()
                     .expect("record ran before launch_flight returned Ok");
-                let text = format!("started {id} · {title} as {address}");
+                let text = format!(
+                    "started {} · {title} as {address}",
+                    format_flight_label(&flight.callsign, &flight.id)
+                );
                 (
                     StatusCode::CREATED,
                     Json(NewFlightResponse { flight, text }),

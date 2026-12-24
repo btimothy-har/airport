@@ -27,8 +27,8 @@ describe("POST /api/v1/machine/towers/open — auth, validation, plain omp, and 
 		const twRes = await postJson(`${srvOff.url}/api/v1/towers`, srvOff.humanToken, { place_key: "/work/off" });
 		expect(twRes.status).toBe(201);
 		const twId = (await readJson<{ id: string }>(twRes)).id;
-		const putFl = await fetch(`${srvOff.url}/api/v1/towers/${twId}/flights/f1`, {
-			method: "PUT",
+		const putFl = await fetch(`${srvOff.url}/api/v1/towers/${twId}/flights`, {
+			method: "POST",
 			headers: { authorization: `Bearer ${srvOff.humanToken}`, "content-type": "application/json" },
 			body: JSON.stringify({
 				callsign: "f1", title: "f1", charter: "c", terminal: "term-1", launched: 1000,
@@ -36,7 +36,7 @@ describe("POST /api/v1/machine/towers/open — auth, validation, plain omp, and 
 				copy: { kind: "full", path: "/work/off/wt", branch: "wt/f1", base: "main" },
 			}),
 		});
-		expect(putFl.status).toBe(200);
+		expect(putFl.status).toBe(201);
 		const fl = await readJson<{ id: string }>(putFl);
 		const ctrl = await mintTokenFile(srvOff, {
 			role: "controller",

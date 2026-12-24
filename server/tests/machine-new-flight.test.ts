@@ -233,7 +233,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(runParams[0].parent).toBe("t_ctrl_live");
 		expect(runParams[0].cwd).toBe(created.flight.copy.path);
 		expect(runParams[0].labels).toEqual({ "airport.tower": tower.id, "airport.role": "flight", "airport.flight": "falcon-10" });
-		expect(created.text).toBe("started falcon-10 · Fix bug as t_1");
+		expect(created.text).toBe(`started falcon-10 (${created.flight.id}) · Fix bug as t_1`);
 		expect((await human.agents.listFlights(tower.id)).map(f => f.callsign)).toContain("falcon-10");
 		expect(fs.existsSync(path.join(fakeUserHome, ".local/state/airport-launch.lock"))).toBe(false);
 		expect(fs.existsSync(path.join(fakeUserHome, ".local/state/airport-launch-settled"))).toBe(false);
@@ -274,15 +274,21 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(fs.existsSync(auto.flight.copy.path)).toBe(true);
 
 		// Seed a retained closed flight heron-13 AND an open ticket held by it (E19).
-		const oldHeron = await human.agents.upsertFlight(tower.id, "heron-13", {
-			callsign: "heron-13",
-			title: "Prior heron",
-			charter: "Prior work",
-			repo: { key: repoA, label: "repo-a", main: repoA },
-			terminal: "t0",
-			launched: 100,
-			copy: { kind: "full", path: path.join(home, "old-wt-heron"), branch: "wt/old-heron", base: "main" },
+		const oldHeronRes = await fetch(`${srv.url}/api/v1/towers/${tower.id}/flights`, {
+			method: "POST",
+			headers: { authorization: `Bearer ${srv.humanToken}`, "content-type": "application/json" },
+			body: JSON.stringify({
+				callsign: "heron-13",
+				title: "Prior heron",
+				charter: "Prior work",
+				repo: { key: repoA, label: "repo-a", main: repoA },
+				terminal: "t0",
+				launched: 100,
+				copy: { kind: "full", path: path.join(home, "old-wt-heron"), branch: "wt/old-heron", base: "main" },
+			}),
 		});
+		expect(oldHeronRes.status).toBe(201);
+		const oldHeron = (await oldHeronRes.json()) as { id: string };
 		const pilotHeron = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: oldHeron.id });
 		const pilotHeronClient = createClient({ baseUrl: srv.url, token: pilotHeron.token });
 		const tk = await human.tickets.create({ place_key: repoA, title: "Held", body: "b" });
@@ -318,7 +324,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 			expect(errBody.message).toContain(substr);
 		}
 		for (const [tid, body, substr] of [
-			[tower.id, { callsign: "falcon-10", title: "T", charter: "C" }, "flight falcon-10 exists already"],
+			[tower.id, { callsign: "falcon-10", title: "T", charter: "C" }, `flight falcon-10 (${created.flight.id}) exists already`],
 			[tower.id, { callsign: "heron-13", title: "T", charter: "C" }, "a closed flight of this tower had that name and still holds open tickets"],
 			[endedTower.id, { callsign: "wren-1", title: "T", charter: "C" }, "has ended"],
 		] as const) {
@@ -332,15 +338,21 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 
 		// E19: pilot of jay-19 reports ticket done, jay-19 is closed; recreate returns 409 while ticket is done,
 		// then closing the ticket allows recreate with 201 and a new fl_ id while the prior closed row stays retained.
-		const oldJay = await human.agents.upsertFlight(tower.id, "jay-19", {
-			callsign: "jay-19",
-			title: "Prior jay",
-			charter: "Prior work",
-			repo: { key: repoA, label: "repo-a", main: repoA },
-			terminal: "t0",
-			launched: 100,
-			copy: { kind: "full", path: path.join(home, "old-wt-jay"), branch: "wt/old-jay", base: "main" },
+		const oldJayRes = await fetch(`${srv.url}/api/v1/towers/${tower.id}/flights`, {
+			method: "POST",
+			headers: { authorization: `Bearer ${srv.humanToken}`, "content-type": "application/json" },
+			body: JSON.stringify({
+				callsign: "jay-19",
+				title: "Prior jay",
+				charter: "Prior work",
+				repo: { key: repoA, label: "repo-a", main: repoA },
+				terminal: "t0",
+				launched: 100,
+				copy: { kind: "full", path: path.join(home, "old-wt-jay"), branch: "wt/old-jay", base: "main" },
+			}),
 		});
+		expect(oldJayRes.status).toBe(201);
+		const oldJay = (await oldJayRes.json()) as { id: string };
 		const pilotJay = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: oldJay.id });
 		const pilotJayClient = createClient({ baseUrl: srv.url, token: pilotJay.token });
 		const tkJay = await human.tickets.create({ place_key: repoA, title: "Jay work", body: "b" });
@@ -374,13 +386,13 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(sawRunOverlap).toBe(false);
 		expect(seq - seqBeforeConc).toBe(1);
 
-		// Mid-launch concurrent PUT while new_flight is waiting on terminal.wait gets 409 because new_flight already recorded race-1.
+		// A concurrent POST while the launch waits gets 409 and names the already recorded flight.
 		const wtsBeforeRace = listWts();
-		let racePutStatus = 0;
+		let raceConflict: ErrorBody | undefined;
 		mode = "race";
 		raceHook = async () => {
-			const putRes = await fetch(`${srv.url}/api/v1/towers/${tower.id}/flights/race-1`, {
-				method: "PUT",
+			const putRes = await fetch(`${srv.url}/api/v1/towers/${tower.id}/flights`, {
+				method: "POST",
 				headers: { authorization: `Bearer ${srv.humanToken}`, "content-type": "application/json" },
 				body: JSON.stringify({
 					callsign: "race-1", title: "Other", charter: "Other",
@@ -389,11 +401,13 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 					copy: { kind: "full", path: repoA, branch: "b", base: "main" },
 				}),
 			});
-			racePutStatus = putRes.status;
+			expect(putRes.status).toBe(409);
+			raceConflict = await putRes.json() as ErrorBody;
 		};
 		const rRace = await postNew(tower.id, { callsign: "race-1", title: "Race", charter: "Go" });
-		expect(racePutStatus).toBe(409);
 		expect(rRace.status).toBe(201);
+		const recordedRace = (await rRace.json()) as { flight: { id: string } };
+		expect(raceConflict?.message).toContain(`flight race-1 (${recordedRace.flight.id}) already exists on terminal`);
 		expect(listWts().length).toBeGreaterThan(wtsBeforeRace.length);
 
 		// Launch exit returns 502 launch_failed, removes fresh worktree, leaves no flight row.
@@ -403,7 +417,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(rExit.status).toBe(502);
 		const exitBody: ErrorBody = await rExit.json();
 		expect(exitBody.error).toBe("launch_failed");
-		expect(exitBody.message).toBe("flight falcon-99 did not start (exit 1)");
+		expect(exitBody.message).toMatch(/^flight falcon-99 \(fl_[0-9a-f]{16}\) did not start \(exit 1\)$/);
 		expect(exitBody.message).not.toContain("boom");
 		const logText = fs.readdirSync(home).filter(f => f.startsWith("requests.log")).map(f => fs.readFileSync(path.join(home, f), "utf8")).join("\n");
 		expect(logText).toContain('reason="launch_failed"');

@@ -39,7 +39,7 @@ async function createTowerWithPilot(srv: RunningServer, home: string, name: stri
 	const agents = await api<AgentListResponse>(srv, srv.humanToken, "GET", `/api/v1/towers/${towerId}/agents?kind=controller`);
 	const ctrlAgentId = agents.body.agents[0]!.id;
 	const ctrlToken = (await mintTokenFile(srv, { role: "controller", tower_id: towerId })).token;
-	const flight = await api<FlightRecord>(srv, ctrlToken, "PUT", `/api/v1/towers/${towerId}/flights/${callsign}`, {
+	const flight = await api<FlightRecord>(srv, ctrlToken, "POST", `/api/v1/towers/${towerId}/flights`, {
 		callsign,
 		title: `Work in ${name}`,
 		charter: "Scope check",
@@ -49,7 +49,7 @@ async function createTowerWithPilot(srv: RunningServer, home: string, name: stri
 		launched: Date.now(),
 		copy: { kind: "full", path: path.join(home, `wt-${name}-${callsign}`), branch: `feat/${name}`, base: "main" },
 	});
-	expect(flight.status).toBe(200);
+	expect(flight.status).toBe(201);
 	const pilotToken = (
 		await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: flight.body.id })
 	).token;

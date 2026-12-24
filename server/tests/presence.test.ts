@@ -105,16 +105,18 @@ async function mkTower(url: string, tok: string, place = "t1") {
 async function mint(url: string, tok: string, body: Record<string, unknown>, seedFlight = true) {
 	const { terminal_key, ...reqBody } = body;
 	if (seedFlight && reqBody.role === "pilot" && typeof reqBody.tower_id === "string" && typeof reqBody.flight_id === "string") {
-		const fl = await fetch(`${url}/api/v1/towers/${reqBody.tower_id}/flights/${reqBody.flight_id}`, {
-			method: "PUT",
-			headers: jsonBearer(tok),
-			body: JSON.stringify({
-				callsign: reqBody.flight_id, title: reqBody.flight_id, charter: "c", terminal: typeof terminal_key === "string" ? terminal_key : "p1", launched: 1000,
-				repo: { key: `/work/r-${reqBody.tower_id}`, label: "r", main: `/work/p-${reqBody.tower_id}` },
-				copy: { kind: "full", path: `/work/wt-${reqBody.flight_id}`, branch: `wt/${reqBody.flight_id}`, base: "main" },
-			}),
+		const list = await fetch(`${url}/api/v1/towers/${reqBody.tower_id}/flights`, { headers: bearer(tok) });
+		const listBody: { flights: Array<{ id: string; callsign: string }> } = list.status === 200 ? await list.json() : { flights: [] };
+		const existing = listBody.flights.find((f) => f.callsign === reqBody.flight_id);
+		const flightPayload = JSON.stringify({
+			callsign: reqBody.flight_id, title: reqBody.flight_id, charter: "c", terminal: typeof terminal_key === "string" ? terminal_key : "p1", launched: 1000,
+			repo: { key: `/work/r-${reqBody.tower_id}`, label: "r", main: `/work/p-${reqBody.tower_id}` },
+			copy: { kind: "full", path: `/work/wt-${reqBody.flight_id}`, branch: `wt/${reqBody.flight_id}`, base: "main" },
 		});
-		expect(fl.status).toBe(200);
+		const fl = existing
+			? await fetch(`${url}/api/v1/towers/${reqBody.tower_id}/flights/${existing.id}`, { method: "PUT", headers: jsonBearer(tok), body: flightPayload })
+			: await fetch(`${url}/api/v1/towers/${reqBody.tower_id}/flights`, { method: "POST", headers: jsonBearer(tok), body: flightPayload });
+		expect(fl.status).toBe(existing ? 200 : 201);
 		const flBody = (await fl.json()) as { id: string };
 		reqBody.flight_id = flBody.id;
 	}
@@ -125,7 +127,7 @@ async function mint(url: string, tok: string, body: Record<string, unknown>, see
 	});
 	expect(res.status).toBe(201);
 	const data = (await res.json()) as MintResp;
-	return { tokenId: data.token_id, raw: fs.readFileSync(data.token_file, "utf8").trim() };
+	return { tokenId: data.token_id, raw: fs.readFileSync(data.token_file, "utf8").trim(), flightId: reqBody.flight_id };
 }
 
 async function registerSession(url: string, tok: string, towerId: string, body: Record<string, unknown>) {
@@ -310,8 +312,8 @@ describe("server session presence", () => {
 			flight_id: null,
 			terminal_key: `controller:${towerId}`,
 		});
-		const putRes = await fetch(`${url}/api/v1/towers/${towerId}/flights/falcon-10`, {
-			method: "PUT",
+		const putRes = await fetch(`${url}/api/v1/towers/${towerId}/flights`, {
+			method: "POST",
 			headers: jsonBearer(ctrl.raw),
 			body: JSON.stringify({
 				callsign: "falcon-10",
@@ -324,7 +326,7 @@ describe("server session presence", () => {
 				copy: { kind: "full", path: "/work/wt-falcon", branch: "b1", base: "main" },
 			}),
 		});
-		expect(putRes.status).toBe(200);
+		expect(putRes.status).toBe(201);
 		const flightBefore = (await putRes.json()) as Record<string, unknown>;
 		const pilot = await mint(url, humanToken, {
 			role: "pilot",
@@ -374,8 +376,8 @@ describe("server session presence", () => {
 		// Cross-tower conflict names the flight without leaking the other tower's session key.
 		const otherKey = `${otherTowerId}/heron-20@p2`;
 		const conflictCases: [Record<string, unknown>, string][] = [
-			[{ worktree: "/work/wt-shared" }, "working copy already held by flight falcon-10"],
-			[{ omp_session_id: "omp-10001" }, "omp_session_id is already registered to flight falcon-10"],
+			[{ worktree: "/work/wt-shared" }, `working copy already held by flight falcon-10 (${p1.flightId})`],
+			[{ omp_session_id: "omp-10001" }, `omp_session_id is already registered to flight falcon-10 (${p1.flightId})`],
 		];
 		for (const [extra, expectedMsg] of conflictCases) {
 			const postRes = await registerSession(url, p2.raw, otherTowerId, { key: otherKey, terminal: "p2", run_id: "r2", ...extra });

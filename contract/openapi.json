@@ -1433,7 +1433,7 @@
             }
           },
           {
-            "name": "flight",
+            "name": "flight_id",
             "in": "query",
             "required": false,
             "schema": {
@@ -1762,6 +1762,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Plan"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -2441,7 +2451,7 @@
             }
           },
           {
-            "name": "assigned_to",
+            "name": "assigned_flight_id",
             "in": "query",
             "required": false,
             "schema": {
@@ -2464,6 +2474,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TicketListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -3418,6 +3438,16 @@
               }
             }
           },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "403": {
             "description": "",
             "content": {
@@ -3552,14 +3582,6 @@
           },
           {
             "name": "flight_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "flight",
             "in": "query",
             "required": false,
             "schema": {
@@ -4163,6 +4185,84 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "create_flight",
+        "parameters": [
+          {
+            "name": "tower_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertFlightRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlightView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/towers/{tower_id}/flights/{flight_id}": {
@@ -4191,7 +4291,7 @@
           {
             "name": "expected_terminal",
             "in": "query",
-            "description": "Compare-and-swap guard: expected current terminal key, or 'none' when expecting no flight record",
+            "description": "Compare-and-swap guard: expected current terminal key",
             "required": false,
             "schema": {
               "type": "string"
@@ -4230,6 +4330,16 @@
             }
           },
           "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
             "description": "",
             "content": {
               "application/json": {
@@ -7231,6 +7341,16 @@
               }
             ]
           },
+          "sender_flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
+            ]
+          },
           "sender_kind": {
             "$ref": "#/components/schemas/DeliverySenderKind"
           },
@@ -7376,6 +7496,16 @@
               },
               {
                 "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
+          "sender_flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
               }
             ]
           },
@@ -7998,6 +8128,16 @@
           "held_tickets"
         ],
         "properties": {
+          "flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
+            ]
+          },
           "held_tickets": {
             "type": "array",
             "items": {

@@ -87,7 +87,7 @@ describe("events lifecycle replay parity", () => {
 			});
 			expect(plan.status).toBe(201);
 			live.push((await liveSse.nextEvent()).data!);
-			const del = await fetch(`${first.url}/api/v1/towers/${tower.id}/flights/merlin-4`, { method: "DELETE", headers: first.auth });
+			const del = await fetch(`${first.url}/api/v1/towers/${tower.id}/flights/${flight.id}`, { method: "DELETE", headers: first.auth });
 			expect(del.status).toBe(204);
 			for (let i = 0; i < 3; i++) live.push((await liveSse.nextEvent()).data!);
 		} finally {

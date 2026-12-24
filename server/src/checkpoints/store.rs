@@ -76,7 +76,7 @@ pub struct ValidatedCreateRequest {
 pub struct ListCheckpointsFilter<'a> {
     pub session_id: Option<&'a SessionId>,
     pub agent_id: Option<&'a AgentId>,
-    pub flight_id: Option<&'a str>,
+    pub flight_id: Option<&'a FlightId>,
     pub pilot_agent_id: Option<&'a AgentId>,
     pub pilot_flight_id: Option<&'a FlightId>,
 }
@@ -410,7 +410,7 @@ pub fn list_checkpoints(
             if let Some(req_flight) = filter.flight_id {
                 let matches_own = filter
                     .pilot_flight_id
-                    .is_some_and(|own_fid| own_fid.as_str() == req_flight);
+                    .is_some_and(|own_fid| own_fid == req_flight);
                 if !matches_own {
                     return Err(StoreError::Forbidden(
                         "pilots may only read checkpoints for their own flight".into(),
@@ -420,12 +420,8 @@ pub fn list_checkpoints(
             conditions.push("a.id = ?".to_string());
             bind_values.push(own_agent.as_str().to_string());
         } else if let Some(req_flight) = filter.flight_id {
-            if crate::identifiers::is_flight_id_shape(req_flight) {
-                conditions.push("f.id = ?".to_string());
-            } else {
-                conditions.push("f.callsign = ?".to_string());
-            }
-            bind_values.push(req_flight.to_string());
+            conditions.push("f.id = ?".to_string());
+            bind_values.push(req_flight.as_str().to_string());
         }
 
         if let Some(sid) = filter.session_id {

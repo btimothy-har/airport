@@ -9,6 +9,7 @@ use crate::agents::sessions::store::insert_presence_event;
 use crate::auth::store as auth_store;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::events::insert_event_tx;
+use crate::identifiers::format_flight_label;
 use crate::plans::store::end_plan_of_closed_flight_tx;
 use crate::store::{Store, StoreError, internal, now_ms};
 use crate::tickets::release::ReleaseTarget;
@@ -59,12 +60,14 @@ pub(crate) fn settle_and_delete_flight(
             }
             Some((status, _)) if status != "open" => {
                 return Err(StoreError::Conflict(format!(
-                    "flight {flight_id} is already closed"
+                    "flight {} is already closed",
+                    format_flight_label(callsign, flight_id)
                 )));
             }
             Some((_, cur)) if cur != expected_terminal => {
                 return Err(StoreError::Conflict(format!(
-                    "flight {callsign} was started or closed by another command"
+                    "flight {} was started or closed by another command",
+                    format_flight_label(callsign, flight_id)
                 )));
             }
             Some(_) => {}
@@ -157,7 +160,7 @@ pub(crate) struct RestartSettlement {
 pub(crate) fn settle_session_for_restart(
     store: &Store,
     tower_id: &str,
-    callsign: &Callsign,
+    flight_id: &airport_protocol::FlightId,
     old_terminal: &str,
 ) -> Result<RestartSettlement, StoreError> {
     let cfg = store.cfg();
@@ -173,11 +176,11 @@ pub(crate) fn settle_session_for_restart(
                  JOIN flight_state fs ON fs.flight_id = f.id AND fs.status = 'open'
                  JOIN agents pa ON pa.flight_id = f.id AND pa.kind = 'pilot'
                  JOIN agent_state past ON past.agent_id = pa.id
-                 WHERE f.tower_id = ?1 AND f.callsign = ?2 AND past.terminal = ?3",
+                 WHERE f.tower_id = ?1 AND f.id = ?2 AND past.terminal = ?3",
             )
             .map_err(internal)?;
         let pairs: Vec<(airport_protocol::FlightId, AgentId)> = stmt
-            .query_map(params![tower_id, callsign.as_str(), old_terminal], |r| {
+            .query_map(params![tower_id, flight_id.as_str(), old_terminal], |r| {
                 Ok((
                     airport_protocol::FlightId::new(r.get::<_, String>(0)?),
                     AgentId::new(r.get::<_, String>(1)?),

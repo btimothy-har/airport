@@ -625,7 +625,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		expect((await api(w.url, `/api/v1/tickets/${t2.id}/metadata`, "PATCH", bearer(w.ctrl2), { waits_for: [t1.id] })).status).toBe(200);
 	});
 
-	test("list tickets filters by open, repeated state, repeated place, holder, assigned_to, label, and tower_id", async () => {
+	test("list tickets filters by open, repeated state, repeated place, holder, assigned_flight_id, label, and tower_id", async () => {
 		const w = await setupWorld();
 		const tNew = await mkTicket(w.url, w.ctrl1, { title: "New", labels: ["Bug"] });
 		const tReady = await mkTicket(w.url, w.ctrl1, { title: "Ready" });
@@ -662,8 +662,10 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		);
 		expect(byHolder.body.tickets.map(x => x.ticket.id)).toEqual([tClaimed.id]);
 
-		const byAssigned = await api<TicketListResponse>(w.url, "/api/v1/tickets?assigned_to=f2", "GET", bearer(w.ctrl1));
+		const byAssigned = await api<TicketListResponse>(w.url, `/api/v1/tickets?assigned_flight_id=${w.f2Id}`, "GET", bearer(w.ctrl1));
 		expect(byAssigned.body.tickets.map(x => x.ticket.id)).toEqual([tReady.id]);
+		expect((await api(w.url, "/api/v1/tickets?assigned_flight_id=f2", "GET", bearer(w.ctrl1))).status).toBe(400);
+		expect((await api(w.url, "/api/v1/tickets?assigned_to=f2", "GET", bearer(w.ctrl1))).status).toBe(400);
 
 		const byLabel = await api<TicketListResponse>(w.url, "/api/v1/tickets?label=Bug", "GET", bearer(w.ctrl1));
 		expect(byLabel.body.tickets.map(x => x.ticket.id)).toEqual([tNew.id]);
@@ -750,7 +752,13 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		//    register flight f3 (other owner -> false), and update flight f1's terminal (same flight -> true).
 		const f3 = await mkFlight(w.url, w.ctrl1, w.t1, "f3", "term-f3", "/work/repo-t1");
 		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { flight_id: f3.id })).toBe(false);
-		const f1Live = await mkFlight(w.url, w.ctrl1, w.t1, "f1", "term-f1-live", "/work/repo-t1");
-		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { flight_id: f1Live.id })).toBe(true);
+		const f1Live = await api<{ id: string }>(w.url, `/api/v1/towers/${w.t1}/flights/${w.f1Id}`, "PUT", bearer(w.ctrl1), {
+			callsign: "f1", title: "f1", charter: "work",
+			repo: { key: "/work/repo-t1", label: "Repo", main: "/work/repo-t1", folder: null },
+			effort: "med", terminal: "term-f1-live", launched: Date.now(),
+			copy: { kind: "full", path: "/tmp/wt", branch: "wt/a", base: "main" },
+		});
+		expect(f1Live.status).toBe(200);
+		expect(await assignAndReadSentBack(w.ctrl1, tNew.id, { flight_id: f1Live.body.id })).toBe(true);
 	});
 });

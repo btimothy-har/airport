@@ -172,7 +172,7 @@ export async function setupFlight(
 		place_key: repo,
 	})).body;
 	const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null })).token;
-	const putFl = await api<{ id: string; pilot_agent_id: string }>(srv, ctrl, "PUT", `/api/v1/towers/${tower.id}/flights/owl-1`, {
+	const putFl = await api<{ id: string; pilot_agent_id: string }>(srv, ctrl, "POST", `/api/v1/towers/${tower.id}/flights`, {
 		callsign: "owl-1",
 		title: "owl-1",
 		charter: "work",
@@ -182,7 +182,7 @@ export async function setupFlight(
 		launched: Date.now(),
 		copy: { kind: "full", path: wt, branch: "wt/owl-1", base: "main" },
 	});
-	expect(putFl.status).toBe(200);
+	expect(putFl.status).toBe(201);
 	const pilotAgentId = putFl.body.pilot_agent_id;
 	const ctrlAgents = (await api<{ agents: Array<{ id: string }> }>(srv, ctrl, "GET", `/api/v1/towers/${tower.id}/agents?kind=controller`)).body.agents;
 	const ctrlAgentId = ctrlAgents[0]!.id;

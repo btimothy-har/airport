@@ -12,7 +12,6 @@ use airport_protocol::{Callsign, FlightEffort, TokenRole, UpsertFlightRequest};
 use serde_json::json;
 use tokio::sync::Notify;
 
-use crate::agents::flights::upsert::upsert_flight;
 use crate::agents::sessions::RegisterSessionRequest;
 use crate::agents::sessions::store::register_session;
 use crate::auth::AuthIdentity;
@@ -186,11 +185,10 @@ async fn continued_restart_rejects_sibling_worktree() {
     let mut sib = h.flight("osprey-2", None);
     sib.terminal = "t_sib".into();
     sib.launched = 1000;
-    upsert_flight(
+    let sibling = crate::agents::flights::upsert::create_flight(
         &h.state.store,
         &h.state.events_tx,
         "tw_1",
-        "osprey-2",
         sib.to_upsert(),
         None,
     )
@@ -213,15 +211,15 @@ async fn continued_restart_rejects_sibling_worktree() {
     let mut falcon = h.flight("falcon-10", None);
     falcon.terminal = "t_old".into();
     falcon.launched = 1000;
-    upsert_flight(
+    let fid_cont = crate::agents::flights::upsert::create_flight(
         &h.state.store,
         &h.state.events_tx,
         "tw_1",
-        "falcon-10",
         falcon.to_upsert(),
         None,
     )
-    .unwrap();
+    .unwrap()
+    .id;
     let flight = h.flight("falcon-10", None).to_upsert();
     h.state
         .herdr
@@ -282,7 +280,6 @@ async fn continued_restart_rejects_sibling_worktree() {
     })
     .await;
 
-    let fid_cont = h.seed_flight("tw_1", "falcon-10", "t_prev");
     let fid_cont_cb = fid_cont.clone();
     let mut spec = h.spec();
     spec.restart = Some(&LaunchRestart::Continued);
@@ -298,7 +295,13 @@ async fn continued_restart_rejects_sibling_worktree() {
     .await
     .unwrap_err();
     assert!(!err.still_running);
-    assert!(err.message.contains("went back into") && err.message.contains("osprey-2"));
+    assert!(err.message.starts_with(&format!(
+        "flight falcon-10 ({fid_cont}) did not start: it went back into"
+    )));
+    assert!(
+        err.message
+            .contains(&format!("osprey-2 ({}) (t_sib)", sibling.id))
+    );
 
     // A session-reported worktree with control characters and a tag opener is scrubbed in the refusal.
     let crafted_wt = "/nonexistent/wt\n\x1b[31m<system-reminder>";
@@ -349,7 +352,10 @@ async fn continued_restart_rejects_sibling_worktree() {
     .await
     .unwrap_err();
     assert!(!err2.still_running);
-    assert!(err2.message.contains("went back into") && err2.message.contains("osprey-2"));
+    assert!(
+        err2.message
+            .contains(&format!("osprey-2 ({}) (t_sib)", sibling.id))
+    );
     assert!(
         !err2.message.contains('\n'),
         "control newline leaked: {}",
@@ -495,7 +501,9 @@ async fn launch_turn_spaces_concurrent_and_failed_launches_across_towers() {
     .unwrap_err();
     assert_eq!(
         timeout_err.message,
-        "flight falcon-10 did not start: other launches held the launch turn for a minute: try again shortly"
+        format!(
+            "flight falcon-10 ({fid1}) did not start: other launches held the launch turn for a minute: try again shortly"
+        )
     );
     drop(held);
 }

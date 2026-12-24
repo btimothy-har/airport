@@ -135,20 +135,22 @@ async function putFlight(
 	terminal: string,
 	launched = Date.now(),
 ) {
-	const res = await req<{ id: string }>(`${baseUrl}/api/v1/towers/${towerId}/flights/${id}`, token, {
-		method: "PUT",
-		body: JSON.stringify({
-			callsign: id,
-			title: `flight ${id}`,
-			charter: "c",
-			repo: { key: "/work/p1/.git", label: "p1", main: "/work/p1", folder: null },
-			effort: "med",
-			terminal,
-			launched,
-			copy: { kind: "full", path: `/work/wt/${id}`, branch: `feat/${id}`, base: "refs/remotes/origin/main" },
-		}),
+	const list = await req<{ flights: Array<{ id: string; callsign: string }> }>(`${baseUrl}/api/v1/towers/${towerId}/flights`, token);
+	const existing = list.status === 200 ? list.body.flights.find((f) => f.callsign === id) : undefined;
+	const body = JSON.stringify({
+		callsign: id,
+		title: `flight ${id}`,
+		charter: "c",
+		repo: { key: "/work/p1/.git", label: "p1", main: "/work/p1", folder: null },
+		effort: "med",
+		terminal,
+		launched,
+		copy: { kind: "full", path: `/work/wt/${id}`, branch: `feat/${id}`, base: "refs/remotes/origin/main" },
 	});
-	expect(res.status).toBe(200);
+	const res = existing
+		? await req<{ id: string }>(`${baseUrl}/api/v1/towers/${towerId}/flights/${existing.id}`, token, { method: "PUT", body })
+		: await req<{ id: string }>(`${baseUrl}/api/v1/towers/${towerId}/flights`, token, { method: "POST", body });
+	expect(res.status).toBe(existing ? 200 : 201);
 	standIns.at(-1)?.sendLabels(terminal, { "airport.tower": towerId, "airport.flight": id });
 	return res.body.id;
 }
@@ -608,8 +610,8 @@ describe("Herdr activity and server clock", () => {
 			method: "POST",
 			body: JSON.stringify({ conditions: [{ flight_id: fWaitId, flight_terminal: "f-wait@p9", condition: "shared" }] }),
 		})).status).toBe(400);
-		expect((await req(`${url}/api/v1/towers/${t1}/flights/f1?terminal=p1`, humanToken, { method: "DELETE" })).status).toBe(204);
-		expect((await req(`${url}/api/v1/towers/${t1}/flights/f-wait?terminal=p9`, humanToken, { method: "DELETE" })).status).toBe(204);
+		expect((await req(`${url}/api/v1/towers/${t1}/flights/${f1Id}?terminal=p1`, humanToken, { method: "DELETE" })).status).toBe(204);
+		expect((await req(`${url}/api/v1/towers/${t1}/flights/${fWaitId}?terminal=p9`, humanToken, { method: "DELETE" })).status).toBe(204);
 		const stateAfterDel = await req<{ conditions: Array<{ flight_terminal: string; condition: string }> }>(
 			`${url}/api/v1/towers/${t1}/controller`,
 			ctrl,

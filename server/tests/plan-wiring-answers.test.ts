@@ -76,7 +76,7 @@ describe("plan step item answers and end", () => {
 			answers: [{ item: "B2", disposition: "fixed", places: ["src/a.rs:1"] }],
 		})).status).toBe(200);
 
-		const before = (await api<Plan>(ctx.srv, ctx.pilot, "GET", "/api/v1/plans/by-flight/owl-1")).body.steps[0]!.items;
+		const before = (await api<Plan>(ctx.srv, ctx.pilot, "GET", `/api/v1/plans/by-flight/${ctx.flightId}`)).body.steps[0]!.items;
 		const tooManyPlaces = Array.from({ length: 51 }, (_, i) => `src/f.rs:${i + 1}`);
 		const overLimit = "a".repeat(4001);
 
@@ -125,7 +125,7 @@ describe("plan step item answers and end", () => {
 			if (expectedName) expect([label, res.body.message]).toEqual([label, expect.stringContaining(expectedName)]);
 		}
 
-		const after = (await api<Plan>(ctx.srv, ctx.pilot, "GET", "/api/v1/plans/by-flight/owl-1")).body.steps[0]!.items;
+		const after = (await api<Plan>(ctx.srv, ctx.pilot, "GET", `/api/v1/plans/by-flight/${ctx.flightId}`)).body.steps[0]!.items;
 		expect(after).toEqual(before);
 	});
 
@@ -169,13 +169,13 @@ describe("plan step item answers and end", () => {
 			fs.writeFileSync(resultFile, JSON.stringify({ summary: "ok", items: [] }));
 			finish(0);
 		});
-		const jayFl = await api<{ id: string }>(ctx.srv, ctx.ctrl, "PUT", `/api/v1/towers/${ctx.towerId}/flights/jay-2`, {
+		const jayFl = await api<{ id: string }>(ctx.srv, ctx.ctrl, "POST", `/api/v1/towers/${ctx.towerId}/flights`, {
 			callsign: "jay-2", title: "jay-2", charter: "work",
 			repo: { key: ctx.repo, label: "repo", main: ctx.repo, folder: null },
 			effort: "med", terminal: "t2", launched: Date.now(),
 			copy: { kind: "full", path: `${ctx.wt}-jay`, branch: "wt/jay-2", base: "main" },
 		});
-		expect(jayFl.status).toBe(200);
+		expect(jayFl.status).toBe(201);
 		const otherPilot = (await mintTokenFile(ctx.srv, {
 			role: "pilot", tower_id: ctx.towerId, flight_id: jayFl.body.id,
 		})).token;
@@ -233,7 +233,7 @@ describe("plan step item answers and end", () => {
 		const refused = await api<ErrBody>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/end`, { result: "done" });
 		expect(refused.status).toBe(400);
 		expect(refused.body.message).toContain("S1");
-		expect((await api<Plan>(ctx.srv, ctx.pilot, "GET", "/api/v1/plans/by-flight/owl-1")).body.state).toBe("active");
+		expect((await api<Plan>(ctx.srv, ctx.pilot, "GET", `/api/v1/plans/by-flight/${ctx.flightId}`)).body.state).toBe("active");
 
 		expect((await api<Plan>(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/build/answers`, {
 			answers: [{ item: "S1", disposition: "ignored", reason: "clear as is" }],

@@ -1,14 +1,15 @@
+use crate::agents::sessions::log_store::pilot_worktree_sessions;
 use crate::agents::sessions::store as sessions_store;
 use crate::contract::api_error;
+use crate::identifiers::{format_flight_label, parse_flight_id};
 use crate::routes::{AppState, map_err};
 use crate::store::now_ms;
 use airport_machine::flight_state::{
-    SessionState, flight_session_key, flight_session_prefix, is_main, session_state_of_parts,
-    tower_session_prefix,
+    SessionState, flight_session_key, is_main, session_state_of_parts,
 };
 use airport_machine::text::prompt_line;
 use airport_machine::{Terminal, TerminalState};
-use airport_protocol::{Callsign, FlightRecord, Tower};
+use airport_protocol::{FlightId, FlightRecord, Tower};
 use axum::http::StatusCode;
 use axum::response::Response;
 use std::collections::HashMap;
@@ -125,27 +126,27 @@ pub(crate) fn flight_of<'a>(
     flights: &'a [FlightRecord],
     id: &str,
 ) -> Result<&'a FlightRecord, Response> {
-    if let Some(f) = flights
-        .iter()
-        .find(|f| f.id.as_str() == id || f.callsign.as_str() == id)
-    {
+    let fid = parse_flight_id(id).map_err(map_err)?;
+    if let Some(f) = flights.iter().find(|f| f.id == fid) {
         return Ok(f);
     }
-    if crate::identifiers::is_flight_id_shape(id)
-        && let Ok(Some(closed)) =
-            crate::agents::flights::store::resolve_flight(&state.store, tower_id, id)
+    if let Ok(Some(closed)) =
+        crate::agents::flights::store::resolve_flight(&state.store, tower_id, &fid)
         && closed.status == airport_protocol::FlightStatus::Closed
     {
         return Err(api_error(
             StatusCode::CONFLICT,
             "conflict",
-            format!("flight {id} is closed"),
+            format!(
+                "flight {} is closed",
+                format_flight_label(&closed.callsign, &closed.id)
+            ),
         ));
     }
     Err(api_error(
         StatusCode::NOT_FOUND,
         "not_found",
-        format!("no flight {id}"),
+        format!("no flight {fid}"),
     ))
 }
 
@@ -160,47 +161,40 @@ pub(crate) fn tower_label(tower: &Tower) -> &str {
 pub(crate) fn others_in_worktree(
     state: &AppState,
     tower: &Tower,
-    callsign: &Callsign,
+    flight_id: &FlightId,
     repo: &airport_protocol::PlaceRef,
     worktree: &Path,
     live: &HashMap<String, Terminal>,
     reveal_other_towers: bool,
 ) -> Result<Vec<String>, Response> {
-    let (own_prefix, own_space) = (
-        flight_session_prefix(&tower.id, callsign),
-        tower_session_prefix(&tower.id),
-    );
     let target = airport_machine::flight_state::normalize_worktree_for_repo(repo, worktree);
     let mut out = Vec::new();
     for t in &state.store.list_towers(None, None).map_err(map_err)? {
-        for row in sessions_store::list_sessions(&state.store, &t.id, None).map_err(map_err)? {
-            if row.ended_at.is_some() {
-                continue;
-            }
-            let Some(term) = row.terminal.as_deref().filter(|t| !t.is_empty()) else {
-                continue;
-            };
-            let Some(wt) = row.worktree.as_deref().filter(|w| !w.is_empty()) else {
-                continue;
-            };
-            let who = airport_machine::flight_state::callsign_of_session(&row.key);
-            if row.key.starts_with(&own_prefix)
-                || airport_machine::flight_state::normalize_worktree_for_repo(repo, Path::new(wt))
-                    != target
-                || !flight_terminal(live, &t.id, &who, term)
+        let same_tower = t.id == tower.id;
+        for row in pilot_worktree_sessions(&state.store, &t.id).map_err(map_err)? {
+            if &row.flight_id == flight_id
+                || airport_machine::flight_state::normalize_worktree_for_repo(
+                    repo,
+                    Path::new(&row.worktree),
+                ) != target
+                || !flight_terminal(live, &t.id, &row.callsign, &row.terminal)
                     .is_some_and(|i| i.state == TerminalState::Live)
             {
                 continue;
             }
-            out.push(if row.key.starts_with(&own_space) {
-                format!("{who} ({term})")
-            } else if !reveal_other_towers {
+            out.push(if !same_tower && !reveal_other_towers {
                 "a flight of another tower".into()
             } else {
-                format!(
-                    "{who} of the {} tower ({term})",
-                    prompt_line(tower_label(t)),
-                )
+                let label = format_flight_label(&row.callsign, &row.flight_id);
+                let term = row.terminal;
+                if same_tower {
+                    format!("{label} ({term})")
+                } else {
+                    format!(
+                        "{label} of the {} tower ({term})",
+                        prompt_line(tower_label(t))
+                    )
+                }
             });
         }
     }
@@ -230,7 +224,10 @@ pub(crate) fn live_flight<'a>(
             } else {
                 "start it again, on the user's yes"
             };
-            return Err(conflict(format!("flight {id}'s session has ended: {tail}")));
+            return Err(conflict(format!(
+                "flight {}'s session has ended: {tail}",
+                format_flight_label(&flight.callsign, &flight.id)
+            )));
         }
         SessionState::Starting => {
             let tail = if from_flight {
@@ -238,7 +235,10 @@ pub(crate) fn live_flight<'a>(
             } else {
                 "try again shortly"
             };
-            return Err(conflict(format!("flight {id} is still starting: {tail}")));
+            return Err(conflict(format!(
+                "flight {} is still starting: {tail}",
+                format_flight_label(&flight.callsign, &flight.id)
+            )));
         }
         SessionState::Live => {}
     }
@@ -255,7 +255,7 @@ pub(crate) fn live_flight<'a>(
         let others = others_in_worktree(
             state,
             tower,
-            &flight.callsign,
+            &flight.id,
             &flight.repo,
             Path::new(&wt),
             &live,
@@ -268,7 +268,8 @@ pub(crate) fn live_flight<'a>(
                 "bring it to the user"
             };
             return Err(conflict(format!(
-                "flight {id} shares its worktree {} with {}: {tail}",
+                "flight {} shares its worktree {} with {}: {tail}",
+                format_flight_label(&flight.callsign, &flight.id),
                 prompt_line(&wt),
                 others.join(", ")
             )));

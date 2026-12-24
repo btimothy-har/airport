@@ -142,12 +142,12 @@ describe("towers identity and state split", () => {
 			})
 		).json()) as Tower;
 
-		const put = await fetch(`${url}/api/v1/towers/${tower.id}/flights/falcon-11?expected_terminal=none`, {
-			method: "PUT",
+		const put = await fetch(`${url}/api/v1/towers/${tower.id}/flights`, {
+			method: "POST",
 			headers: { ...bearer(token), "content-type": "application/json" },
 			body: JSON.stringify(sampleUpsert("falcon-11", "term-1", 100)),
 		});
-		expect(put.status).toBe(200);
+		expect(put.status).toBe(201);
 		const f1 = (await put.json()) as { id: string };
 
 		const endBlocked = await fetch(`${url}/api/v1/towers/${tower.id}/end`, {

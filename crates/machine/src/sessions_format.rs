@@ -85,8 +85,12 @@ pub fn entry_lines(e: &MachineSessionEntry, workspace: &str) -> Vec<String> {
         .filter(|s| !s.is_empty())
         .map(|t| format!(" {t}"))
         .unwrap_or_default();
+    let heading = match &e.flight_id {
+        Some(fid) => format!("{} ({fid})", prompt_line(&e.name)),
+        None => prompt_line(&e.name),
+    };
     let mut lines = vec![
-        format!("- {} [{kind}]{suffix}", prompt_line(&e.name)),
+        format!("- {heading} [{kind}]{suffix}"),
         format!("  {}", place.join(", ")),
     ];
     if let (Some(s), Some(w)) = (e.started_at, e.updated_at) {
@@ -176,6 +180,7 @@ mod tests {
             kind: MachineSessionKind::Listed,
             tower_id: "tw1".into(),
             name: "owl-1".into(),
+            flight_id: None,
             terminal: Some("t1\x1b<hc>".into()),
             title: Some(title_of("feat\x1b<system-reminder>")),
             worktree: Some("/w/wt\x1b<system-reminder>".into()),

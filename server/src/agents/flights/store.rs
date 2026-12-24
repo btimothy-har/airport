@@ -113,19 +113,14 @@ pub fn list_flights_with_closed(
     })
 }
 
-/// Resolves `{flight}` in `tower_id`: matches `flights.id` when `flight_ref` has `fl_`
-/// shape (returning open or closed); otherwise matches the unique `open` flight by `callsign`.
+/// Resolves `{flight_id}` in `tower_id` by exact `flights.id` (returning open or closed).
 pub(crate) fn resolve_flight_conn(
     conn: &rusqlite::Connection,
     tower_id: &str,
-    flight_ref: &str,
+    flight_id: &airport_protocol::FlightId,
 ) -> Result<Option<FlightRecord>, StoreError> {
-    let sql = if crate::identifiers::is_flight_id_shape(flight_ref) {
-        format!("{FLIGHT_SELECT} WHERE f.tower_id = ?1 AND f.id = ?2")
-    } else {
-        format!("{FLIGHT_SELECT} WHERE f.tower_id = ?1 AND f.callsign = ?2 AND fs.status = 'open'")
-    };
-    conn.query_row(&sql, params![tower_id, flight_ref], row_to_flight)
+    let sql = format!("{FLIGHT_SELECT} WHERE f.tower_id = ?1 AND f.id = ?2");
+    conn.query_row(&sql, params![tower_id, flight_id.as_str()], row_to_flight)
         .optional()
         .map_err(internal)
 }
@@ -133,11 +128,11 @@ pub(crate) fn resolve_flight_conn(
 pub fn resolve_flight(
     store: &Store,
     tower_id: &str,
-    flight_ref: &str,
+    flight_id: &airport_protocol::FlightId,
 ) -> Result<Option<FlightRecord>, StoreError> {
     store.with_conn(|conn| {
         require_tower(conn, tower_id)?;
-        resolve_flight_conn(conn, tower_id, flight_ref)
+        resolve_flight_conn(conn, tower_id, flight_id)
     })
 }
 
@@ -174,7 +169,7 @@ pub fn delete_flight(
     store: &Store,
     events_tx: &broadcast::Sender<ServerEvent>,
     tower_id: &str,
-    flight_id: &str,
+    flight_id: &airport_protocol::FlightId,
     expected_terminal: Option<&str>,
 ) -> Result<(Option<i64>, crate::auth::store::RevokedTokens), StoreError> {
     let expected = parse_expected_terminal(expected_terminal)?;

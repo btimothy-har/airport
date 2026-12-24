@@ -107,7 +107,7 @@ mod paths {
 
     // --- Tickets & Labels ---
 
-    #[utoipa::path(get, path = "/api/v1/tickets", params(("place" = Option<Vec<String>>, Query), ("tower_id" = Option<String>, Query), ("state" = Option<Vec<TicketState>>, Query), ("open" = Option<bool>, Query), ("holder" = Option<String>, Query), ("assigned_to" = Option<String>, Query), ("label" = Option<String>, Query)), responses((status = 200, body = TicketListResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/tickets", params(("place" = Option<Vec<String>>, Query), ("tower_id" = Option<String>, Query), ("state" = Option<Vec<TicketState>>, Query), ("open" = Option<bool>, Query), ("holder" = Option<String>, Query), ("assigned_flight_id" = Option<String>, Query), ("label" = Option<String>, Query)), responses((status = 200, body = TicketListResponse), (status = 400, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn list_tickets() {}
 
     #[utoipa::path(post, path = "/api/v1/tickets", request_body = CreateTicketRequest, responses((status = 201, body = Ticket), (status = 400, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
@@ -153,7 +153,7 @@ mod paths {
 
     // --- Compaction Checkpoints ---
 
-    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/checkpoints", params(("tower_id" = String, Path), ("session_id" = Option<String>, Query), ("agent_id" = Option<String>, Query), ("flight_id" = Option<String>, Query), ("flight" = Option<String>, Query), ("limit" = Option<i64>, Query, minimum = 1, maximum = 200)), responses((status = 200, body = CompactionCheckpointListResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/checkpoints", params(("tower_id" = String, Path), ("session_id" = Option<String>, Query), ("agent_id" = Option<String>, Query), ("flight_id" = Option<String>, Query), ("limit" = Option<i64>, Query, minimum = 1, maximum = 200)), responses((status = 200, body = CompactionCheckpointListResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
     pub async fn list_checkpoints() {}
 
     #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/checkpoints", params(("tower_id" = String, Path)), request_body = CreateCompactionCheckpointRequest, responses((status = 201, body = CompactionCheckpoint), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
@@ -172,13 +172,15 @@ mod paths {
 
     #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/flights", params(("tower_id" = String, Path), ("include_closed" = Option<bool>, Query)), responses((status = 200, body = FlightViewListResponse), (status = 501, body = ErrorResponse)))]
     pub async fn list_flights() {}
+    #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/flights", params(("tower_id" = String, Path)), request_body = UpsertFlightRequest, responses((status = 201, body = FlightView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    pub async fn create_flight() {}
 
-    #[utoipa::path(put, path = "/api/v1/towers/{tower_id}/flights/{flight_id}", params(("tower_id" = String, Path), ("flight_id" = String, Path), ("expected_terminal" = Option<String>, Query, description = "Compare-and-swap guard: expected current terminal key, or 'none' when expecting no flight record")), request_body = UpsertFlightRequest, responses((status = 200, body = FlightView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(put, path = "/api/v1/towers/{tower_id}/flights/{flight_id}", params(("tower_id" = String, Path), ("flight_id" = String, Path), ("expected_terminal" = Option<String>, Query, description = "Compare-and-swap guard: expected current terminal key")), request_body = UpsertFlightRequest, responses((status = 200, body = FlightView), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn upsert_flight() {}
     #[utoipa::path(delete, path = "/api/v1/towers/{tower_id}/flights/{flight_id}", params(("tower_id" = String, Path), ("flight_id" = String, Path), ("expected_terminal" = Option<String>, Query, description = "Compare-and-swap guard: expected current terminal key, or 'none' when expecting no flight record")), responses((status = 204), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn delete_flight() {}
 
-    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/agents", params(("tower_id" = String, Path), ("kind" = Option<AgentKind>, Query), ("flight_id" = Option<String>, Query)), responses((status = 200, body = AgentListResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/towers/{tower_id}/agents", params(("tower_id" = String, Path), ("kind" = Option<AgentKind>, Query), ("flight_id" = Option<String>, Query)), responses((status = 200, body = AgentListResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse)))]
     pub async fn list_agents() {}
     #[utoipa::path(post, path = "/api/v1/towers/{tower_id}/agents", params(("tower_id" = String, Path)), request_body = CreateAgentRequest, responses((status = 201, body = AgentRecord), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse)))]
     pub async fn create_agent() {}
@@ -224,7 +226,7 @@ mod paths {
     #[utoipa::path(post, path = "/api/v1/plans/flight", request_body = CreateFlightPlanRequest, responses((status = 201, body = Plan), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn create_flight_plan() {}
 
-    #[utoipa::path(get, path = "/api/v1/plans/by-flight/{flight_id}", params(("flight_id" = String, Path), ("tower_id" = Option<String>, Query)), responses((status = 200, body = Plan), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/plans/by-flight/{flight_id}", params(("flight_id" = String, Path), ("tower_id" = Option<String>, Query)), responses((status = 200, body = Plan), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn get_plan_by_flight() {}
 
     #[utoipa::path(get, path = "/api/v1/plans/{plan_id}", params(("plan_id" = i64, Path)), responses((status = 200, body = Plan), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
@@ -276,7 +278,7 @@ mod paths {
     #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/park", params(("tower_id" = String, Path), ("flight_id" = String, Path)), responses((status = 200, body = ParkFlightResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 502, body = ErrorResponse), (status = 503, body = ErrorResponse)))]
     pub async fn machine_park_flight() {}
 
-    #[utoipa::path(get, path = "/api/v1/machine/towers/{tower_id}/sessions", params(("tower_id" = String, Path), ("flight" = Option<String>, Query), ("limit" = Option<i64>, Query)), responses((status = 200, body = MachineSessionsResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
+    #[utoipa::path(get, path = "/api/v1/machine/towers/{tower_id}/sessions", params(("tower_id" = String, Path), ("flight_id" = Option<String>, Query), ("limit" = Option<i64>, Query)), responses((status = 200, body = MachineSessionsResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 501, body = ErrorResponse)))]
     pub async fn machine_list_sessions() {}
 
     #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/messages", params(("tower_id" = String, Path)), request_body = SendMessageRequest, responses((status = 200, body = SendMessageResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 503, body = ErrorResponse)))]
@@ -323,7 +325,7 @@ impl Modify for SecurityAddon {
         paths::assign_ticket, paths::withdraw_ticket_assignment, paths::list_labels, paths::update_label_colour,
         paths::list_scratchpad, paths::create_scratchpad_entry, paths::strike_scratchpad_entry,
         paths::list_checkpoints, paths::create_checkpoint, paths::get_checkpoint,
-        paths::update_tower, paths::end_tower, paths::list_flights, paths::upsert_flight, paths::delete_flight,
+        paths::update_tower, paths::end_tower, paths::list_flights, paths::create_flight, paths::upsert_flight, paths::delete_flight,
         paths::list_agents, paths::create_agent, paths::list_sessions, paths::register_session, paths::update_session,
         paths::get_controller_state, paths::update_controller_state,
         paths::get_controller_inbox, paths::mark_inbox_read, paths::get_tower_status, paths::get_scrub_context,
@@ -433,7 +435,7 @@ mod tests {
             .values()
             .map(|item| item.as_object().expect("path item").len())
             .sum();
-        assert_eq!(op_count, 85);
+        assert_eq!(op_count, 86);
     }
 
     #[tokio::test]
@@ -588,6 +590,7 @@ mod tests {
                 "post",
                 "/api/v1/machine/towers/{tower_id}/flights/{flight_id}/start",
             ),
+            ("post", "/api/v1/towers/{tower_id}/flights"),
         ];
         let mut tested = 0;
         for (template, item) in doc["paths"].as_object().expect("paths") {

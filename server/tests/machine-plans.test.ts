@@ -56,12 +56,12 @@ async function setupWithHeldPlan(holdKind: "request" | "failed") {
 	const ctrl = await mint("controller", towerId, null);
 	const wt = path.join(place, "wt-owl-1");
 	fs.mkdirSync(wt, { recursive: true });
-	const putFl = await api<{ id: string; pilot_agent_id: string }>(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/owl-1`, {
+	const putFl = await api<{ id: string; pilot_agent_id: string }>(srv, ctrl, "POST", `/api/v1/towers/${towerId}/flights`, {
 		callsign: "owl-1", title: "owl-1", charter: "work", repo: { key: place, label: "repo", main: place, folder: null },
 		effort: "med", terminal: "t1", launched: Date.now(),
 		copy: { kind: "full", path: wt, branch: "wt/owl-1", base: "origin/main" },
 	});
-	expect(putFl.status).toBe(200);
+	expect(putFl.status).toBe(201);
 	const pilotAgentId = putFl.body.pilot_agent_id;
 	const pilot = await mint("pilot", towerId, putFl.body.id);
 	expect((await api(srv, pilot, "POST", `/api/v1/towers/${towerId}/sessions`, {
@@ -144,14 +144,14 @@ describe("POST /api/v1/machine/towers/{tower_id}/plans/{plan_id}/answer", () => 
 		expect(r2.status).toBe(200);
 		expect(r2.body.delivered).toBe(false);
 		expect(r2.body.outcome).toBe("failed");
-		expect(r2.body.text).toContain(`answered, but flight ${failed.flightId} did not take the message: tell it with flight send`);
+		expect(r2.body.text).toContain(`answered, but flight owl-1 (${failed.flightId}) did not take the message: tell it with flight send`);
 		expect(r2.body.text).toContain("Step build has now been continued 1 time.");
 		expect(d2.sender).toBe("controller");
 		expect(String(d2.payload)).toStartWith("The controller let the held step of your flight plan continue: fix the parser directly\nNext: ");
 	});
 
 	test("authorization, validation, cross-tower 404, stale hold, removed route, and closed-plan rules", async () => {
-		const { srv, towerId, place, ctrl, pilot, mint, planId } = await setupWithHeldPlan("request");
+		const { srv, towerId, place, ctrl, pilot, mint, planId, flightId } = await setupWithHeldPlan("request");
 		const otherPlace = fs.mkdtempSync(path.join(path.dirname(place), "other-repo-"));
 		const otherTowerRes = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", {
 			place_key: otherPlace,
@@ -161,12 +161,12 @@ describe("POST /api/v1/machine/towers/{tower_id}/plans/{plan_id}/answer", () => 
 		const otherCtrl = await mint("controller", otherTowerId, null);
 		const otherWt = path.join(otherPlace, "wt-jay-2");
 		fs.mkdirSync(otherWt, { recursive: true });
-		const otherFl = await api<{ id: string }>(srv, otherCtrl, "PUT", `/api/v1/towers/${otherTowerId}/flights/jay-2`, {
+		const otherFl = await api<{ id: string }>(srv, otherCtrl, "POST", `/api/v1/towers/${otherTowerId}/flights`, {
 			callsign: "jay-2", title: "jay-2", charter: "work", repo: { key: otherPlace, label: "repo", main: otherPlace, folder: null },
 			effort: "med", terminal: "t2", launched: Date.now(),
 			copy: { kind: "full", path: otherWt, branch: "wt/jay-2", base: "origin/main" },
 		});
-		expect(otherFl.status).toBe(200);
+		expect(otherFl.status).toBe(201);
 		const otherPilot = await mint("pilot", otherTowerId, otherFl.body.id);
 		const otherPlanRes = await api<Plan>(srv, otherPilot, "POST", "/api/v1/plans/flight", {
 			flight_id: otherFl.body.id,
@@ -208,7 +208,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/plans/{plan_id}/answer", () => 
 			by: "person",
 			act: { op: "stop", reason: "stopping" },
 		})).status).toBe(200);
-		const delFlight = await fetch(`${srv.url}/api/v1/towers/${towerId}/flights/owl-1`, {
+		const delFlight = await fetch(`${srv.url}/api/v1/towers/${towerId}/flights/${flightId}`, {
 			method: "DELETE",
 			headers: { authorization: `Bearer ${ctrl}` },
 		});

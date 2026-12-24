@@ -37,7 +37,7 @@ export async function setFlightTerminal(
 	flightId: string,
 	terminal: string,
 ): Promise<string> {
-	const fl = await api<{ id: string }>(url, `/api/v1/towers/${towerId}/flights/${flightId}`, "PUT", bearer(adminTok), {
+	const body = {
 		callsign: flightId,
 		title: flightId,
 		charter: "c",
@@ -45,8 +45,14 @@ export async function setFlightTerminal(
 		launched: Date.now(),
 		repo: { key: `/work/repo-${towerId}`, label: "repo", main: `/work/repo-${towerId}` },
 		copy: { kind: "full", path: `/tmp/wt-${flightId}`, branch: `wt/${flightId}`, base: "main" },
-	});
-	expect(fl.status).toBe(200);
+	};
+	const existing = (await api<{ flights: Array<{ id: string; callsign: string; status: string }> }>(
+		url, `/api/v1/towers/${towerId}/flights`, "GET", bearer(adminTok),
+	)).body.flights?.find((f) => f.callsign === flightId && f.status === "open");
+	const fl = existing
+		? await api<{ id: string }>(url, `/api/v1/towers/${towerId}/flights/${existing.id}`, "PUT", bearer(adminTok), body)
+		: await api<{ id: string }>(url, `/api/v1/towers/${towerId}/flights`, "POST", bearer(adminTok), body);
+	expect(fl.status).toBe(existing ? 200 : 201);
 	return fl.body.id;
 }
 
@@ -81,8 +87,8 @@ export async function mkFlight(
 ): Promise<{ id: string; callsign: string; pilot_agent_id: string }> {
 	const r = await api<{ id: string; callsign: string; pilot_agent_id: string }>(
 		url,
-		`/api/v1/towers/${towerId}/flights/${callsign}`,
-		"PUT",
+		`/api/v1/towers/${towerId}/flights`,
+		"POST",
 		bearer(tok),
 		{
 			callsign,
@@ -95,7 +101,7 @@ export async function mkFlight(
 			copy: { kind: "full", path: "/tmp/wt", branch: "wt/a", base: "main" },
 		},
 	);
-	expect(r.status).toBe(200);
+	expect(r.status).toBe(201);
 	return r.body;
 }
 

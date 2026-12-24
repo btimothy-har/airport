@@ -50,7 +50,12 @@ describe("tickets filer and authors by agent id", () => {
 		await postUpdate(s.url, ctrl, tk.id, { state: "claimed", text: "ctrl link", branch: "feat/ctrl-branch" });
 
 		// Update flight's terminal to term-k4-v2 and post with earlier token -> POST response author matches GET read.
-		await mkFlight(s.url, ctrl, t1, "kestrel-4", "term-k4-v2", "/work/repo-auth");
+		expect((await api(s.url, `/api/v1/towers/${t1}/flights/${f1.id}`, "PUT", bearer(ctrl), {
+			callsign: "kestrel-4", title: "kestrel-4", charter: "work",
+			repo: { key: "/work/repo-auth", label: "Repo", main: "/work/repo-auth", folder: null },
+			effort: "med", terminal: "term-k4-v2", launched: Date.now(),
+			copy: { kind: "full", path: "/tmp/wt", branch: "wt/a", base: "main" },
+		})).status).toBe(200);
 		const postAfterMove = await postUpdate(s.url, pilot, tk.id, { state: "claimed", text: "after move" });
 		expect(postAfterMove.status).toBe(201);
 
@@ -159,7 +164,7 @@ describe("tickets filer and authors by agent id", () => {
 		expect(backToFirst.body.sent_back).toBe(true);
 
 		// Close first flight and create a second flight reusing exact callsign "merlin-2" and terminal "term-m2".
-		expect((await api(s.url, `/api/v1/towers/${t1}/flights/merlin-2`, "DELETE", bearer(ctrl))).status).toBe(204);
+		expect((await api(s.url, `/api/v1/towers/${t1}/flights/${first.id}`, "DELETE", bearer(ctrl))).status).toBe(204);
 		const second = await mkFlight(s.url, ctrl, t1, "merlin-2", "term-m2", "/work/repo-sb");
 		expect(second.id).not.toBe(first.id);
 

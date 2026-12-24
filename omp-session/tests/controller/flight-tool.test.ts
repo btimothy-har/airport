@@ -89,21 +89,22 @@ describe("flight", () => {
 	test("start posts to the machine start route without spawning the CLI, ignores caller abort, preserves scrubbed refusals and launch_failed, and hides 500 details", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const tool = controller.tools.find(found => found.name === "flight")!;
-		const suffix = `/api/v1/machine/towers/${controller.space}/flights/a/start`;
+		const flightId = "fl_000000000000000a";
+		const suffix = `/api/v1/machine/towers/${controller.space}/flights/${flightId}/start`;
 		await withMachineStub(suffix, async ({ seen, reply }) => {
-			reply(() => jsonResponse({ flight: {}, released_tickets: [], remade_copy: false, unclaimed_assigned_tickets: [], text: "started a again as t9" }));
-			const res = await tool.execute("call", { op: "start", flight: "a", text: "ignored", ticket: 3 }, AbortSignal.abort(), undefined, controller.ctx());
-			expect({ text: res.content[0].text, isError: res.isError }).toEqual({ text: "started a again as t9", isError: undefined });
+			reply(() => jsonResponse({ flight: {}, released_tickets: [], remade_copy: false, unclaimed_assigned_tickets: [], text: `started a (${flightId}) again as t9` }));
+			const res = await tool.execute("call", { op: "start", flight: flightId, text: "ignored", ticket: 3 }, AbortSignal.abort(), undefined, controller.ctx());
+			expect({ text: res.content[0].text, isError: res.isError }).toEqual({ text: `started a (${flightId}) again as t9`, isError: undefined });
 			expect(seen).toEqual([{ url: `${controller.server!.running.url}${suffix}`, method: "POST", aborted: false }]);
 
-			reply(() => jsonResponse({ error: "conflict", message: "flight a is already running as t7\u0007" }, 409));
-			expect(await controller.run("flight", { op: "start", flight: "a" })).toEqual(refused("flight a is already running as t7\uFFFD"));
+			reply(() => jsonResponse({ error: "conflict", message: `flight a (${flightId}) is already running as t7\u0007` }, 409));
+			expect(await controller.run("flight", { op: "start", flight: flightId })).toEqual(refused(`flight a (${flightId}) is already running as t7\uFFFD`));
 
-			reply(() => jsonResponse({ error: "launch_failed", message: "flight a did not start: boom" }, 502));
-			expect(await controller.run("flight", { op: "start", flight: "a" })).toEqual(refused("flight a did not start: boom"));
+			reply(() => jsonResponse({ error: "launch_failed", message: `flight a (${flightId}) did not start: boom` }, 502));
+			expect(await controller.run("flight", { op: "start", flight: flightId })).toEqual(refused(`flight a (${flightId}) did not start: boom`));
 
 			reply(() => jsonResponse({ error: "internal_error", message: "SECRET-RAW-500" }, 500));
-			expect(await controller.run("flight", { op: "start", flight: "a" })).toEqual(refused("the airport server returned an error"));
+			expect(await controller.run("flight", { op: "start", flight: flightId })).toEqual(refused("the airport server returned an error"));
 
 		});
 	});
@@ -111,7 +112,7 @@ describe("flight", () => {
 	test("a call that is already stopped ends abortable operations", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const tool = controller.tools.find(found => found.name === "flight")!;
-		for (const params of [{ op: "assign", flight: "a", ticket: 1 }, { op: "send", flight: "a", text: "x" }, { op: "sessions" }, { op: "status" }]) {
+		for (const params of [{ op: "assign", flight: "fl_000000000000000a", ticket: 1 }, { op: "send", flight: "fl_000000000000000a", text: "x" }, { op: "sessions" }, { op: "status" }]) {
 			const stopped = await tool.execute("call", params, AbortSignal.abort(), undefined, controller.ctx());
 			expect(stopped.content[0].text).toMatch(/abort/i);
 			if (params.op === "send" || params.op === "assign") expect(stopped.content[0].text).toContain("may have arrived");
@@ -165,13 +166,14 @@ describe("flight", () => {
 			return realFetch(input, init);
 		}) as typeof fetch;
 		try {
+			const fl1 = "fl_00000000000000f1";
 			const asked: [object, string][] = [
 				[{ op: "sessions" }, ""],
 				[{ op: "sessions", limit: 1 }, "?limit=1"],
-				[{ op: "sessions", flight: "f1" }, "?flight=f1"],
-				[{ op: "sessions", flight: "f1", limit: 50, text: "ignored", ticket: 3 }, "?flight=f1&limit=50"],
+				[{ op: "sessions", flight: fl1 }, `?flight_id=${fl1}`],
+				[{ op: "sessions", flight: fl1, limit: 50, text: "ignored", ticket: 3 }, `?flight_id=${fl1}&limit=50`],
 				[{ op: "sessions", flight: "", limit: 7 }, "?limit=7"],
-				[{ op: "sessions", flight: "controller" }, "?flight=controller"],
+				[{ op: "sessions", flight: "controller" }, "?flight_id=controller"],
 			];
 			for (const [params] of asked) expect(await controller.run("flight", params)).toEqual({ text: "Earlier sessions of the alpha tower's folder\nf1 [listed]" });
 			expect(seen).toEqual(asked.map(([, search]) => search));
@@ -195,19 +197,21 @@ describe("flight", () => {
 			return realFetch(input, init);
 		}) as typeof fetch;
 		try {
+			const flA = "fl_000000000000000a";
+			const flB = "fl_000000000000000b";
 			const awkward = "  two words; $(not run) `x` 'q' \"d\"\nline two\t ";
-			expect(await controller.run("flight", { op: "assign", flight: "a", ticket: 7, text: "x", title: "t" })).toEqual({ text: "assigned #7 to a" });
-			expect(await controller.run("flight", { op: "assign", flight: "b-2", ticket: 0 })).toEqual({ text: "assigned #7 to a" });
-			expect(await controller.run("flight", { op: "assign", flight: "b-2", ticket: 5, text: awkward })).toEqual({ text: "assigned #7 to a" });
-			expect(await controller.run("flight", { op: "assign", flight: "a", ticket: 4, text: "" })).toEqual({ text: "assigned #7 to a" });
+			expect(await controller.run("flight", { op: "assign", flight: flA, ticket: 7, text: "x", title: "t" })).toEqual({ text: "assigned #7 to a" });
+			expect(await controller.run("flight", { op: "assign", flight: flB, ticket: 0 })).toEqual({ text: "assigned #7 to a" });
+			expect(await controller.run("flight", { op: "assign", flight: flB, ticket: 5, text: awkward })).toEqual({ text: "assigned #7 to a" });
+			expect(await controller.run("flight", { op: "assign", flight: flA, ticket: 4, text: "" })).toEqual({ text: "assigned #7 to a" });
 			expect(seen).toEqual([
-				{ url: `${controller.server!.running.url}/api/v1/machine/towers/${controller.space}/flights/a/assign`, method: "POST", body: JSON.stringify({ ticket: 7, text: "x" }) },
-				{ url: `${controller.server!.running.url}/api/v1/machine/towers/${controller.space}/flights/b-2/assign`, method: "POST", body: JSON.stringify({ ticket: 0 }) },
-				{ url: `${controller.server!.running.url}/api/v1/machine/towers/${controller.space}/flights/b-2/assign`, method: "POST", body: JSON.stringify({ ticket: 5, text: awkward }) },
-				{ url: `${controller.server!.running.url}/api/v1/machine/towers/${controller.space}/flights/a/assign`, method: "POST", body: JSON.stringify({ ticket: 4 }) },
+				{ url: `${controller.server!.running.url}/api/v1/machine/towers/${controller.space}/flights/${flA}/assign`, method: "POST", body: JSON.stringify({ ticket: 7, text: "x" }) },
+				{ url: `${controller.server!.running.url}/api/v1/machine/towers/${controller.space}/flights/${flB}/assign`, method: "POST", body: JSON.stringify({ ticket: 0 }) },
+				{ url: `${controller.server!.running.url}/api/v1/machine/towers/${controller.space}/flights/${flB}/assign`, method: "POST", body: JSON.stringify({ ticket: 5, text: awkward }) },
+				{ url: `${controller.server!.running.url}/api/v1/machine/towers/${controller.space}/flights/${flA}/assign`, method: "POST", body: JSON.stringify({ ticket: 4 }) },
 			]);
 			next = () => new Response(JSON.stringify({ error: "conflict", message: "ticket #7 is held by flight b" }), { status: 409, headers: { "content-type": "application/json" } });
-			expect(await controller.run("flight", { op: "assign", flight: "a", ticket: 7 })).toEqual(refused("ticket #7 is held by flight b"));
+			expect(await controller.run("flight", { op: "assign", flight: flA, ticket: 7 })).toEqual(refused("ticket #7 is held by flight b"));
 		} finally {
 			globalThis.fetch = realFetch;
 		}
@@ -227,19 +231,19 @@ describe("flight", () => {
 			return realFetch(input, init);
 		}) as typeof fetch;
 		try {
+			const flA = "fl_000000000000000a";
 			const awkward = "  two words; $(not run) `x` 'q' \"d\"\nline two\t ";
-			expect(await controller.run("flight", { op: "send", flight: "a", text: awkward, ticket: 3, title: "t" })).toEqual({ text: "sent to a" });
-			expect(seen).toEqual([{ url: `${controller.server!.running.url}/api/v1/machine/towers/${controller.space}/messages`, method: "POST", body: JSON.stringify({ to: "a", text: awkward }) }]);
+			expect(await controller.run("flight", { op: "send", flight: flA, text: awkward, ticket: 3, title: "t" })).toEqual({ text: "sent to a" });
+			expect(seen).toEqual([{ url: `${controller.server!.running.url}/api/v1/machine/towers/${controller.space}/messages`, method: "POST", body: JSON.stringify({ to: flA, text: awkward }) }]);
 
 			next = () => new Response(JSON.stringify({ error: "conflict", message: "flight a's session has ended\u0007" }), { status: 409, headers: { "content-type": "application/json" } });
-			expect(await controller.run("flight", { op: "send", flight: "a", text: "hi" })).toEqual(refused("flight a's session has ended\uFFFD"));
+			expect(await controller.run("flight", { op: "send", flight: flA, text: "hi" })).toEqual(refused("flight a's session has ended\uFFFD"));
 
 			next = () => new Response(null, { status: 404, statusText: "Not Found" });
-			expect(await controller.run("flight", { op: "send", flight: "a", text: "hi" })).toEqual(refused("not found on the airport server"));
+			expect(await controller.run("flight", { op: "send", flight: flA, text: "hi" })).toEqual(refused("not found on the airport server"));
 
 			next = () => new Response(JSON.stringify({ error: "internal_error", message: "SECRET-RAW-500" }), { status: 500, headers: { "content-type": "application/json" } });
-			expect(await controller.run("flight", { op: "send", flight: "a", text: "hi" })).toEqual(refused("the airport server returned an error"));
-
+			expect(await controller.run("flight", { op: "send", flight: flA, text: "hi" })).toEqual(refused("the airport server returned an error"));
 		} finally {
 			globalThis.fetch = realFetch;
 		}
@@ -248,7 +252,7 @@ describe("flight", () => {
 	test("status reads tower status and plans from the server, includes each flight's omp session file and queues, and runs no CLI", async () => {
 		const controller = await boot(CONTROLLER_ENV);
 		const admin = controller.server!.admin;
-		await admin.agents.upsertFlight(controller.space, "a", {
+		const flightA = await admin.agents.createFlight(controller.space, {
 			callsign: "a",
 			title: "Parser",
 			charter: "Ship parser",
@@ -276,7 +280,7 @@ describe("flight", () => {
 			const out = await controller.run("flight", { op: "status" });
 			expect(out.isError).toBeUndefined();
 			expect(out.text).toContain("Tower alpha: 1 flight, airport 0.2.0 (0123456)");
-			expect(out.text).toContain("- a [unknown] Parser");
+			expect(out.text).toContain(`- a (${flightA.id}) [unknown] Parser`);
 			expect(out.text).toContain("  repo r, effort hi (slow role, else thinking high), terminal t7");
 			expect(out.text).toContain("  session file /tmp/sessions/omp-a.jsonl");
 			expect(out.text).toContain("  working copy /tmp/wt-a, branch wt/a");
@@ -344,19 +348,20 @@ describe("flight", () => {
 		const tool = controller.tools.find(found => found.name === "flight")!;
 		const realFetch = globalThis.fetch;
 		const seen: { url: string; method?: string; aborted?: boolean }[] = [];
+		const flA = "fl_000000000000000a";
 		let next: () => Response = () =>
 			new Response(
 				JSON.stringify({
-					flight_id: "a",
+					flight_id: flA,
 					released_tickets: [],
 					unclaimed_assigned_tickets: [],
-					text: "closed a\nIts working copy was removed.",
+					text: `closed a (${flA})\nIts working copy was removed.`,
 				}),
 				{ status: 200, headers: { "content-type": "application/json" } },
 			);
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			if (url.endsWith(`/api/v1/machine/towers/${controller.space}/flights/a/close`)) {
+			if (url.endsWith(`/api/v1/machine/towers/${controller.space}/flights/${flA}/close`)) {
 				seen.push({ url, method: init?.method, aborted: init?.signal?.aborted });
 				return next();
 			}
@@ -364,25 +369,24 @@ describe("flight", () => {
 		}) as typeof fetch;
 		try {
 			// Even an already-aborted caller signal must not abort `close`.
-			const res = await tool.execute("call", { op: "close", flight: "a", text: "ignored", ticket: 3 }, AbortSignal.abort(), undefined, controller.ctx());
-			expect({ text: res.content[0].text, isError: res.isError }).toEqual({ text: "closed a\nIts working copy was removed.", isError: undefined });
-			expect(seen).toEqual([{ url: `${controller.server!.running.url}/api/v1/machine/towers/${controller.space}/flights/a/close`, method: "POST", aborted: false }]);
+			const res = await tool.execute("call", { op: "close", flight: flA, text: "ignored", ticket: 3 }, AbortSignal.abort(), undefined, controller.ctx());
+			expect({ text: res.content[0].text, isError: res.isError }).toEqual({ text: `closed a (${flA})\nIts working copy was removed.`, isError: undefined });
+			expect(seen).toEqual([{ url: `${controller.server!.running.url}/api/v1/machine/towers/${controller.space}/flights/${flA}/close`, method: "POST", aborted: false }]);
 
-			next = () => new Response(JSON.stringify({ error: "not_found", message: "no flight a\u0007" }), { status: 404, headers: { "content-type": "application/json" } });
-			expect(await controller.run("flight", { op: "close", flight: "a" })).toEqual(refused("no flight a\uFFFD"));
+			next = () => new Response(JSON.stringify({ error: "not_found", message: `no flight ${flA}\u0007` }), { status: 404, headers: { "content-type": "application/json" } });
+			expect(await controller.run("flight", { op: "close", flight: flA })).toEqual(refused(`no flight ${flA}\uFFFD`));
 
 			next = () =>
 				new Response(
-					JSON.stringify({ error: "herdr_error", message: "flight a: terminal t7 could not be ended (boom): end it, then close again" }),
+					JSON.stringify({ error: "herdr_error", message: `flight a (${flA}): terminal t7 could not be ended (boom): end it, then close again` }),
 					{ status: 502, headers: { "content-type": "application/json" } },
 				);
-			expect(await controller.run("flight", { op: "close", flight: "a" })).toEqual(
-				refused("flight a: terminal t7 could not be ended (boom): end it, then close again"),
+			expect(await controller.run("flight", { op: "close", flight: flA })).toEqual(
+				refused(`flight a (${flA}): terminal t7 could not be ended (boom): end it, then close again`),
 			);
 
 			next = () => new Response(JSON.stringify({ error: "internal_error", message: "SECRET-RAW-500" }), { status: 500, headers: { "content-type": "application/json" } });
-			expect(await controller.run("flight", { op: "close", flight: "a" })).toEqual(refused("the airport server returned an error"));
-
+			expect(await controller.run("flight", { op: "close", flight: flA })).toEqual(refused("the airport server returned an error"));
 		} finally {
 			globalThis.fetch = realFetch;
 		}

@@ -32,7 +32,7 @@ const EXTENSION_FLAG = `--extension=${path.join(SOURCE_DIR, "extension.ts")}`;
 /** A flight's own launch flag: the built flight template, filled for flight `a` of the tower `Team` as the launch fills it, written into `dir`, as omp's system prompt template. */
 const flightFlag = (dir: string): string => {
 	const file = path.join(dir, "flight-a.md");
-	fs.writeFileSync(file, flightRole(builtTemplates().flight, { id: "a", title: "T", charter: "C", repo: ALPHA, terminal: "t7", launched: 0, copy: { path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" } }, { tower: "Team", main: ALPHA.main }));
+	fs.writeFileSync(file, flightRole(builtTemplates().flight, { id: "a", flightId: "fl_000000000000000a", title: "T", charter: "C", repo: ALPHA, terminal: "t7", launched: 0, copy: { path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" } }, { tower: "Team", main: ALPHA.main }));
 	return `--system-prompt-template=${file}`;
 };
 
@@ -140,7 +140,7 @@ async function startOmpServer(reportsEnabled = true): Promise<{
 			[TOKEN_FILE_ENV]: ctrlMint.tokenFile,
 		}),
 		flightEnv: async (home: string, main: string = ALPHA.main) => {
-			const flight = await admin.agents.upsertFlight(towerId, "a", {
+			const flight = await admin.agents.createFlight(towerId, {
 				callsign: "a",
 				title: "Flight a",
 				charter: "Work",

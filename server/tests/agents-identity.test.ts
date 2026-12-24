@@ -108,13 +108,13 @@ describe("agents identity, uniqueness, and nullable terminal", () => {
 		expect(dupCtrl.status).toBe(409);
 
 		// Creating an open flight auto-creates one pilot agent with distinct ag_ ID != callsign/terminal/fl_.
-		const fl = (await (
-			await fetch(`${url}/api/v1/towers/${tower.id}/flights/owl-10?expected_terminal=none`, {
-				method: "PUT",
-				headers: { ...bearer(token), "content-type": "application/json" },
-				body: JSON.stringify(sampleUpsert("owl-10", "term-10")),
-			})
-		).json()) as FlightRecord;
+		const flRes = await fetch(`${url}/api/v1/towers/${tower.id}/flights`, {
+			method: "POST",
+			headers: { ...bearer(token), "content-type": "application/json" },
+			body: JSON.stringify(sampleUpsert("owl-10", "term-10")),
+		});
+		expect(flRes.status).toBe(201);
+		const fl = (await flRes.json()) as FlightRecord;
 		expect(fl.pilot_agent_id).toMatch(AGENT_ID_RE);
 		expect(fl.pilot_agent_id).not.toBe(fl.id);
 		expect(fl.pilot_agent_id).not.toBe(fl.callsign);
@@ -193,12 +193,12 @@ describe("agents identity, uniqueness, and nullable terminal", () => {
 			})
 		).json()) as Tower;
 
-		const createRes = await fetch(`${url}/api/v1/towers/${tower.id}/flights/owl-10?expected_terminal=none`, {
-			method: "PUT",
+		const createRes = await fetch(`${url}/api/v1/towers/${tower.id}/flights`, {
+			method: "POST",
 			headers: { ...bearer(token), "content-type": "application/json" },
 			body: JSON.stringify(sampleUpsert("owl-10", "term-10")),
 		});
-		expect(createRes.status).toBe(200);
+		expect(createRes.status).toBe(201);
 		const flight = (await createRes.json()) as FlightRecord;
 
 		const ackRes = await fetch(`${url}/api/v1/towers/${tower.id}/inbox/read`, {
@@ -215,7 +215,7 @@ describe("agents identity, uniqueness, and nullable terminal", () => {
 		).json()) as ControllerState;
 		expect(ctrlBefore.conditions).toEqual([{ flight_id: flight.id, flight_terminal: "owl-10@term-10", condition: "unregistered" }]);
 
-		const moveRes = await fetch(`${url}/api/v1/towers/${tower.id}/flights/owl-10`, {
+		const moveRes = await fetch(`${url}/api/v1/towers/${tower.id}/flights/${flight.id}`, {
 			method: "PUT",
 			headers: { ...bearer(token), "content-type": "application/json" },
 			body: JSON.stringify(sampleUpsert("owl-10", "term-11")),
@@ -243,12 +243,12 @@ describe("agents identity, uniqueness, and nullable terminal", () => {
 			})
 		).json()) as Tower;
 
-		const createRes = await fetch(`${url}/api/v1/towers/${tower.id}/flights/wren-10?expected_terminal=none`, {
-			method: "PUT",
+		const createRes = await fetch(`${url}/api/v1/towers/${tower.id}/flights`, {
+			method: "POST",
 			headers: { ...bearer(token), "content-type": "application/json" },
 			body: JSON.stringify(sampleUpsert("wren-10", "term-wren-1")),
 		});
-		expect(createRes.status).toBe(200);
+		expect(createRes.status).toBe(201);
 		const flight = (await createRes.json()) as FlightRecord;
 
 		const missingId = await fetch(`${url}/api/v1/towers/${tower.id}/inbox/read`, {
@@ -260,7 +260,7 @@ describe("agents identity, uniqueness, and nullable terminal", () => {
 		});
 		expect(missingId.status).toBe(400);
 
-		const moveRes = await fetch(`${url}/api/v1/towers/${tower.id}/flights/wren-10`, {
+		const moveRes = await fetch(`${url}/api/v1/towers/${tower.id}/flights/${flight.id}`, {
 			method: "PUT",
 			headers: { ...bearer(token), "content-type": "application/json" },
 			body: JSON.stringify(sampleUpsert("wren-10", "term-wren-2")),

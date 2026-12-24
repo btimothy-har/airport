@@ -2,7 +2,6 @@ use super::*;
 use crate::agents::flights::contract::{
     FlightEffort, PlaceRef, UpsertFlightRequest, WorkingCopyKind, WorkingCopyRecord,
 };
-use crate::agents::flights::upsert::upsert_flight;
 use crate::agents::identities::store::controller_agent_id_conn;
 use crate::agents::towers::contract::CreateTowerRequest;
 use crate::store::StoreConfig;
@@ -48,11 +47,10 @@ fn test_store(label: &str) -> TestWorld {
         .unwrap()
         .expect("ctrl");
     let seed_pilot = |cs: &str, term: &str| {
-        upsert_flight(
+        crate::agents::flights::upsert::create_flight(
             &store,
             &events_tx,
             &tower.id,
-            cs,
             UpsertFlightRequest {
                 callsign: Callsign::new(cs),
                 title: "t".into(),

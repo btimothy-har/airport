@@ -142,7 +142,7 @@ export interface SessionStore {
 
 	// Machine actions
 	sendMessage(space: string, req: SendMessageRequest, opts?: { signal?: AbortSignal }): Promise<string>;
-	listMachineSessions(space: string, opts?: { flight?: string; limit?: number; signal?: AbortSignal }): Promise<string>;
+	listMachineSessions(space: string, opts?: { flightId?: string; limit?: number; signal?: AbortSignal }): Promise<string>;
 	assignFlight(space: string, flightId: string, req: AssignFlightRequest, opts?: { signal?: AbortSignal }): Promise<string>;
 	answerPlan(space: string, planId: number, req: AnswerPlanRequest, opts?: { signal?: AbortSignal }): Promise<string>;
 	parkFlight(space: string, flightId: string): Promise<string>;

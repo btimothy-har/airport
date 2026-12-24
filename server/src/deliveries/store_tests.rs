@@ -2,7 +2,6 @@ use super::*;
 use crate::agents::flights::contract::{
     FlightEffort, PlaceRef, UpsertFlightRequest, WorkingCopyKind, WorkingCopyRecord,
 };
-use crate::agents::flights::upsert::upsert_flight;
 use crate::agents::identities::store::controller_agent_id_conn;
 use crate::agents::towers::contract::CreateTowerRequest;
 use airport_protocol::Callsign;
@@ -60,11 +59,10 @@ fn exact_expiry_cutoff_excludes_equal_timestamp_and_allows_plus_one() {
         .with_conn(|conn| controller_agent_id_conn(conn, &tower.id))
         .expect("ctrl lookup")
         .expect("ctrl agent");
-    let pilot_agent = upsert_flight(
+    let pilot_agent = crate::agents::flights::upsert::create_flight(
         &store,
         &events_tx,
         &tower.id,
-        "owl-1",
         UpsertFlightRequest {
             callsign: Callsign::new("owl-1"),
             title: "t".into(),

@@ -77,11 +77,10 @@ impl Checking {
                 &events_tx,
             )
             .unwrap();
-        let flight = crate::agents::flights::upsert::upsert_flight(
+        let flight = crate::agents::flights::upsert::create_flight(
             &store,
             &events_tx,
             &tower.id,
-            "bird-1",
             crate::agents::flights::contract::UpsertFlightRequest {
                 callsign: airport_protocol::Callsign::new("bird-1"),
                 title: "Test".into(),

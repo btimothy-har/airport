@@ -49,7 +49,7 @@ async function asClient(rig: Rig, who: string, place = ALPHA.main): Promise<Airp
 		if (existing) {
 			flightId = existing.id;
 		} else {
-			const created = await srv.admin.agents.upsertFlight(towerId, match[2], {
+			const created = await srv.admin.agents.createFlight(towerId, {
 				callsign: match[2],
 				title: `Flight ${match[2]}`,
 				charter: "Work",
@@ -122,7 +122,8 @@ async function claimTicket(rig: Rig, holder = sessionOf(rig), over: Parameters<t
 	} finally {
 		if (changedTerminal && match && existing) setFlightTerminal(dbPath, match[1], match[2], existing.terminal);
 		if (match && !existing) {
-			await srv.admin.agents.deleteFlight(match[1], match[2]);
+			const created = (await srv.admin.agents.listFlights(match[1])).find(f => f.callsign === match[2]);
+			if (created) await srv.admin.agents.deleteFlight(match[1], created.id);
 			serverClients.get(srv.running)?.delete(holder);
 		}
 	}

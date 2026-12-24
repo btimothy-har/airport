@@ -22,7 +22,7 @@ afterEach(cleanupTestServers);
 
 async function seedTowerAndFlight(human: AirportClient) {
 	const tower = await human.agents.createTower({ place_key: "/work/t1" });
-	const flight = await human.agents.upsertFlight(tower.id, "f1", {
+	const flight = await human.agents.createFlight(tower.id, {
 		callsign: "f1",
 		title: "f1",
 		charter: "work",
@@ -229,7 +229,7 @@ describe("http client", () => {
 		["deliveries -> DeliveryError", (c: AirportClient) => c.deliveries.get(1), DeliveryError],
 		["tickets -> TicketError", (c: AirportClient) => c.tickets.list(), TicketError],
 		["scratchpad -> ScratchpadError", (c: AirportClient) => c.scratchpad.list("t1"), ScratchpadError],
-		["plans -> PlanError", (c: AirportClient) => c.plans.getByFlight("f1"), PlanError],
+		["plans -> PlanError", (c: AirportClient) => c.plans.getByFlight("fl_0000000000000001"), PlanError],
 	])("maps non-501 errors to domain subclass (%s)", async (_name, call, ExpectedError) => {
 		const client = createClient({
 			baseUrl: "http://127.0.0.1:1",

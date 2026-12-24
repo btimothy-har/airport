@@ -54,8 +54,8 @@ describe("compaction checkpoints auth and scoping", () => {
 		for (const [suffix, tok, expectedSeqs] of [
 			["", kestrel.token, [2]],
 			[`?flight_id=${kestrel.flightId}`, kestrel.token, [2]],
-			["?flight=kestrel-1", ctrl, [2]],
-			["?flight=kestrel-1", srv.humanToken, [2]],
+			[`?flight_id=${kestrel.flightId}`, ctrl, [2]],
+			[`?flight_id=${kestrel.flightId}`, srv.humanToken, [2]],
 			["", ctrl, [1, 2]],
 			["", srv.humanToken, [1, 2]],
 		] as const) {
@@ -63,9 +63,14 @@ describe("compaction checkpoints auth and scoping", () => {
 			expect(res.res.status).toBe(200);
 			expect(res.body.checkpoints.map(c => c.seq)).toEqual([...expectedSeqs]);
 		}
+		for (const badSuffix of ["?flight=kestrel-1", "?flight_id=kestrel-1"]) {
+			const res = await getCheckpoints<ErrorResponse>(srv, towerId, ctrl, badSuffix);
+			expect(res.res.status, badSuffix).toBe(400);
+			expect(res.body.error).toBe("bad_request");
+		}
 
 		for (const [suffix, tok] of [
-			["?flight=kestrel-1", osprey.token],
+			[`?flight_id=${kestrel.flightId}`, osprey.token],
 			["/2", osprey.token],
 			["/1", kestrel.token],
 		] as const) {
@@ -86,7 +91,7 @@ describe("compaction checkpoints auth and scoping", () => {
 		);
 		expect(forgetRes.status).toBe(405);
 		const closeFlight = await fetch(
-			`${srv.url}/api/v1/towers/${towerId}/flights/kestrel-1`,
+			`${srv.url}/api/v1/towers/${towerId}/flights/${kestrel.flightId}`,
 			{ method: "DELETE", headers: bearer(ctrl) },
 		);
 		expect(closeFlight.status).toBe(204);
@@ -112,7 +117,7 @@ describe("compaction checkpoints auth and scoping", () => {
 			const tail = await getCheckpoints(srv, towerId, tok, "?limit=2");
 			expect(tail.body.checkpoints.map(c => c.seq)).toEqual([2, 3]);
 			expect(tail.body.more).toBe(1);
-			expect((await getCheckpoints(srv, towerId, tok, "?flight=kestrel-1")).body.checkpoints.map(c => c.seq)).toEqual([2]);
+			expect((await getCheckpoints(srv, towerId, tok, `?flight_id=${kestrel.flightId}`)).body.checkpoints.map(c => c.seq)).toEqual([2]);
 		}
 		expect((await getCheckpoints(srv, towerId, kestrel.token)).body.checkpoints.map(c => c.seq)).toEqual([2]);
 	});

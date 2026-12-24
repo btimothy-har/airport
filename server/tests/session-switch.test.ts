@@ -81,13 +81,13 @@ describe("session conversation switch and set-once identity fields", () => {
 				body: JSON.stringify({ place_key: "/repo/switch-test" }),
 			})
 		).json()) as Tower;
-		const f1 = (await (
-			await fetch(`${url}/api/v1/towers/${tower.id}/flights/falcon-11?expected_terminal=none`, {
-				method: "PUT",
-				headers: jh(token),
-				body: JSON.stringify(sampleUpsert("falcon-11", "t1")),
-			})
-		).json()) as FlightRecord;
+		const f1Res = await fetch(`${url}/api/v1/towers/${tower.id}/flights`, {
+			method: "POST",
+			headers: jh(token),
+			body: JSON.stringify(sampleUpsert("falcon-11", "t1")),
+		});
+		expect(f1Res.status).toBe(201);
+		const f1 = (await f1Res.json()) as FlightRecord;
 
 		const tokFile = (
 			(await (
@@ -300,13 +300,13 @@ describe("session conversation switch and set-once identity fields", () => {
 				body: JSON.stringify({ place_key: "/repo/set-once" }),
 			})
 		).json()) as Tower;
-		const f1 = (await (
-			await fetch(`${url}/api/v1/towers/${tower.id}/flights/falcon-11?expected_terminal=none`, {
-				method: "PUT",
-				headers: jh,
-				body: JSON.stringify(sampleUpsert("falcon-11", "t1")),
-			})
-		).json()) as FlightRecord;
+		const f1Res = await fetch(`${url}/api/v1/towers/${tower.id}/flights`, {
+			method: "POST",
+			headers: jh,
+			body: JSON.stringify(sampleUpsert("falcon-11", "t1")),
+		});
+		expect(f1Res.status).toBe(201);
+		const f1 = (await f1Res.json()) as FlightRecord;
 
 		const s1 = (await (
 			await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, {

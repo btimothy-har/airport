@@ -31,8 +31,8 @@ async function createTower(url: string, humanToken: string, placeKey: string): P
 }
 
 async function createFlight(url: string, humanToken: string, towerId: string, callsign: string, terminal: string): Promise<string> {
-	const res = await fetch(`${url}/api/v1/towers/${towerId}/flights/${callsign}`, {
-		method: "PUT",
+	const res = await fetch(`${url}/api/v1/towers/${towerId}/flights`, {
+		method: "POST",
 		headers: { ...bearer(humanToken), "content-type": "application/json" },
 		body: JSON.stringify({
 			callsign,
@@ -44,7 +44,7 @@ async function createFlight(url: string, humanToken: string, towerId: string, ca
 			copy: { kind: "full", path: `/work/${towerId}`, branch: `wt/${callsign}`, base: "main" },
 		}),
 	});
-	expect(res.status).toBe(200);
+	expect(res.status).toBe(201);
 	const body = (await res.json()) as { id: string };
 	return body.id;
 }

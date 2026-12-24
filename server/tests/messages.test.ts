@@ -78,17 +78,17 @@ describe("direct messages logging, long controller messages, and SSE", () => {
 		try {
 			const padded = `  ${"x".repeat(2005)}  `;
 			const p1 = ackNext(srv, pilotA, owl.pilot_agent_id, "idle_started");
-			const r1 = await api<SendRes>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: "owl-1", text: padded });
+			const r1 = await api<SendRes>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: owl.id, text: padded });
 			await p1;
 			expect(r1.status).toBe(200);
 
 			const p2 = ackNext(srv, pilotB, wren.pilot_agent_id, "queued_aside");
-			const r2 = await api<SendRes>(srv, pilotA, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: "wren-2", text: "  hi  " });
+			const r2 = await api<SendRes>(srv, pilotA, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: wren.id, text: "  hi  " });
 			await p2;
 			expect(r2.status).toBe(200);
 
 			const p3 = ackNext(srv, pilotB, wren.pilot_agent_id, "failed");
-			const r3 = await api<Err>(srv, pilotA, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: "wren-2", text: "fail" });
+			const r3 = await api<Err>(srv, pilotA, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: wren.id, text: "fail" });
 			await p3;
 			expect(r3.status).toBe(409);
 
@@ -135,13 +135,13 @@ describe("direct messages logging, long controller messages, and SSE", () => {
 		const longText = "a".repeat(10_000);
 		const acked = ackNext(srv, pilotA, owl.pilot_agent_id, "idle_started");
 		const res = await api<SendRes>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/messages`, {
-			to: "owl-1",
+			to: owl.id,
 			text: longText,
 		});
 		const delivery = await acked;
 		expect(res).toEqual({
 			status: 200,
-			body: { delivery_id: delivery.id, outcome: "idle_started", text: "sent to owl-1" },
+			body: { delivery_id: delivery.id, outcome: "idle_started", text: `sent to owl-1 (${owl.id})` },
 		});
 		expect(delivery.payload).toBe(longText);
 
@@ -165,7 +165,7 @@ describe("direct messages logging, long controller messages, and SSE", () => {
 
 		const withdraw = withdrawNext(srv, ctrl, owl.pilot_agent_id);
 		const res = await api<Err>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/messages`, {
-			to: "owl-1",
+			to: owl.id,
 			text: "hello",
 		});
 		await withdraw;

@@ -43,7 +43,7 @@ describe("events stream", () => {
 		const t2 = await human.agents.createTower({ place_key: "/work/repo-t2" });
 		const upsertPilot = async (towerId: string, tag: string): Promise<string> =>
 			(
-				await human.agents.upsertFlight(towerId, "f1", {
+				await human.agents.createFlight(towerId, {
 					callsign: "f1",
 					title: "Flight 1",
 					charter: "work",
@@ -271,7 +271,7 @@ describe("events stream", () => {
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 		const tower = await human.agents.createTower({ place_key: "/work/repo-t1" });
-		const flight = await human.agents.upsertFlight(tower.id, "f1", {
+		const flight = await human.agents.createFlight(tower.id, {
 			callsign: "f1",
 			title: "f1",
 			charter: "work",
@@ -309,7 +309,7 @@ describe("events stream", () => {
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 		const tower = await human.agents.createTower({ place_key: "/work/repo-t1" });
-		const flight = await human.agents.upsertFlight(tower.id, "f1", {
+		const flight = await human.agents.createFlight(tower.id, {
 			callsign: "f1",
 			title: "F1",
 			charter: "Work",

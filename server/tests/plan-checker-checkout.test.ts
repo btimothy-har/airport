@@ -70,7 +70,7 @@ async function waitUntil(pred: () => Promise<boolean> | boolean, timeoutMs = 500
 
 async function waitForRecordedTerminal(ctx: FlightCtx) {
 	await waitUntil(async () => {
-		const plan = (await api<Plan>(ctx.srv, ctx.ctrl, "GET", "/api/v1/plans/by-flight/owl-1")).body;
+		const plan = (await api<Plan>(ctx.srv, ctx.ctrl, "GET", `/api/v1/plans/by-flight/${ctx.flightId}`)).body;
 		return Boolean(plan.steps[0]?.check_state?.terminal);
 	});
 }
@@ -425,7 +425,7 @@ describe("nested checker checkouts", () => {
 			expect(worktreeList(ctx.repo)).toContain(wtReal);
 			expect(worktreeList(ctx.repo)).not.toContain("check-orphan");
 
-			const closed = await api(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/flights/owl-1/close`);
+			const closed = await api(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/flights/${ctx.flightId}/close`);
 			expect(closed.status).toBe(200);
 
 			const list = worktreeList(ctx.repo);

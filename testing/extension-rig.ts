@@ -371,7 +371,7 @@ export async function boot(
 				if (existing) {
 					pilotFlightId = existing.id;
 				} else {
-					const createdFlight = await admin.agents.upsertFlight(mintTowerId, callsign, {
+					const createdFlight = await admin.agents.createFlight(mintTowerId, {
 						callsign,
 						title: opts.flightTitle ?? `Flight ${callsign}`,
 						charter: "Work",

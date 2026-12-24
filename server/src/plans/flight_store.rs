@@ -26,7 +26,6 @@ pub fn create_flight_plan(
         .ok_or_else(|| StoreError::BadRequest("flight_id must be non-empty".into()))?;
     if require_pilot_flight
         && owner.flight_id.as_ref().map(|f| f.as_str()) != Some(req_flight.as_str())
-        && owner.callsign.as_deref() != Some(req_flight.as_str())
     {
         return Err(StoreError::Forbidden(
             "pilots can only file a plan for their own flight".into(),
@@ -93,40 +92,24 @@ pub fn create_flight_plan(
 pub fn get_plan_by_flight(
     store: &Store,
     tower_id: Option<&str>,
-    flight_ref: &str,
+    flight_id: &airport_protocol::FlightId,
 ) -> Result<Option<PlanRecord>, StoreError> {
     store.with_conn(|conn| {
-        let plan_id: Option<i64> = if crate::identifiers::is_flight_id_shape(flight_ref) {
-            if let Some(tid) = tower_id {
-                conn.query_row(
-                    "SELECT p.id FROM plans p JOIN flights f ON f.id = p.flight_id
-                     WHERE f.tower_id = ?1 AND p.flight_id = ?2
-                     ORDER BY p.state IN ('active', 'held') DESC, p.id DESC LIMIT 1",
-                    params![tid, flight_ref],
-                    |r| r.get(0),
-                )
-            } else {
-                conn.query_row(
-                    "SELECT id FROM plans WHERE flight_id = ?1
-                     ORDER BY state IN ('active', 'held') DESC, id DESC LIMIT 1",
-                    params![flight_ref],
-                    |r| r.get(0),
-                )
-            }
-        } else if let Some(tid) = tower_id {
+        let plan_id: Option<i64> = if let Some(tid) = tower_id {
             conn.query_row(
-                "SELECT p.id FROM plans p
-                 JOIN flights f ON f.id = p.flight_id
-                 JOIN flight_state fs ON fs.flight_id = f.id
-                 WHERE f.tower_id = ?1 AND f.callsign = ?2
-                 ORDER BY (fs.status = 'open') DESC, p.state IN ('active', 'held') DESC, p.id DESC LIMIT 1",
-                params![tid, flight_ref],
+                "SELECT p.id FROM plans p JOIN flights f ON f.id = p.flight_id
+                 WHERE f.tower_id = ?1 AND p.flight_id = ?2
+                 ORDER BY p.state IN ('active', 'held') DESC, p.id DESC LIMIT 1",
+                params![tid, flight_id.as_str()],
                 |r| r.get(0),
             )
         } else {
-            return Err(StoreError::BadRequest(
-                "tower_id is required when looking up a plan by callsign".into(),
-            ));
+            conn.query_row(
+                "SELECT id FROM plans WHERE flight_id = ?1
+                 ORDER BY state IN ('active', 'held') DESC, id DESC LIMIT 1",
+                params![flight_id.as_str()],
+                |r| r.get(0),
+            )
         }
         .optional()
         .map_err(internal)?;

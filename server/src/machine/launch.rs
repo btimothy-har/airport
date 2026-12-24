@@ -16,6 +16,7 @@ use airport_protocol::Tower;
 use rusqlite::TransactionBehavior;
 
 use crate::agents::sessions::store::list_sessions as list_session_rows;
+use crate::identifiers::format_flight_label;
 use crate::machine::launch_files::{mint_flight_token, revoke_flight_token, write_flight_role};
 use crate::machine::live::{others_in_worktree, read_live_terminals};
 use crate::routes::AppState;
@@ -98,7 +99,7 @@ fn store_err_msg(err: &StoreError) -> &str {
 fn release_tickets_after_failed_launch(
     state: &AppState,
     tower_id: &str,
-    callsign: &str,
+    flight_id: &airport_protocol::FlightId,
 ) -> Result<(), StoreError> {
     let cfg = state.store.cfg();
     let now = now_ms();
@@ -106,21 +107,7 @@ fn release_tickets_after_failed_launch(
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
-        use rusqlite::OptionalExtension;
-        let Some(fid) = tx
-            .query_row(
-                "SELECT f.id FROM flights f
-                 JOIN flight_state fs ON fs.flight_id = f.id AND fs.status = 'open'
-                 WHERE f.tower_id = ?1 AND f.callsign = ?2 LIMIT 1",
-                rusqlite::params![tower_id, callsign],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()
-            .map_err(internal)?
-            .map(airport_protocol::FlightId::new)
-        else {
-            return Ok(Vec::new());
-        };
+        let fid = flight_id.clone();
         let aid = crate::agents::identities::store::controller_agent_id_conn(&tx, tower_id)?
             .ok_or_else(|| {
                 StoreError::Internal(format!("controller agent for tower '{tower_id}' not found"))
@@ -213,7 +200,9 @@ where
     let state_owned = state.clone();
     let client_owned = client.clone();
     let tower_owned = tower.clone();
+    let flight_id_owned = flight_id.clone();
     let flight_owned = flight.clone();
+    let flight_label = format_flight_label(&flight.callsign, flight_id);
     let is_continued = matches!(spec.restart, Some(LaunchRestart::Continued));
     let wait_timeout = spec.wait_timeout;
     let turn_wait = spec.turn_wait;
@@ -224,7 +213,7 @@ where
             let _turn = state_owned
                 .machine
                 .launch_turn()
-                .acquire(flight_owned.callsign.as_str(), turn_wait)
+                .acquire(&flight_label, turn_wait)
                 .await
                 .map_err(LaunchError::plain)?;
             client_owned
@@ -232,15 +221,11 @@ where
                 .await
                 .map_err(|e| match e {
                     HerdrError::Rpc { .. } => {
-                        LaunchError::plain(format!(
-                            "flight {} did not start: {e}",
-                            flight_owned.callsign.as_str()
-                        ))
+                        LaunchError::plain(format!("flight {flight_label} did not start: {e}"))
                     }
                     other => LaunchError {
                         message: format!(
-                            "flight {} did not start: {other}; terminal may still run: check Herdr",
-                            flight_owned.callsign.as_str()
+                            "flight {flight_label} did not start: {other}; terminal may still run: check Herdr"
                         ),
                         still_running: true,
                         kind: LaunchErrorKind::Launch,
@@ -271,7 +256,7 @@ where
                 .map_err(|e| {
                     (
                         LaunchErrorKind::Launch,
-                        format!("flight {} did not start: {e}", flight_owned.callsign.as_str()),
+                        format!("flight {flight_label} did not start: {e}"),
                     )
                 })?;
             exited =
@@ -283,7 +268,7 @@ where
                     .unwrap_or_else(|| "null".into());
                 return Err((
                     LaunchErrorKind::Launch,
-                    format!("flight {} did not start (exit {code})", flight_owned.callsign.as_str()),
+                    format!("flight {flight_label} did not start (exit {code})"),
                 ));
             }
             if is_continued {
@@ -310,7 +295,7 @@ where
                     let others = others_in_worktree(
                         &state_owned,
                         &tower_owned,
-                        &flight_owned.callsign,
+                        &recorded_id,
                         &flight_owned.repo,
                         Path::new(&wt),
                         &live,
@@ -326,8 +311,7 @@ where
                         return Err((
                             LaunchErrorKind::SharedWorktree,
                             format!(
-                                "flight {} did not start: it went back into {}, the worktree of {}; bring it to the user",
-                                flight_owned.callsign.as_str(),
+                                "flight {flight_label} did not start: it went back into {}, the worktree of {}; bring it to the user",
                                 prompt_line(&wt),
                                 others.join(", ")
                             ),
@@ -366,7 +350,7 @@ where
             let release_note = release_tickets_after_failed_launch(
                 &state_owned,
                 &tower_owned.id,
-                flight_owned.callsign.as_str(),
+                &flight_id_owned,
             )
             .err()
             .map(|e| format!("; tickets could not be released ({e:?})"))

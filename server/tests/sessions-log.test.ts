@@ -86,20 +86,20 @@ describe("append-only sessions log, omp uniqueness, and condition ack resets", (
 			})
 		).json()) as Tower;
 
-		const f1 = (await (
-			await fetch(`${url}/api/v1/towers/${tower.id}/flights/falcon-11?expected_terminal=none`, {
-				method: "PUT",
-				headers: { ...bearer(token), "content-type": "application/json" },
-				body: JSON.stringify(sampleUpsert("falcon-11", "t1")),
-			})
-		).json()) as FlightRecord;
-		const f2 = (await (
-			await fetch(`${url}/api/v1/towers/${tower.id}/flights/heron-22?expected_terminal=none`, {
-				method: "PUT",
-				headers: { ...bearer(token), "content-type": "application/json" },
-				body: JSON.stringify(sampleUpsert("heron-22", "t2")),
-			})
-		).json()) as FlightRecord;
+		const f1Res = await fetch(`${url}/api/v1/towers/${tower.id}/flights`, {
+			method: "POST",
+			headers: { ...bearer(token), "content-type": "application/json" },
+			body: JSON.stringify(sampleUpsert("falcon-11", "t1")),
+		});
+		expect(f1Res.status).toBe(201);
+		const f1 = (await f1Res.json()) as FlightRecord;
+		const f2Res = await fetch(`${url}/api/v1/towers/${tower.id}/flights`, {
+			method: "POST",
+			headers: { ...bearer(token), "content-type": "application/json" },
+			body: JSON.stringify(sampleUpsert("heron-22", "t2")),
+		});
+		expect(f2Res.status).toBe(201);
+		const f2 = (await f2Res.json()) as FlightRecord;
 
 		// Register run r1 with omp_session_id "omp-1".
 		// Acknowledge active "unregistered" condition for both f1 and f2 (launched=1000 is past the 15s grace window);
@@ -248,8 +248,12 @@ describe("append-only sessions log, omp uniqueness, and condition ack resets", (
 				body: JSON.stringify({ place_key: "/repo/auth", controller: { terminal: "ctrl-launch", tab: "tab-1", launched: 1000, since: 1000 } }),
 			})
 		).json()) as Tower;
-		const f1 = (await (await fetch(`${url}/api/v1/towers/${tower.id}/flights/falcon-11?expected_terminal=none`, { method: "PUT", headers: jsonHdrs(token), body: JSON.stringify(sampleUpsert("falcon-11", "t1")) })).json()) as FlightRecord;
-		const f2 = (await (await fetch(`${url}/api/v1/towers/${tower.id}/flights/heron-22?expected_terminal=none`, { method: "PUT", headers: jsonHdrs(token), body: JSON.stringify(sampleUpsert("heron-22", "t2")) })).json()) as FlightRecord;
+		const f1Res = await fetch(`${url}/api/v1/towers/${tower.id}/flights`, { method: "POST", headers: jsonHdrs(token), body: JSON.stringify(sampleUpsert("falcon-11", "t1")) });
+		expect(f1Res.status).toBe(201);
+		const f1 = (await f1Res.json()) as FlightRecord;
+		const f2Res = await fetch(`${url}/api/v1/towers/${tower.id}/flights`, { method: "POST", headers: jsonHdrs(token), body: JSON.stringify(sampleUpsert("heron-22", "t2")) });
+		expect(f2Res.status).toBe(201);
+		const f2 = (await f2Res.json()) as FlightRecord;
 
 		// Point #2: single controller session key spelling `controller:{tower}` (reject `{tower}/controller`).
 		expect((await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, { method: "POST", headers: jsonHdrs(token), body: JSON.stringify({ key: `${tower.id}/controller`, terminal: "ctrl-other" }) })).status).toBe(404);

@@ -15,8 +15,8 @@ afterEach(async () => {
 });
 
 async function putFlight(url: string, tok: string, towerId: string, callsign: string, terminal: string, repoPath: string) {
-	const res = await fetch(`${url}/api/v1/towers/${towerId}/flights/${callsign}`, {
-		method: "PUT",
+	const res = await fetch(`${url}/api/v1/towers/${towerId}/flights`, {
+		method: "POST",
 		headers: { ...bearer(tok), "content-type": "application/json" },
 		body: JSON.stringify({
 			callsign,
@@ -28,7 +28,7 @@ async function putFlight(url: string, tok: string, towerId: string, callsign: st
 			copy: { kind: "full", path: repoPath, branch: `wt/${callsign}`, base: "main" },
 		}),
 	});
-	expect(res.status).toBe(200);
+	expect(res.status).toBe(201);
 	return (await res.json()) as { id: string; pilot_agent_id: string; callsign: string };
 }
 

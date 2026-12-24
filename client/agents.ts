@@ -65,6 +65,11 @@ export interface AgentsClient {
 	endTower(towerId: string): Promise<EndTowerResponse>;
 
 	listFlights(towerId: string, opts?: { includeClosed?: boolean }): Promise<FlightRecord[]>;
+	createFlight(
+		towerId: string,
+		record: UpsertFlightRequest,
+		opts?: { signal?: AbortSignal },
+	): Promise<FlightRecord>;
 	upsertFlight(
 		towerId: string,
 		flightId: string,
@@ -143,6 +148,16 @@ export function createAgentsClient(http: HttpClient): AgentsClient {
 				errorClass: AirportError,
 			});
 			return res.flights;
+		},
+
+		createFlight(towerId, record, opts) {
+			return http.request<FlightRecord>({
+				method: "POST",
+				path: `/api/v1/towers/${encodeSegment(towerId)}/flights`,
+				body: record,
+				signal: opts?.signal,
+				errorClass: AirportError,
+			});
 		},
 
 		upsertFlight(towerId, flightId, record, opts) {

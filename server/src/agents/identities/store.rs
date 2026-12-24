@@ -309,25 +309,37 @@ pub(crate) fn agent_by_token_id_conn(
     .map_err(internal)
 }
 
-/// Loads an agent's kind and (for pilots) flight callsign, verifying it belongs to `tower_id`.
+pub(crate) struct AgentFlightIdentity {
+    pub(crate) kind: AgentKind,
+    pub(crate) flight_id: Option<FlightId>,
+    pub(crate) callsign: Option<String>,
+}
+
+/// Loads an agent's kind and associated flight, verifying it belongs to `tower_id`.
 pub(crate) fn load_agent_in_tower_conn(
     conn: &rusqlite::Connection,
     tower_id: &str,
     agent_id: &AgentId,
     label: &str,
-) -> Result<(AgentKind, Option<String>), StoreError> {
-    let row: Option<(String, Option<String>)> = conn
+) -> Result<AgentFlightIdentity, StoreError> {
+    let row = conn
         .query_row(
-            "SELECT a.kind, f.callsign
+            "SELECT a.kind, f.callsign, a.flight_id
              FROM agents a
              LEFT JOIN flights f ON f.id = a.flight_id
              WHERE a.id = ?1 AND a.tower_id = ?2",
             params![agent_id.as_str(), tower_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            },
         )
         .optional()
         .map_err(internal)?;
-    let Some((kind_s, callsign)) = row else {
+    let Some((kind_s, callsign, flight_id)) = row else {
         return Err(StoreError::NotFound(format!(
             "{label} agent '{}' not found in tower '{tower_id}'",
             agent_id.as_str()
@@ -335,7 +347,11 @@ pub(crate) fn load_agent_in_tower_conn(
     };
     let kind = AgentKind::parse(&kind_s)
         .ok_or_else(|| StoreError::Internal(format!("unknown agent kind '{kind_s}'")))?;
-    Ok((kind, callsign))
+    Ok(AgentFlightIdentity {
+        kind,
+        callsign,
+        flight_id: flight_id.map(FlightId::new),
+    })
 }
 
 /// Projects the wire display sender label for an agent kind and optional flight callsign.

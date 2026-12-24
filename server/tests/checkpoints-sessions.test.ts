@@ -85,13 +85,13 @@ describe("checkpoints linked to sessions(id)", () => {
 			})
 		).json()) as Tower;
 
-		const fl = (await (
-			await fetch(`${url}/api/v1/towers/${tower.id}/flights/wren-33?expected_terminal=none`, {
-				method: "PUT",
-				headers: { ...bearer(token), "content-type": "application/json" },
-				body: JSON.stringify(sampleUpsert("wren-33", "t3")),
-			})
-		).json()) as FlightRecord;
+		const flRes = await fetch(`${url}/api/v1/towers/${tower.id}/flights`, {
+			method: "POST",
+			headers: { ...bearer(token), "content-type": "application/json" },
+			body: JSON.stringify(sampleUpsert("wren-33", "t3")),
+		});
+		expect(flRes.status).toBe(201);
+		const fl = (await flRes.json()) as FlightRecord;
 
 		const pilotTok = (await (
 			await fetch(`${url}/api/v1/tokens`, {

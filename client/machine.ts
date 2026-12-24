@@ -35,7 +35,7 @@ export interface MachineClient {
 	parkFlight(towerId: string, flightId: string, opts?: { signal?: AbortSignal }): Promise<ParkFlightResponse>;
 	listSessions(
 		towerId: string,
-		opts?: { flight?: string; limit?: number; signal?: AbortSignal },
+		opts?: { flightId?: string; limit?: number; signal?: AbortSignal },
 	): Promise<MachineSessionsResponse>;
 	sendMessage(towerId: string, req: SendMessageRequest, opts?: { signal?: AbortSignal }): Promise<SendMessageResponse>;
 	assignFlight(
@@ -106,7 +106,7 @@ export function createMachineClient(http: HttpClient): MachineClient {
 			return http.request<MachineSessionsResponse>({
 				method: "GET",
 				path: `/api/v1/machine/towers/${encodeSegment(towerId)}/sessions`,
-				query: { flight: opts?.flight, limit: opts?.limit },
+				query: { flight_id: opts?.flightId, limit: opts?.limit },
 				signal: opts?.signal,
 				errorClass: AirportError,
 			});

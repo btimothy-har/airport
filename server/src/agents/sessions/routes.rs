@@ -183,8 +183,7 @@ fn resolve_pilot_caller<'a>(
         .identity
         .flight_id
         .as_ref()
-        .map(|f| f.as_str())
-        .filter(|s| !s.is_empty())
+        .filter(|f| !f.as_str().is_empty())
     else {
         return Err(api_error(
             StatusCode::FORBIDDEN,

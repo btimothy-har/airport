@@ -207,9 +207,9 @@ describe("launch recording order and failure reporting", () => {
 			});
 			expect(failed.status).toBe(502);
 			const body = (await failed.json()) as { message: string };
-			expect(body.message).toContain("flight gull-5 stays open on t_stuck and must be closed");
-			const openList = (await (await fetch(`${srv.url}/api/v1/towers/${twBody.id}/flights`, { headers: bearer(srv.humanToken) })).json()) as { flights: Array<{ callsign: string; status: string }> };
+			const openList = (await (await fetch(`${srv.url}/api/v1/towers/${twBody.id}/flights`, { headers: bearer(srv.humanToken) })).json()) as { flights: Array<{ id: string; callsign: string; status: string }> };
 			expect(openList.flights.map((f) => f.callsign)).toEqual(["gull-5"]);
+			expect(body.message).toContain(`flight gull-5 (${openList.flights[0]!.id}) stays open on t_stuck and must be closed`);
 		} finally {
 			for (const s of sockets) s.destroy();
 			const closed = Promise.withResolvers<void>();

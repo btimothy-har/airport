@@ -35,6 +35,11 @@ pub async fn list_agents(
     if let Err(resp) = require_tower_access(&auth, &tower_id, true) {
         return resp;
     }
+    if let Some(fid) = &query.flight_id
+        && let Err(e) = crate::identifiers::parse_flight_id(fid.as_str())
+    {
+        return map_err(e);
+    }
     match store::list_agents(
         &state.store,
         &tower_id,
@@ -59,6 +64,11 @@ pub async fn create_agent(
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
+    if let Some(fid) = &req.flight_id
+        && let Err(e) = crate::identifiers::parse_flight_id(fid.as_str())
+    {
+        return map_err(e);
+    }
     match store::create_agent(&state.store, &tower_id, req) {
         Ok(agent) => (StatusCode::CREATED, Json(agent)).into_response(),
         Err(e) => map_err(e),

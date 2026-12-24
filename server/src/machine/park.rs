@@ -3,6 +3,7 @@
 use crate::agents::flights::store as flights_store;
 use crate::auth::AuthUser;
 use crate::contract::api_error;
+use crate::identifiers::format_flight_label;
 use crate::machine::live::{
     conflict, flight_of, flight_terminal, load_active_tower, read_live_terminals,
 };
@@ -55,11 +56,17 @@ pub async fn park_flight(
         Ok(t) => t,
         Err(resp) => return resp,
     };
+    let ended = || {
+        conflict(format!(
+            "flight {}'s session has ended",
+            format_flight_label(&flight.callsign, &flight.id)
+        ))
+    };
     let Some(term) = flight_terminal(&live, &tower.id, &flight.callsign, &flight.terminal) else {
-        return conflict(format!("flight {}'s session has ended", flight.callsign));
+        return ended();
     };
     if term.state != TerminalState::Live {
-        return conflict(format!("flight {}'s session has ended", flight.callsign));
+        return ended();
     }
     if term.labels.get("herdr.tab").is_none_or(String::is_empty) {
         return conflict(format!("{} is in no tab: nothing to park", flight.terminal));

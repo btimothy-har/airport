@@ -146,7 +146,7 @@ async function startWorld(): Promise<TestWorld> {
 	if (!ctrlAgentsRes.ok) throw new Error(`list controller agent failed: ${ctrlAgentsRes.status}`);
 	const { agents: ctrlAgents } = (await ctrlAgentsRes.json()) as { agents: Array<{ id: string }> };
 	const controllerAgentId = ctrlAgents[0]!.id;
-	const flight = await human.agents.upsertFlight(towerId, FLIGHT_ID, {
+	const flight = await human.agents.createFlight(towerId, {
 		callsign: FLIGHT_ID,
 		title: "Test flight",
 		charter: "Live omp test",

@@ -183,18 +183,18 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		};
 
 		const [resHeld] = await Promise.all([
-			post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/target-1/assign`, ctrl, { ticket: tkHeld.id }),
+			post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/${targetId}/assign`, ctrl, { ticket: tkHeld.id }),
 			ackNext(),
 		]);
 		expect(resHeld.status).toBe(200);
 
 		const [resRival] = await Promise.all([
-			post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/target-1/assign`, ctrl, { ticket: tkRival.id }),
+			post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/${targetId}/assign`, ctrl, { ticket: tkRival.id }),
 			ackNext(),
 		]);
 		expect(resRival.status).toBe(200);
 		const rivalBody = await readJson<{ text: string }>(resRival);
-		expect(rivalBody.text).toBe(`assigned #${tkRival.id} to target-1`);
+		expect(rivalBody.text).toBe(`assigned #${tkRival.id} to target-1 (${targetId})`);
 	}, 15_000);
 
 	test("status activity and inbox flight conditions ignore a foreign live terminal at a flight's stored address", async () => {
@@ -264,8 +264,8 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		const newRun = standIn.calls.find(c => c.method === "terminal.run");
 		expect(newRun?.params?.parent).toBeUndefined();
 
-		await putFlight(srv, tw1, repo, "jay-1", "t-old", wt);
-		const startRes = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/jay-1/start`, human);
+		const jayId = await putFlight(srv, tw1, repo, "jay-1", "t-old", wt);
+		const startRes = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/${jayId}/start`, human);
 		expect(startRes.status).toBe(200);
 		const startRun = standIn.calls.filter(c => c.method === "terminal.run").at(-1);
 		expect(startRun?.params?.parent).toBeUndefined();

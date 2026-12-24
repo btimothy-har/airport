@@ -23,7 +23,7 @@ const { startServer, setupWorld, cleanup } = createTicketHarness("airport-ticket
 afterEach(cleanup);
 
 async function putFlight(url: string, tok: string, towerId: string, flightId: string, repoKey: string): Promise<string> {
-	const r = await api<{ id: string }>(url, `/api/v1/towers/${towerId}/flights/${flightId}`, "PUT", bearer(tok), {
+	const r = await api<{ id: string }>(url, `/api/v1/towers/${towerId}/flights`, "POST", bearer(tok), {
 		callsign: flightId,
 		title: `Work ${flightId}`,
 		charter: `Charter ${flightId}`,
@@ -33,7 +33,7 @@ async function putFlight(url: string, tok: string, towerId: string, flightId: st
 		launched: 1700000000000,
 		copy: { kind: "full", path: `/tmp/wt/${flightId}`, branch: `wt/${flightId}`, base: "refs/remotes/origin/main" },
 	});
-	expect(r.status).toBe(200);
+	expect(r.status).toBe(201);
 	return r.body.id;
 }
 

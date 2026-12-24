@@ -9,7 +9,7 @@ describe("machine client", () => {
 		const srv = await startServer(mkHome());
 		const admin = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 		const tower = await admin.agents.createTower({ place_key: "/work/t1" });
-		const flight = await admin.agents.upsertFlight(tower.id, "falcon-10", {
+		const flight = await admin.agents.createFlight(tower.id, {
 			callsign: "falcon-10",
 			title: "falcon-10",
 			charter: "work",
@@ -51,27 +51,26 @@ describe("machine client", () => {
 				error: AirportError,
 			},
 			{
-
 				name: "startFlight",
-				call: () => ctrlClient.machine.startFlight("t1", "falcon-10"),
+				call: () => ctrlClient.machine.startFlight("t1", flight.id),
 				method: "POST",
-				path: "/api/v1/machine/towers/t1/flights/falcon-10/start",
+				path: `/api/v1/machine/towers/t1/flights/${flight.id}/start`,
 				body: undefined,
 				error: AirportError,
 			},
 			{
 				name: "closeFlight",
-				call: () => ctrlClient.machine.closeFlight("t1", "falcon-10"),
+				call: () => ctrlClient.machine.closeFlight("t1", flight.id),
 				method: "POST",
-				path: "/api/v1/machine/towers/t1/flights/falcon-10/close",
+				path: `/api/v1/machine/towers/t1/flights/${flight.id}/close`,
 				body: undefined,
 				error: AirportError,
 			},
 			{
 				name: "parkFlight",
-				call: () => pilotClient.machine.parkFlight("t1", "falcon-10"),
+				call: () => pilotClient.machine.parkFlight("t1", flight.id),
 				method: "POST",
-				path: "/api/v1/machine/towers/t1/flights/falcon-10/park",
+				path: `/api/v1/machine/towers/t1/flights/${flight.id}/park`,
 				body: undefined,
 				error: AirportError,
 			},
@@ -85,9 +84,9 @@ describe("machine client", () => {
 			},
 			{
 				name: "assignFlight",
-				call: () => ctrlClient.machine.assignFlight("t1", "falcon-10", { ticket: 7, text: "go" }),
+				call: () => ctrlClient.machine.assignFlight("t1", flight.id, { ticket: 7, text: "go" }),
 				method: "POST",
-				path: "/api/v1/machine/towers/t1/flights/falcon-10/assign",
+				path: `/api/v1/machine/towers/t1/flights/${flight.id}/assign`,
 				body: { ticket: 7, text: "go" },
 				error: AirportError,
 			},
@@ -113,11 +112,20 @@ describe("machine client", () => {
 
 		// URL-encodes path segments with slashes (listSessions returns 404 for unknown tower).
 		rec.calls.length = 0;
-		await expect(humanClient.machine.listSessions("tw/1", { flight: "falcon-10", limit: 5 })).rejects.toMatchObject({
+		await expect(humanClient.machine.listSessions("tw/1", { flightId: flight.id, limit: 5 })).rejects.toMatchObject({
 			status: 404,
 			code: "not_found",
 		});
-		expect(rec.calls[0]?.url).toBe(`${srv.url}/api/v1/machine/towers/tw%2F1/sessions?flight=falcon-10&limit=5`);
+		expect(rec.calls[0]?.url).toBe(`${srv.url}/api/v1/machine/towers/tw%2F1/sessions?flight_id=${flight.id}&limit=5`);
+		// Rejects callsign in flightId position with HTTP 400.
+		await expect(ctrlClient.machine.startFlight(tower.id, "falcon-10")).rejects.toMatchObject({
+			status: 400,
+			code: "bad_request",
+		});
+		await expect(humanClient.machine.listSessions(tower.id, { flightId: "falcon-10" })).rejects.toMatchObject({
+			status: 400,
+			code: "bad_request",
+		});
 		// Maps 403 refusal to AirportError with status and code.
 		let refused: unknown;
 		try {
@@ -155,7 +163,7 @@ describe("machine client", () => {
 		});
 
 		// A regular machine call inherits the short 15 ms client default and times out.
-		await expect(client.machine.parkFlight("t1", "falcon-10")).rejects.toMatchObject({
+		await expect(client.machine.parkFlight("t1", "fl_0000000000000001")).rejects.toMatchObject({
 			status: 0,
 			code: "network_error",
 			message: "server request timed out",
@@ -164,7 +172,7 @@ describe("machine client", () => {
 		// Long-running machine calls override the short default with MACHINE_LONG_TIMEOUT_MS.
 		await expect(client.machine.openTower({ folder: "/work/repo" })).resolves.toBeDefined();
 		await expect(client.machine.newFlight("t1", { title: "T", charter: "C" })).resolves.toBeDefined();
-		await expect(client.machine.startFlight("t1", "falcon-10")).resolves.toBeDefined();
-		await expect(client.machine.closeFlight("t1", "falcon-10")).resolves.toBeDefined();
+		await expect(client.machine.startFlight("t1", "fl_0000000000000001")).resolves.toBeDefined();
+		await expect(client.machine.closeFlight("t1", "fl_0000000000000001")).resolves.toBeDefined();
 	});
 });

@@ -27,26 +27,22 @@ pub(crate) fn parse_pilot_key<'a>(tower_id: &str, key: &'a str) -> Option<(&'a s
 pub(crate) fn resolve_caller_open_pilot(
     store: &Store,
     tower_id: &str,
-    flight_ref: &str,
+    flight_id: &airport_protocol::FlightId,
 ) -> Result<Option<CallerPilot>, StoreError> {
     store.with_conn(|conn| {
-        let sql = if crate::identifiers::is_flight_id_shape(flight_ref) {
+        conn.query_row(
             "SELECT a.id, f.callsign FROM agents a
              JOIN flights f ON f.id = a.flight_id
              JOIN flight_state fs ON fs.flight_id = f.id
-             WHERE a.tower_id = ?1 AND a.kind = 'pilot' AND f.id = ?2 AND fs.status = 'open'"
-        } else {
-            "SELECT a.id, f.callsign FROM agents a
-             JOIN flights f ON f.id = a.flight_id
-             JOIN flight_state fs ON fs.flight_id = f.id
-             WHERE a.tower_id = ?1 AND a.kind = 'pilot' AND f.callsign = ?2 AND fs.status = 'open'"
-        };
-        conn.query_row(sql, params![tower_id, flight_ref], |r| {
-            Ok(CallerPilot {
-                agent_id: AgentId::new(r.get::<_, String>(0)?),
-                callsign: r.get(1)?,
-            })
-        })
+             WHERE a.tower_id = ?1 AND a.kind = 'pilot' AND f.id = ?2 AND fs.status = 'open'",
+            params![tower_id, flight_id.as_str()],
+            |r| {
+                Ok(CallerPilot {
+                    agent_id: AgentId::new(r.get::<_, String>(0)?),
+                    callsign: r.get(1)?,
+                })
+            },
+        )
         .optional()
         .map_err(internal)
     })

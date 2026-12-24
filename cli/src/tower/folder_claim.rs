@@ -1,4 +1,4 @@
-//! Folder claim inspection/release and `airport tower release|end [<folder>]`.
+//! Folder claim inspection/release and `airport tower release|end|flights [<folder>]`.
 
 use crate::AirportError;
 use crate::auth::airport_home;
@@ -10,7 +10,9 @@ use airport_machine::claims::{folder_place_key, lexical_abs};
 use airport_machine::controller::is_local_space_id;
 use airport_machine::text::encode_segment;
 use airport_machine::{Clock, Env};
-use airport_protocol::{EndTowerResponse, FolderClaim, FolderClaimListResponse, TowerListResponse};
+use airport_protocol::{
+    EndTowerResponse, FlightListResponse, FolderClaim, FolderClaimListResponse, TowerListResponse,
+};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -255,6 +257,48 @@ pub fn end_tower_by_hand(
     )
 }
 
+pub fn list_tower_flights(
+    env: &dyn Env,
+    cwd: Option<&Path>,
+    folder_arg: Option<&str>,
+) -> Result<Vec<String>, AirportError> {
+    let client = ServerConfig::require_from_env(env)?.caller_client(env, "")?;
+    let place_key = folder_place_key(&resolve_folder_arg(cwd, folder_arg)?);
+    let list: TowerListResponse = client
+        .request_json(
+            "GET",
+            &format!("/api/v1/towers?place_key={}", encode_segment(&place_key)),
+            true,
+        )
+        .map_err(|e| AirportError::new(e.message))?;
+    let Some(tower) = list.towers.into_iter().next() else {
+        return Err(AirportError::new(format!(
+            "no active tower for {place_key}"
+        )));
+    };
+    let resp: FlightListResponse = client
+        .request_json(
+            "GET",
+            &format!("/api/v1/towers/{}/flights", encode_segment(&tower.id)),
+            true,
+        )
+        .map_err(|e| AirportError::new(e.message))?;
+    if resp.flights.is_empty() {
+        return Ok(vec!["No flights.".to_string()]);
+    }
+    let mut flights = resp.flights;
+    flights.sort_by(|a, b| {
+        a.callsign
+            .as_str()
+            .cmp(b.callsign.as_str())
+            .then_with(|| a.id.as_str().cmp(b.id.as_str()))
+    });
+    Ok(flights
+        .into_iter()
+        .map(|f| format!("{}\t{}", f.callsign, f.id))
+        .collect())
+}
+
 pub fn run_tower(
     args: &[String],
     env: &dyn Env,
@@ -262,10 +306,12 @@ pub fn run_tower(
     clock: &dyn Clock,
 ) -> Result<Vec<String>, AirportError> {
     let folder = args.get(1).map(String::as_str);
-    let out = match (args.first().map(String::as_str), args.len()) {
-        (Some("release"), 1 | 2) => release_folder_by_hand(env, cwd, folder)?,
-        (Some("end"), 1 | 2) => end_tower_by_hand(env, cwd, clock, folder)?,
-        _ => return Err(AirportError::new("tower needs release | end [<folder>]")),
-    };
-    Ok(vec![out])
+    match (args.first().map(String::as_str), args.len()) {
+        (Some("release"), 1 | 2) => Ok(vec![release_folder_by_hand(env, cwd, folder)?]),
+        (Some("end"), 1 | 2) => Ok(vec![end_tower_by_hand(env, cwd, clock, folder)?]),
+        (Some("flights"), 1 | 2) => list_tower_flights(env, cwd, folder),
+        _ => Err(AirportError::new(
+            "tower needs release | end | flights [<folder>]",
+        )),
+    }
 }
