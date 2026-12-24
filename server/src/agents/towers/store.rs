@@ -295,13 +295,6 @@ pub fn update_tower(
             )));
         }
 
-        if let Some(next) = &req.repo
-            && next.main != existing.place_key
-        {
-            return Err(StoreError::BadRequest(
-                "tower repo.main must match tower place_key".into(),
-            ));
-        }
         if let (Some(prev), Some(next)) = (&existing.repo, &req.repo)
             && prev.key != next.key
         {
@@ -642,8 +635,13 @@ pub(crate) fn read_tower_status_conn(
             }
         });
 
+    let repo_folder = tower
+        .repo
+        .as_ref()
+        .map(|r| r.main.as_str())
+        .unwrap_or(tower.place_key.as_str());
     let place = if include_place {
-        crate::places::store::resolve_place_conn(conn, &tower.place_key)
+        crate::places::store::resolve_place_conn(conn, repo_folder)
             .ok()
             .flatten()
     } else {
@@ -849,7 +847,11 @@ pub(crate) fn read_tower_status_conn(
         tower_id: tower.id,
         label: Some(tower.label),
         place_key: tower.place_key.clone(),
-        place_path: tower.place_key,
+        place_path: tower
+            .repo
+            .as_ref()
+            .map(|r| r.main.clone())
+            .unwrap_or(tower.place_key),
         server_commit: env!("AIRPORT_SERVER_COMMIT").to_string(),
         controller_presence,
         place,
