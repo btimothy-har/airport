@@ -82,7 +82,7 @@ export interface SessionStore {
 		space: string,
 		row: { agentId?: string; terminal?: string; runId?: string; ompSessionId?: string; worktree?: string; transcriptPath?: string },
 	): Promise<string>;
-	sessionRow(space: string, query: { flightId?: string; agentId?: string }): Promise<SessionRow | undefined>;
+	sessionRow(space: string, agentId: string): Promise<SessionRow | undefined>;
 	claimFolder(space: string): Promise<void>;
 	towerStatus(space: string, opts?: { signal?: AbortSignal }): Promise<TowerStatusResponse>;
 	serverCommit(): Promise<string | undefined>;
@@ -149,6 +149,7 @@ export interface SessionStore {
 	closeFlight(space: string, flightId: string): Promise<string>;
 	newFlight(space: string, req: NewFlightRequest): Promise<string>;
 	startFlight(space: string, flightId: string): Promise<string>;
+	resetControllerCheckout(space: string): Promise<string>;
 }
 
 /** Opens the session store using the server configured in the session environment. */

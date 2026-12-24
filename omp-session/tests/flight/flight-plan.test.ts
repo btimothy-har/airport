@@ -158,7 +158,7 @@ async function rig(withChecker = false) {
 		rolePath,
 		flightRole(
 			builtTemplates().flight,
-			{ id: "a", flightId: "fl_000000000000000a", title: "Nightly export", charter: "Build the nightly export.", repo: place, terminal: "t1", launched: Date.now(), copy: { path: worktree, branch: "side", base: "main" } },
+			{ id: "a", flightId: "fl_000000000000000a", pilotAgentId: "ag_000000000000000a", title: "Nightly export", charter: "Build the nightly export.", repo: place, terminal: "t1", launched: Date.now(), copy: { path: worktree, branch: "side", base: "main" } },
 			{ tower: "alpha", main: repo },
 		),
 	);

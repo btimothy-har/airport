@@ -153,7 +153,7 @@ describe("omp-session against the server", () => {
 		expect(flight.ghCalls()).toEqual([]);
 	});
 
-	test("flight sessions register, place, and identify themselves on the server, and sessionRow filters by flightId and agentId", async () => {
+	test("flight sessions register, place, and identify themselves on the server, and sessionRow filters by agentId", async () => {
 		const flight = await boot(SERVER_FLIGHT_ENV, { server: true });
 		const flightRec = (await flight.server!.admin.agents.listFlights(flight.space)).find(f => f.callsign === "a")!;
 		await flight.fire("session_start");
@@ -177,8 +177,8 @@ describe("omp-session against the server", () => {
 			agent_id: sibling.pilot_agent_id, terminal: "t70", run_id: "run_0000000000000099", omp_session_id: "omp-sibling",
 		});
 		const store = openSessionStore({ [SERVER_URL_FILE_ENV]: flight.server!.running.urlFile, [TOKEN_FILE_ENV]: flight.server!.tokenFile });
-		expect(await store.sessionRow(flight.space, { flightId: flightRec.id })).toEqual({ key: sessionName, terminal: "t7", worktree: flight.dir, omp: "omp-2" });
-		expect(await store.sessionRow(flight.space, { agentId: sibling.pilot_agent_id })).toEqual({ key: `${flight.space}/a0@t70`, terminal: "t70", worktree: null, omp: "omp-sibling" });
+		expect(await store.sessionRow(flight.space, flightRec.pilot_agent_id)).toEqual({ key: sessionName, terminal: "t7", worktree: flight.dir, omp: "omp-2" });
+		expect(await store.sessionRow(flight.space, sibling.pilot_agent_id)).toEqual({ key: `${flight.space}/a0@t70`, terminal: "t70", worktree: null, omp: "omp-sibling" });
 	});
 
 	test("flight start, turn, and session_switch while the server is down notify without throwing, keep mailbox open, and retry once the server returns", async () => {

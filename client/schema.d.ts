@@ -212,6 +212,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/machine/towers/{tower_id}/checkout/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["machine_reset_controller_checkout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/machine/towers/{tower_id}/flights": {
         parameters: {
             query?: never;
@@ -1904,6 +1920,20 @@ export interface components {
         ReleaseAllTicketsResponse: {
             tickets: components["schemas"]["Ticket"][];
         };
+        ResetControllerCheckoutResponse: {
+            branch: string;
+            checkout_path: string;
+            /** Format: int64 */
+            discarded_commits: number;
+            /** Format: int64 */
+            discarded_tracked: number;
+            /** Format: int64 */
+            discarded_untracked: number;
+            head: string;
+            launch_dir: string;
+            previous_head: string;
+            text: string;
+        };
         ResolvePlaceSettingsResponse: {
             place?: null | components["schemas"]["PlaceSettings"];
         };
@@ -2853,6 +2883,76 @@ export interface operations {
                 };
             };
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    machine_reset_controller_checkout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Tower identifier */
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResetControllerCheckoutResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

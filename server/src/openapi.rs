@@ -254,6 +254,8 @@ mod paths {
 
     #[utoipa::path(post, path = "/api/v1/machine/towers/open", request_body = OpenTowerRequest, responses((status = 200, body = OpenTowerResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 502, body = ErrorResponse), (status = 503, body = ErrorResponse)))]
     pub async fn machine_open_tower() {}
+    #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/checkout/reset", params(("tower_id" = String, Path, description = "Tower identifier")), responses((status = 200, body = ResetControllerCheckoutResponse), (status = 401, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 502, body = ErrorResponse), (status = 500, body = ErrorResponse)))]
+    pub async fn machine_reset_controller_checkout() {}
 
     #[utoipa::path(post, path = "/api/v1/machine/towers/{tower_id}/flights", params(("tower_id" = String, Path)), request_body = NewFlightRequest, responses((status = 201, body = NewFlightResponse), (status = 400, body = ErrorResponse), (status = 403, body = ErrorResponse), (status = 404, body = ErrorResponse), (status = 409, body = ErrorResponse), (status = 500, body = ErrorResponse), (status = 502, body = ErrorResponse), (status = 503, body = ErrorResponse)))]
     pub async fn machine_new_flight() {}
@@ -323,7 +325,7 @@ impl Modify for SecurityAddon {
         paths::get_plan_step,
         paths::start_plan_step, paths::answer_plan_items, paths::end_plan_step,
         paths::list_places, paths::resolve_place, paths::put_place, paths::patch_place, paths::delete_place,
-        paths::machine_open_tower, paths::machine_new_flight,
+        paths::machine_open_tower, paths::machine_reset_controller_checkout, paths::machine_new_flight,
         paths::machine_start_flight, paths::machine_close_flight, paths::machine_park_flight,
         paths::machine_list_sessions, paths::machine_send_message, paths::machine_assign_flight,
         paths::machine_answer_plan,
@@ -378,7 +380,7 @@ impl Modify for SecurityAddon {
         NewFlightPlanStep, CreateFlightPlanRequest,
         PlaceSettings, PutPlaceSettingsRequest, PatchPlaceSettingsRequest, PlaceSettingsListResponse, ResolvePlaceSettingsResponse,
         ConnectionRecord, ConnectionListResponse,
-        OpenTowerRequest, OpenTowerResponse,
+        OpenTowerRequest, OpenTowerResponse, ResetControllerCheckoutResponse,
         NewFlightRequest, NewFlightResponse, StartFlightResponse, CloseFlightResponse,
         ParkFlightResponse, MachineSessionKind, MachineSessionEntry, MachineSessionsResponse,
         SendMessageRequest, SendMessageResponse, AssignFlightRequest, AssignFlightResponse,

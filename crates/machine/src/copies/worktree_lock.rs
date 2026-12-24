@@ -1,8 +1,10 @@
 //! Per-repository in-process locks for worktree mutations and fetches.
 //!
-//! - `with_repo_worktree_lock` serializes `git worktree add`, `git worktree prune`, and
-//!   `git worktree remove` per canonical repository path so concurrent calls do not race git's
-//!   `.git/worktrees/*` enumeration (`failed to read .git/worktrees/<other>/commondir`).
+//! - `with_repo_worktree_lock` serializes `git worktree add`, `git worktree prune`,
+//!   `git worktree remove`, and `reset_controller_checkout`'s detached checkout/clean per
+//!   canonical repository path so concurrent calls do not race git's `.git/worktrees/*`
+//!   enumeration (`failed to read .git/worktrees/<other>/commondir`) or tower-end removal of
+//!   the controller checkout.
 //! - `with_repo_fetch_lock` serializes remote default-branch resolution and `git fetch` per
 //!   canonical repository path so concurrent fetches do not collide on ref updates.
 //!
@@ -42,6 +44,18 @@ pub(super) fn with_repo_fetch_lock<T>(repo_main: &Path, f: impl FnOnce() -> T) -
     let lock = lock_for(&FETCH_LOCKS, repo_main);
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     f()
+}
+
+/// Non-blocking variant of `with_repo_fetch_lock`: runs `f` and returns `Some` when the
+/// repository's fetch lock is free, or returns `None` immediately when another fetch holds it.
+pub(super) fn try_with_repo_fetch_lock<T>(repo_main: &Path, f: impl FnOnce() -> T) -> Option<T> {
+    let lock = lock_for(&FETCH_LOCKS, repo_main);
+    let _guard = match lock.try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return None,
+    };
+    Some(f())
 }
 
 #[cfg(test)]

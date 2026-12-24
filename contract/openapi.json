@@ -628,6 +628,97 @@
         }
       }
     },
+    "/api/v1/machine/towers/{tower_id}/checkout/reset": {
+      "post": {
+        "tags": [
+          "paths"
+        ],
+        "operationId": "machine_reset_controller_checkout",
+        "parameters": [
+          {
+            "name": "tower_id",
+            "in": "path",
+            "description": "Tower identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResetControllerCheckoutResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/machine/towers/{tower_id}/flights": {
       "post": {
         "tags": [
@@ -9018,6 +9109,55 @@
             "items": {
               "$ref": "#/components/schemas/Ticket"
             }
+          }
+        }
+      },
+      "ResetControllerCheckoutResponse": {
+        "type": "object",
+        "required": [
+          "checkout_path",
+          "launch_dir",
+          "branch",
+          "previous_head",
+          "head",
+          "discarded_tracked",
+          "discarded_untracked",
+          "discarded_commits",
+          "text"
+        ],
+        "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "checkout_path": {
+            "type": "string"
+          },
+          "discarded_commits": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "discarded_tracked": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "discarded_untracked": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "head": {
+            "type": "string"
+          },
+          "launch_dir": {
+            "type": "string"
+          },
+          "previous_head": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
           }
         }
       },

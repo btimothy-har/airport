@@ -58,7 +58,7 @@ export const ROLE_VARS = ["AIRPORT_ROLE", "AIRPORT_HOME", "AIRPORT_SPACE", "AIRP
 const ENV_NAMES = [...ROLE_VARS, "AIRPORT_FLIGHT_ID", "AIRPORT_FLIGHT_TITLE", "AIRPORT_PID", "AIRPORT_RUN_ID", "OMPCODE", "HOME", "PATH", "HC_PROBE", SERVER_URL_ENV, SERVER_URL_FILE_ENV, TOKEN_FILE_ENV, ADMIN_TOKEN_FILE_ENV];
 export const WORK_TOOLS = ["edit", "write", "ast_edit", "eval", "checkpoint", "rewind", "ask", "wait"];
 export const TICKET_OPS = ["list", "read", "file", "claim", "block", "note", "done", "release", "ready", "close", "under", "after", "label", "colour"];
-export const FLIGHT_OPS = ["new", "start", "assign", "send", "close", "status", "sessions", "updates", "watch", "checkpoints"];
+export const FLIGHT_OPS = ["new", "start", "assign", "send", "close", "status", "sessions", "updates", "watch", "checkpoints", "reset"];
 const REAL_GIT = Bun.which("git") ?? "git";
 /** The session names the airport gives in the rig's tower: Nerd Fonts' `nf-md-airport` and `nf-md-airplane` head them. */
 export const TOWER_NAME = "\u{f084b} TOWER: ALPHA";
@@ -176,7 +176,11 @@ async function rigKeybindings(): Promise<object> {
 	return (keybindings = KeybindingsManager.inMemory());
 }
 export interface Timer { run: () => unknown; ms: number; cleared: boolean }
-export interface Ctx { agent: { kind: "main" | "sub" }; mode: string; cwd: string; hasUI: boolean; sessionManager: { getSessionId: () => string; getHeader: () => { titleSource?: "auto" | "user" }; getEntries: () => object[] }; ui: { setStatus: (key: string, text: string | undefined) => void; notify: (message: string, type?: string) => void; custom: (factory: (tui: object, theme: object, keybindings: object, done: () => void) => Component, options: object) => Promise<void> }; isIdle: () => boolean; setInterval: (run: (...args: unknown[]) => unknown, ms: number, ...args: unknown[]) => Timer; setTimeout: (run: (...args: unknown[]) => unknown, ms: number, ...args: unknown[]) => Timer; clearTimer: (timer: Timer) => void }
+export interface AsyncJobSnapshot {
+	running: readonly { id: string; type: string; label?: string }[];
+	recent: readonly { id: string; type: string; status: string; label?: string; endTime?: number }[];
+}
+export interface Ctx { agent: { kind: "main" | "sub" }; mode: string; cwd: string; hasUI: boolean; sessionManager: { getSessionId: () => string; getHeader: () => { titleSource?: "auto" | "user" }; getEntries: () => object[] }; ui: { setStatus: (key: string, text: string | undefined) => void; notify: (message: string, type?: string) => void; custom: (factory: (tui: object, theme: object, keybindings: object, done: () => void) => Component, options: object) => Promise<void> }; isIdle: () => boolean; getAsyncJobSnapshot: () => AsyncJobSnapshot | null; setInterval: (run: (...args: unknown[]) => unknown, ms: number, ...args: unknown[]) => Timer; setTimeout: (run: (...args: unknown[]) => unknown, ms: number, ...args: unknown[]) => Timer; clearTimer: (timer: Timer) => void }
 /** What `ctx.ui.custom` mounts: a view that renders rows and takes keys. */
 interface Component { render: (width: number) => string[]; handleInput: (data: string) => void; invalidate: () => void }
 /** A slash command as `pi.registerCommand` is given it. */
@@ -315,6 +319,7 @@ export async function boot(
 		["controller", "register.ts"],
 		["controller", "look.ts"],
 		["controller", "window.ts"],
+		["controller", "reset-guard.ts"],
 		["controller", "updates.ts"],
 		["controller", "flight-tool.ts"],
 		["controller", "flightplan-tool.ts"],
@@ -468,6 +473,7 @@ export async function boot(
 			cwd: dir,
 			sessionManager: { getSessionId: () => rig.sessionId, getHeader: () => ({ titleSource: rig.session.source }), getEntries: () => rig.session.entries },
 			isIdle: () => rig.idle(),
+			getAsyncJobSnapshot: () => null,
 			setInterval: (run, ms, ...args) => {
 				const timer = { run: () => run(...args), ms, cleared: false };
 				(ms === FOOTER_MS ? footer : timers).push(timer);
