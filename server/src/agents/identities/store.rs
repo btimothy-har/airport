@@ -188,16 +188,6 @@ pub fn create_agent(
         }
         _ => {}
     }
-    if req.kind == AgentKind::Pilot
-        && !req
-            .terminal
-            .as_deref()
-            .is_some_and(|t| !t.trim().is_empty())
-    {
-        return Err(StoreError::BadRequest(
-            "pilot agent requires a non-empty terminal".into(),
-        ));
-    }
     store.with_conn(|conn| {
         let tx = conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)

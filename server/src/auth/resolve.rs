@@ -44,7 +44,7 @@ pub(super) fn identity_from_cols(
     let terminal_key = match role {
         TokenRole::Human => None,
         TokenRole::Controller => tower_id.as_deref().map(|tid| format!("controller:{tid}")),
-        TokenRole::Pilot => terminal.filter(|s| !s.is_empty()),
+        TokenRole::Pilot => Some(terminal.expect("pilot agent carries terminal")),
     };
     AuthIdentity {
         role,
@@ -226,7 +226,11 @@ pub(super) fn resolve_mint_target(
                 }
                 return Ok(ResolvedMintTarget {
                     agent_id: Some(AgentId::new(id)),
-                    terminal_key: terminal.filter(|s| !s.is_empty()),
+                    terminal_key: Some(
+                        terminal.ok_or_else(|| {
+                            internal(format!("pilot agent '{id}' missing terminal"))
+                        })?,
+                    ),
                 });
             }
             let (Some(tid), Some(fid)) = (tower_id, flight_id) else {
@@ -240,7 +244,7 @@ pub(super) fn resolve_mint_target(
                 ));
             }
             require_active_tower(conn, &tid)?;
-            let row: Option<(String, String, Option<String>)> = conn
+            let row: Option<(String, String, String)> = conn
                 .query_row(
                     "SELECT a.id, fs.status, ast.terminal
                      FROM flights f
@@ -264,7 +268,7 @@ pub(super) fn resolve_mint_target(
             }
             Ok(ResolvedMintTarget {
                 agent_id: Some(AgentId::new(id)),
-                terminal_key: terminal.filter(|s| !s.is_empty()),
+                terminal_key: Some(terminal),
             })
         }
     }

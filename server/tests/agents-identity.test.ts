@@ -132,7 +132,7 @@ describe("agents identity, uniqueness, and nullable terminal", () => {
 		const dupPilot = await fetch(`${url}/api/v1/towers/${tower.id}/agents`, {
 			method: "POST",
 			headers: { ...bearer(token), "content-type": "application/json" },
-			body: JSON.stringify({ kind: "pilot", flight_id: fl.id, terminal: "term-10" }),
+			body: JSON.stringify({ kind: "pilot", flight_id: fl.id }),
 		});
 		expect(dupPilot.status).toBe(409);
 
@@ -163,8 +163,6 @@ describe("agents identity, uniqueness, and nullable terminal", () => {
 		for (const badBody of [
 			{ kind: "controller", flight_id: fl.id },
 			{ kind: "pilot" },
-			{ kind: "pilot", flight_id: fl.id },
-			{ kind: "pilot", flight_id: fl.id, terminal: "   " },
 			{ kind: "checker" },
 			{ kind: "checker", flight_id: fl.id, extra: 1 },
 		]) {

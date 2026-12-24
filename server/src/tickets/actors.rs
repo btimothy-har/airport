@@ -110,11 +110,11 @@ macro_rules! actor_display_sql {
             ".tower_id",
             " ELSE ",
             $a,
-            ".tower_id || '/' || COALESCE(",
+            ".tower_id || '/' || ",
             $f,
-            ".callsign, '') || '@' || COALESCE(",
+            ".callsign || '@' || ",
             $st,
-            ".terminal, '')",
+            ".terminal",
             " END END"
         )
     };

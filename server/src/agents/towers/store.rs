@@ -444,7 +444,7 @@ pub(crate) fn evaluate_flight_conditions(
                         WHEN past.present = 1 THEN 'live'
                         WHEN EXISTS (
                             SELECT 1 FROM sessions s
-                            WHERE s.agent_id = pa.id AND s.terminal IS past.terminal
+                            WHERE s.agent_id = pa.id AND s.terminal = past.terminal
                         ) THEN 'ended'
                         ELSE NULL
                     END AS presence,

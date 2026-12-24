@@ -151,7 +151,8 @@ pub(super) fn parse_expected_terminal(raw: Option<&str>) -> Result<Option<&str>,
     }
 }
 
-/// Closes the flight, revokes its pilot tokens, and ends its open plan.
+/// Marks the flight closed, ends its sessions, revokes its pilot tokens, and ends its open plan;
+/// does not end the terminal or release its tickets.
 pub fn close_flight(
     store: &Store,
     events_tx: &broadcast::Sender<ServerEvent>,
