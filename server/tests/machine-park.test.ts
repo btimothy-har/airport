@@ -140,9 +140,9 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/park", () =
 		await standIn.waitConnected();
 		const human = srv.humanToken;
 		const { tw1, flightIds } = await setupTower(srv, [["hawk-1", "t1"], ["owl-2", "t2"], ["jay-3", "t3"], ["wren-4", "t9"]]);
-		standIn.sendLabels("t1", { "airport.tower": tw1, "airport.flight": "hawk-1" });
-		standIn.sendLabels("t2", { "herdr.tab": "tab-2", "airport.tower": tw1, "airport.flight": "owl-2" });
-		standIn.sendLabels("t3", { "herdr.tab": "", "airport.tower": tw1, "airport.flight": "jay-3" });
+		standIn.sendLabels("t1", { "airport.tower": tw1, "airport.flight": flightIds["hawk-1"]! });
+		standIn.sendLabels("t2", { "herdr.tab": "tab-2", "airport.tower": tw1, "airport.flight": flightIds["owl-2"]! });
+		standIn.sendLabels("t3", { "herdr.tab": "", "airport.tower": tw1, "airport.flight": flightIds["jay-3"]! });
 
 		const noTab = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/${flightIds["hawk-1"]!}/park`, human);
 		expect(noTab.status).toBe(409);
@@ -177,7 +177,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/park", () =
 		await standIn.waitConnected();
 		const human = srv.humanToken;
 		const { tw1, flightIds } = await setupTower(srv, [["hawk-1", "t1"]]);
-		standIn.sendLabels("t1", { "herdr.tab": "tab-1", "airport.tower": tw1, "airport.flight": "hawk-1" });
+		standIn.sendLabels("t1", { "herdr.tab": "tab-1", "airport.tower": tw1, "airport.flight": flightIds["hawk-1"]! });
 		const pilotTok = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: flightIds["hawk-1"]! })).token;
 
 		const url = `${srv.url}/api/v1/machine/towers/${tw1}/flights/${flightIds["hawk-1"]!}/park`;

@@ -81,7 +81,7 @@ pub async fn close_flight(
     let flight_label = format_flight_label(&flight.callsign, &flight.id);
 
     let settling_guard = state.machine.hold_settling_terminal(&flight.terminal);
-    if flight_terminal(&live, &tower.id, &flight.callsign, &flight.terminal).is_some() {
+    if flight_terminal(&live, &tower.id, &flight.id, &flight.terminal).is_some() {
         let client = match state.machine.herdr_client() {
             Ok(c) => c,
             Err(err) => return map_err(err),

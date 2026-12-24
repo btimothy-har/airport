@@ -6,7 +6,7 @@ use airport_machine::{
     HerdrClient, HerdrEndpoint, StatusState, StreamEvent, Terminal, TerminalState, TerminalStatus,
     TerminalTable,
 };
-use airport_protocol::{AgentKind, Callsign, SessionActivity};
+use airport_protocol::{AgentKind, FlightId, SessionActivity};
 use tokio::sync::watch;
 
 use crate::agents::towers::InboxNotifier;
@@ -52,18 +52,18 @@ impl HerdrFeed {
 
     /// Returns `true` iff `terminal` is `Some` (a session with no Herdr terminal is never gone),
     /// the feed is connected, and the terminal is absent, `Finished`, or carries labels that do
-    /// not name `(tower_id, kind, callsign)`.
+    /// not name `(tower_id, kind, flight_id)`.
     pub fn is_session_terminal_gone(
         &self,
         tower_id: &str,
         kind: AgentKind,
-        callsign: Option<&Callsign>,
+        flight_id: Option<&FlightId>,
         terminal: Option<&str>,
     ) -> bool {
         let Some(term) = terminal else {
             return false;
         };
-        self.is_gone_with(term, |t| is_session_terminal(t, tower_id, kind, callsign))
+        self.is_gone_with(term, |t| is_session_terminal(t, tower_id, kind, flight_id))
     }
 
     /// Returns `true` iff the feed is connected and Herdr positively reports `terminal` as
@@ -116,11 +116,11 @@ impl HerdrFeed {
     pub fn flight_terminal_activity(
         &self,
         tower_id: &str,
-        callsign: &Callsign,
+        flight_id: &FlightId,
         terminal: &str,
     ) -> (Option<SessionActivity>, Option<i64>) {
         self.activity_with(terminal, |term| {
-            is_flight_terminal(term, tower_id, callsign)
+            is_flight_terminal(term, tower_id, flight_id)
         })
     }
 

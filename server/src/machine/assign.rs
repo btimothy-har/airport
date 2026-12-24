@@ -28,6 +28,7 @@ use std::path::Path as FsPath;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct HoldingFlight {
+    id: FlightId,
     tower_id: String,
     callsign: Callsign,
     terminal: String,
@@ -47,6 +48,7 @@ fn lookup_holding_flight(
             [flight_id.as_str()],
             |r| {
                 Ok(HoldingFlight {
+                    id: flight_id.clone(),
                     tower_id: r.get(0)?,
                     callsign: Callsign::new(r.get::<_, String>(1)?),
                     terminal: r.get(2)?,
@@ -78,7 +80,7 @@ fn check_ticket_holder(
     }
     if let Some(owner) = flights.iter().find(|o| &o.id == holder_fid) {
         let ended = session_state_of_terminal(
-            flight_terminal(live, tower_id, &owner.callsign, &owner.terminal),
+            flight_terminal(live, tower_id, &owner.id, &owner.terminal),
             owner.launched,
             now,
         ) == SessionState::Ended;
@@ -105,7 +107,7 @@ fn check_ticket_holder(
             ticket.id
         )));
     };
-    let runs = flight_terminal(live, &other.tower_id, &other.callsign, &other.terminal)
+    let runs = flight_terminal(live, &other.tower_id, &other.id, &other.terminal)
         .is_some_and(|i| i.state == TerminalState::Live);
     if !runs {
         return Ok(());
@@ -141,7 +143,7 @@ fn rival_warning_suffix(
     match flights.iter().find(|o| o.id == *assigned_id) {
         Some(r)
             if session_state_of_terminal(
-                flight_terminal(live, tower_id, &r.callsign, &r.terminal),
+                flight_terminal(live, tower_id, &r.id, &r.terminal),
                 r.launched,
                 now,
             ) != SessionState::Ended =>

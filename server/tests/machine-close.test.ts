@@ -151,8 +151,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		const tw2aRes = await post(`${srv2.url}/api/v1/towers`, srv2.humanToken, { place_key: repo2 });
 		expect(tw2aRes.status).toBe(201);
 		const tw2a = (await readJson<{ id: string }>(tw2aRes)).id;
-		await standIn.setTerms([{ address: "t1", state: "live", labels: { "airport.tower": tw2a, "airport.flight": "hawk-1" } }]);
 		const hawkId2 = await putFlight(srv2, tw2a, repo2, "hawk-1", "t1", wt2);
+		await standIn.setTerms([{ address: "t1", state: "live", labels: { "airport.tower": tw2a, "airport.flight": hawkId2 } }]);
 		const p2 = (await mintTokenFile(srv2, { role: "pilot", tower_id: tw2a, flight_id: hawkId2 })).token;
 		const tk = await readJson<{ id: number }>(await post(`${srv2.url}/api/v1/tickets`, srv2.humanToken, { place_key: repo2, title: "w", body: "b" }));
 		await post(`${srv2.url}/api/v1/tickets/${tk.id}/updates`, srv2.humanToken, { state: "ready", text: "go" });
@@ -185,10 +185,9 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		const human = srv.humanToken;
 		const tw1Res = await post(`${srv.url}/api/v1/towers`, human, { place_key: repo });
 		expect(tw1Res.status).toBe(201);
-		const tw1Id = (await readJson<{ id: string }>(tw1Res.clone())).id;
-		await standIn.setTerms([{ address: "t1", state: "live", labels: { "airport.tower": tw1Id, "airport.flight": "hawk-1" } }]);
 		const tw1 = (await readJson<{ id: string }>(tw1Res)).id;
 		const hawkId = await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
+		await standIn.setTerms([{ address: "t1", state: "live", labels: { "airport.tower": tw1, "airport.flight": hawkId } }]);
 		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null })).token;
 		const pilotMinted = await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: hawkId });
 		const pilot = pilotMinted.token;
@@ -271,16 +270,16 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		const tw1Res = await post(`${srv.url}/api/v1/towers`, human, { place_key: repo });
 		expect(tw1Res.status).toBe(201);
 		tw1 = (await readJson<{ id: string }>(tw1Res)).id;
-		await standIn.setTerms([
-			{ address: "t1", state: "live", labels: { "airport.tower": tw1, "airport.flight": "hawk-1" } },
-			{ address: "t2", state: "live", labels: { "airport.tower": tw1, "airport.flight": "owl-2" } },
-			{ address: "t3", state: "live", labels: { "airport.tower": tw1, "airport.flight": "jay-3" } },
-			{ address: "t4", state: "live", labels: { "airport.tower": tw1, "airport.flight": "wren-4" } },
-		]);
 		const hawkId = await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
 		const owlId = await putFlight(srv, tw1, repo, "owl-2", "t2", wt);
 		const jayId = await putFlight(srv, tw1, repo, "jay-3", "t3", wtJay);
 		wrenId = await putFlight(srv, tw1, repo, "wren-4", "t4", wtWren);
+		await standIn.setTerms([
+			{ address: "t1", state: "live", labels: { "airport.tower": tw1, "airport.flight": hawkId } },
+			{ address: "t2", state: "live", labels: { "airport.tower": tw1, "airport.flight": owlId } },
+			{ address: "t3", state: "live", labels: { "airport.tower": tw1, "airport.flight": jayId } },
+			{ address: "t4", state: "live", labels: { "airport.tower": tw1, "airport.flight": wrenId } },
+		]);
 		const owlTok = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: owlId })).token;
 		const wrenTok = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: wrenId })).token;
 		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, owlTok, { terminal: "t2", run_id: "r2", worktree: wt });

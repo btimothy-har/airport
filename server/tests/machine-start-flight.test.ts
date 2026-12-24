@@ -59,13 +59,6 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		await standIn.waitConnected();
 		const h2 = srv2.humanToken;
 		const tw2a = await createTower(srv2, h2, { place_key: repo2 });
-		standIn.standIn.setNextSnapshot([
-			{ address: "t1", state: "live", labels: { "airport.tower": tw2a, "airport.flight": "hawk-1" }, status: { app: "omp", state: "idle" } },
-			{ address: "t2", state: "live", labels: { "airport.tower": tw2a, "airport.flight": "owl-2" }, status: null },
-			{ address: "t3", state: "live", labels: { "airport.tower": tw2a, "airport.flight": "jay-3" }, status: { app: "omp", state: "idle" } },
-		]);
-		standIn.standIn.dropClient();
-		await standIn.standIn.waitConnected(2);
 
 		expect((await post(`${srv2.url}/api/v1/machine/towers/${tw2a}/flights/hawk-1/start`, h2)).status).toBe(400);
 		const missTower = await post(`${srv2.url}/api/v1/machine/towers/missing/flights/${hawkId}/start`, h2);
@@ -76,14 +69,21 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		expect((await readJson<{ message: string }>(missFlight)).message).toBe("no flight fl_0000000000000000");
 
 		const hawkId2a = await putFlight(srv2, tw2a, repo2, "hawk-1", "t1", wt2);
+		const owlId2a = await putFlight(srv2, tw2a, repo2, "owl-2", "t2", wt2, { launched: Date.now() });
+		const jayId2a = await putFlight(srv2, tw2a, repo2, "jay-3", "t3", wt2);
+		standIn.standIn.setNextSnapshot([
+			{ address: "t1", state: "live", labels: { "airport.tower": tw2a, "airport.flight": hawkId2a }, status: { app: "omp", state: "idle" } },
+			{ address: "t2", state: "live", labels: { "airport.tower": tw2a, "airport.flight": owlId2a }, status: null },
+			{ address: "t3", state: "live", labels: { "airport.tower": tw2a, "airport.flight": jayId2a }, status: { app: "omp", state: "idle" } },
+		]);
+		standIn.standIn.dropClient();
+		await standIn.standIn.waitConnected(2);
 		await post(`${srv2.url}/api/v1/towers/${tw2a}/sessions`, h2, {
 			agent_id: await flightAgentId(srv2, tw2a, hawkId2a),
 			terminal: "t1",
 			run_id: "r1",
 			worktree: wt2,
 		});
-		const owlId2a = await putFlight(srv2, tw2a, repo2, "owl-2", "t2", wt2, { launched: Date.now() });
-		const jayId2a = await putFlight(srv2, tw2a, repo2, "jay-3", "t3", wt2);
 		expect(
 			(
 				await post(`${srv2.url}/api/v1/towers/${tw2a}/sessions`, h2, {
@@ -256,16 +256,16 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		const human = srv.humanToken;
 		const tw1 = await createTower(srv, human, { place_key: repo });
 		const tw2 = await createTower(srv, human, { place_key: repoOther, label: "secret-tower" });
-		standIn.standIn.setNextSnapshot([
-			{ address: "t1", state: "finished", labels: { "airport.tower": tw1, "airport.flight": "hawk-1" } },
-			{ address: "t2", state: "live", labels: { "airport.tower": tw1, "airport.flight": "owl-2" }, status: { app: "omp", state: "idle" } },
-			{ address: "t3", state: "live", labels: { "airport.tower": tw2, "airport.flight": "jay-3" }, status: { app: "omp", state: "idle" } },
-		]);
-		standIn.standIn.dropClient();
-		await standIn.standIn.waitConnected(2);
 		const hawkId = await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
 		const owlId = await putFlight(srv, tw1, repo, "owl-2", "t2", wt);
 		const jayId = await putFlight(srv, tw2, repoOther, "jay-3", "t3", wt);
+		standIn.standIn.setNextSnapshot([
+			{ address: "t1", state: "finished", labels: { "airport.tower": tw1, "airport.flight": hawkId } },
+			{ address: "t2", state: "live", labels: { "airport.tower": tw1, "airport.flight": owlId }, status: { app: "omp", state: "idle" } },
+			{ address: "t3", state: "live", labels: { "airport.tower": tw2, "airport.flight": jayId }, status: { app: "omp", state: "idle" } },
+		]);
+		standIn.standIn.dropClient();
+		await standIn.standIn.waitConnected(2);
 		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null })).token;
 
 		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, {
@@ -282,8 +282,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 
 		expect((await fetch(`${srv.url}/api/v1/towers/${tw1}/flights/${owlId}`, { method: "DELETE", headers: hdrs(human) })).status).toBe(204);
 		standIn.standIn.setNextSnapshot([
-			{ address: "t1", state: "finished", labels: { "airport.tower": tw1, "airport.flight": "hawk-1" } },
-			{ address: "t3", state: "live", labels: { "airport.tower": tw2, "airport.flight": "jay-3" }, status: { app: "omp", state: "idle" } },
+			{ address: "t1", state: "finished", labels: { "airport.tower": tw1, "airport.flight": hawkId } },
+			{ address: "t3", state: "live", labels: { "airport.tower": tw2, "airport.flight": jayId }, status: { app: "omp", state: "idle" } },
 		]);
 		standIn.standIn.dropClient();
 		await standIn.standIn.waitConnected(3);

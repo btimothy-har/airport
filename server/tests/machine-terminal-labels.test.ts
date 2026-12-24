@@ -35,9 +35,10 @@ async function setSnapshot(standIn: HerdrStandIn, terms: StandInTerminal[]) {
 	await standIn.waitConnected(2);
 }
 
-const FOREIGN_LABELS: Array<[string, (tw1: string) => Record<string, string>]> = [
-	["another flight in the same tower", tw1 => ({ "airport.tower": tw1, "airport.flight": "owl-2" })],
-	["another tower", () => ({ "airport.tower": "tw2", "airport.flight": "hawk-1" })],
+const FOREIGN_LABELS: Array<[string, (tw1: string, flightId: string) => Record<string, string>]> = [
+	["the flight's own callsign text instead of its id", tw1 => ({ "airport.tower": tw1, "airport.flight": "hawk-1" })],
+	["another flight's id in the same tower", tw1 => ({ "airport.tower": tw1, "airport.flight": "fl_0000000000000002" })],
+	["another tower", (_tw1, flightId) => ({ "airport.tower": "tw2", "airport.flight": flightId })],
 	["no labels", () => ({})],
 ];
 
@@ -52,10 +53,10 @@ describe("flight terminal label ownership guard", () => {
 			await standIn.waitConnected();
 			const human = srv.humanToken;
 			const tw1 = await createTower(srv, human, { place_key: repo });
-			await setSnapshot(standIn.standIn, [
-				{ address: "t1", state: "live", labels: makeLabels(tw1), status: { app: "omp", state: "idle" } },
-			]);
 			const hawkId = await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
+			await setSnapshot(standIn.standIn, [
+				{ address: "t1", state: "live", labels: makeLabels(tw1, hawkId), status: { app: "omp", state: "idle" } },
+			]);
 			const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: hawkId })).token;
 			await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, pilot, { terminal: "t1", run_id: "r1", worktree: wt });
 			const tk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, title: "held", body: "b" }));
@@ -97,10 +98,10 @@ describe("flight terminal label ownership guard", () => {
 			await standIn.waitConnected();
 			const human = srv.humanToken;
 			const tw1 = await createTower(srv, human, { place_key: repo });
-			await setSnapshot(standIn.standIn, [
-				{ address: "t1", state: "live", labels: makeLabels(tw1), status: { app: "omp", state: "idle" } },
-			]);
 			const hawkId = await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
+			await setSnapshot(standIn.standIn, [
+				{ address: "t1", state: "live", labels: makeLabels(tw1, hawkId), status: { app: "omp", state: "idle" } },
+			]);
 			const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tw1, flight_id: hawkId })).token;
 			await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, pilot, { terminal: "t1", run_id: "r1", worktree: wt });
 			const tk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, title: "held", body: "b" }));
@@ -147,10 +148,10 @@ describe("flight terminal label ownership guard", () => {
 			await standIn.waitConnected();
 			const human = srv.humanToken;
 			const tw1 = await createTower(srv, human, { place_key: repo });
-			await setSnapshot(standIn.standIn, [
-				{ address: "t1", state: "live", labels: { "herdr.tab": "tab1", ...makeLabels(tw1) }, status: { app: "omp", state: "idle" } },
-			]);
 			const hawkId = await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
+			await setSnapshot(standIn.standIn, [
+				{ address: "t1", state: "live", labels: { "herdr.tab": "tab1", ...makeLabels(tw1, hawkId) }, status: { app: "omp", state: "idle" } },
+			]);
 			const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null })).token;
 			const tk = await readJson<{ id: number }>(await post(`${srv.url}/api/v1/tickets`, human, { place_key: repo, title: "w", body: "b" }));
 			await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, human, { state: "ready", text: "go" });

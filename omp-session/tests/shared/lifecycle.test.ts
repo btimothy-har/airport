@@ -87,6 +87,7 @@ describe("session names", () => {
 			if (listedA) await rig.server!.admin.agents.deleteFlight(rig.space, listedA.id);
 			await rig.server!.admin.agents.createFlight(rig.space, flightRecord("b"));
 		})).toBeUndefined();
+		expect(await named({ ...SERVER_FLIGHT_ENV, AIRPORT_FLIGHT_ID: "" }, { entries: [] })).toBeUndefined();
 	}, 15_000);
 });
 
