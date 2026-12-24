@@ -10,16 +10,15 @@ import { scrub } from "../../core/format/text.ts";
 import type { AirportSession } from "../shared/session.ts";
 import { AFTER_TURN_MS, ASIDE_CUSTOM_DELIVERY, endsTurn } from "../shared/turns.ts";
 
-/** Custom message type for the controller's checkout move/failure notices. */
-export const CHECKOUT_CUSTOM_TYPE = "airport.controller.checkout";
+const CHECKOUT_CUSTOM_TYPE = "airport.controller.checkout";
 
 type PendingNotice =
 	| { kind: "moved"; key: string; content: string }
 	| { kind: "failed"; content: string };
 
 export interface CheckoutNotice {
-	onCheckoutUpdated: (ctx: ExtensionContext | undefined, data: ControllerCheckoutUpdatedData) => void;
-	onReset: (ctx: ExtensionContext | undefined) => void;
+	onCheckoutUpdated: (ctx: ExtensionContext, data: ControllerCheckoutUpdatedData) => void;
+	onReset: (ctx: ExtensionContext) => void;
 	onTurnStart: (ctx: ExtensionContext) => void;
 	stop: (ctx: ExtensionContext) => void;
 }
@@ -75,20 +74,20 @@ export function registerCheckoutNotice(s: AirportSession): CheckoutNotice {
 	const deliver = (notice: PendingNotice): void => {
 		if (notice.kind === "moved" && notice.key === lastMovedKey) return;
 		if (notice.kind === "failed" && failedNotified) return;
-		pi.sendMessage(
-			{ customType: CHECKOUT_CUSTOM_TYPE, content: notice.content, display: true, attribution: "agent" },
-			ASIDE_CUSTOM_DELIVERY,
-		);
-		if (notice.kind === "moved") {
-			lastMovedKey = notice.key;
-			failedNotified = false;
-		} else {
-			failedNotified = true;
-			lastMovedKey = undefined;
+		try {
+			pi.sendMessage(
+				{ customType: CHECKOUT_CUSTOM_TYPE, content: notice.content, display: true, attribution: "agent" },
+				ASIDE_CUSTOM_DELIVERY,
+			);
+			if (notice.kind === "moved") lastMovedKey = notice.key;
+			else failedNotified = true;
+		} catch {
+			// Keep the notice pending without tearing down the shared SSE stream; no retry loop.
+			pending = notice;
 		}
 	};
 
-	const clearState = (ctx: ExtensionContext | undefined, resetTurn: boolean): void => {
+	const clearState = (ctx: ExtensionContext, resetTurn: boolean): void => {
 		cancelTimer(ctx);
 		pending = undefined;
 		lastMovedKey = undefined;
@@ -96,24 +95,26 @@ export function registerCheckoutNotice(s: AirportSession): CheckoutNotice {
 		if (resetTurn) postTurn = false;
 	};
 
-	const onCheckoutUpdated = (ctx: ExtensionContext | undefined, data: ControllerCheckoutUpdatedData): void => {
+	const onCheckoutUpdated = (ctx: ExtensionContext, data: ControllerCheckoutUpdatedData): void => {
 		if (data.tower_id !== space) return;
-		if (data.error === null && data.behind <= 0) {
-			clearState(ctx, false);
-			return;
-		}
 		let notice: PendingNotice;
-		if (data.error !== null) {
+		if (typeof data.error === "string") {
 			if (failedNotified) return;
 			notice = { kind: "failed", content: formatFailed(data.error) };
 		} else {
+			// Every error-free event ends any failure run and drops a deferred failure before move dedup.
+			failedNotified = false;
+			if (pending?.kind === "failed") {
+				pending = undefined;
+				cancelTimer(ctx);
+			}
+			if (data.behind <= 0) {
+				clearState(ctx, false);
+				return;
+			}
 			const key = `${data.head ?? ""}->${data.target ?? ""}`;
 			if (key === lastMovedKey) return;
 			notice = { kind: "moved", key, content: formatMoved(data) };
-		}
-		if (!ctx) {
-			pending = notice;
-			return;
 		}
 		if (postTurn && !ctx.isIdle()) {
 			pending = notice;
@@ -128,7 +129,7 @@ export function registerCheckoutNotice(s: AirportSession): CheckoutNotice {
 		deliver(notice);
 	};
 
-	const onReset = (ctx: ExtensionContext | undefined): void => {
+	const onReset = (ctx: ExtensionContext): void => {
 		clearState(ctx, false);
 	};
 

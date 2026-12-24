@@ -8,11 +8,11 @@ import * as path from "node:path";
 import { createClient, readUrlFile, type AirportClient } from "../../../client/index.ts";
 import { folderPlaceKey } from "../../../core/host/run.ts";
 import { SERVER_URL_FILE_ENV, TOKEN_FILE_ENV } from "../../../core/host/server-env.ts";
+import { ompBinary } from "../../../testing/extension-rig.ts";
 import {
 	EXTENSION_FLAG,
 	isolatedOmpEnv,
 	mkScratchDir,
-	ompBinary,
 	spawnInteractiveOmp,
 	toolTurns,
 	until,

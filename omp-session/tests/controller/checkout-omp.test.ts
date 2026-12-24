@@ -154,14 +154,12 @@ describe("real pinned omp controller checkout notice and reset", () => {
 		sseCtrl!.enqueue(frame);
 		await until("controller saw notice and ran flight reset", () => toolTurns(provider.requests).length >= 2);
 		await live.stop();
-
 		const turns = toolTurns(provider.requests);
 		expect(turns).toHaveLength(2);
-		expect(
-			userTexts(turns[0]).some(t =>
-				t.includes('Your checkout is 2 commits behind main; run `flight { op: "reset" }` when no subagent tasks are running to update it.'),
-			),
-		).toBe(true);
+		const expectedNotice =
+			'Your checkout is 2 commits behind main; run `flight { op: "reset" }` when no subagent tasks are running to update it.';
+		const noticeHits = userTexts(turns.at(-1)!).filter(t => t.includes(expectedNotice));
+		expect(noticeHits).toHaveLength(1);
 		const resetResult = partsOf(turns[1].messages.at(-1))[0];
 		expect(resetResult?.is_error ?? false).toBe(false);
 		expect(resultText(resetResult)).toBe("reset controller checkout to main (bbbb222); discarded 1 tracked, 0 untracked");

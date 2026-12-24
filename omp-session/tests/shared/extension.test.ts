@@ -141,11 +141,11 @@ describe("roles", () => {
 		const handled = (rig: Rig): Record<string, number> => Object.fromEntries([...rig.handlers].map(([event, list]) => [event, list.length]));
 		// The first start handler of each names the session.
 		expect(handled(await boot(CONTROLLER_ENV))).toEqual({
-			session_switch: 4,
+			session_switch: 3,
 			session_start: 3,
 			before_agent_start: 1,
 			before_subagent_spawn: 1,
-			session_shutdown: 3,
+			session_shutdown: 2,
 			agent_end: 3,
 			tool_call: 1,
 			tool_result: 1,

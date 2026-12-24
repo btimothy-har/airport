@@ -4,20 +4,15 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { ompBinary } from "./extension-rig.ts";
 import { partsOf, type ProviderRequest } from "./provider.ts";
 import { cleanHostEnv } from "./server.ts";
 
-export const REPO_ROOT = path.join(import.meta.dir, "..");
+const REPO_ROOT = path.join(import.meta.dir, "..");
 export const EXTENSION_FLAG = `--extension=${path.join(REPO_ROOT, "omp-session", "shared", "extension.ts")}`;
 
-export function ompBinary(): string {
-	const omp = Bun.which("omp");
-	if (!omp) throw new Error("`omp` not found on PATH");
-	return omp;
-}
-
 /** Removes ANSI CSI and OSC escape sequences so terminal output can be matched as plain text. */
-export const stripAnsi = (raw: string): string =>
+const stripAnsi = (raw: string): string =>
 	raw.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "").replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "");
 
 /** Polls `holds` until true or 30 s elapses (real PTY/SSE startup requires wall-clock polling). */

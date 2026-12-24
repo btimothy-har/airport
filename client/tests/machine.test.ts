@@ -177,47 +177,24 @@ describe("machine client", () => {
 		await expect(client.machine.resetControllerCheckout("t1")).resolves.toBeDefined();
 	});
 
-	test("resetControllerCheckout posts with empty body to the encoded tower checkout reset path and forwards signal", async () => {
-		const calls: Array<{ url: string; method?: string; body?: BodyInit | null; aborted?: boolean }> = [];
+	test("resetControllerCheckout posts with empty body to the encoded tower checkout reset path", async () => {
+		const calls: Array<{ url: string; method?: string; body?: BodyInit | null }> = [];
 		const stubFetch: FetchLike = async (input, init) => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			calls.push({ url, method: init?.method, body: init?.body, aborted: init?.signal?.aborted });
-			if (init?.signal?.aborted) throw init.signal.reason ?? new DOMException("aborted", "AbortError");
-			return new Response(
-				JSON.stringify({
-					checkout_path: "/wt/controller-tw",
-					launch_dir: "/wt/controller-tw",
-					branch: "main",
-					previous_head: "aaaa",
-					head: "bbbb",
-					discarded_tracked: 2,
-					discarded_untracked: 1,
-					text: "reset controller checkout to main (bbbb); discarded 2 tracked, 1 untracked",
-				}),
-				{ status: 200, headers: { "content-type": "application/json" } },
-			);
+			calls.push({ url, method: init?.method, body: init?.body });
+			return new Response(JSON.stringify({ text: "ok" }), {
+				status: 200,
+				headers: { "content-type": "application/json" },
+			});
 		};
 		const client = createClient({ baseUrl: "http://127.0.0.1:7420", token: "tok", fetch: stubFetch });
-		const res = await client.machine.resetControllerCheckout("tw/1");
-		expect(res).toEqual({
-			checkout_path: "/wt/controller-tw",
-			launch_dir: "/wt/controller-tw",
-			branch: "main",
-			previous_head: "aaaa",
-			head: "bbbb",
-			discarded_tracked: 2,
-			discarded_untracked: 1,
-			text: "reset controller checkout to main (bbbb); discarded 2 tracked, 1 untracked",
-		});
-		expect(calls[0]).toEqual({
-			url: "http://127.0.0.1:7420/api/v1/machine/towers/tw%2F1/checkout/reset",
-			method: "POST",
-			body: undefined,
-			aborted: false,
-		});
-		const ac = new AbortController();
-		ac.abort();
-		await expect(client.machine.resetControllerCheckout("tw/1", { signal: ac.signal })).rejects.toThrow();
-		expect(calls).toHaveLength(1);
+		await client.machine.resetControllerCheckout("tw/1");
+		expect(calls).toEqual([
+			{
+				url: "http://127.0.0.1:7420/api/v1/machine/towers/tw%2F1/checkout/reset",
+				method: "POST",
+				body: undefined,
+			},
+		]);
 	});
 });

@@ -10,7 +10,7 @@ type MachineDomain = Pick<
 	"sendMessage" | "listMachineSessions" | "assignFlight" | "answerPlan" | "parkFlight" | "closeFlight" | "newFlight" | "startFlight" | "resetControllerCheckout"
 >;
 
-/** Machine route JSON refusals (400/403/404/409 and Herdr/worktree/launch failures) carry server refusal words passed through `scrub`. */
+/** Machine route JSON refusals (400/403/404/409 and Herdr/worktree/launch/fetch failures) carry server refusal words passed through `scrub`. */
 function machineRefusalMessage(error: ClientError): string {
 	if (
 		error.code !== "http_error" &&
@@ -33,7 +33,6 @@ function machineRefusalMessage(error: ClientError): string {
 
 const SEND_ABORTED = "the send was aborted: it may have arrived; check the flight's status before you send it again";
 const PLAN_ANSWER_ABORTED = "the plan answer was aborted: check flightplan status before answering again";
-const RESET_ABORTED = "the checkout reset was aborted; check your checkout state before trying again";
 
 function throwMachineError(error: unknown, signal?: AbortSignal, abortedMessage = "the call was aborted"): never {
 	if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
@@ -110,12 +109,12 @@ export function serverMachine(client: AirportClient): MachineDomain {
 				throwMachineError(error);
 			}
 		},
-		async resetControllerCheckout(space, opts) {
+		async resetControllerCheckout(space) {
 			try {
-				const res = await client.machine.resetControllerCheckout(space, opts);
+				const res = await client.machine.resetControllerCheckout(space);
 				return res.text;
 			} catch (error) {
-				throwMachineError(error, opts?.signal, RESET_ABORTED);
+				throwMachineError(error);
 			}
 		},
 	};

@@ -96,7 +96,7 @@ export function registerController(s: AirportSession): void {
 							});
 						}
 					} else if (event.type === "controller_checkout_updated") {
-						checkoutNotice.onCheckoutUpdated(lastCtx, event.data);
+						if (lastCtx) checkoutNotice.onCheckoutUpdated(lastCtx, event.data);
 					}
 				},
 				onResync: () => {
