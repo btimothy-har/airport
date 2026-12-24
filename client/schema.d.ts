@@ -5550,7 +5550,7 @@ export interface operations {
     delete_flight: {
         parameters: {
             query?: {
-                /** @description Compare-and-swap guard: expected current terminal key, or 'none' when expecting no flight record */
+                /** @description Compare-and-swap guard: expected current terminal key */
                 expected_terminal?: string;
             };
             header?: never;

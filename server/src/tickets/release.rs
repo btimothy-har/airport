@@ -155,7 +155,7 @@ pub(crate) fn held_tickets_for_target_tx(
     target: &ReleaseTarget,
 ) -> Result<Vec<StoredTicket>, StoreError> {
     let (clause, bind) = match target {
-        ReleaseTarget::Flight(fid) => ("AND t.holding_flight_id = ?1", fid.as_str()),
+        ReleaseTarget::Flight(fid) => ("AND ha.flight_id = ?1", fid.as_str()),
         ReleaseTarget::Agent(aid) => ("AND t.holding_agent_id = ?1", aid.as_str()),
     };
     let sql = format!(

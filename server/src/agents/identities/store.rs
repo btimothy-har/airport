@@ -30,9 +30,10 @@ fn row_to_agent(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentRecord> {
 
 const AGENT_SELECT: &str = "
     SELECT a.id, a.tower_id, a.flight_id, a.kind, a.created_at,
-           s.present, s.since, s.current_session_id, s.terminal, s.tab
+           (live.id IS NOT NULL), s.since, live.id, s.terminal, s.tab
     FROM agents a
     JOIN agent_state s ON s.agent_id = a.id
+    LEFT JOIN sessions live ON live.agent_id = a.id AND live.ended_at IS NULL
 ";
 
 pub(crate) fn insert_agent_tx(
@@ -69,8 +70,8 @@ pub(crate) fn insert_agent_tx(
         Err(e) => return Err(internal(e)),
     }
     tx.execute(
-        "INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab)
-         VALUES (?1, 0, ?2, NULL, ?3, ?4)",
+        "INSERT INTO agent_state (agent_id, since, terminal, tab)
+         VALUES (?1, ?2, ?3, ?4)",
         params![id.as_str(), since, terminal, tab],
     )
     .map_err(internal)?;
@@ -267,31 +268,6 @@ pub fn list_agents(
         }
         Ok(out)
     })
-}
-
-/// Looks up an agent by tower and role (`controller`, `pilot`, or `checker`).
-/// For `pilot`/`checker`, `flight_id` selects the flight's agent.
-#[allow(dead_code)]
-pub(crate) fn agent_by_tower_and_role_conn(
-    conn: &rusqlite::Connection,
-    tower_id: &str,
-    kind: AgentKind,
-    flight_id: Option<&FlightId>,
-) -> Result<Option<AgentRecord>, StoreError> {
-    conn.query_row(
-        &format!(
-            "{AGENT_SELECT}
-             WHERE a.tower_id = ?1
-               AND a.kind = ?2
-               AND (?3 IS NULL OR a.flight_id = ?3)
-             ORDER BY a.created_at ASC, a.rowid ASC
-             LIMIT 1"
-        ),
-        params![tower_id, kind.as_str(), flight_id.map(FlightId::as_str)],
-        row_to_agent,
-    )
-    .optional()
-    .map_err(internal)
 }
 
 /// Looks up the `AgentId` associated with a token ID (`None` for human tokens or missing tokens).

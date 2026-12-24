@@ -23,7 +23,7 @@ Log writes run asynchronously through `tracing-appender`'s lossy non-blocking wr
 
 ## Flight plan checks
 
-A checker has 60 minutes; its files lie in `<home>/plan-checks/` ([Where files are kept](../docs/where-files-are-kept.md)). Three settings exist for the tests only, each in milliseconds:
+A checker has 60 minutes by default; its files lie in `<home>/plan-checks/` ([Where files are kept](../docs/where-files-are-kept.md)). The server reads three millisecond settings at runtime (defaults below):
 
 - `AIRPORT_CHECK_TIMEOUT_MS`: a check's time limit (default `3600000`).
 - `AIRPORT_CHECK_POLL_MS`: how often the server looks whether a checker finished (default `200`).

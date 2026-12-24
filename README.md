@@ -30,12 +30,12 @@ On macOS, run `airport server-agent on` to start the server and enable it at log
 ## A first session
 
 1. In Herdr, press `cmd-shift-n`. A folder chooser opens (yazi); pick a git repository that has at least one commit. A new workspace opens on it with its `tower` tab. (`cmd-n` is Herdr's own and makes a plain workspace without one; `cmd-alt-t` or `airport open tower` gives the workspace you are in a tower.)
-2. The controller sits at the top and waits. It sends nothing to a model until you type. Tell it what you want, for example: "The login page loses the user's draft on a failed submit; find out why and fix it."
+2. The controller sits at the top and waits for you, though an unread-update notice can also start a turn. Tell it what you want, for example: "The login page loses the user's draft on a failed submit; find out why and fix it."
 3. The controller works out the task with you, then files it as a ticket and starts a flight for it. The flight appears nested under the controller in Herdr's agents list and works in its own copy of the repository, under `~/.airport/wt/`.
 4. The flight reports back through its ticket, usually with a draft pull request. The controller tells you what needs your decision; it merges nothing without your yes.
 5. Ask the controller to list or read tickets (and type `/scratchpad` in the controller's session to view its scratchpad).
 
-When a flight is finished, ask the controller to close it (`flight close`). It saves what was not committed as a patch and deletes no branch.
+When a flight is finished, ask the controller to close it (`flight close`). The flight disappears from the open-flight list, but its record stays. When removing its working copy, the airport saves uncommitted work as a patch if there is any; it deletes no branch.
 
 ## Commands
 

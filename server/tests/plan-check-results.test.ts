@@ -59,6 +59,18 @@ function expectProgramSizeNotice(msgs: Inbox["messages"], towerId: string, ctrlA
 
 const checkState = (doc: Record<string, unknown>): CheckState => (doc.steps as Array<{ check_state: CheckState }>)[0]!.check_state;
 
+async function waitCheckerRecorded(ctx: FlightCtx, planId: number) {
+	const deadline = Date.now() + 5000;
+	while (Date.now() < deadline) {
+		const res = await api<Plan>(ctx.srv, ctx.ctrl, "GET", `/api/v1/plans/${planId}`);
+		expect(res.status).toBe(200);
+		const step = res.body.steps.find(s => s.id === "build");
+		if (step?.check_state?.result_file) return;
+		await Bun.sleep(15); // polling live airport-server until record_check_started persists
+	}
+	throw new Error("checker start was not recorded in time");
+}
+
 describe("results of program-run checks", () => {
 	test.each([
 		["Herdr is back", false],
@@ -71,8 +83,7 @@ describe("results of program-run checks", () => {
 		});
 		const planId = await startBuild(ctx);
 		const cut = endBuild(ctx, planId).catch(() => null); // the wait breaks when the server stops
-		while (ctx.herdr.runs.length === 0) await Bun.sleep(15);
-		await Bun.sleep(50); // the server records the terminal right after the run
+		await waitCheckerRecorded(ctx, planId);
 		await ctx.srv.stop();
 		await cut;
 
@@ -122,14 +133,19 @@ describe("results of program-run checks", () => {
 		let finishChecker!: () => void;
 		const { promise: refused, resolve: onRefusedEnd } = Promise.withResolvers<void>();
 		const ctx = await setupFlight(run => { finishChecker = () => void reportOf(PASS)(run); }, {
-			timeoutMs: 1000,
+			timeoutMs: 60_000,
 			herdrOpts: { refuseEnd: () => refusing, onRefusedEnd },
 		});
 		const planId = await startBuild(ctx);
 		const cut = endBuild(ctx, planId).catch(() => null); // the wait breaks when the server stops
-		await refused;
+		await waitCheckerRecorded(ctx, planId);
 		await ctx.srv.stop();
 		await cut;
+
+		mutatePlanDoc(ctx.home, planId, doc => { checkState(doc).started_at = Date.now() - 120_000; });
+		const expiring = await startServer(ctx.home, ctx.env);
+		await refused;
+		await expiring.stop();
 
 		expect(fs.existsSync(ctx.herdr.runs[0]!.resultFile.replace("result.json", "prompt.txt"))).toBe(true);
 		refusing = false;
