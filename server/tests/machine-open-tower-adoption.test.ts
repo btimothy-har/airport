@@ -20,39 +20,7 @@ afterEach(async () => {
 	await cleanupStandIns();
 });
 
-describe("POST /api/v1/machine/towers/open — split retry, adoption negatives/rollback, and misc guards", () => {
-	test("retry after failed pane.split makes only companion split with no second tab (row a)", async () => {
-		const home = mkHome();
-		const repo = initGitRepo(path.join(home, "repo"));
-		const standIn = await startStandIn(home, []);
-		const shim = makeHerdrAppShim(home, [{ id: "sp1", folder: repo, machine: null, active: true, tabs: [] }], { newTabTerminal: "t10" });
-		shim.setFailPaneSplit(true);
-		const srv = await startServer(home, {
-			AIRPORT_HERDR_SOCKET: standIn.sockPath,
-			AIRPORT_HOME: path.join(home, "ap"),
-			AIRPORT_INSTALL_DIR: makeInstallDir(home),
-			PATH: `${shim.binDir}:${process.env.PATH ?? ""}`,
-		});
-		await standIn.waitConnected();
-
-		const first = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
-		expect(first.status).toBe(502);
-		expect(shim.readLog().filter(l => l.startsWith("do tab.new"))).toHaveLength(1);
-
-		standIn.setTerminal({ address: "t10", state: "live", status: { app: "omp", state: "idle" } });
-		shim.setFailPaneSplit(false);
-		shim.clearLog();
-
-		const retry = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, { restore: true });
-		expect(retry.status).toBe(200);
-		const body = await readJson<OpenTowerResponse>(retry);
-		expect(body.created).toBe(false);
-		expect(body.terminal).toBe("t10");
-		const log = shim.readLog();
-		expect(log.some(l => l.startsWith("do tab.new"))).toBe(false);
-		expect(log.some(l => l.startsWith("do pane.split"))).toBe(true);
-		expect(log.some(l => l.startsWith("do pane.focus"))).toBe(true);
-	});
+describe("POST /api/v1/machine/towers/open — adoption negatives/rollback, and misc guards", () => {
 
 	test("adoption rejects wrong-marker/wrong-tab-name, stops on unreadable terminal, and rolls back on write_role failure (rows b, c)", async () => {
 		const home = mkHome();
@@ -225,12 +193,9 @@ describe("POST /api/v1/machine/towers/open — split retry, adoption negatives/r
 		const twId = opened.tower_id!;
 		const rolePath = path.join(airportHome, "spaces", twId, "controller.md");
 
-		// Strip labels from t10 while it is still live and running the controller role, and keep t-companion readable.
+		// Strip labels from t10 while it is still live and running the controller role.
 		await standIn.syncSnapshot(
-			[
-				{ address: "t10", state: "live", labels: {}, argv: ["omp", `--system-prompt-template=${rolePath}`], cwd: repo },
-				{ address: "t-companion", state: "live", labels: {}, argv: ["zsh"], cwd: repo },
-			],
+			[{ address: "t10", state: "live", labels: {}, argv: ["omp", `--system-prompt-template=${rolePath}`], cwd: repo }],
 			2,
 		);
 		shim.clearLog();

@@ -199,22 +199,6 @@ if (args[0] === "do") {
 		console.log(JSON.stringify({}));
 		process.exit(0);
 	}
-	if (cmd === "pane.split") {
-		if (st.failPaneSplit) {
-			console.log(JSON.stringify({ error: "pane.split refused" }));
-			process.exit(1);
-		}
-		for (const sp of st.spaces) {
-			for (const tb of sp.tabs) {
-				if (tb.terminals.some((e: { pane: string }) => e.pane === payload.pane)) {
-					tb.terminals.push({ terminal: "t-companion", pane: "p-companion" });
-				}
-			}
-		}
-		fs.writeFileSync(statePath, JSON.stringify(st));
-		console.log(JSON.stringify({}));
-		process.exit(0);
-	}
 	if (cmd === "pane.focus") {
 		if (st.failPaneFocus) {
 			console.log(JSON.stringify({ error: "pane.focus refused" }));
@@ -242,7 +226,6 @@ process.exit(1);
 		setSpaces: (spaces: AppSpaceFixture[]) => patchState({ spaces }),
 		setFailTabNew: (failTabNew: boolean) => patchState({ failTabNew }),
 		setFailTabMove: (failTabMove: boolean) => patchState({ failTabMove }),
-		setFailPaneSplit: (failPaneSplit: boolean) => patchState({ failPaneSplit }),
 		setFailPaneFocus: (failPaneFocus: boolean) => patchState({ failPaneFocus }),
 		setNextSpace: (nextSpace: string) => patchState({ nextSpace }),
 		setBlock: (blockOnCmd: string | null, enteredFile: string | null, releaseFile: string | null) =>

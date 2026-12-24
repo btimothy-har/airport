@@ -215,18 +215,6 @@ pub fn close_tab(
     Ok(())
 }
 
-/// Splits `pane` in `direction` via `herdr-app do pane.split`.
-pub fn split_pane(
-    runner: &dyn CommandRunner,
-    env: &[(&str, String)],
-    pane: &str,
-    direction: &str,
-) -> Result<(), HerdrAppError> {
-    let payload = json!({ "direction": direction, "pane": pane }).to_string();
-    let _: Value = app_json(runner, env, &["do", "pane.split", &payload])?;
-    Ok(())
-}
-
 /// Focuses `pane` via `herdr-app do pane.focus`.
 pub fn focus_pane(
     runner: &dyn CommandRunner,
@@ -377,7 +365,6 @@ mod tests {
 
         let ok_runner = ScriptedRunner::new(0, "{}", "");
         move_tab(&ok_runner, &[], "tb1", 1).unwrap();
-        split_pane(&ok_runner, &[], "p1", "down").unwrap();
         focus_pane(&ok_runner, &[], "p1").unwrap();
         let args: Vec<Vec<String>> = ok_runner
             .seen
@@ -390,7 +377,6 @@ mod tests {
             args,
             vec![
                 vec!["do", "tab.move", r#"{"id":"tb1","index":1}"#],
-                vec!["do", "pane.split", r#"{"direction":"down","pane":"p1"}"#],
                 vec!["do", "pane.focus", r#"{"pane":"p1"}"#],
             ]
         );

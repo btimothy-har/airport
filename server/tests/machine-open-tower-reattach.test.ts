@@ -210,7 +210,7 @@ describe("POST /api/v1/machine/towers/open — refusal, reattach, and choose mod
 		expect(towersAfter.towers[0]?.controller?.terminal).toBe("t12");
 		expect(towersAfter.towers[0]?.label).toBe("repo-incomplete");
 
-		// Retry on sp-incomplete with restore=true: repairs layout (tab.move + pane.split) without a second tab.new.
+		// Retry on sp-incomplete with restore=true: repairs layout (tab.move) without a second tab.new or pane.split.
 		standIn.setTerminal({ address: "t12", state: "live", status: { app: "omp", state: "idle" } });
 		const state = JSON.parse(await Bun.file(shim.statePath).text()) as { spaces: Array<{ id: string; tabs: Array<{ id: string; name: string; terminals: Array<{ terminal: string; pane: string }> }> }> };
 		const incSpace = state.spaces.find(s => s.id === "sp-incomplete")!;
@@ -227,6 +227,6 @@ describe("POST /api/v1/machine/towers/open — refusal, reattach, and choose mod
 		const retryLog = shim.readLog();
 		expect(retryLog.some(l => l.startsWith("do tab.new"))).toBe(false);
 		expect(retryLog.some(l => l.startsWith("do tab.move"))).toBe(true);
-		expect(retryLog.some(l => l.startsWith("do pane.split"))).toBe(true);
+		expect(retryLog.some(l => l.startsWith("do pane.split"))).toBe(false);
 	});
 });

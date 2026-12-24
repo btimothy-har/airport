@@ -16,9 +16,7 @@ use airport_machine::controller::{
     resolve_controller_folder, shell_line, write_role,
 };
 use airport_machine::copies::real;
-use airport_machine::herdr_app::{
-    AppSpace, AppTab, close_tab, list_spaces, move_tab, new_tab, split_pane,
-};
+use airport_machine::herdr_app::{AppSpace, AppTab, close_tab, list_spaces, move_tab, new_tab};
 use airport_machine::run::SystemRunner;
 use airport_machine::{HerdrClient, Terminal};
 use airport_protocol::{ControllerRecord, CreateTowerRequest, Tower, UpdateTowerRequest};
@@ -97,26 +95,6 @@ pub(super) fn tower_tab<'a>(
         "tower tab {} does not list controller terminal {}",
         controller.tab, controller.terminal
     )))
-}
-
-pub(super) async fn ensure_tower_panes(
-    state: &AppState,
-    controller: &ControllerRecord,
-    space: &AppSpace,
-) -> Result<(), OpenError> {
-    let (tab, controller_pane) = tower_tab(space, controller)?;
-    if !tab
-        .terminals
-        .iter()
-        .any(|e| e.terminal != controller.terminal)
-    {
-        let pane = controller_pane.to_string();
-        run_blocking_app(state, move |env| {
-            split_pane(&SystemRunner, env, &pane, "down")
-        })
-        .await?;
-    }
-    Ok(())
 }
 
 pub(super) async fn fresh_space(state: &AppState, id: &str) -> Result<AppSpace, OpenError> {
@@ -280,12 +258,10 @@ async fn open_controller(
         since: now,
         launched: now,
     };
-    // Save controller before tab.move and pane.split so retries repair layout instead of opening a second tab.
+    // Save controller before tab.move so retries repair tab order instead of opening a second tab.
     let updated = save_controller(state, workspace_id, space_folder, base, &controller)?;
     let tab_id = made.tab;
     run_blocking_app(state, move |env| move_tab(&SystemRunner, env, &tab_id, 1)).await?;
-    let space = fresh_space(state, workspace_id).await?;
-    ensure_tower_panes(state, &controller, &space).await?;
     Ok(updated)
 }
 

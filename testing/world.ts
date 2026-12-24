@@ -63,13 +63,6 @@ interface FakeTab {
 }
 
 const terminalLeaf = (terminal: string): PaneNode => ({ kind: "terminal", pane: `p-${terminal}`, terminal });
-/** `node` with the leaf `pane` split in the direction of `kind`, the new leaf after it. */
-const splitLeaf = (node: PaneNode, pane: string, leaf: PaneNode, kind: "row" | "column"): PaneNode =>
-	"children" in node
-		? { ...node, children: node.children.map(child => splitLeaf(child, pane, leaf, kind)) as [PaneNode, PaneNode] }
-		: node.pane === pane
-			? { kind, children: [node, leaf] }
-			: node;
 /** `node` without the leaf `pane`; its sibling takes the place of their split. */
 const withoutLeaf = (node: PaneNode, pane: string): PaneNode | undefined => {
 	if (!("children" in node)) return node.pane === pane ? undefined : node;
@@ -407,18 +400,6 @@ export class World {
 				// Herdr: `focus: false` adds the tab last and keeps what is shown; otherwise the new tab is shown.
 				if (a.focus !== false) this.shown = { space: space.id, tab: tab.id };
 				return reply({ space: space.id, tab: tab.id, terminal });
-			}
-			case "pane.split": {
-				const found = this.#pane(String(a.pane));
-				if (!found) return reply({ error: "no such pane" }, 1);
-				const tab = found.tab;
-				tab.tree ??= terminalLeaf(tab.terminals[0]);
-				const kind = a.direction === "down" ? "column" : "row";
-				const source = tab.terminals.find(entry => `p-${entry}` === String(a.pane)) ?? tab.terminals[0];
-				const terminal = this.shell(this.terminals.get(source)?.cwd ?? "/");
-				tab.terminals.push(terminal);
-				tab.tree = splitLeaf(tab.tree, String(a.pane), terminalLeaf(terminal), kind);
-				return reply({ pane: `p-${terminal}`, terminal });
 			}
 			case "pane.focus": {
 				const found = this.#pane(String(a.pane));
