@@ -33,7 +33,7 @@ export const mintPeer = async (rig: Rig, flightId: string, terminal: string): Pr
 	);
 	const flight =
 		existing ??
-		(await rig.server!.admin.agents.upsertFlight(rig.space, flightId, {
+		(await rig.server!.admin.agents.createFlight(rig.space, {
 			callsign: flightId,
 			title: `Flight ${flightId}`,
 			charter: "Work",

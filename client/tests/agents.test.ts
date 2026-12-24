@@ -65,7 +65,7 @@ describe("agents client", () => {
 		expect(await agents.getScrubContext(towerId)).toMatchObject({ reports_enabled: true, place_paths: ["/tmp/t1"] });
 	});
 
-	test("flight records can be put, listed, guarded with expectedTerminal, and deleted", async () => {
+	test("flight records can be created, updated, listed, guarded with expectedTerminal, and deleted", async () => {
 		const { agents, towerId } = await agentsAtTower();
 		const base = {
 			callsign: "f1",
@@ -76,25 +76,25 @@ describe("agents client", () => {
 			launched: 1000,
 			copy: { kind: "full" as const, path: "/tmp/wt/f1", branch: "work", base: "main" },
 		};
-		const saved = await agents.upsertFlight(towerId, "f1", base, { expectedTerminal: "none" });
+		const saved = await agents.createFlight(towerId, base);
 		expect(saved.id).toMatch(/^fl_[0-9a-f]{16}$/);
 		expect(await agents.listFlights(towerId)).toMatchObject([{ id: saved.id, callsign: "f1", terminal: "p1", title: "Test flight" }]);
 		await expect(
-			agents.upsertFlight(towerId, "f1", { ...base, terminal: "p2" }, { expectedTerminal: "none" }),
+			agents.upsertFlight(towerId, saved.id, { ...base, terminal: "p2" }, { expectedTerminal: "none" }),
 		).rejects.toMatchObject({ status: 409, code: "conflict", kind: "conflict" });
-		await agents.upsertFlight(towerId, "f1", { ...base, terminal: "p2" }, { expectedTerminal: "p1" });
-		await expect(agents.deleteFlight(towerId, "f1", { expectedTerminal: "p1" })).rejects.toMatchObject({
+		await agents.upsertFlight(towerId, saved.id, { ...base, terminal: "p2" }, { expectedTerminal: "p1" });
+		await expect(agents.deleteFlight(towerId, saved.id, { expectedTerminal: "p1" })).rejects.toMatchObject({
 			status: 409,
 			code: "conflict",
 			kind: "conflict",
 		});
-		await agents.deleteFlight(towerId, "f1", { expectedTerminal: "p2" });
+		await agents.deleteFlight(towerId, saved.id, { expectedTerminal: "p2" });
 		expect(await agents.listFlights(towerId)).toEqual([]);
 	});
 
 	test("session keys with slashes and at signs work in lookups and updates", async () => {
 		const { agents, towerId } = await agentsAtTower();
-		await agents.upsertFlight(towerId, "f1", {
+		await agents.createFlight(towerId, {
 			callsign: "f1",
 			title: "Flight 1",
 			charter: "c",
@@ -104,7 +104,7 @@ describe("agents client", () => {
 			launched: 1000,
 			copy: { kind: "full", path: "/wt/f1", branch: "wt/f1", base: "main" },
 		});
-		await agents.upsertFlight(towerId, "f2", {
+		await agents.createFlight(towerId, {
 			callsign: "f2",
 			title: "Flight 2",
 			charter: "c",
@@ -165,7 +165,7 @@ describe("agents client", () => {
 		const srv = await startServer(mkHome());
 		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
 		const tower = await admin.agents.createTower({ place_key: "/tmp/t1", folder: "/tmp/t1" });
-		const flight = await admin.agents.upsertFlight(tower.id, "a", {
+		const flight = await admin.agents.createFlight(tower.id, {
 			callsign: "a",
 			title: "Inbox",
 			charter: "work",
@@ -205,7 +205,7 @@ describe("agents client", () => {
 		const srv = await startServer(home, { PI_CODING_AGENT_DIR: agentDir });
 		const admin = createClient({ baseUrl: srv.url, token: srv.humanToken });
 		const t1 = (await admin.agents.createTower({ place_key: "/tmp/t1", folder: "/tmp/t1" })).id;
-		const flight = await admin.agents.upsertFlight(t1, "a", {
+		const flight = await admin.agents.createFlight(t1, {
 			callsign: "a",
 			title: "Parser",
 			charter: "work",

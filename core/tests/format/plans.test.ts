@@ -65,14 +65,15 @@ describe("formatPlanStatus", () => {
 				}),
 			],
 			{
-				flightId: "wren-25",
+				callsign: "wren-25",
+				flightId: "fl_0123456789abcdef",
 				log: [{ seq: 2, at: 1350, who: "checker", what: "failed", step: "build", look: 1, text: "One blocking issue found." }],
 			},
 		);
 
 		const text = formatPlanStatus(plan, NOW);
 
-		expect(text).toContain("Flight plan 7 (active) · flight wren-25");
+		expect(text).toContain("Flight plan 7 (active) · flight wren-25 (fl_0123456789abcdef)");
 		expect(text).toContain(AGENT_TEXT_MARK);
 		expect(text).toContain('objectives:\n- "Ship reads"');
 		expect(text).toContain('  items: blocking: 1 resolved; suggestion: 1 ignored');

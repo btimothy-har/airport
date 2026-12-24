@@ -16,7 +16,7 @@ export const activeTimers = (rig: Rig, ms?: number) =>
 	rig.delayed.filter(t => !t.cleared && (ms === undefined || t.ms === ms));
 export const pilotClient = async (rig: Rig, flightId = "a", terminal = "t7") => {
 	const srv = rig.server!;
-	const flight = await srv.admin.agents.upsertFlight(rig.space, flightId, {
+	const flight = await srv.admin.agents.createFlight(rig.space, {
 		callsign: flightId,
 		title: `Flight ${flightId}`,
 		charter: "c",

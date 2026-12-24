@@ -5,7 +5,13 @@ import { AirportError } from "../../core/store/store.ts";
 import { AGENT_TEXT_MARK } from "../../core/store/tickets/types.ts";
 import type { SessionStore } from "./store.ts";
 
-const ownerOf = (cp: { flight_id?: string | null; callsign?: string | null }): string => (cp.callsign || cp.flight_id) ? `flight ${promptLine((cp.callsign || cp.flight_id)!)}` : "controller";
+const ownerOf = (cp: { flight_id?: string | null; callsign?: string | null }): string => {
+	if (cp.callsign && cp.flight_id && cp.callsign !== cp.flight_id) {
+		return `flight ${promptLine(cp.callsign)} (${promptLine(cp.flight_id)})`;
+	}
+	const name = cp.callsign || cp.flight_id;
+	return name ? `flight ${promptLine(name)}` : "controller";
+};
 
 /** Formats a chronological list of compaction checkpoints grouped by session. */
 export function formatCheckpointList(res: CompactionCheckpointListResponse): string {
@@ -42,9 +48,9 @@ export function formatCheckpoint(cp: CompactionCheckpoint): string {
 export async function readCheckpoints(
 	store: SessionStore,
 	space: string,
-	opts: { flight?: string; checkpoint?: number; limit?: number },
+	opts: { flightId?: string; checkpoint?: number; limit?: number },
 ): Promise<string> {
-	const { flight, checkpoint, limit } = opts;
+	const { flightId, checkpoint, limit } = opts;
 	if (checkpoint !== undefined && (!Number.isInteger(checkpoint) || checkpoint < 1)) {
 		throw new AirportError("checkpoint must be a positive integer");
 	}
@@ -55,7 +61,7 @@ export async function readCheckpoints(
 		return formatCheckpoint(await store.getCheckpoint(space, checkpoint));
 	}
 	const query = {
-		...(flight ? { flight } : {}),
+		...(flightId ? { flight_id: flightId } : {}),
 		...(limit !== undefined ? { limit } : {}),
 	};
 	return formatCheckpointList(await store.listCheckpoints(space, query));

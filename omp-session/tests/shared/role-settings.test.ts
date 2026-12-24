@@ -151,7 +151,7 @@ describe("per-role host settings overlays on pinned omp", () => {
 		const running = await startServer(mkHome());
 		const admin = createClient({ baseUrl: running.url, token: running.humanToken });
 		const towerId = (await admin.agents.createTower({ place_key: ALPHA.main, folder: ALPHA.main, label: TOWER.label })).id;
-		const seededFlight = await admin.agents.upsertFlight(towerId, "a", {
+		const seededFlight = await admin.agents.createFlight(towerId, {
 			callsign: "a", title: "Flight a", charter: "Work",
 			repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
 			effort: "med", terminal: "t7", launched: Date.now(),

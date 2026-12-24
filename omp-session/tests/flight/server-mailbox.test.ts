@@ -56,7 +56,7 @@ async function controllerAgentIdOf(running: RunningServer, towerId: string): Pro
 async function upsertPilot(admin: AirportClient, towerId: string, callsign = "a", terminal = "t7"): Promise<string> {
 	const existing = (await admin.agents.listFlights(towerId)).find(f => f.callsign === callsign && f.status === "open");
 	if (existing) return existing.pilot_agent_id;
-	const flight = await admin.agents.upsertFlight(towerId, callsign, {
+	const flight = await admin.agents.createFlight(towerId, {
 		callsign,
 		title: `Flight ${callsign}`,
 		charter: "work",
@@ -822,7 +822,7 @@ describe("flight mailbox direct-row boundary validation", () => {
 		sharedServer = await startServer(mkHome());
 		const admin = createClient({ baseUrl: sharedServer.url, token: sharedServer.humanToken });
 		sharedTowerId = (await admin.agents.createTower({ place_key: ALPHA.main, folder: ALPHA.main, label: ALPHA.label })).id;
-		await admin.agents.upsertFlight(sharedTowerId, "a", {
+		await admin.agents.createFlight(sharedTowerId, {
 			callsign: "a",
 			title: "Flight a",
 			charter: "work",

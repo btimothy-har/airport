@@ -59,7 +59,7 @@ async function controllerAgentIdOf(running: RunningServer, towerId: string): Pro
 async function upsertPilot(admin: AirportClient, towerId: string, callsign = "a", terminal = "t7"): Promise<{ flightId: string; pilotAgentId: string }> {
 	const existing = (await admin.agents.listFlights(towerId)).find(f => f.callsign === callsign && f.status === "open");
 	if (existing) return { flightId: existing.id, pilotAgentId: existing.pilot_agent_id };
-	const flight = await admin.agents.upsertFlight(towerId, callsign, {
+	const flight = await admin.agents.createFlight(towerId, {
 		callsign,
 		title: `Flight ${callsign}`,
 		charter: "work",

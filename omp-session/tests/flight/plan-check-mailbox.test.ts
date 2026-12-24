@@ -111,7 +111,7 @@ async function openBuild() {
 		folder: repo.main,
 		label: repo.label,
 	})).id;
-	const flight = await admin.agents.upsertFlight(towerId, "a", {
+	const flight = await admin.agents.createFlight(towerId, {
 		callsign: "a",
 		title: "a",
 		charter: "work",
@@ -140,7 +140,7 @@ async function openBuild() {
 		steps: [{ id: "build", kind: "build", goal: "Build it", criteria: ["tests pass"] }],
 	});
 	await pilot.plans.startStep(plan.id, "build", {});
-	return { admin, checkerStarted, pilot, pilotAgentId: flight.pilot_agent_id, plan, releaseChecker, rig, running, wt };
+	return { admin, checkerStarted, flightId: flight.id, pilot, pilotAgentId: flight.pilot_agent_id, plan, releaseChecker, rig, running, wt };
 }
 
 describe("flight mailbox plan_check delivery", () => {
@@ -151,7 +151,7 @@ describe("flight mailbox plan_check delivery", () => {
 	});
 
 	test("a result whose waiting end broke as it was handed over stands whole in the status", async () => {
-		const { pilot, pilotAgentId, releaseChecker, rig, running, wt } = await openBuild();
+		const { flightId, pilot, pilotAgentId, releaseChecker, rig, running, wt } = await openBuild();
 		const dropping = createClient({
 			baseUrl: running.url,
 			tokenFile: rig.server!.tokenFile,
@@ -162,7 +162,7 @@ describe("flight mailbox plan_check delivery", () => {
 				throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
 			},
 		});
-		const tool = bindTool(dropping, wt, "a");
+		const tool = bindTool(dropping, wt, flightId);
 		releaseChecker.resolve();
 
 		const cut = await tool.run({ op: "end", id: "build", result: "built it" });

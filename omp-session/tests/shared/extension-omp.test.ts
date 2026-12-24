@@ -140,7 +140,7 @@ async function startOmpServer(reportsEnabled = true): Promise<{
 			[TOKEN_FILE_ENV]: ctrlMint.tokenFile,
 		}),
 		flightEnv: async (home: string, main: string = ALPHA.main) => {
-			const flight = await admin.agents.upsertFlight(towerId, "a", {
+			const flight = await admin.agents.createFlight(towerId, {
 				callsign: "a",
 				title: "Flight a",
 				charter: "Work",

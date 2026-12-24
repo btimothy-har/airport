@@ -312,6 +312,11 @@ describe("statusText", () => {
 			["Tower alpha: 1 flight, airport 0.2.0 (0123456)", "- a [live] Title a", "  repo r, terminal t1", COPY, "  holds: #2 claimed", "  assigned, not claimed yet: #3, #5"].join("\n"),
 		);
 	});
+
+	test("shows flightId beside callsign when flight.flightId is set", () => {
+		const view = viewOf(flightOf("kestrel-42", { flightId: "fl_0123456789abcdef", title: "Nightly export", terminal: "t8" }));
+		expect(statusText(statusOf({ flights: [view] }))).toContain("- kestrel-42 (fl_0123456789abcdef) [live] Nightly export");
+	});
 });
 
 describe("scrub, fit and wrap", () => {

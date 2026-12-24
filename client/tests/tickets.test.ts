@@ -12,7 +12,7 @@ describe("tickets client", () => {
 		const t1 = await human.agents.createTower({ place_key: "/work/repo-a", folder: "/tmp/t1" });
 		await human.agents.createTower({ place_key: "/work/repo-b", folder: "/tmp/t2" });
 
-		const flight = await human.agents.upsertFlight(t1.id, "f1", {
+		const flight = await human.agents.createFlight(t1.id, {
 			callsign: "f1",
 			title: "f1",
 			charter: "work",
@@ -65,6 +65,8 @@ describe("tickets client", () => {
 		});
 
 		await ctrl.tickets.assign(child.id, { flight_id: flight.id });
+		const assignedList = await human.tickets.list({ assigned_flight_id: flight.id });
+		expect(assignedList.map(r => r.ticket.id)).toEqual([child.id]);
 		const claimed = await pilot.tickets.postUpdate(child.id, {
 			state: "claimed",
 			text: "starting",
@@ -103,7 +105,7 @@ describe("tickets client", () => {
 		const srv = await startServer(home);
 		const human = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 		const t1 = await human.agents.createTower({ place_key: "/work/repo-a", folder: "/tmp/t1" });
-		const flight = await human.agents.upsertFlight(t1.id, "f1", {
+		const flight = await human.agents.createFlight(t1.id, {
 			callsign: "f1",
 			title: "f1",
 			charter: "work",

@@ -16,6 +16,7 @@ import type { ListedTicket, LogEntry, LogKind, Note, SessionRow, Ticket, TicketD
 export function toFlight(rec: FlightRecord): Flight {
 	return {
 		id: rec.callsign,
+		flightId: rec.id,
 		title: rec.title,
 		charter: rec.charter,
 		repo: rec.repo.folder ? { key: rec.repo.key, label: rec.repo.label, main: rec.repo.main, folder: true } : { key: rec.repo.key, label: rec.repo.label, main: rec.repo.main },

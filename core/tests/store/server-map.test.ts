@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ListedTicket as ServerListedTicket, Ticket as ServerTicket, TicketUpdate as ServerTicketUpdate, TicketView as ServerTicketView } from "../../../client/index.ts";
-import { toListedTicket, toNewsEntry, toTicketView } from "../../store/server-map.ts";
+import { toFlight, toListedTicket, toNewsEntry, toTicketView } from "../../store/server-map.ts";
 function sampleTicket(overrides: Partial<ServerTicket> = {}): ServerTicket {
 	return {
 		id: 1,
@@ -106,5 +106,21 @@ describe("core/store/server-map explicit update kinds", () => {
 			labels: [],
 		});
 		expect(listed.latest).toEqual(expectedLatest);
+	});
+
+	test("toFlight preserves callsign as id and server FlightId as flightId", () => {
+		const mapped = toFlight({
+			id: "fl_0123456789abcdef",
+			callsign: "kestrel-42",
+			pilot_agent_id: "ag_0123456789abcdef",
+			title: "Nightly export",
+			charter: "Ship export",
+			repo: { key: "/work/repo", label: "repo", main: "/work/repo" },
+			terminal: "t8",
+			launched: 1_000,
+			copy: { kind: "full", path: "/work/wt", branch: "wt/kestrel-42", base: "main" },
+		});
+		expect(mapped.id).toBe("kestrel-42");
+		expect(mapped.flightId).toBe("fl_0123456789abcdef");
 	});
 });
