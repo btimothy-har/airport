@@ -144,22 +144,6 @@ impl ConnectionRegistry {
         closed
     }
 
-    pub fn close_session(&self, tower_id: &str, agent_id: &AgentId) -> usize {
-        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let key = (tower_id.to_string(), agent_id.clone());
-        let Some(ids) = inner.by_agent.get(&key) else {
-            return 0;
-        };
-        let mut closed = 0;
-        for id in ids {
-            if let Some(entry) = inner.entries.get(id) {
-                let _ = entry.close_tx.send(true);
-                closed += 1;
-            }
-        }
-        closed
-    }
-
     /// Close connections for `(tower_id, agent_id)` belonging to `run_id` (or unbound to a run),
     /// leaving streams already registered under a newer run untouched.
     pub fn close_session_run(&self, tower_id: &str, agent_id: &AgentId, run_id: &str) -> usize {
@@ -210,10 +194,15 @@ mod tests {
             flight_callsign: Some(airport_protocol::Callsign::new("f1")),
             terminal_key: Some("p1".into()),
         };
-        let (_g1, rx1) = reg.register("tok1", &id, Some("t1/f1@p1".into()), Some("r1".into()));
-        let (_g2, rx2) = reg.register("tok1", &id, Some("t1/f1@p1".into()), Some("r2".into()));
-        assert_eq!(reg.close_session_run("t1", &agent_id, "r1"), 1);
-        assert!(*rx1.borrow());
-        assert!(!*rx2.borrow());
+        let (_old_a, old_a) = reg.register("tok1", &id, None, Some("r1".into()));
+        let (_old_b, old_b) = reg.register("tok1", &id, None, Some("r1".into()));
+        let (_unbound, unbound) = reg.register("tok1", &id, None, None);
+        let (_newer, newer) = reg.register("tok1", &id, None, Some("r2".into()));
+
+        assert_eq!(reg.close_session_run("t1", &agent_id, "r1"), 3);
+        assert!(*old_a.borrow());
+        assert!(*old_b.borrow());
+        assert!(*unbound.borrow());
+        assert!(!*newer.borrow());
     }
 }

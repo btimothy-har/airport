@@ -124,12 +124,15 @@ pub(super) fn ensure_pilot(
 }
 
 pub(super) fn reg(deps: &ReconcileDeps, key: &str, terminal: &str, run_id: &str) -> AgentId {
-    let aid = if key == "controller:t1" {
-        AgentId::new("ag_00000000000000c1")
-    } else if let Some((cs, _)) = key.strip_prefix("t1/").and_then(|r| r.split_once('@')) {
-        ensure_pilot(&deps.store, "t1", cs, terminal)
+    let (tower_id, aid) = if key == "controller:t1" {
+        ("t1", AgentId::new("ag_00000000000000c1"))
     } else {
-        panic!("unexpected test key: {key}");
+        let (tower_id, rest) = key.split_once('/').unwrap();
+        let (callsign, _) = rest.split_once('@').unwrap();
+        (
+            tower_id,
+            ensure_pilot(&deps.store, tower_id, callsign, terminal),
+        )
     };
     let req = RegisterSessionRequest {
         agent_id: Some(aid.clone()),
@@ -140,7 +143,7 @@ pub(super) fn reg(deps: &ReconcileDeps, key: &str, terminal: &str, run_id: &str)
         transcript_path: None,
         run_id: Some(run_id.into()),
     };
-    register_session(&deps.store, &deps.events_tx, "t1", req).unwrap();
+    register_session(&deps.store, &deps.events_tx, tower_id, req).unwrap();
     aid
 }
 
@@ -339,11 +342,15 @@ fn settle_and_guard_cases() {
 
     // Cross-tower agent cannot settle under t1; own-tower agent with no held tickets settles cleanly without touching other flights' tickets.
     let f4_aid = reg(&deps, "t1/f4@p4", "p4", "r4");
-    let t2_f1_aid = ensure_pilot(&deps.store, "t2", "f1", "p9");
+    let t2_f1_aid = reg(&deps, "t2/f1@p9", "p9", "r1");
     assert!(
         end_pilot(&deps, "t1", &t2_f1_aid, "f1", "p9", "r1")
             .unwrap()
             .is_none()
+    );
+    assert_eq!(
+        list_sessions(&deps.store, "t2", Some("t2/f1@p9")).unwrap()[0].presence,
+        SessionPresence::Live
     );
     assert!(
         end_pilot(&deps, "t1", &f4_aid, "f4", "p4", "r4")
