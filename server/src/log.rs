@@ -540,6 +540,10 @@ mod tests {
                 herdr,
                 std::sync::Arc::new(crate::machine::MachineRuntime::for_tests()),
             ),
+            checkout_watcher: crate::machine::CheckoutWatcher::for_tests(
+                std::sync::Arc::clone(&store),
+                events_tx.clone(),
+            ),
         });
 
         let req = Request::builder()

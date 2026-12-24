@@ -26,7 +26,7 @@ fn make_checkout(s: &Scratch, tower_id: &str) -> std::path::PathBuf {
 fn fetch_default_branch(
     ctx: &CopyContext<'_>,
     place: &Repo,
-) -> Result<DefaultBranchTarget, CopyError> {
+) -> Result<DefaultBranchTarget, FetchError> {
     try_fetch_default_branch(ctx, place).map(|opt| opt.expect("fetch lock should be free"))
 }
 

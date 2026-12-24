@@ -3,9 +3,12 @@ pub mod checker;
 pub(crate) mod checker_checkout;
 mod checker_config;
 mod checker_path;
+mod checkout_watcher;
 pub mod checkout_watcher_state;
 #[cfg(test)]
 mod checkout_watcher_state_tests;
+#[cfg(test)]
+mod checkout_watcher_tests;
 pub mod close;
 pub mod contract;
 pub(crate) mod controller_checkout;
@@ -39,7 +42,7 @@ pub mod sessions;
 pub mod start_flight;
 #[cfg(test)]
 pub(crate) mod test_support;
-
+pub use checkout_watcher::CheckoutWatcher;
 pub use contract::*;
 pub use feed::HerdrFeed;
 pub use runtime::{MachineRuntime, SettlingGuard};
