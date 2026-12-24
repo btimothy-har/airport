@@ -141,8 +141,6 @@ export function buildQuery(params?: Record<string, QueryValue>): string {
 
 export async function parseErrorResponse(
 	res: Response,
-	method: string,
-	path: string,
 	errorClass: ClientErrorConstructor = ClientError,
 ): Promise<ClientError> {
 	let code = "http_error";
@@ -281,7 +279,7 @@ export class HttpClient {
 	async request<T>(opts: RequestOptions): Promise<T> {
 		const { res, timeout } = await this.sendWithRetry(opts);
 		if (!res.ok) {
-			throw await parseErrorResponse(res, opts.method, opts.path, opts.errorClass);
+			throw await parseErrorResponse(res, opts.errorClass);
 		}
 		let text: string;
 		try {
