@@ -257,10 +257,10 @@ pub fn attach_tower_presence(
     let map: HashMap<String, SessionPresence> = store.with_conn(|conn| {
         let mut stmt = conn
             .prepare(
-                "SELECT a.tower_id, s.present,
+                "SELECT a.tower_id,
+                        EXISTS(SELECT 1 FROM sessions sess WHERE sess.agent_id = a.id AND sess.ended_at IS NULL),
                         EXISTS(SELECT 1 FROM sessions sess WHERE sess.agent_id = a.id)
                  FROM agents a
-                 JOIN agent_state s ON s.agent_id = a.id
                  WHERE a.kind = 'controller'",
             )
             .map_err(internal)?;

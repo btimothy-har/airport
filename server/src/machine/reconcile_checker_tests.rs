@@ -15,7 +15,7 @@ fn reconcile_snapshot_spares_newer_sessions_spans_towers_and_continues_past_faul
                 "INSERT INTO towers(id, place_key, label, created_at) VALUES ('t2', '/p2', '', 1);
                  INSERT INTO tower_state(tower_id, ended_at) VALUES ('t2', NULL);
                  INSERT INTO agents(id, tower_id, flight_id, kind, created_at) VALUES ('ag_00000000000000c2', 't2', NULL, 'controller', 1);
-                 INSERT INTO agent_state(agent_id, present, since, current_session_id, terminal, tab) VALUES ('ag_00000000000000c2', 0, 1, NULL, NULL, NULL);",
+                 INSERT INTO agent_state(agent_id, since, terminal, tab) VALUES ('ag_00000000000000c2', 1, NULL, NULL);",
             )
             .map_err(internal)
         })
@@ -51,7 +51,7 @@ fn reconcile_snapshot_spares_newer_sessions_spans_towers_and_continues_past_faul
             )
             .map_err(internal)?;
             c.execute_batch(
-                "CREATE TRIGGER abort_a BEFORE UPDATE ON tickets WHEN OLD.holding_flight_id = (SELECT id FROM flights WHERE tower_id = 't1' AND callsign = 'a') BEGIN SELECT RAISE(ABORT, 'fault'); END;",
+                "CREATE TRIGGER abort_a BEFORE UPDATE ON tickets WHEN OLD.holding_agent_id = (SELECT a.id FROM agents a JOIN flights f ON f.id = a.flight_id WHERE f.tower_id = 't1' AND f.callsign = 'a' AND a.kind = 'pilot') BEGIN SELECT RAISE(ABORT, 'fault'); END;",
             )
             .map_err(internal)
         })
@@ -108,8 +108,8 @@ fn reconcile_ignores_checker_sessions_with_terminal() {
             )
             .map_err(internal)?;
             c.execute(
-                "INSERT INTO agent_state (agent_id, present, since, current_session_id, terminal, tab)
-                 VALUES (?1, 0, 1000, NULL, 'chk-term', NULL)",
+                "INSERT INTO agent_state (agent_id, since, terminal, tab)
+                 VALUES (?1, 1000, 'chk-term', NULL)",
                 params![chk_id],
             )
             .map_err(internal)?;

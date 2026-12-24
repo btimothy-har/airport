@@ -1,8 +1,19 @@
 use crate::store::StoreError;
 use airport_protocol::{AgentId, FlightId};
 
-pub(crate) const HOLDER_FILTER_SQL: &str = "(?2 = 'none' OR (?2 = 'flight' AND t.holder_kind = 'flight' AND ha.flight_id = ?3) OR (?2 = 'agent' AND t.holding_agent_id = ?3) OR (?2 = 'human' AND t.holder_kind = 'human'))";
-pub(crate) const FILED_BY_FILTER_SQL: &str = "(?1 = 'agent' AND t2.filed_by_agent_id = ?2) OR (?1 = 'flight' AND fa.flight_id = ?2) OR (?1 = 'human' AND t2.filed_by_kind = 'human') OR (?1 = 'program' AND t2.filed_by_kind = 'program')";
+pub(crate) const HOLDER_FILTER_SQL: &str = "(
+    ?2 = 'none'
+    OR (?2 = 'flight' AND t.holder_kind = 'flight' AND ha.flight_id = ?3)
+    OR (?2 = 'agent' AND t.holding_agent_id = ?3)
+    OR (?2 = 'human' AND t.holder_kind = 'human')
+)";
+
+pub(crate) const FILED_BY_FILTER_SQL: &str = "(
+    (?1 = 'agent' AND t2.filed_by_agent_id = ?2)
+    OR (?1 = 'flight' AND fa.flight_id = ?2)
+    OR (?1 = 'human' AND t2.filed_by_kind = 'human')
+    OR (?1 = 'program' AND t2.filed_by_kind = 'program')
+)";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HolderFilter {
