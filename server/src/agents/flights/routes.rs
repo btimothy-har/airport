@@ -28,11 +28,38 @@ pub struct ListFlightsQuery {
 }
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/v1/towers/{tower_id}/flights", get(list_flights))
+        .route(
+            "/api/v1/towers/{tower_id}/flights",
+            get(list_flights).post(create_flight),
+        )
         .route(
             "/api/v1/towers/{tower_id}/flights/{flight_id}",
             put(upsert_flight).delete(delete_flight),
         )
+}
+
+pub async fn create_flight(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(tower_id): Path<String>,
+    payload: Result<Json<UpsertFlightRequest>, JsonRejection>,
+) -> Response {
+    if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
+        return resp;
+    }
+    let Json(req) = match payload {
+        Ok(v) => v,
+        Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
+    };
+    match upsert::create_flight(&state.store, &state.events_tx, &tower_id, req, None) {
+        Ok(flight) => {
+            match sessions_store::attach_flight_presence(&state.store, &tower_id, vec![flight]) {
+                Ok(mut views) => (StatusCode::CREATED, Json(views.pop().unwrap())).into_response(),
+                Err(e) => map_err(e),
+            }
+        }
+        Err(e) => map_err(e),
+    }
 }
 
 pub async fn list_flights(
@@ -62,6 +89,10 @@ pub async fn upsert_flight(
     if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
         return resp;
     }
+    let flight_id = match crate::identifiers::parse_flight_id("flight_id", &flight_id) {
+        Ok(id) => id,
+        Err(e) => return map_err(e),
+    };
     let Json(req) = match payload {
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
@@ -93,6 +124,10 @@ pub async fn delete_flight(
     if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
         return resp;
     }
+    let flight_id = match crate::identifiers::parse_flight_id("flight_id", &flight_id) {
+        Ok(id) => id,
+        Err(e) => return map_err(e),
+    };
     match store::delete_flight(
         &state.store,
         &state.events_tx,

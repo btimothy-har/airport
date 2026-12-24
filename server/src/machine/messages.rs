@@ -65,28 +65,27 @@ pub async fn send_message(
     };
     let from_flight = auth.identity.role == TokenRole::Pilot;
     let (sender_agent_id, text) = if from_flight {
-        let sender = auth.identity.callsign().unwrap_or("");
-        let own_flight = flights.iter().find(|f| f.callsign.as_str() == sender);
-        if sender == CONTROLLER_SENDER || own_flight.is_none() {
-            let msg = if sender == CONTROLLER_SENDER {
-                "a flight cannot send as the controller"
-            } else {
-                "send needs pilot token to name a flight of this tower"
-            };
-            return api_error(StatusCode::FORBIDDEN, "forbidden", msg);
+        let sender_fid = auth.identity.flight_id.as_ref();
+        let own_flight = sender_fid.and_then(|fid| flights.iter().find(|f| f.id == *fid));
+        if own_flight.is_none() {
+            return api_error(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "send needs pilot token to name a flight of this tower",
+            );
         }
         let own = own_flight.expect("checked above");
         if auth.identity.agent_id.as_ref() != Some(&own.pilot_agent_id) {
             return api_error(
                 StatusCode::FORBIDDEN,
                 "forbidden",
-                "pilot token does not match the live flight for this callsign",
+                "pilot token does not match the live flight",
             );
         }
         if req.to.is_empty() || req.text.is_empty() {
             return bad_request("send needs flight, text");
         }
-        if req.to == sender || own.id.as_str() == req.to {
+        if own.id.as_str() == req.to {
             return bad_request("a flight does not send to itself");
         }
         let trimmed = trim_js(&req.text).to_string();
@@ -171,7 +170,8 @@ pub async fn send_message(
         Ok(r) => r,
         Err(resp) => return resp,
     };
-    if let Err(msg) = wait_outcome_error(deliv.outcome, flight.callsign.as_str(), from_flight) {
+    let flight_label = format!("{} ({})", flight.callsign, flight.id);
+    if let Err(msg) = wait_outcome_error(deliv.outcome, &flight_label, from_flight) {
         return conflict(msg);
     }
     (
@@ -179,7 +179,7 @@ pub async fn send_message(
         Json(SendMessageResponse {
             delivery_id: Some(deliv.delivery.id),
             outcome: deliv.outcome,
-            text: format!("sent to {}", flight.callsign),
+            text: format!("sent to {flight_label}"),
         }),
     )
         .into_response()

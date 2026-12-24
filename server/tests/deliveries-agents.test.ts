@@ -49,7 +49,7 @@ async function setupTower() {
 	const ctrlToken = (await mintTokenFile(srv, { role: "controller", tower_id: towerId })).token;
 
 	const putFlight = async (callsign: string, terminal: string): Promise<FlightRecord> => {
-		const res = await api<FlightRecord>(srv, ctrlToken, "PUT", `/api/v1/towers/${towerId}/flights/${callsign}`, {
+		const res = await api<FlightRecord>(srv, ctrlToken, "POST", `/api/v1/towers/${towerId}/flights`, {
 			callsign,
 			title: `Work for ${callsign}`,
 			charter: "Ship it",
@@ -59,7 +59,7 @@ async function setupTower() {
 			launched: Date.now(),
 			copy: { kind: "full", path: path.join(home, `wt-${callsign}-${terminal}`), branch: `feat/${callsign}`, base: "main" },
 		});
-		expect(res.status).toBe(200);
+		expect(res.status).toBe(201);
 		expect(res.body.id).toMatch(FLIGHT_ID_RE);
 		expect(res.body.pilot_agent_id).toMatch(AGENT_ID_RE);
 		expect(res.body.pilot_agent_id).not.toBe(callsign);

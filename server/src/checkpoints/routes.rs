@@ -216,24 +216,21 @@ async fn list_checkpoints(
         Ok(v) => v.map(|s| AgentId::new(s.to_string())),
         Err(resp) => return resp,
     };
-    let req_flight_id = match parse_non_empty_param("flight_id", q.flight_id.as_deref()) {
-        Ok(v) => v,
-        Err(resp) => return resp,
-    };
-    let req_flight = match parse_non_empty_param("flight", q.flight.as_deref()) {
-        Ok(v) => v,
-        Err(resp) => return resp,
-    };
-    if let (Some(a), Some(b)) = (req_flight_id, req_flight)
-        && a != b
-    {
+    if q.flight.is_some() {
         return api_error(
             StatusCode::BAD_REQUEST,
             "bad_request",
-            "conflicting flight and flight_id parameters",
+            "query parameter 'flight' is not accepted; pass 'flight_id' (fl_<16 hex>)",
         );
     }
-    let requested_flight = req_flight_id.or(req_flight);
+    let requested_flight = match parse_non_empty_param("flight_id", q.flight_id.as_deref()) {
+        Ok(Some(raw)) => match crate::identifiers::parse_flight_id("flight_id", raw) {
+            Ok(fid) => Some(fid),
+            Err(e) => return map_err(e),
+        },
+        Ok(None) => None,
+        Err(resp) => return resp,
+    };
     let (pilot_agent_id, pilot_flight_id) = match caller {
         ReadCaller::TowerWide => (None, None),
         ReadCaller::Pilot {
@@ -245,7 +242,7 @@ async fn list_checkpoints(
     let filter = ListCheckpointsFilter {
         session_id: session_id.as_ref(),
         agent_id: agent_id.as_ref(),
-        flight_id: requested_flight,
+        flight_id: requested_flight.as_ref(),
         pilot_agent_id,
         pilot_flight_id,
     };

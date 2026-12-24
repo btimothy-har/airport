@@ -40,8 +40,8 @@ describe("POST /api/v1/machine/towers/open — refusal, reattach, and choose mod
 		standIn.setTerminal({ address: "t10", state: "live" });
 
 		// Create a flight and set an inbox read marker before refusal/reattach.
-		const putFlight = await fetch(`${srv.url}/api/v1/towers/${twId}/flights/falcon-1`, {
-			method: "PUT",
+		const putFlight = await fetch(`${srv.url}/api/v1/towers/${twId}/flights`, {
+			method: "POST",
 			headers: { ...auth, "content-type": "application/json" },
 			body: JSON.stringify({
 				callsign: "falcon-1",
@@ -54,7 +54,7 @@ describe("POST /api/v1/machine/towers/open — refusal, reattach, and choose mod
 				effort: "med",
 			}),
 		});
-		expect(putFlight.status).toBe(200);
+		expect(putFlight.status).toBe(201);
 		const filed = await postJson(`${srv.url}/api/v1/tickets`, srv.humanToken, {
 			place_key: repo,
 			place_label: "repo",

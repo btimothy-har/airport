@@ -98,7 +98,7 @@ fn store_err_msg(err: &StoreError) -> &str {
 fn release_tickets_after_failed_launch(
     state: &AppState,
     tower_id: &str,
-    callsign: &str,
+    flight_id: &airport_protocol::FlightId,
 ) -> Result<(), StoreError> {
     let cfg = state.store.cfg();
     let now = now_ms();
@@ -106,21 +106,7 @@ fn release_tickets_after_failed_launch(
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
-        use rusqlite::OptionalExtension;
-        let Some(fid) = tx
-            .query_row(
-                "SELECT f.id FROM flights f
-                 JOIN flight_state fs ON fs.flight_id = f.id AND fs.status = 'open'
-                 WHERE f.tower_id = ?1 AND f.callsign = ?2 LIMIT 1",
-                rusqlite::params![tower_id, callsign],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()
-            .map_err(internal)?
-            .map(airport_protocol::FlightId::new)
-        else {
-            return Ok(Vec::new());
-        };
+        let fid = flight_id.clone();
         let aid = crate::agents::identities::store::controller_agent_id_conn(&tx, tower_id)?
             .ok_or_else(|| {
                 StoreError::Internal(format!("controller agent for tower '{tower_id}' not found"))
@@ -213,6 +199,7 @@ where
     let state_owned = state.clone();
     let client_owned = client.clone();
     let tower_owned = tower.clone();
+    let flight_id_owned = flight_id.clone();
     let flight_owned = flight.clone();
     let is_continued = matches!(spec.restart, Some(LaunchRestart::Continued));
     let wait_timeout = spec.wait_timeout;
@@ -366,7 +353,7 @@ where
             let release_note = release_tickets_after_failed_launch(
                 &state_owned,
                 &tower_owned.id,
-                flight_owned.callsign.as_str(),
+                &flight_id_owned,
             )
             .err()
             .map(|e| format!("; tickets could not be released ({e:?})"))

@@ -50,7 +50,7 @@ describe("controller inbox message_cursor, scrubbing, and schema", () => {
 		// Send a controller->pilot message so tower MAX(id) advances past the pilot message.
 		const acked = ackNext(srv, pilotA, owl.pilot_agent_id, "idle_started");
 		const sendCtrl = await api(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/messages`, {
-			to: "owl-1",
+			to: owl.id,
 			text: "controller reply",
 		});
 		await acked;

@@ -81,22 +81,22 @@ describe("same-millisecond tie-breaking by insertion rowid", () => {
 					});
 					const f1 = await api<FlightRecord>(
 						ctx.url,
-						`/api/v1/towers/${towerId}/flights/${callsign}?expected_terminal=none`,
-						"PUT",
+						`/api/v1/towers/${towerId}/flights`,
+						"POST",
 						bearer(ctx.humanToken),
 						body(`t-${i}-a`),
 					);
-					expect(f1.status).toBe(200);
-					const del = await api(ctx.url, `/api/v1/towers/${towerId}/flights/${callsign}`, "DELETE", bearer(ctx.humanToken));
+					expect(f1.status).toBe(201);
+					const del = await api(ctx.url, `/api/v1/towers/${towerId}/flights/${f1.body.id}`, "DELETE", bearer(ctx.humanToken));
 					expect(del.status).toBe(204);
 					const f2 = await api<FlightRecord>(
 						ctx.url,
-						`/api/v1/towers/${towerId}/flights/${callsign}?expected_terminal=none`,
-						"PUT",
+						`/api/v1/towers/${towerId}/flights`,
+						"POST",
 						bearer(ctx.humanToken),
 						body(`t-${i}-b`),
 					);
-					expect(f2.status).toBe(200);
+					expect(f2.status).toBe(201);
 					if (f1.body.id > f2.body.id) pair = [f1.body, f2.body];
 				}
 				expect(pair).toBeDefined();

@@ -230,7 +230,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(runParams[0].parent).toBe("t_ctrl_live");
 		expect(runParams[0].cwd).toBe(created.flight.copy.path);
 		expect(runParams[0].labels).toEqual({ "airport.tower": tower.id, "airport.role": "flight", "airport.flight": "falcon-10" });
-		expect(created.text).toBe("started falcon-10 · Fix bug as t_1");
+		expect(created.text).toBe(`started falcon-10 (${created.flight.id}) · Fix bug as t_1`);
 		expect((await human.agents.listFlights(tower.id)).map(f => f.callsign)).toContain("falcon-10");
 		expect(fs.existsSync(path.join(fakeUserHome, ".local/state/airport-launch.lock"))).toBe(false);
 		expect(fs.existsSync(path.join(fakeUserHome, ".local/state/airport-launch-settled"))).toBe(false);
@@ -260,15 +260,21 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(fs.existsSync(auto.flight.copy.path)).toBe(true);
 
 		// Seed a retained closed flight heron-13 AND an open ticket held by it (E19).
-		const oldHeron = await human.agents.upsertFlight(tower.id, "heron-13", {
-			callsign: "heron-13",
-			title: "Prior heron",
-			charter: "Prior work",
-			repo: { key: repoA, label: "repo-a", main: repoA },
-			terminal: "t0",
-			launched: 100,
-			copy: { kind: "full", path: path.join(home, "old-wt-heron"), branch: "wt/old-heron", base: "main" },
+		const oldHeronRes = await fetch(`${srv.url}/api/v1/towers/${tower.id}/flights`, {
+			method: "POST",
+			headers: { authorization: `Bearer ${srv.humanToken}`, "content-type": "application/json" },
+			body: JSON.stringify({
+				callsign: "heron-13",
+				title: "Prior heron",
+				charter: "Prior work",
+				repo: { key: repoA, label: "repo-a", main: repoA },
+				terminal: "t0",
+				launched: 100,
+				copy: { kind: "full", path: path.join(home, "old-wt-heron"), branch: "wt/old-heron", base: "main" },
+			}),
 		});
+		expect(oldHeronRes.status).toBe(201);
+		const oldHeron = (await oldHeronRes.json()) as { id: string };
 		const pilotHeron = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: oldHeron.id });
 		const pilotHeronClient = createClient({ baseUrl: srv.url, token: pilotHeron.token });
 		const tk = await human.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Held", body: "b" });
@@ -317,15 +323,21 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 
 		// E19: pilot of jay-19 reports ticket done, jay-19 is closed; recreate returns 409 while ticket is done,
 		// then closing the ticket allows recreate with 201 and a new fl_ id while the prior closed row stays retained.
-		const oldJay = await human.agents.upsertFlight(tower.id, "jay-19", {
-			callsign: "jay-19",
-			title: "Prior jay",
-			charter: "Prior work",
-			repo: { key: repoA, label: "repo-a", main: repoA },
-			terminal: "t0",
-			launched: 100,
-			copy: { kind: "full", path: path.join(home, "old-wt-jay"), branch: "wt/old-jay", base: "main" },
+		const oldJayRes = await fetch(`${srv.url}/api/v1/towers/${tower.id}/flights`, {
+			method: "POST",
+			headers: { authorization: `Bearer ${srv.humanToken}`, "content-type": "application/json" },
+			body: JSON.stringify({
+				callsign: "jay-19",
+				title: "Prior jay",
+				charter: "Prior work",
+				repo: { key: repoA, label: "repo-a", main: repoA },
+				terminal: "t0",
+				launched: 100,
+				copy: { kind: "full", path: path.join(home, "old-wt-jay"), branch: "wt/old-jay", base: "main" },
+			}),
 		});
+		expect(oldJayRes.status).toBe(201);
+		const oldJay = (await oldJayRes.json()) as { id: string };
 		const pilotJay = await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: oldJay.id });
 		const pilotJayClient = createClient({ baseUrl: srv.url, token: pilotJay.token });
 		const tkJay = await human.tickets.create({ place_key: repoA, place_label: "repo-a", title: "Jay work", body: "b" });
@@ -364,8 +376,8 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		let racePutStatus = 0;
 		mode = "race";
 		raceHook = async () => {
-			const putRes = await fetch(`${srv.url}/api/v1/towers/${tower.id}/flights/race-1`, {
-				method: "PUT",
+			const putRes = await fetch(`${srv.url}/api/v1/towers/${tower.id}/flights`, {
+				method: "POST",
 				headers: { authorization: `Bearer ${srv.humanToken}`, "content-type": "application/json" },
 				body: JSON.stringify({
 					callsign: "race-1", title: "Other", charter: "Other",

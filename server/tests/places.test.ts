@@ -26,12 +26,12 @@ const api = (url: string, token: string | null, method: string, route: string, b
 async function mintToken(url: string, human: string, role: "controller" | "pilot", towerId: string, terminalKey: string, flightId?: string): Promise<string> {
 	let resolvedFlightId: string | null = flightId ?? null;
 	if (role === "pilot" && flightId) {
-		const fl = await api(url, human, "PUT", `/api/v1/towers/${towerId}/flights/${flightId}`, {
+		const fl = await api(url, human, "POST", `/api/v1/towers/${towerId}/flights`, {
 			callsign: flightId, title: flightId, charter: "c", terminal: terminalKey, launched: 1000,
 			repo: { key: `/work/${towerId}`, label: "repo", main: `/work/${towerId}` },
 			copy: { kind: "full", path: `/work/${towerId}/wt-${flightId}`, branch: `wt/${flightId}`, base: "main" },
 		});
-		expect(fl.status).toBe(200);
+		expect(fl.status).toBe(201);
 		const flBody = (await fl.json()) as { id: string };
 		resolvedFlightId = flBody.id;
 	}
@@ -240,16 +240,16 @@ describe("server place settings", () => {
 			repo: { key: "/repos/alpha/.git", label: "alpha", main: "/repos/alpha" },
 			launched: 1000,
 		};
-		const put = await api(srv.url, srv.humanToken, "PUT", `/api/v1/towers/${sp1}/flights/heron-10`, {
+		const put = await api(srv.url, srv.humanToken, "POST", `/api/v1/towers/${sp1}/flights`, {
 			...baseFlight,
 			callsign: "heron-10",
 			terminal: "t1",
 			copy: { kind: "partial", path: "/wt/alpha/stamp-1", branch: "wt/stamp-1", base: "refs/remotes/origin/main", subfolder: "areas/team-a" },
 		});
-		expect(put.status).toBe(200);
+		expect(put.status).toBe(201);
 		expect(await put.json()).toMatchObject({ copy: { kind: "partial", subfolder: "areas/team-a" } });
 
-		const badSub = await api(srv.url, srv.humanToken, "PUT", `/api/v1/towers/${sp1}/flights/heron-11`, {
+		const badSub = await api(srv.url, srv.humanToken, "POST", `/api/v1/towers/${sp1}/flights`, {
 			...baseFlight,
 			callsign: "heron-11",
 			terminal: "t2",

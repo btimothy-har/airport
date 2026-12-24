@@ -160,7 +160,6 @@ mod tests {
         use crate::agents::flights::contract::{
             FlightEffort, PlaceRef, UpsertFlightRequest, WorkingCopyKind, WorkingCopyRecord,
         };
-        use crate::agents::flights::upsert::upsert_flight;
         use crate::agents::identities::store::controller_agent_id_conn;
         use crate::deliveries::contract::DeliverySenderKind;
         use airport_protocol::Callsign;
@@ -186,11 +185,10 @@ mod tests {
             .with_conn(|conn| controller_agent_id_conn(conn, &tower.id))
             .expect("ctrl")
             .expect("ctrl agent");
-        let pilot_agent_id = upsert_flight(
+        let pilot_agent_id = crate::agents::flights::upsert::create_flight(
             &store,
             &events_tx,
             &tower.id,
-            "owl-1",
             UpsertFlightRequest {
                 callsign: Callsign::new("owl-1"),
                 title: "t".into(),

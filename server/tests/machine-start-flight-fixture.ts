@@ -120,8 +120,8 @@ export async function putFlight(
 	copyPath: string,
 	opts: { launched?: number } = {},
 ) {
-	const res = await fetch(`${srv.url}/api/v1/towers/${towerId}/flights/${id}`, {
-		method: "PUT",
+	const res = await fetch(`${srv.url}/api/v1/towers/${towerId}/flights`, {
+		method: "POST",
 		headers: hdrs(srv.humanToken),
 		body: JSON.stringify({
 			callsign: id,
@@ -134,7 +134,7 @@ export async function putFlight(
 			copy: { kind: "full", path: copyPath, branch: `wt/${id}`, base: "main" },
 		}),
 	});
-	expect(res.status).toBe(200);
+	expect(res.status).toBe(201);
 	return (await readJson<{ id: string }>(res)).id;
 }
 

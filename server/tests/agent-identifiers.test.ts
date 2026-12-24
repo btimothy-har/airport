@@ -111,8 +111,8 @@ function sampleFlight(callsign: string) {
 }
 
 async function createFlight(url: string, auth: Record<string, string>, towerId: string, callsign: string): Promise<string> {
-	const res = await jsonReq("PUT", `${url}/api/v1/towers/${towerId}/flights/${encodeURIComponent(callsign)}`, auth, sampleFlight(callsign));
-	expect(res.status).toBe(200);
+	const res = await jsonReq("POST", `${url}/api/v1/towers/${towerId}/flights`, auth, sampleFlight(callsign));
+	expect(res.status).toBe(201);
 	return ((await res.json()) as FlightRecord).id;
 }
 
@@ -164,8 +164,8 @@ describe("flight registration identifiers", () => {
 		async (_label, badTowerId) => {
 			const { url, auth } = await startServer(mkHome());
 			const res = await jsonReq(
-				"PUT",
-				`${url}/api/v1/towers/${encodeURIComponent(badTowerId)}/flights/f1`,
+				"POST",
+				`${url}/api/v1/towers/${encodeURIComponent(badTowerId)}/flights`,
 				auth,
 				sampleFlight("f1"),
 			);
@@ -179,8 +179,8 @@ describe("flight registration identifiers", () => {
 			const { url, auth } = await startServer(mkHome());
 			const towerId = await createTower(url, auth, "a");
 			const res = await jsonReq(
-				"PUT",
-				`${url}/api/v1/towers/${towerId}/flights/${encodeURIComponent(badFlightId)}`,
+				"POST",
+				`${url}/api/v1/towers/${towerId}/flights`,
 				auth,
 				sampleFlight(badFlightId),
 			);
@@ -192,19 +192,19 @@ describe("flight registration identifiers", () => {
 		const { url, auth } = await startServer(mkHome());
 		const towerId = await createTower(url, auth, "a");
 
-		const f1 = await jsonReq("PUT", `${url}/api/v1/towers/${towerId}/flights/f1`, auth, sampleFlight("f1"));
-		expect(f1.status).toBe(200);
+		const f1 = await jsonReq("POST", `${url}/api/v1/towers/${towerId}/flights`, auth, sampleFlight("f1"));
+		expect(f1.status).toBe(201);
 
 		const maxLenId = "x".repeat(24);
-		const ok24 = await jsonReq("PUT", `${url}/api/v1/towers/${towerId}/flights/${maxLenId}`, auth, sampleFlight(maxLenId));
-		expect(ok24.status).toBe(200);
+		const ok24 = await jsonReq("POST", `${url}/api/v1/towers/${towerId}/flights`, auth, sampleFlight(maxLenId));
+		expect(ok24.status).toBe(201);
 
 		const tooLongId = "x".repeat(25);
-		const bad25 = await jsonReq("PUT", `${url}/api/v1/towers/${towerId}/flights/${tooLongId}`, auth, sampleFlight(tooLongId));
+		const bad25 = await jsonReq("POST", `${url}/api/v1/towers/${towerId}/flights`, auth, sampleFlight(tooLongId));
 		await expectError(bad25, 400, "bad_request");
 
-		const mismatch = await jsonReq("PUT", `${url}/api/v1/towers/${towerId}/flights/f1`, auth, sampleFlight("f2"));
-		await expectError(mismatch, 400, "bad_request");
+		const callsignPath = await jsonReq("PUT", `${url}/api/v1/towers/${towerId}/flights/f1`, auth, sampleFlight("f2"));
+		await expectError(callsignPath, 400, "bad_request");
 	});
 
 	test("pilot with its own tower path still gets 403 for malformed flight registration", async () => {
@@ -217,8 +217,8 @@ describe("flight registration identifiers", () => {
 			flight_id: f1,
 		});
 		const res = await jsonReq(
-			"PUT",
-			`${url}/api/v1/towers/${towerId}/flights/${encodeURIComponent("x@y")}`,
+			"POST",
+			`${url}/api/v1/towers/${towerId}/flights`,
 			bearer(pilotTok),
 			sampleFlight("x@y"),
 		);

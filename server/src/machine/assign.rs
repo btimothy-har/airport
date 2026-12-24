@@ -277,7 +277,8 @@ pub async fn assign_flight(
         Ok(r) => r,
         Err(resp) => return resp,
     };
-    let formatted = match format_assign_response(&res, &flight_id, req.ticket, &also) {
+    let flight_label = format!("{} ({})", flight.callsign, flight.id);
+    let formatted = match format_assign_response(&res, &flight_label, req.ticket, &also) {
         Ok(t) => t,
         Err(resp) => return resp,
     };

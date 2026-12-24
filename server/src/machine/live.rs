@@ -125,27 +125,24 @@ pub(crate) fn flight_of<'a>(
     flights: &'a [FlightRecord],
     id: &str,
 ) -> Result<&'a FlightRecord, Response> {
-    if let Some(f) = flights
-        .iter()
-        .find(|f| f.id.as_str() == id || f.callsign.as_str() == id)
-    {
+    let fid = crate::identifiers::parse_flight_id("flight_id", id).map_err(map_err)?;
+    if let Some(f) = flights.iter().find(|f| f.id == fid) {
         return Ok(f);
     }
-    if crate::identifiers::is_flight_id_shape(id)
-        && let Ok(Some(closed)) =
-            crate::agents::flights::store::resolve_flight(&state.store, tower_id, id)
+    if let Ok(Some(closed)) =
+        crate::agents::flights::store::resolve_flight(&state.store, tower_id, &fid)
         && closed.status == airport_protocol::FlightStatus::Closed
     {
         return Err(api_error(
             StatusCode::CONFLICT,
             "conflict",
-            format!("flight {id} is closed"),
+            format!("flight {} ({fid}) is closed", closed.callsign),
         ));
     }
     Err(api_error(
         StatusCode::NOT_FOUND,
         "not_found",
-        format!("no flight {id}"),
+        format!("no flight {fid}"),
     ))
 }
 
@@ -230,7 +227,10 @@ pub(crate) fn live_flight<'a>(
             } else {
                 "start it again, on the user's yes"
             };
-            return Err(conflict(format!("flight {id}'s session has ended: {tail}")));
+            return Err(conflict(format!(
+                "flight {} ({})'s session has ended: {tail}",
+                flight.callsign, flight.id
+            )));
         }
         SessionState::Starting => {
             let tail = if from_flight {
@@ -238,7 +238,10 @@ pub(crate) fn live_flight<'a>(
             } else {
                 "try again shortly"
             };
-            return Err(conflict(format!("flight {id} is still starting: {tail}")));
+            return Err(conflict(format!(
+                "flight {} ({}) is still starting: {tail}",
+                flight.callsign, flight.id
+            )));
         }
         SessionState::Live => {}
     }
@@ -268,7 +271,9 @@ pub(crate) fn live_flight<'a>(
                 "bring it to the user"
             };
             return Err(conflict(format!(
-                "flight {id} shares its worktree {} with {}: {tail}",
+                "flight {} ({}) shares its worktree {} with {}: {tail}",
+                flight.callsign,
+                flight.id,
                 prompt_line(&wt),
                 others.join(", ")
             )));

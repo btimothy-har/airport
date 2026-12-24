@@ -236,7 +236,7 @@ pub async fn close_flight(
             Err(err) => return map_err(err),
         };
 
-    let mut lines = vec![format!("closed {}", flight.callsign)];
+    let mut lines = vec![format!("closed {} ({})", flight.callsign, flight.id)];
     if !released_tickets.is_empty() {
         let ids = released_tickets
             .iter()

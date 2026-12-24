@@ -83,8 +83,8 @@ async function mint(url: string, adminTok: string, body: Record<string, unknown>
 }
 
 async function seedFlight(url: string, adminTok: string, towerId: string, callsign: string, terminal: string) {
-	const res = await fetch(`${url}/api/v1/towers/${towerId}/flights/${callsign}`, {
-		method: "PUT",
+	const res = await fetch(`${url}/api/v1/towers/${towerId}/flights`, {
+		method: "POST",
 		headers: { ...bearer(adminTok), "content-type": "application/json" },
 		body: JSON.stringify({
 			callsign, title: `Flight ${callsign}`, charter: "Work", terminal, launched: 1000,
@@ -92,7 +92,7 @@ async function seedFlight(url: string, adminTok: string, towerId: string, callsi
 			copy: { kind: "full", path: `/work/${towerId}`, branch: `wt/${callsign}`, base: "main" },
 		}),
 	});
-	expect(res.status).toBe(200);
+	expect(res.status).toBe(201);
 	return (await res.json()) as { id: string; pilot_agent_id: string; callsign: string };
 }
 

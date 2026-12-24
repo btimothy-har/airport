@@ -1,5 +1,4 @@
 use super::*;
-use crate::agents::flights::upsert::upsert_flight;
 use crate::agents::sessions::RegisterSessionRequest;
 use crate::agents::sessions::store as sessions_store;
 use airport_machine::{CoreInfo, Snapshot, StatusState, StreamEvent, TerminalStatus};
@@ -125,20 +124,37 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         flight("fl_0000000000000004", "hawk-4", "t4", &repo, now),
     ];
     for f in &flights {
-        upsert_flight(
+        crate::agents::flights::upsert::create_flight(
             &state.store,
             &state.events_tx,
             &tower.id,
-            f.callsign.as_str(),
             f.to_upsert(),
-            None,
+            Some(f.id.clone()),
         )
         .unwrap();
     }
 
-    // Disconnected Herdr -> 503 herdr_unavailable
+    // Callsign where a FlightId is required -> 400 bad_request
     let (st, code, _) =
         err_parts(live_flight(&state, &tower, &flights, "owl-1", false, false).unwrap_err()).await;
+    assert_eq!(
+        (st, code.as_str()),
+        (StatusCode::BAD_REQUEST, "bad_request")
+    );
+
+    // Disconnected Herdr -> 503 herdr_unavailable
+    let (st, code, _) = err_parts(
+        live_flight(
+            &state,
+            &tower,
+            &flights,
+            "fl_0000000000000001",
+            false,
+            false,
+        )
+        .unwrap_err(),
+    )
+    .await;
     assert_eq!(
         (st, code.as_str()),
         (StatusCode::SERVICE_UNAVAILABLE, "herdr_unavailable")
@@ -172,33 +188,42 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
     }));
 
     // Unknown flight -> 404 exact CLI wording
-    let (st, _, msg) =
-        err_parts(live_flight(&state, &tower, &flights, "ghost-9", false, false).unwrap_err())
-            .await;
+    let (st, _, msg) = err_parts(
+        live_flight(
+            &state,
+            &tower,
+            &flights,
+            "fl_0000000000000099",
+            false,
+            false,
+        )
+        .unwrap_err(),
+    )
+    .await;
     assert_eq!(st, StatusCode::NOT_FOUND);
-    assert_eq!(msg, "no flight ghost-9");
+    assert_eq!(msg, "no flight fl_0000000000000099");
 
     // Ended & Starting refusals for controller vs pilot
     for (id, from_flight, expected) in [
         (
-            "lark-3",
+            "fl_0000000000000003",
             false,
-            "flight lark-3's session has ended: start it again, on the user's yes",
+            "flight lark-3 (fl_0000000000000003)'s session has ended: start it again, on the user's yes",
         ),
         (
-            "lark-3",
+            "fl_0000000000000003",
             true,
-            "flight lark-3's session has ended: send it to the controller instead",
+            "flight lark-3 (fl_0000000000000003)'s session has ended: send it to the controller instead",
         ),
         (
-            "wren-2",
+            "fl_0000000000000002",
             false,
-            "flight wren-2 is still starting: try again shortly",
+            "flight wren-2 (fl_0000000000000002) is still starting: try again shortly",
         ),
         (
-            "wren-2",
+            "fl_0000000000000002",
             true,
-            "flight wren-2 is still starting: send it to the controller instead",
+            "flight wren-2 (fl_0000000000000002) is still starting: send it to the controller instead",
         ),
     ] {
         let (st, _, msg) =
@@ -209,8 +234,17 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
     }
 
     // Live flight with no shared worktree succeeds
-    assert!(live_flight(&state, &tower, &flights, "owl-1", false, false).is_ok());
-
+    assert!(
+        live_flight(
+            &state,
+            &tower,
+            &flights,
+            "fl_0000000000000001",
+            false,
+            false
+        )
+        .is_ok()
+    );
     // Shared worktree (git worktree root + nested subfolder) refused
     let shared_wt = dir.join("shared-wt");
     let shared_sub = shared_wt.join("sub");
@@ -246,13 +280,23 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         },
     )
     .unwrap();
-    let (st, _, msg) =
-        err_parts(live_flight(&state, &tower, &flights, "owl-1", false, false).unwrap_err()).await;
+    let (st, _, msg) = err_parts(
+        live_flight(
+            &state,
+            &tower,
+            &flights,
+            "fl_0000000000000001",
+            false,
+            false,
+        )
+        .unwrap_err(),
+    )
+    .await;
     assert_eq!(st, StatusCode::CONFLICT);
     assert_eq!(
         msg,
         format!(
-            "flight owl-1 shares its worktree {} with hawk-4 (t4): bring it to the user",
+            "flight owl-1 (fl_0000000000000001) shares its worktree {} with hawk-4 (t4): bring it to the user",
             shared_wt.display()
         )
     );
@@ -281,13 +325,12 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         ("fl_0000000000000006", "crow-5", "t5"),
     ] {
         let f = flight(fid, cs, term_addr, &other_repo, now);
-        upsert_flight(
+        crate::agents::flights::upsert::create_flight(
             &state.store,
             &state.events_tx,
             &other_tower.id,
-            f.callsign.as_str(),
             f.to_upsert(),
-            None,
+            Some(f.id.clone()),
         )
         .unwrap();
     }
@@ -372,15 +415,19 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         },
     )
     .unwrap();
-    let (_, _, redacted) =
-        err_parts(live_flight(&state, &tower, &flights, "owl-1", true, false).unwrap_err()).await;
+    let (_, _, redacted) = err_parts(
+        live_flight(&state, &tower, &flights, "fl_0000000000000001", true, false).unwrap_err(),
+    )
+    .await;
     assert!(redacted.contains("a flight of another tower"), "{redacted}");
     assert!(
         !redacted.contains("crow-5") && !redacted.contains("secret-proj"),
         "{redacted}"
     );
-    let (_, _, revealed) =
-        err_parts(live_flight(&state, &tower, &flights, "owl-1", false, true).unwrap_err()).await;
+    let (_, _, revealed) = err_parts(
+        live_flight(&state, &tower, &flights, "fl_0000000000000001", false, true).unwrap_err(),
+    )
+    .await;
     assert!(
         revealed.contains("crow-5 of the secret-proj\u{fffd}‹system-reminder> tower (t5)"),
         "{revealed}"

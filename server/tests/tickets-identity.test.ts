@@ -76,7 +76,7 @@ describe("tickets holder, assignee, and withdrawals by flight and agent id", () 
 			(await api(s.url, `/api/v1/tickets/${tkDone.id}/assignment`, "PUT", bearer(ctrl), { flight_id: first.id })).status,
 		).toBe(200);
 		// Close first flight via HTTP; first pilot's token is revoked on close and returns 401.
-		const closed = await api(s.url, `/api/v1/towers/${t1}/flights/falcon-1`, "DELETE", bearer(ctrl));
+		const closed = await api(s.url, `/api/v1/towers/${t1}/flights/${first.id}`, "DELETE", bearer(ctrl));
 		expect(closed.status).toBe(204);
 		expect((await postUpdate(s.url, pilotFirst, tkHeld.id, { state: "blocked", text: "after close" })).status).toBe(401);
 		// Create a new flight reusing the exact same callsign "falcon-1" and terminal "term-a".
@@ -169,7 +169,7 @@ describe("tickets holder, assignee, and withdrawals by flight and agent id", () 
 		expect(missing.status).toBe(404);
 
 		// Close f2 -> assigning to f2.id returns 404.
-		expect((await api(s.url, `/api/v1/towers/${t1}/flights/osprey-8`, "DELETE", bearer(ctrl))).status).toBe(204);
+		expect((await api(s.url, `/api/v1/towers/${t1}/flights/${f2.id}`, "DELETE", bearer(ctrl))).status).toBe(204);
 		const closedTarget = await api<ErrBody>(s.url, `/api/v1/tickets/${tk.id}/assignment`, "PUT", bearer(ctrl), {
 			flight_id: f2.id,
 		});

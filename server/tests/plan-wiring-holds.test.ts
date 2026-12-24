@@ -114,7 +114,7 @@ describe("flight-keyed plan holds, answers, and size notices", () => {
 		expect(ctx.herdr.runs.length).toBe(2);
 		const allDelivs = (await api<Deliveries>(ctx.srv, ctx.pilot, "GET", `/api/v1/deliveries?recipient_agent_id=${ctx.pilotAgentId}&state=pending`)).body.deliveries ?? [];
 		expect(allDelivs.some(d => d.kind === "plan_hold")).toBe(false);
-		expect((await api<Plan>(ctx.srv, ctx.pilot, "GET", "/api/v1/plans/by-flight/owl-1")).body.state).toBe("complete");
+		expect((await api<Plan>(ctx.srv, ctx.pilot, "GET", `/api/v1/plans/by-flight/${ctx.flightId}`)).body.state).toBe("complete");
 	});
 
 	test("third look holds for controller (blocking_standing), appears in inbox, and approve completes", async () => {

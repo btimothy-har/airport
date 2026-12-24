@@ -123,8 +123,8 @@ export async function createTower(url: string, auth: Record<string, string>, slu
 }
 
 export async function putFlight(url: string, auth: Record<string, string>, towerId: string, callsign: string, terminal: string): Promise<FlightRecord> {
-	const res = await fetch(`${url}/api/v1/towers/${towerId}/flights/${callsign}`, {
-		method: "PUT",
+	const res = await fetch(`${url}/api/v1/towers/${towerId}/flights`, {
+		method: "POST",
 		headers: { ...auth, "content-type": "application/json" },
 		body: JSON.stringify({
 			callsign,
@@ -137,7 +137,7 @@ export async function putFlight(url: string, auth: Record<string, string>, tower
 			copy: { kind: "full", path: `/tmp/wt/${callsign}`, branch: `wt/${callsign}`, base: "refs/remotes/origin/main" },
 		}),
 	});
-	expect(res.status).toBe(200);
+	expect(res.status).toBe(201);
 	return (await res.json()) as FlightRecord;
 }
 

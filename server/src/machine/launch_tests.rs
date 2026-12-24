@@ -12,7 +12,6 @@ use airport_protocol::{Callsign, FlightEffort, TokenRole, UpsertFlightRequest};
 use serde_json::json;
 use tokio::sync::Notify;
 
-use crate::agents::flights::upsert::upsert_flight;
 use crate::agents::sessions::RegisterSessionRequest;
 use crate::agents::sessions::store::register_session;
 use crate::auth::AuthIdentity;
@@ -186,11 +185,10 @@ async fn continued_restart_rejects_sibling_worktree() {
     let mut sib = h.flight("osprey-2", None);
     sib.terminal = "t_sib".into();
     sib.launched = 1000;
-    upsert_flight(
+    crate::agents::flights::upsert::create_flight(
         &h.state.store,
         &h.state.events_tx,
         "tw_1",
-        "osprey-2",
         sib.to_upsert(),
         None,
     )
@@ -213,15 +211,15 @@ async fn continued_restart_rejects_sibling_worktree() {
     let mut falcon = h.flight("falcon-10", None);
     falcon.terminal = "t_old".into();
     falcon.launched = 1000;
-    upsert_flight(
+    let fid_cont = crate::agents::flights::upsert::create_flight(
         &h.state.store,
         &h.state.events_tx,
         "tw_1",
-        "falcon-10",
         falcon.to_upsert(),
         None,
     )
-    .unwrap();
+    .unwrap()
+    .id;
     let flight = h.flight("falcon-10", None).to_upsert();
     h.state
         .herdr
@@ -282,7 +280,6 @@ async fn continued_restart_rejects_sibling_worktree() {
     })
     .await;
 
-    let fid_cont = h.seed_flight("tw_1", "falcon-10", "t_prev");
     let fid_cont_cb = fid_cont.clone();
     let mut spec = h.spec();
     spec.restart = Some(&LaunchRestart::Continued);

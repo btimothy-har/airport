@@ -222,7 +222,8 @@ pub async fn answer_plan(
         .ok()
         .and_then(|r| r.outcome);
     let delivered = is_delivered(outcome);
-    let text = format_answer_output(req.action, &answered, held_step, flight_id, delivered);
+    let flight_label = format!("{} ({})", flight.callsign, flight.id);
+    let text = format_answer_output(req.action, &answered, held_step, &flight_label, delivered);
     (
         StatusCode::OK,
         Json(AnswerPlanResponse {

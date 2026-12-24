@@ -38,7 +38,7 @@ describe("flight-keyed plan broken waits, live terminal delivery, and restart re
 		await abortedEnd;
 
 		// Move flight owl-1 to a new terminal t2 before the checker finishes (Point 7).
-		const movedFl = await api<{ id: string }>(ctx.srv, ctx.ctrl, "PUT", `/api/v1/towers/${ctx.towerId}/flights/owl-1`, {
+		const movedFl = await api<{ id: string }>(ctx.srv, ctx.ctrl, "PUT", `/api/v1/towers/${ctx.towerId}/flights/${ctx.flightId}`, {
 			callsign: "owl-1", title: "owl-1", charter: "work",
 			repo: { key: ctx.repo, label: "repo", main: ctx.repo, folder: null },
 			effort: "med", terminal: "t2", launched: Date.now(),
@@ -132,7 +132,7 @@ describe("flight-keyed plan broken waits, live terminal delivery, and restart re
 		expect(ctx.herdr.runs.length).toBe(1);
 		const delivs = (await api<Deliveries>(srv2, ctx.pilot, "GET", `/api/v1/deliveries?recipient_agent_id=${ctx.pilotAgentId}&state=pending`)).body.deliveries ?? [];
 		expect(delivs.filter(d => d.kind === "plan_check").length).toBe(1);
-		expect((await api<Plan>(srv2, ctx.pilot, "GET", "/api/v1/plans/by-flight/owl-1")).body.state).toBe("complete");
+		expect((await api<Plan>(srv2, ctx.pilot, "GET", `/api/v1/plans/by-flight/${ctx.flightId}`)).body.state).toBe("complete");
 	});
 
 	test("SSE client following from cursor receives delivery_created after plan_updated on broken wait", async () => {

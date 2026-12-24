@@ -25,8 +25,8 @@ async function createTowerAndFlight(
 	expect(tRes.status).toBe(201);
 	const towerId = ((await tRes.json()) as { id: string }).id;
 	const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: towerId })).token;
-	const fRes = await fetch(`${srv.url}/api/v1/towers/${towerId}/flights/${callsign}`, {
-		method: "PUT",
+	const fRes = await fetch(`${srv.url}/api/v1/towers/${towerId}/flights`, {
+		method: "POST",
 		headers: { ...bearer(srv.humanToken), "content-type": "application/json" },
 		body: JSON.stringify({
 			callsign,
@@ -38,13 +38,13 @@ async function createTowerAndFlight(
 			copy: { kind: "full", path: `/work/wt-${callsign}-${terminal}`, branch: `wt/${callsign}`, base: "main" },
 		}),
 	});
-	expect(fRes.status).toBe(200);
+	expect(fRes.status).toBe(201);
 	const flightId = ((await fRes.json()) as { id: string }).id;
 	const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: flightId })).token;
 	return { towerId, flightId, ctrl, pilot };
 }
-describe("plan lookup by flight id and callsign", () => {
-	test("callsign lookup without tower_id returns 400; with tower_id resolves open flight else newest closed; Plan carries opaque flight_id and callsign", async () => {
+describe("plan lookup by flight id", () => {
+	test("callsign lookup returns 400 with or without tower_id; flight_id resolves open and closed flights; Plan carries opaque flight_id and callsign", async () => {
 		const home = mkHome();
 		const srv = await startServer(home);
 
@@ -87,18 +87,18 @@ describe("plan lookup by flight id and callsign", () => {
 		expect(byIdBody.flight_id).toBe(t2.flightId);
 		expect(byIdBody.callsign).toBe("owl-1");
 
-		// Human lookup by callsign with tower_id resolves that tower's open flight.
+		// Human lookup by callsign even with tower_id is refused with 400.
 		const byCallsignT1 = await fetch(`${srv.url}/api/v1/plans/by-flight/owl-1?tower_id=${t1.towerId}`, { headers: bearer(srv.humanToken) });
-		expect(byCallsignT1.status).toBe(200);
-		expect(((await byCallsignT1.json()) as Plan).id).toBe(p1.id);
+		expect(byCallsignT1.status).toBe(400);
+		expect(((await byCallsignT1.json()) as ErrorResponse).error).toBe("bad_request");
 
-		// Close t1's flight: callsign lookup with tower_id still resolves the newest closed flight's plan.
-		const delRes = await fetch(`${srv.url}/api/v1/towers/${t1.towerId}/flights/owl-1`, {
+		// Close t1's flight: lookup by opaque flight_id still resolves the closed flight's plan.
+		const delRes = await fetch(`${srv.url}/api/v1/towers/${t1.towerId}/flights/${t1.flightId}`, {
 			method: "DELETE",
 			headers: bearer(srv.humanToken),
 		});
 		expect(delRes.status).toBe(204);
-		const afterClose = await fetch(`${srv.url}/api/v1/plans/by-flight/owl-1?tower_id=${t1.towerId}`, { headers: bearer(srv.humanToken) });
+		const afterClose = await fetch(`${srv.url}/api/v1/plans/by-flight/${t1.flightId}`, { headers: bearer(srv.humanToken) });
 		expect(afterClose.status).toBe(200);
 		const afterCloseBody = (await afterClose.json()) as Plan;
 		expect(afterCloseBody.id).toBe(p1.id);

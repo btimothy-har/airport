@@ -127,7 +127,7 @@ pub struct ListTicketsFilter {
     pub states: Vec<TicketState>,
     pub open: Option<bool>,
     pub holder: Option<String>,
-    pub assigned_to: Option<String>,
+    pub assigned_flight_id: Option<airport_protocol::FlightId>,
     pub label: Option<String>,
 }
 
@@ -615,9 +615,9 @@ pub fn list_tickets(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     let assigned_param = filter
-        .assigned_to
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+        .assigned_flight_id
+        .as_ref()
+        .map(|fid| fid.as_str().to_string());
     let label_param = filter
         .label
         .map(|s| s.trim().to_ascii_lowercase())
@@ -673,7 +673,7 @@ pub fn list_tickets(
                 "SELECT {TICKET_SELECT} {TICKET_FROM}
                  WHERE (?1 = 0 OR t.state <> 'closed')
                    AND (?2 IS NULL OR {HOLDER_DISPLAY_SQL} = ?2)
-                  AND (?3 IS NULL OR af.callsign = ?3 OR t.assigned_flight_id = ?3)
+                  AND (?3 IS NULL OR t.assigned_flight_id = ?3)
                    AND (?4 IS NULL OR EXISTS (
                        SELECT 1 FROM ticket_labels g WHERE g.ticket_id = t.id AND g.label = ?4
                    ))

@@ -55,8 +55,8 @@ export async function putTestFlight(
 	id: string,
 	opts: { title?: string; terminal?: string } = {},
 ): Promise<string> {
-	const res = await fetch(`${baseUrl}/api/v1/towers/${towerId}/flights/${id}`, {
-		method: "PUT",
+	const res = await fetch(`${baseUrl}/api/v1/towers/${towerId}/flights`, {
+		method: "POST",
 		headers: authHeaders(token),
 		body: JSON.stringify({
 			callsign: id,
@@ -69,7 +69,7 @@ export async function putTestFlight(
 			copy: { kind: "full", path: `/work/wt/${id}`, branch: "feat/x", base: "refs/remotes/origin/main" },
 		}),
 	});
-	expect(res.status).toBe(200);
+	expect(res.status).toBe(201);
 	const body = (await res.json()) as { id: string };
 	return body.id;
 }
@@ -184,7 +184,9 @@ export async function setupMessageTower(herdr?: FakeTerm[]) {
 	const ctrlAgentId = (await api<components["schemas"]["AgentListResponse"]>(srv, ctrl, "GET", `/api/v1/towers/${towerId}/agents?kind=controller`)).body.agents[0]!.id;
 	const putFlight = async (id: string, terminal: string, launched = Date.now()) => {
 		setLabels?.(terminal, { "airport.tower": towerId, "airport.flight": id });
-		const r = await api<components["schemas"]["FlightView"]>(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/${id}`, {
+		const list = await api<{ flights: Array<components["schemas"]["FlightView"]> }>(srv, ctrl, "GET", `/api/v1/towers/${towerId}/flights`);
+		const existing = list.body.flights.find(f => f.callsign === id && f.status === "open");
+		const payload = {
 			callsign: id,
 			title: id,
 			charter: "work",
@@ -193,8 +195,14 @@ export async function setupMessageTower(herdr?: FakeTerm[]) {
 			terminal,
 			launched,
 			copy: { kind: "full", path: path.join(place, `wt-${id}`), branch: `wt/${id}`, base: "origin/main" },
-		});
-		expect(r.status).toBe(200);
+		};
+		if (existing) {
+			const r = await api<components["schemas"]["FlightView"]>(srv, ctrl, "PUT", `/api/v1/towers/${towerId}/flights/${existing.id}`, payload);
+			expect(r.status).toBe(200);
+			return r.body;
+		}
+		const r = await api<components["schemas"]["FlightView"]>(srv, ctrl, "POST", `/api/v1/towers/${towerId}/flights`, payload);
+		expect(r.status).toBe(201);
 		return r.body;
 	};
 	const [flA, flB] = await Promise.all([putFlight("owl-1", "t1"), putFlight("wren-2", "t2")]);

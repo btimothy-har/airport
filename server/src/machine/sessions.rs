@@ -27,6 +27,8 @@ use crate::store::{Store, StoreError, internal};
 
 #[derive(Debug, Deserialize)]
 pub struct MachineSessionsQuery {
+    pub flight_id: Option<String>,
+    /// Legacy callsign query parameter — rejected with HTTP 400 when supplied.
     pub flight: Option<String>,
     pub limit: Option<String>,
 }
@@ -44,11 +46,23 @@ pub async fn handle_list_sessions(
         },
         Some(_) => return bad_limit(),
     };
-    let flight = query.flight.filter(|s| !s.is_empty());
+    if query.flight.as_deref().is_some_and(|s| !s.is_empty()) {
+        return map_err(StoreError::BadRequest(
+            "query parameter 'flight' is not accepted; pass 'flight_id' (fl_<16 hex>) or 'controller'".into(),
+        ));
+    }
+    let flight_filter = match query.flight_id.as_deref().filter(|s| !s.is_empty()) {
+        None => None,
+        Some("controller") => Some("controller".to_string()),
+        Some(raw) => match crate::identifiers::parse_flight_id("flight_id", raw) {
+            Ok(fid) => Some(fid.into_inner()),
+            Err(e) => return map_err(e),
+        },
+    };
     let store = state.store.clone();
     let home = state.machine.airport_home.clone();
     match tokio::task::spawn_blocking(move || {
-        build_sessions(&store, &home, &tower_id, flight.as_deref(), limit)
+        build_sessions(&store, &home, &tower_id, flight_filter.as_deref(), limit)
     })
     .await
     {
@@ -149,6 +163,7 @@ fn build_sessions(
         &omp_ids,
     );
 
+    let agent_flights = agent_flight_ids(store)?;
     let mut entries = Vec::new();
     for (listed, flights, rows) in places {
         let shown_space = listed.workspace_id.as_deref().unwrap_or(&listed.id);
@@ -165,6 +180,7 @@ fn build_sessions(
                 entries.push((
                     MachineSessionEntry {
                         name: "controller".into(),
+                        flight_id: None,
                         kind: MachineSessionKind::Controller,
                         title: Some(label.clone()),
                         tower_id: listed.id.clone(),
@@ -207,6 +223,7 @@ fn build_sessions(
             entries.push((
                 MachineSessionEntry {
                     name,
+                    flight_id: agent_flights.get(&row.agent_id).cloned(),
                     kind,
                     title: current.map(|f| title_of(&f.title)),
                     tower_id: listed.id.clone(),
@@ -267,7 +284,7 @@ fn build_sessions(
             if f == "controller" {
                 e.kind == MachineSessionKind::Controller
             } else {
-                e.name == f
+                e.flight_id.as_ref().map(|fid| fid.as_str()) == Some(f)
             }
         });
     }
@@ -286,7 +303,6 @@ fn build_sessions(
     let more = entries.len().saturating_sub(limit) as i64;
     entries.truncate(limit);
     let held = claimed_tickets_by_flight(store)?;
-    let agent_flights = agent_flight_ids(store)?;
     let mut lines = vec![format!(
         "Earlier sessions of the {} tower's folder, newest first {SESSIONS_MARK}:",
         prompt_line(tower_label(&tower))

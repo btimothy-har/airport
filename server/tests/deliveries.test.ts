@@ -93,8 +93,8 @@ async function createTower(url: string, human: string, place: string): Promise<s
 }
 
 async function seedFlight(url: string, tok: string, towerId: string, place: string, callsign: string, terminal: string): Promise<FlightView> {
-	const res = await fetch(`${url}/api/v1/towers/${towerId}/flights/${callsign}`, {
-		method: "PUT",
+	const res = await fetch(`${url}/api/v1/towers/${towerId}/flights`, {
+		method: "POST",
 		headers: { ...bearer(tok), "content-type": "application/json" },
 		body: JSON.stringify({
 			callsign,
@@ -107,7 +107,7 @@ async function seedFlight(url: string, tok: string, towerId: string, place: stri
 			copy: { kind: "full", path: path.join(place, `wt-${callsign}`), branch: `wt/${callsign}`, base: "origin/main" },
 		}),
 	});
-	expect(res.status).toBe(200);
+	expect(res.status).toBe(201);
 	return (await res.json()) as FlightView;
 }
 

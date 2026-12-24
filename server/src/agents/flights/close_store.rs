@@ -157,7 +157,7 @@ pub(crate) struct RestartSettlement {
 pub(crate) fn settle_session_for_restart(
     store: &Store,
     tower_id: &str,
-    callsign: &Callsign,
+    flight_id: &airport_protocol::FlightId,
     old_terminal: &str,
 ) -> Result<RestartSettlement, StoreError> {
     let cfg = store.cfg();
@@ -173,11 +173,11 @@ pub(crate) fn settle_session_for_restart(
                  JOIN flight_state fs ON fs.flight_id = f.id AND fs.status = 'open'
                  JOIN agents pa ON pa.flight_id = f.id AND pa.kind = 'pilot'
                  JOIN agent_state past ON past.agent_id = pa.id
-                 WHERE f.tower_id = ?1 AND f.callsign = ?2 AND past.terminal = ?3",
+                 WHERE f.tower_id = ?1 AND f.id = ?2 AND past.terminal = ?3",
             )
             .map_err(internal)?;
         let pairs: Vec<(airport_protocol::FlightId, AgentId)> = stmt
-            .query_map(params![tower_id, callsign.as_str(), old_terminal], |r| {
+            .query_map(params![tower_id, flight_id.as_str(), old_terminal], |r| {
                 Ok((
                     airport_protocol::FlightId::new(r.get::<_, String>(0)?),
                     AgentId::new(r.get::<_, String>(1)?),

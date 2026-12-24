@@ -235,7 +235,7 @@ pub async fn start_flight(
             let settled = close_store::settle_session_for_restart(
                 &state_owned.store,
                 &tower.id,
-                &flight.callsign,
+                &flight.id,
                 &flight.terminal,
             )
             .map_err(StartFailure::Store)?;
@@ -319,7 +319,7 @@ pub async fn start_flight(
                     &store_rec,
                     &events_rec,
                     &tower_rec,
-                    id_rec.as_str(),
+                    &id_rec,
                     next.clone(),
                     Some(&old_term_rec),
                 ) {
@@ -356,8 +356,8 @@ pub async fn start_flight(
                     .map(|p| p.display().to_string())
                     .unwrap_or_default();
                 let mut lines = vec![format!(
-                    "started {} again as {address} in {wt_display}",
-                    flight.callsign
+                    "started {} ({}) again as {address} in {wt_display}",
+                    flight.callsign, flight.id
                 )];
                 if let Some(c) = &made_copy {
                     lines.push(format!(
@@ -402,7 +402,7 @@ pub async fn start_flight(
                                 &state_owned.store,
                                 &state_owned.events_tx,
                                 &tower.id,
-                                flight.id.as_str(),
+                                &flight.id,
                                 flight.to_upsert(),
                                 Some(&updated.terminal),
                             )

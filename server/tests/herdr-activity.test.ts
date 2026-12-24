@@ -26,8 +26,8 @@ async function openSse(url: string, tok: string, qs: string) {
 async function addFlight(srv: RunningServer, tower: string, flight: string, term: string) {
 	const url = srv.url;
 	const human = srv.humanToken;
-	const putRes = await fetch(`${url}/api/v1/towers/${tower}/flights/${flight}`, { method: "PUT", headers: hdrs(human), body: JSON.stringify({ callsign: flight, title: flight, charter: "c", effort: "med", terminal: term, launched: Date.now(), repo: { key: "/p1/.git", label: "p1", main: "/p1", folder: null }, copy: { kind: "full", path: `/wt/${flight}`, branch: `feat/${flight}`, base: "refs/remotes/origin/main" } }) });
-	expect(putRes.status).toBe(200);
+	const putRes = await fetch(`${url}/api/v1/towers/${tower}/flights`, { method: "POST", headers: hdrs(human), body: JSON.stringify({ callsign: flight, title: flight, charter: "c", effort: "med", terminal: term, launched: Date.now(), repo: { key: "/p1/.git", label: "p1", main: "/p1", folder: null }, copy: { kind: "full", path: `/wt/${flight}`, branch: `feat/${flight}`, base: "refs/remotes/origin/main" } }) });
+	expect(putRes.status).toBe(201);
 	const fl = (await putRes.json()) as { id: string };
 	const pilotTok = (await mintTokenFile(srv, { role: "pilot", tower_id: tower, flight_id: fl.id })).token;
 	await post(`${url}/api/v1/towers/${tower}/sessions`, human, { key: `${tower}/${flight}@${term}`, terminal: term, run_id: `r_${flight}` });

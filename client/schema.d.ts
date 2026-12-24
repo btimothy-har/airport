@@ -797,7 +797,7 @@ export interface paths {
         };
         get: operations["list_flights"];
         put?: never;
-        post?: never;
+        post: operations["create_flight"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1590,6 +1590,7 @@ export interface components {
             under?: null | components["schemas"]["TicketUnderCount"];
         };
         MachineSessionEntry: {
+            flight_id?: null | components["schemas"]["FlightId"];
             held_tickets: number[];
             kind: components["schemas"]["MachineSessionKind"];
             name: string;
@@ -3519,7 +3520,7 @@ export interface operations {
     machine_list_sessions: {
         parameters: {
             query?: {
-                flight?: string;
+                flight_id?: string;
                 limit?: number;
             };
             header?: never;
@@ -3776,6 +3777,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Plan"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             403: {
@@ -4221,7 +4230,7 @@ export interface operations {
                 state?: components["schemas"]["TicketState"][];
                 open?: boolean;
                 holder?: string;
-                assigned_to?: string;
+                assigned_flight_id?: string;
                 label?: string;
             };
             header?: never;
@@ -4236,6 +4245,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TicketListResponse"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             501: {
@@ -4936,6 +4953,14 @@ export interface operations {
                     "application/json": components["schemas"]["AgentListResponse"];
                 };
             };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5017,7 +5042,6 @@ export interface operations {
                 session_id?: string;
                 agent_id?: string;
                 flight_id?: string;
-                flight?: string;
                 limit?: number;
             };
             header?: never;
@@ -5454,6 +5478,63 @@ export interface operations {
             };
         };
     };
+    create_flight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tower_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertFlightRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlightView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     upsert_flight: {
         parameters: {
             query?: {
@@ -5490,6 +5571,14 @@ export interface operations {
                 };
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

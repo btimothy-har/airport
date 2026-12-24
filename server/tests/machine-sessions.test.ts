@@ -18,6 +18,26 @@ function makeFlight(id: string, title: string, terminal: string, repo: string) {
 	};
 }
 
+async function createFlight(baseUrl: string, token: string, towerId: string, body: Record<string, unknown>): Promise<{ id: string }> {
+	const r = await fetch(`${baseUrl}/api/v1/towers/${towerId}/flights`, {
+		method: "POST",
+		headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+	expect(r.status).toBe(201);
+	return (await r.json()) as { id: string };
+}
+
+async function listSessionsHttp(baseUrl: string, token: string, towerId: string, params: Record<string, string | number> = {}) {
+	const qs = new URLSearchParams();
+	for (const [k, v] of Object.entries(params)) qs.set(k, String(v));
+	const q = qs.toString();
+	const r = await fetch(`${baseUrl}/api/v1/machine/towers/${towerId}/sessions${q ? `?${q}` : ""}`, {
+		headers: { authorization: `Bearer ${token}` },
+	});
+	return { status: r.status, body: (await r.json()) as { sessions: Array<{ name: string; flight_id?: string | null; kind: string; tower_id: string; title: string; held_tickets: number[]; session_file?: string }>; more: number; text: string } };
+}
+
 function writeTranscript(dir: string, filename: string, firstLine: string): string {
 	fs.mkdirSync(dir, { recursive: true });
 	const full = path.join(dir, filename);
@@ -35,11 +55,15 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 		const tower = await client.agents.createTower({ place_key: repo, folder: repo, label: "repo-a" });
 
 		expect(await client.machine.listSessions(tower.id)).toEqual({ sessions: [], more: 0, text: "no earlier sessions" });
-		expect(await client.machine.listSessions(tower.id, { flight: "f1" })).toEqual({
+		const byId = await listSessionsHttp(srv.url, srv.humanToken, tower.id, { flight_id: "fl_0000000000000000" });
+		expect(byId.status).toBe(200);
+		expect(byId.body).toEqual({
 			sessions: [],
 			more: 0,
 			text: "no earlier sessions",
 		});
+		expect((await listSessionsHttp(srv.url, srv.humanToken, tower.id, { flight: "f1" })).status).toBe(400);
+		expect((await listSessionsHttp(srv.url, srv.humanToken, tower.id, { flight_id: "f1" })).status).toBe(400);
 	});
 
 	test("lists active and ended same-folder towers, classifies all kinds, sorts newest first, filters, limits, and shows holds", async () => {
@@ -51,9 +75,9 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 		const client = createClient({ baseUrl: srv.url, tokenFile: srv.humanTokenFile });
 
 		const oldTower = await client.agents.createTower({ place_key: repoA, folder: repoA, label: "repo-a" });
-		await client.agents.upsertFlight(oldTower.id, "f0", makeFlight("f0", "Old", "t0", repoA));
+		const f0 = await createFlight(srv.url, srv.humanToken, oldTower.id, makeFlight("f0", "Old", "t0", repoA));
 		await client.agents.registerSession(oldTower.id, { key: `${oldTower.id}/f0@t0`, terminal: "t0", omp_session_id: "omp-closed", worktree: `${repoA}-wt-f0` });
-		await client.agents.deleteFlight(oldTower.id, "f0");
+		await client.agents.deleteFlight(oldTower.id, f0.id);
 		await client.agents.endTower(oldTower.id);
 
 		const newTower = await client.agents.createTower({
@@ -63,10 +87,10 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 			workspace_id: "sp_attached",
 		});
 		const otherTower = await client.agents.createTower({ place_key: repoB, folder: repoB, label: "repo-b" });
-		const f1 = await client.agents.upsertFlight(newTower.id, "f1", makeFlight("f1", "Active task", "t2", repoA));
+		const f1 = await createFlight(srv.url, srv.humanToken, newTower.id, makeFlight("f1", "Active task", "t2", repoA));
 		await client.agents.registerSession(newTower.id, { key: `${newTower.id}/f1@t1`, terminal: "t1", run_id: "r1", omp_session_id: "omp-earlier" });
 		await client.agents.registerSession(newTower.id, { key: `${newTower.id}/f1@t2`, terminal: "t2", run_id: "r2", omp_session_id: "omp-listed", worktree: `${repoA}-wt-f1` });
-		await client.agents.upsertFlight(otherTower.id, "fx", makeFlight("fx", "Other", "tx", repoB));
+		await createFlight(srv.url, srv.humanToken, otherTower.id, makeFlight("fx", "Other", "tx", repoB));
 		await client.agents.registerSession(otherTower.id, { key: `${otherTower.id}/fx@tx`, terminal: "tx", omp_session_id: "omp-other" });
 
 		const tClosed = writeTranscript(path.join(ompDir, "sessions", "p"), "2026-12-21T08-00-00-000Z_omp-closed.jsonl", JSON.stringify({ type: "title", title: "Old\u200Bwork" }));
@@ -107,23 +131,25 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 		]);
 		expect(res.sessions.map(s => s.session_file)).toEqual([tListed, tCtrl, tEarlier, tClosed]);
 		expect(res.text).toContain("Earlier sessions of the repo-a tower's folder, newest first");
-		expect(res.text).toContain(`- f1 [listed] Active task\n  workspace sp_attached, terminal t2, worktree ${repoA}-wt-f1`);
+		expect(res.text).toContain(`- f1 (${f1.id}) [listed] Active task\n  workspace sp_attached, terminal t2, worktree ${repoA}-wt-f1`);
 		expect(res.text).toContain(`  omp session omp-listed\n  session file ${tListed}\n  holds #${tkClaimed.id} claimed`);
 		expect(res.text).toContain(`- controller [controller] repo-a\n  workspace sp_attached`);
-		expect(res.text).toContain(`- f0 [closed] Oldwork\n  workspace ${oldTower.id}, terminal t0, worktree ${repoA}-wt-f0`);
+		expect(res.text).toContain(`- f0 (${f0.id}) [closed] Oldwork\n  workspace ${oldTower.id}, terminal t0, worktree ${repoA}-wt-f0`);
 		expect(res.text).toContain("  started ");
 		expect(res.text).not.toContain(`#${tkBlocked.id}`);
-		expect((await client.machine.listSessions(newTower.id, { flight: "" })).sessions).toHaveLength(4);
-		expect((await client.machine.listSessions(newTower.id, { limit: 50 })).sessions).toHaveLength(4);
-		expect((await client.machine.listSessions(newTower.id, { flight: "controller" })).sessions.map(s => s.kind)).toEqual(["controller"]);
-		const limited = await client.machine.listSessions(newTower.id, { flight: "f1", limit: 1 });
+		expect((await listSessionsHttp(srv.url, srv.humanToken, newTower.id, { flight_id: "" })).body.sessions).toHaveLength(4);
+		expect((await listSessionsHttp(srv.url, srv.humanToken, newTower.id, { limit: 50 })).body.sessions).toHaveLength(4);
+		expect((await listSessionsHttp(srv.url, srv.humanToken, newTower.id, { flight_id: "controller" })).body.sessions.map(s => s.kind)).toEqual(["controller"]);
+		const limited = (await listSessionsHttp(srv.url, srv.humanToken, newTower.id, { flight_id: f1.id, limit: 1 })).body;
 		expect(limited.sessions.map(s => s.kind)).toEqual(["listed"]);
 		expect(limited.more).toBe(1);
 		expect(limited.text).toContain("1 more: name a flight or raise the limit");
-		expect(await client.machine.listSessions(newTower.id, { flight: "missing" })).toEqual({
+		const missing = await listSessionsHttp(srv.url, srv.humanToken, newTower.id, { flight_id: "fl_0000000000000000" });
+		expect(missing.status).toBe(200);
+		expect(missing.body).toEqual({
 			sessions: [],
 			more: 0,
-			text: "no earlier session of missing",
+			text: "no earlier session of fl_0000000000000000",
 		});
 	});
 
@@ -145,7 +171,7 @@ describe("GET /api/v1/machine/towers/{tower_id}/sessions", () => {
 		expect((await fetch(`${srv.url}/api/v1/machine/towers/tw_missing/sessions`, { headers: { authorization: `Bearer ${srv.humanToken}` } })).status).toBe(404);
 
 		const otherTower = await client.agents.createTower({ place_key: `${repo}-other`, folder: `${repo}-other`, label: "other" });
-		const f1 = await client.agents.upsertFlight(tower.id, "f1", makeFlight("f1", "Task", "t1", repo));
+		const f1 = await createFlight(srv.url, srv.humanToken, tower.id, makeFlight("f1", "Task", "t1", repo));
 		const ownCtrl = (await mintTokenFile(srv, { role: "controller", tower_id: tower.id, flight_id: null })).token;
 		const otherCtrl = (await mintTokenFile(srv, { role: "controller", tower_id: otherTower.id, flight_id: null })).token;
 		const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: tower.id, flight_id: f1.id })).token;

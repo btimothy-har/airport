@@ -139,6 +139,10 @@ pub async fn get_plan_by_flight(
     Path(flight_id): Path<String>,
     Query(query): Query<ByFlightQuery>,
 ) -> Response {
+    let flight_id = match crate::identifiers::parse_flight_id("flight_id", &flight_id) {
+        Ok(id) => id,
+        Err(e) => return map_err(e),
+    };
     let tower_id = match auth.identity.role {
         TokenRole::Human => query.tower_id.as_deref(),
         TokenRole::Controller | TokenRole::Pilot => auth.identity.tower_id.as_deref(),

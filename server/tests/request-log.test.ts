@@ -88,8 +88,8 @@ function readLogLines(home: string): string[] {
 async function mintToken(url: string, auth: Record<string, string>, payload: Record<string, unknown>): Promise<string> {
 	const reqPayload = { ...payload };
 	if (reqPayload.role === "pilot" && typeof reqPayload.tower_id === "string" && typeof reqPayload.flight_id === "string") {
-		const fl = await fetch(`${url}/api/v1/towers/${reqPayload.tower_id}/flights/${reqPayload.flight_id}`, {
-			method: "PUT",
+		const fl = await fetch(`${url}/api/v1/towers/${reqPayload.tower_id}/flights`, {
+			method: "POST",
 			headers: { ...auth, "content-type": "application/json" },
 			body: JSON.stringify({
 				callsign: reqPayload.flight_id, title: reqPayload.flight_id, charter: "c", terminal: `flight:${reqPayload.flight_id}`, launched: 1000,
@@ -97,7 +97,7 @@ async function mintToken(url: string, auth: Record<string, string>, payload: Rec
 				copy: { kind: "full", path: `/tmp/wt/${reqPayload.flight_id}`, branch: `wt/${reqPayload.flight_id}`, base: "main" },
 			}),
 		});
-		expect(fl.status).toBe(200);
+		expect(fl.status).toBe(201);
 		const flBody = (await fl.json()) as { id: string };
 		reqPayload.flight_id = flBody.id;
 	}

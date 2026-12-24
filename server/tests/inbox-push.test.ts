@@ -246,7 +246,6 @@ describe("pushed controller inbox unread count", () => {
 		const t1 = await createTower(url, humanToken, "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", t1);
 		const pilot = await mintToken(url, humanToken, "pilot", t1, "f1");
-		await putTestFlight(url, humanToken, t1, "f1");
 		const sse = await openSseFrames(`${url}/api/v1/events?tower_id=${t1}&scope=inbox_unread_updated`, ctrl);
 
 		await sendDirectMessage(url, pilot, t1, "controller", "hi");
@@ -346,7 +345,6 @@ describe("pushed controller inbox unread count", () => {
 		const ctrl = await mintToken(first.url, first.humanToken, "controller", t1);
 		const pilot = await mintToken(first.url, first.humanToken, "pilot", t1, "f1");
 		const marker = "SECRET_RESTART_MARKER_7391";
-		await putTestFlight(first.url, first.humanToken, t1, "f1");
 		await sendDirectMessage(first.url, pilot, t1, "controller", `unread ${marker}`);
 		first.proc.kill("SIGTERM");
 		await first.proc.exited;
@@ -399,7 +397,6 @@ describe("pushed controller inbox unread count", () => {
 		const t1 = await createTower(url, humanToken, "/work/p1");
 		const ctrl = await mintToken(url, humanToken, "controller", t1);
 		const pilot = await mintToken(url, humanToken, "pilot", t1, "f1");
-		await putTestFlight(url, humanToken, t1, "f1");
 
 		// Zero unread: connecting controller gets nothing.
 		const sZero = await openSseFrames(`${url}/api/v1/events?tower_id=${t1}&scope=inbox_unread_updated`, ctrl);

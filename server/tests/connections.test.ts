@@ -92,8 +92,8 @@ async function mkTower(url: string, humanTok: string, slug: string): Promise<str
 }
 
 async function mkFlight(url: string, humanTok: string, towerId: string, callsign: string, terminal: string) {
-	const res = await fetch(`${url}/api/v1/towers/${towerId}/flights/${callsign}`, {
-		method: "PUT",
+	const res = await fetch(`${url}/api/v1/towers/${towerId}/flights`, {
+		method: "POST",
 		headers: jsonBearer(humanTok),
 		body: JSON.stringify({
 			callsign, title: callsign, charter: "c", terminal, launched: 1000,
@@ -101,7 +101,7 @@ async function mkFlight(url: string, humanTok: string, towerId: string, callsign
 			copy: { kind: "full", path: `/work/${towerId}/wt-${callsign}`, branch: `wt/${callsign}`, base: "main" },
 		}),
 	});
-	expect(res.status).toBe(200);
+	expect(res.status).toBe(201);
 	const { id } = (await res.json()) as { id: string };
 	return id;
 }

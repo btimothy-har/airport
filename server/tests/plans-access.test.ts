@@ -77,18 +77,21 @@ async function setupWorld() {
 	const ctrl1 = await mint({ role: "controller", tower_id: t1 });
 	const ctrl2 = await mint({ role: "controller", tower_id: t2 });
 
-	const putFlight = async (tower: string, tok: string, id: string, terminal: string, wt: string) => {
-		const res = await fetch(`${url}/api/v1/towers/${tower}/flights/${id}`, {
-			method: "PUT",
-			headers: { ...bearer(tok), "content-type": "application/json" },
-			body: JSON.stringify({
-				callsign: id, title: id, charter: "work",
-				repo: { key: "/repo/one", label: "repo", main: "/repo/one", folder: null },
-				effort: "med", terminal, launched: 1000,
-				copy: { kind: "full", path: wt, branch: `wt/${id}`, base: "main" },
-			}),
-		});
-		expect(res.status).toBe(200);
+	const putFlight = async (tower: string, tok: string, id: string, terminal: string, wt: string, flightId?: string) => {
+		const res = await fetch(
+			flightId ? `${url}/api/v1/towers/${tower}/flights/${flightId}` : `${url}/api/v1/towers/${tower}/flights`,
+			{
+				method: flightId ? "PUT" : "POST",
+				headers: { ...bearer(tok), "content-type": "application/json" },
+				body: JSON.stringify({
+					callsign: id, title: id, charter: "work",
+					repo: { key: "/repo/one", label: "repo", main: "/repo/one", folder: null },
+					effort: "med", terminal, launched: 1000,
+					copy: { kind: "full", path: wt, branch: `wt/${id}`, base: "main" },
+				}),
+			},
+		);
+		expect(res.status).toBe(flightId ? 200 : 201);
 		const body = (await res.json()) as { id: string };
 		return body.id;
 	};
@@ -141,7 +144,7 @@ describe("plan access, session ownership, and SSE isolation", () => {
 		});
 
 		const pilot1Restarted = await mint({ role: "pilot", tower_id: t1, flight_id: f1Id, terminal_key: "term-f1b" });
-		await putFlight(t1, ctrl1, "f1", "term-f1b", "/wt/f1");
+		await putFlight(t1, ctrl1, "f1", "term-f1b", "/wt/f1", f1Id);
 		const restarted = await fetch(`${url}/api/v1/towers/${t1}/sessions`, {
 			method: "POST",
 			headers: { ...bearer(pilot1Restarted), "content-type": "application/json" },

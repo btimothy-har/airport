@@ -305,13 +305,11 @@ pub async fn handle_new_flight(
             &minted_flight_id,
             &draft,
             spec,
-            move |next| match crate::agents::flights::upsert::upsert_flight_with_id(
+            move |next| match crate::agents::flights::upsert::create_flight(
                 &store_cb,
                 &events_cb,
                 &tower_id_cb,
-                next.callsign.as_str(),
                 next.clone(),
-                Some("none"),
                 Some(fid_cb),
             ) {
                 Ok(saved) => {
@@ -339,7 +337,7 @@ pub async fn handle_new_flight(
                     .unwrap()
                     .take()
                     .expect("record ran before launch_flight returned Ok");
-                let text = format!("started {id} · {title} as {address}");
+                let text = format!("started {id} ({}) · {title} as {address}", flight.id);
                 (
                     StatusCode::CREATED,
                     Json(NewFlightResponse { flight, text }),

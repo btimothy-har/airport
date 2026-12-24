@@ -324,7 +324,7 @@ mod tests {
         let good = create_flight_plan(
             &store,
             &events_tx,
-            sample_flight_req("f-good", vec![]),
+            sample_flight_req("fl_00000000000000a1", vec![]),
             good_owner,
             false,
             |_| true,
@@ -333,7 +333,7 @@ mod tests {
         let bad = create_flight_plan(
             &store,
             &events_tx,
-            sample_flight_req("f-bad", vec![]),
+            sample_flight_req("fl_00000000000000a2", vec![]),
             bad_owner,
             false,
             |_| true,
@@ -350,13 +350,22 @@ mod tests {
             })
             .expect("corrupt objectives_json column");
 
-        let err = get_plan_by_flight(&store, Some("t1"), "f-bad").unwrap_err();
+        let err = get_plan_by_flight(
+            &store,
+            Some("t1"),
+            &airport_protocol::FlightId::new("fl_00000000000000a2"),
+        )
+        .unwrap_err();
         assert!(matches!(err, StoreError::Internal(msg) if msg.contains("JSON")));
         assert!(get_plan(&store, bad.id).is_err());
 
-        let read_good = get_plan_by_flight(&store, Some("t1"), "f-good")
-            .expect("good flight read succeeds")
-            .expect("good plan exists");
+        let read_good = get_plan_by_flight(
+            &store,
+            Some("t1"),
+            &airport_protocol::FlightId::new("fl_00000000000000a1"),
+        )
+        .expect("good flight read succeeds")
+        .expect("good plan exists");
         assert_eq!(read_good.plan.id, good.id);
     }
 }

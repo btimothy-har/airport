@@ -105,6 +105,8 @@ pub enum MachineSessionKind {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct MachineSessionEntry {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flight_id: Option<FlightId>,
     pub kind: MachineSessionKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -236,6 +238,7 @@ mod tests {
 
         let entry = MachineSessionEntry {
             name: "falcon-10".into(),
+            flight_id: None,
             kind: MachineSessionKind::Earlier,
             title: None,
             tower_id: "tw_0123456789abcdef".into(),

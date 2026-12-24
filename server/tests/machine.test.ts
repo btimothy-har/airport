@@ -47,8 +47,8 @@ describe("machine routes authorization and 501 stubs", () => {
 			return ((await r.json()) as { id: string }).id;
 		};
 		const mkFlight = async (towerId: string, callsign: string, terminal: string) => {
-			const r = await fetch(`${srv.url}/api/v1/towers/${towerId}/flights/${callsign}`, {
-				method: "PUT",
+			const r = await fetch(`${srv.url}/api/v1/towers/${towerId}/flights`, {
+				method: "POST",
 				headers: { authorization: `Bearer ${srv.humanToken}`, "content-type": "application/json" },
 				body: JSON.stringify({
 					callsign, title: callsign, charter: "c", terminal, launched: 1000,
@@ -56,7 +56,7 @@ describe("machine routes authorization and 501 stubs", () => {
 					copy: { kind: "full", path: `/work/${towerId}/wt-${callsign}`, branch: `wt/${callsign}`, base: "main" },
 				}),
 			});
-			expect(r.status).toBe(200);
+			expect(r.status).toBe(201);
 			const body = (await r.json()) as { id: string };
 			return body.id;
 		};

@@ -30,8 +30,8 @@ describe("identity fields on the wire", () => {
 		const towerId = ((await tRes.json()) as { id: string }).id;
 		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: towerId })).token;
 
-		const fRes = await fetch(`${url}/api/v1/towers/${towerId}/flights/hawk-3`, {
-			method: "PUT",
+		const fRes = await fetch(`${url}/api/v1/towers/${towerId}/flights`, {
+			method: "POST",
 			headers: { ...bearer(human), "content-type": "application/json" },
 			body: JSON.stringify({
 				callsign: "hawk-3",
@@ -43,7 +43,7 @@ describe("identity fields on the wire", () => {
 				copy: { kind: "full", path: "/work/wt-hawk", branch: "wt/hawk-3", base: "main" },
 			}),
 		});
-		expect(fRes.status).toBe(200);
+		expect(fRes.status).toBe(201);
 		const flightId = ((await fRes.json()) as { id: string }).id;
 		const pilot = (await mintTokenFile(srv, { role: "pilot", tower_id: towerId, flight_id: flightId })).token;
 

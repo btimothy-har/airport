@@ -106,6 +106,21 @@ pub fn is_flight_id_shape(raw: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// Validates that `raw` is a server-minted `FlightId` (`fl_` + 16 lowercase hex chars),
+/// returning `StoreError::BadRequest` otherwise (including when a callsign is supplied).
+pub fn parse_flight_id(
+    field: &str,
+    raw: &str,
+) -> Result<airport_protocol::FlightId, crate::store::StoreError> {
+    if is_flight_id_shape(raw) {
+        Ok(airport_protocol::FlightId::new(raw))
+    } else {
+        Err(crate::store::StoreError::BadRequest(format!(
+            "{field} '{raw}' must be a flight id (fl_<16 hex>)"
+        )))
+    }
+}
+
 /// Mints a globally unique agent identity (`ag_` + 16 lowercase hex digits).
 pub fn mint_agent_id() -> Result<airport_protocol::AgentId, crate::store::StoreError> {
     let mut bytes = [0u8; 8];

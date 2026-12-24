@@ -89,8 +89,8 @@ export async function mintPilot(
 	ompSessionId: string | null = null,
 ): Promise<{ token: string; key: string; flightId: string }> {
 	const key = `${towerId}/${flightId}@${terminalKey}`;
-	const putFlight = await fetch(`${srv.url}/api/v1/towers/${towerId}/flights/${encodeURIComponent(flightId)}`, {
-		method: "PUT",
+	const putFlight = await fetch(`${srv.url}/api/v1/towers/${towerId}/flights`, {
+		method: "POST",
 		headers: { ...bearer(srv.humanToken), "content-type": "application/json" },
 		body: JSON.stringify({
 			callsign: flightId,
@@ -102,7 +102,7 @@ export async function mintPilot(
 			copy: { kind: "full", path: `/tmp/wt-${flightId}`, branch: `wt/${flightId}`, base: "main" },
 		}),
 	});
-	expect(putFlight.status).toBe(200);
+	expect(putFlight.status).toBe(201);
 	const fl = (await putFlight.json()) as { id: string };
 	const minted = await mintTokenFile(srv, {
 		role: "pilot",

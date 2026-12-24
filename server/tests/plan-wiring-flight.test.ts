@@ -54,9 +54,9 @@ describe("a flight plan when its flight is closed or started again", () => {
 		const checksDir = path.join(ctx.home, "plan-checks");
 		expect(fs.readdirSync(checksDir)).toContain(`p${planId}-a-l1.patch`);
 
-		expect((await api(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/flights/owl-1/close`)).status).toBe(200);
+		expect((await api(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/flights/${ctx.flightId}/close`)).status).toBe(200);
 
-		const plan = (await api<Plan>(ctx.srv, ctx.ctrl, "GET", "/api/v1/plans/by-flight/owl-1")).body;
+		const plan = (await api<Plan>(ctx.srv, ctx.ctrl, "GET", `/api/v1/plans/by-flight/${ctx.flightId}`)).body;
 		expect(plan.state).toBe("ended");
 		expect(plan.ended).toEqual({ by: "program", reason: "the flight was closed" });
 		expect((await end).status).toBe(409);
@@ -65,21 +65,21 @@ describe("a flight plan when its flight is closed or started again", () => {
 		expect(ctx.herdr.removed).toContain(checker);
 		expect(fs.readdirSync(checksDir)).toEqual([]);
 
-		const nextFl = await api<{ id: string }>(ctx.srv, ctx.ctrl, "PUT", `/api/v1/towers/${ctx.towerId}/flights/owl-1`, {
+		const nextFl = await api<{ id: string }>(ctx.srv, ctx.ctrl, "POST", `/api/v1/towers/${ctx.towerId}/flights`, {
 			callsign: "owl-1", title: "owl-1", charter: "work",
 			repo: { key: ctx.repo, label: "repo", main: ctx.repo, folder: null },
 			effort: "med", terminal: "t2", launched: Date.now(),
 			copy: { kind: "full", path: ctx.wt, branch: "wt/owl-1", base: "main" },
 		});
-		expect(nextFl.status).toBe(200);
+		expect(nextFl.status).toBe(201);
 		const nextPilot = (await mintTokenFile(ctx.srv, { role: "pilot", tower_id: ctx.towerId, flight_id: nextFl.body.id })).token;
 		expect((await api(ctx.srv, nextPilot, "POST", "/api/v1/plans/flight", onePlan(nextFl.body.id))).status).toBe(201);
 	});
 
 	test.each([
-		["closing it", "POST", "/api/v1/machine/towers/TOWER/flights/owl-1/close", "active"],
-		["deleting its record", "DELETE", "/api/v1/towers/TOWER/flights/owl-1", "active"],
-		["closing it", "POST", "/api/v1/machine/towers/TOWER/flights/owl-1/close", "held"],
+		["closing it", "POST", "/api/v1/machine/towers/TOWER/flights/FLIGHT/close", "active"],
+		["deleting its record", "DELETE", "/api/v1/towers/TOWER/flights/FLIGHT", "active"],
+		["closing it", "POST", "/api/v1/machine/towers/TOWER/flights/FLIGHT/close", "held"],
 	])("%s ends the flight's plan and removes its files between checks: %s %s, plan %s", async (_case, method, route, state) => {
 		const ctx = await setupFlight(({ resultFile, finish }) => {
 			fs.writeFileSync(resultFile, JSON.stringify({ summary: "One fault", items: [{ kind: "blocking", title: "Fault", evidence: "seen" }] }));
@@ -94,13 +94,13 @@ describe("a flight plan when its flight is closed or started again", () => {
 			})).status).toBe(200);
 			await api(ctx.srv, ctx.pilot, "POST", `/api/v1/plans/${planId}/steps/a/end`, { result: "a" });
 		}
-		expect((await api<Plan>(ctx.srv, ctx.pilot, "GET", "/api/v1/plans/by-flight/owl-1")).body.state).toBe(state as Plan["state"]);
+		expect((await api<Plan>(ctx.srv, ctx.pilot, "GET", `/api/v1/plans/by-flight/${ctx.flightId}`)).body.state).toBe(state as Plan["state"]);
 		const checksDir = path.join(ctx.home, "plan-checks");
 		expect(fs.readdirSync(checksDir)).not.toEqual([]);
 
-		expect((await api(ctx.srv, ctx.ctrl, method, route.replace("TOWER", ctx.towerId))).status).toBeLessThan(300);
+		expect((await api(ctx.srv, ctx.ctrl, method, route.replace("TOWER", ctx.towerId).replace("FLIGHT", ctx.flightId))).status).toBeLessThan(300);
 
-		const plan = (await api<Plan>(ctx.srv, ctx.ctrl, "GET", "/api/v1/plans/by-flight/owl-1")).body;
+		const plan = (await api<Plan>(ctx.srv, ctx.ctrl, "GET", `/api/v1/plans/by-flight/${ctx.flightId}`)).body;
 		expect(plan.ended).toEqual({ by: "program", reason: "the flight was closed" });
 		expect(fs.readdirSync(checksDir)).toEqual([]);
 	});
@@ -223,7 +223,7 @@ describe("a flight plan when its flight is closed or started again", () => {
 			expect((await api(ctx.srv, ctx.pilot, "POST", `/api/v1/deliveries/${result.id}/claim`)).status).toBe(200);
 		}
 
-		const started = await api<StartFlightResponse>(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/flights/owl-1/start`);
+		const started = await api<StartFlightResponse>(ctx.srv, ctx.ctrl, "POST", `/api/v1/machine/towers/${ctx.towerId}/flights/${ctx.flightId}/start`);
 		expect(started.status).toBe(200);
 		const terminal = started.body.flight.terminal;
 		expect(terminal).not.toBe("t1");
