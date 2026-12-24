@@ -96,7 +96,7 @@ describe("direct messages logging, long controller messages, and SSE", () => {
 			const db = new Database(path.join(home, "airport.db"), { readonly: true });
 			const rows = db
 				.query<{ id: number; tower_id: string; sender_kind: string; sender_agent_id: string | null; recipient_agent_id: string; text: string }, [string]>(
-					"SELECT id, tower_id, sender_kind, sender_agent_id, recipient_agent_id, text FROM messages WHERE tower_id = ? ORDER BY id ASC",
+					"SELECT m.id, ra.tower_id, m.sender_kind, m.sender_agent_id, m.recipient_agent_id, m.text FROM messages m JOIN agents ra ON ra.id = m.recipient_agent_id WHERE ra.tower_id = ? ORDER BY m.id ASC",
 				)
 				.all(towerId);
 			db.close();
@@ -148,7 +148,7 @@ describe("direct messages logging, long controller messages, and SSE", () => {
 		const db = new Database(path.join(home, "airport.db"), { readonly: true });
 		const rows = db
 			.query<{ sender_kind: string; sender_agent_id: string | null; recipient_agent_id: string; text: string }, [string]>(
-				"SELECT sender_kind, sender_agent_id, recipient_agent_id, text FROM messages WHERE tower_id = ?",
+				"SELECT m.sender_kind, m.sender_agent_id, m.recipient_agent_id, m.text FROM messages m JOIN agents ra ON ra.id = m.recipient_agent_id WHERE ra.tower_id = ?",
 			)
 			.all(towerId);
 		db.close();
