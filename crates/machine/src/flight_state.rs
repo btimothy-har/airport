@@ -121,9 +121,9 @@ pub fn may_take(taker: &str, holder: &str, flights: &[&str]) -> bool {
     holder.starts_with(&taker[..=slash]) && !flights.contains(&flight_of_session(holder))
 }
 
-fn may_have_arrived_message(flight_id: &str) -> String {
+fn may_have_arrived_message(flight_label: &str) -> String {
     format!(
-        "flight {flight_id} took the message but did not confirm it: it may have arrived; check its status before you send it again"
+        "flight {flight_label} took the message but did not confirm it: it may have arrived; check its status before you send it again"
     )
 }
 
@@ -136,7 +136,7 @@ pub fn is_delivered(outcome: Option<WaitOutcome>) -> bool {
 
 pub fn wait_outcome_error(
     outcome: Option<WaitOutcome>,
-    flight_id: &str,
+    flight_label: &str,
     from_flight: bool,
 ) -> Result<(), String> {
     if is_delivered(outcome) {
@@ -149,13 +149,13 @@ pub fn wait_outcome_error(
     };
     match outcome {
         Some(WaitOutcome::Withdrawn) => Err(format!(
-            "flight {flight_id} did not take the message within {} s: it was withdrawn and will not arrive; {tail}",
+            "flight {flight_label} did not take the message within {} s: it was withdrawn and will not arrive; {tail}",
             DELIVERY_MS / 1000
         )),
         Some(WaitOutcome::Failed) => Err(format!(
-            "flight {flight_id}'s session could not take the message: not delivered; {tail}"
+            "flight {flight_label}'s session could not take the message: not delivered; {tail}"
         )),
-        _ => Err(may_have_arrived_message(flight_id)),
+        _ => Err(may_have_arrived_message(flight_label)),
     }
 }
 

@@ -200,7 +200,7 @@ pub(super) fn ticket_state(
             c.query_row(
                 "SELECT t.state,
                         CASE t.holder_kind
-                            WHEN 'flight' THEN hf.tower_id || '/' || hf.callsign || '@' || COALESCE(hast.terminal, '')
+                            WHEN 'flight' THEN hf.tower_id || '/' || hf.callsign || '@' || hast.terminal
                             ELSE NULL
                         END,
                         aast.terminal

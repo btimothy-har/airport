@@ -148,7 +148,7 @@ pub(super) fn close_failed_new_flight(
             created.terminal
         ));
     }
-    match crate::agents::flights::close_store::settle_and_delete_flight(
+    match crate::agents::flights::close_store::settle_and_close_flight(
         &state.store,
         tower_id,
         &created.id,
