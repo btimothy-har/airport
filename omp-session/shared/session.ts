@@ -31,6 +31,8 @@ export interface AirportSession {
 	runId: string;
 	/** Server-assigned agent id returned by session registration. */
 	agentId?: string;
+	/** Server-assigned session row id (`run_...`) returned by session registration. */
+	sessionId?: string;
 	value: (name: string) => string;
 	store: SessionStore;
 	needTower: () => Promise<Tower>;

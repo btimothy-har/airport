@@ -81,7 +81,7 @@ export interface SessionStore {
 	registerSession(
 		space: string,
 		row: { agentId?: string; terminal?: string; runId?: string; ompSessionId?: string; worktree?: string; transcriptPath?: string },
-	): Promise<string>;
+	): Promise<{ agentId: string; sessionId: string }>;
 	sessionRow(space: string, agentId: string): Promise<SessionRow | undefined>;
 	claimFolder(space: string): Promise<void>;
 	towerStatus(space: string, opts?: { signal?: AbortSignal }): Promise<TowerStatusResponse>;
