@@ -433,7 +433,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 		expect(noWait.body.delivery_id).toBeNull();
 	});
 
-	test("withdrawing assignment blocks pilot claim and same-flight holder takeover with 403 until re-assigned, and seen_holder/closed guards hold", async () => {
+	test("withdrawing assignment blocks pilot claim and same-flight holder takeover with 403 until re-assigned, and seen_holding_flight_id/closed guards hold", async () => {
 		const w = await setupWorld();
 		const t1 = await mkTicket(w.url, w.ctrl1, { title: "Withdraw test" });
 		const t2 = await mkTicket(w.url, w.ctrl1, { title: "Closed test" });
@@ -481,7 +481,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			sse.close();
 		}
 
-		// Assigning to holder's own terminal without seen_holder succeeds; mismatch returns recorded: false.
+		// Assigning to holder's own flight without seen_holding_flight_id succeeds; mismatch returns recorded: false.
 		const sameTerm = await api<AssignTicketResponse>(
 			w.url,
 			`/api/v1/tickets/${t1.id}/assignment`,
@@ -498,7 +498,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			`/api/v1/tickets/${t1.id}/assignment`,
 			"PUT",
 			bearer(w.ctrl1),
-			{ flight_id: w.f2Id, seen_holder: null },
+			{ flight_id: w.f2Id, seen_holding_flight_id: null },
 		);
 		expect(mismatch.status).toBe(200);
 		expect(mismatch.body.recorded).toBe(false);
@@ -510,7 +510,7 @@ describe("tickets metadata, assignment, labels, and filters HTTP behaviour", () 
 			`/api/v1/tickets/${t1.id}/assignment`,
 			"PUT",
 			bearer(w.ctrl1),
-			{ flight_id: w.f2Id, seen_holder: `${w.t1}/f1@term1` },
+			{ flight_id: w.f2Id, seen_holding_flight_id: w.f1Id },
 		);
 		expect(handoff.status).toBe(200);
 		expect(handoff.body.recorded).toBe(true);

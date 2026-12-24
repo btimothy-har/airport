@@ -128,7 +128,7 @@ describe("tickets holder, assignee, and withdrawals by flight and agent id", () 
 		// Assign to a different flight f2, then release-all f1: ticket returns to ready and preserves f2's assignment.
 		const asg = await api<AssignTicketResponse>(w.url, `/api/v1/tickets/${tk.id}/assignment`, "PUT", bearer(w.ctrl1), {
 			flight_id: f2Id,
-			seen_holder: `${w.t1}/f1@term1`,
+			seen_holding_flight_id: f1Id,
 		});
 		expect(asg.status).toBe(200);
 		expect(asg.body.recorded).toBe(true);
@@ -148,7 +148,7 @@ describe("tickets holder, assignee, and withdrawals by flight and agent id", () 
 			(
 				await api(w.url, `/api/v1/tickets/${tk.id}/assignment`, "PUT", bearer(w.ctrl1), {
 					flight_id: f1Id,
-					seen_holder: `${w.t1}/f2@term2`,
+					seen_holding_flight_id: f2Id,
 				})
 			).status,
 		).toBe(200);

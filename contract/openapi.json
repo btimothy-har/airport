@@ -5336,10 +5336,34 @@
           "flight_id": {
             "$ref": "#/components/schemas/FlightId"
           },
-          "seen_holder": {
-            "type": [
-              "string",
-              "null"
+          "seen_holder_kind": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HolderKind"
+              }
+            ]
+          },
+          "seen_holding_agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
+          "seen_holding_flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
             ]
           },
           "text": {
@@ -6005,6 +6029,75 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "ControllerCheckoutErrorKind": {
+        "type": "string",
+        "enum": [
+          "fetch_failed",
+          "no_default_branch",
+          "checkout_unreadable"
+        ]
+      },
+      "ControllerCheckoutUpdatedData": {
+        "type": "object",
+        "required": [
+          "tower_id",
+          "checkout_path",
+          "ahead",
+          "behind",
+          "seq"
+        ],
+        "properties": {
+          "ahead": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "behind": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checkout_path": {
+            "type": "string"
+          },
+          "error_kind": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ControllerCheckoutErrorKind"
+              }
+            ]
+          },
+          "head": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tower_id": {
+            "type": "string"
           }
         }
       },
@@ -6908,6 +7001,7 @@
           "plan_updated",
           "session_presence_updated",
           "inbox_unread_updated",
+          "controller_checkout_updated",
           "resync"
         ]
       },
@@ -7190,6 +7284,14 @@
             "type": "string"
           }
         }
+      },
+      "HolderKind": {
+        "type": "string",
+        "enum": [
+          "flight",
+          "controller",
+          "human"
+        ]
       },
       "InboxCondition": {
         "type": "string",
@@ -9431,6 +9533,9 @@
             "$ref": "#/components/schemas/InboxUnreadEventData"
           },
           {
+            "$ref": "#/components/schemas/ControllerCheckoutUpdatedData"
+          },
+          {
             "$ref": "#/components/schemas/ResyncData"
           }
         ]
@@ -9810,6 +9915,26 @@
               "null"
             ]
           },
+          "holder_kind": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HolderKind"
+              }
+            ]
+          },
+          "holding_agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
           "holding_flight_id": {
             "oneOf": [
               {
@@ -10143,6 +10268,16 @@
           },
           "author": {
             "type": "string"
+          },
+          "author_agent_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AgentId"
+              }
+            ]
           },
           "author_flight_id": {
             "oneOf": [

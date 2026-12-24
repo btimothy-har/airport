@@ -175,6 +175,16 @@ impl ConnectionRegistry {
         out.sort_by_key(|c| (c.connected_at, c.connection_id));
         out
     }
+
+    pub fn connected_controller_towers(&self) -> HashSet<String> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner
+            .entries
+            .values()
+            .filter(|e| e.record.role == crate::auth::TokenRole::Controller)
+            .filter_map(|e| e.record.tower_id.clone())
+            .collect()
+    }
 }
 
 #[cfg(test)]

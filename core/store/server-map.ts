@@ -67,6 +67,8 @@ export function toTicket(t: ServerTicket): Ticket {
 		rank: t.rank ?? null,
 		filedBy: t.filed_by,
 		holder: t.holder ?? null,
+		...(t.holding_flight_id ? { holdingFlightId: t.holding_flight_id } : {}),
+		...(t.holding_agent_id ? { holdingAgentId: t.holding_agent_id } : {}),
 		claimedAt: t.claimed_at ?? null,
 		branch: t.branch ?? null,
 		pull: t.pull ?? null,

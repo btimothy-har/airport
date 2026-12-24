@@ -15,22 +15,30 @@ export function labelsInUseText(labels: LabelInUse[]): string {
 	return [`Labels in use: ${shown.map(({ name, colour, open }) => `${name} (${colour}, ${open} open)`).join(", ")}`, moreText(labels.length - shown.length)].filter(Boolean).join(" ");
 }
 
-/** A holder as the tool shows it: a session of a listed flight of this tower as `<callsign> · <title>`, any other name whole, with `(you)` on the session's own claim before any title, so agent text never follows the marker. */
-export function holderLabel(holder: string, self: string, space: string, flights: readonly TitledFlight[]): string {
-	const flight = flightOfHolder(holder, space, flights);
-	const you = holder === self ? " (you)" : "";
-	return flight ? `${flight.id}${you} · ${flight.title}` : `${holder}${you}`;
+export type TicketHolder = Pick<Ticket, "holder" | "holdingFlightId" | "holdingAgentId">;
+export type SelfIdentity = { flightId?: string; agentId?: string };
+
+/** Whether `ticket` is held by `self`, matched by server flight id or agent id without parsing `ticket.holder`. */
+export const isSelfHolder = (ticket: TicketHolder, self: SelfIdentity): boolean =>
+	(self.flightId !== undefined && ticket.holdingFlightId === self.flightId) ||
+	(self.agentId !== undefined && ticket.holdingAgentId === self.agentId);
+
+/** A holder as the tool shows it: a listed flight of this tower as `<callsign> · <title>`, any other name whole, with `(you)` on the session's own claim before any title, so agent text never follows the marker. */
+export function holderLabel(ticket: TicketHolder, self: SelfIdentity, flights: readonly TitledFlight[]): string {
+	const flight = flightOfHolder(ticket.holdingFlightId, flights);
+	const you = isSelfHolder(ticket, self) ? " (you)" : "";
+	return flight ? `${flight.id}${you} · ${flight.title}` : `${ticket.holder}${you}`;
 }
 
 /** `holder` words a holder: see `holderLabel`. */
-function ticketLine(ticket: ListedTicket, indent: string, parentNotListed: boolean, holder: (name: string) => string): string {
-	const facts = [parentNotListed && `under #${ticket.parent}`, ticket.labels && labelsText(ticket.labels), ticket.openAfter && waitsForText(ticket.openAfter), ticket.holder && `held by ${holder(ticket.holder)}`, ticket.branch && `branch ${ticket.branch}`, ticket.pull, ticket.latest.type === "note" ? "last: note" : ticket.latest.kind !== "filed" && `last: ${ticket.latest.kind}`];
+function ticketLine(ticket: ListedTicket, indent: string, parentNotListed: boolean, holder: (ticket: TicketHolder) => string): string {
+	const facts = [parentNotListed && `under #${ticket.parent}`, ticket.labels && labelsText(ticket.labels), ticket.openAfter && waitsForText(ticket.openAfter), ticket.holder && `held by ${holder(ticket)}`, ticket.branch && `branch ${ticket.branch}`, ticket.pull, ticket.latest.type === "note" ? "last: note" : ticket.latest.kind !== "filed" && `last: ${ticket.latest.kind}`];
 	const counts = ticket.under ? ` (${ticket.under.closed} of ${ticket.under.all} under it closed)` : "";
 	return `${indent}#${ticket.id} [${ticket.state}] ${ticket.title}${facts.filter(Boolean).map(fact => ` · ${fact}`).join("")}${counts}`;
 }
 
 /** The lines of one listing: a ticket under a parent that is listed too is shown below it, indented. */
-export function listingLines(shown: ListedTicket[], holder: (name: string) => string): string[] {
+export function listingLines(shown: ListedTicket[], holder: (ticket: TicketHolder) => string): string[] {
 	const listed = new Set(shown.map(item => item.id));
 	const line = (item: ListedTicket, indent: string): string => ticketLine(item, indent, item.parent !== undefined && !listed.has(item.parent), holder);
 	return shown
@@ -49,11 +57,11 @@ function uniqueLinks(links: readonly TicketLink[], kind: TicketLinkKind): string
 }
 
 /** The first line names a holder by its session name, as the program wrote it; a flight's title is agent text, so `holder`'s `<callsign> · <title>` goes in its own line below the marking line, only when it differs. */
-export function ticketText(ticket: Ticket & { notes: Note[]; log: LogEntry[]; links: TicketLink[]; children: TicketRef[]; above?: TicketRef; after: WaitRef[]; labels: Label[] }, self: string, holder: (name: string) => string): string {
+export function ticketText(ticket: Ticket & { notes: Note[]; log: LogEntry[]; links: TicketLink[]; children: TicketRef[]; above?: TicketRef; after: WaitRef[]; labels: Label[] }, self: SelfIdentity, holder: (ticket: TicketHolder) => string): string {
 	const quoted = (text: string): string[] => linesOf(text).map(line => `| ${line}`);
-	const named = ticket.holder && `${ticket.holder}${ticket.holder === self ? " (you)" : ""}`;
+	const named = ticket.holder && `${ticket.holder}${isSelfHolder(ticket, self) ? " (you)" : ""}`;
 	const facts = [named && `held by ${named}`, ticket.closedAs && `closed as ${ticket.closedAs}`];
-	const titled = ticket.holder && holder(ticket.holder);
+	const titled = ticket.holder && holder(ticket);
 	return [
 		`Ticket #${ticket.id} [${ticket.state}] in ${ticket.repoLabel}, filed by ${ticket.filedBy}${facts.filter(Boolean).map(fact => ` · ${fact}`).join("")}`,
 		AGENT_TEXT_MARK,

@@ -65,6 +65,7 @@ pub enum EventType {
     PlanUpdated,
     SessionPresenceUpdated,
     InboxUnreadUpdated,
+    ControllerCheckoutUpdated,
     Resync,
 }
 
@@ -87,6 +88,7 @@ impl EventType {
             Self::PlanUpdated => "plan_updated",
             Self::SessionPresenceUpdated => "session_presence_updated",
             Self::InboxUnreadUpdated => "inbox_unread_updated",
+            Self::ControllerCheckoutUpdated => "controller_checkout_updated",
             Self::Resync => "resync",
         }
     }
@@ -109,6 +111,7 @@ impl EventType {
             "plan_updated" => Some(Self::PlanUpdated),
             "session_presence_updated" => Some(Self::SessionPresenceUpdated),
             "inbox_unread_updated" => Some(Self::InboxUnreadUpdated),
+            "controller_checkout_updated" => Some(Self::ControllerCheckoutUpdated),
             "resync" => Some(Self::Resync),
             _ => None,
         }
@@ -170,6 +173,7 @@ pub enum ServerEventData {
     PlanUpdated(PlanEventData),
     SessionPresenceUpdated(SessionPresenceEventData),
     InboxUnreadUpdated(InboxUnreadEventData),
+    ControllerCheckoutUpdated(ControllerCheckoutUpdatedData),
     Resync(ResyncData),
 }
 
@@ -217,6 +221,9 @@ pub fn parse_server_event_data(
         }
         EventType::InboxUnreadUpdated => {
             ServerEventData::InboxUnreadUpdated(serde_json::from_str(raw)?)
+        }
+        EventType::ControllerCheckoutUpdated => {
+            ServerEventData::ControllerCheckoutUpdated(serde_json::from_str(raw)?)
         }
         EventType::Resync => ServerEventData::Resync(serde_json::from_str(raw)?),
     })
@@ -380,6 +387,34 @@ mod tests {
                     updates: 1,
                     messages: 1,
                     conditions: 1,
+                }),
+            ),
+            (
+                EventType::ControllerCheckoutUpdated,
+                ServerEventData::ControllerCheckoutUpdated(ControllerCheckoutUpdatedData {
+                    tower_id: "tw_0000000000000001".into(),
+                    checkout_path: "/work/app/controller-tw_0000000000000001".into(),
+                    branch: Some("main".into()),
+                    head: Some("1111111111111111111111111111111111111111".into()),
+                    target: Some("2222222222222222222222222222222222222222".into()),
+                    ahead: 0,
+                    behind: 2,
+                    error_kind: None,
+                    seq: 1,
+                }),
+            ),
+            (
+                EventType::ControllerCheckoutUpdated,
+                ServerEventData::ControllerCheckoutUpdated(ControllerCheckoutUpdatedData {
+                    tower_id: "tw_0000000000000001".into(),
+                    checkout_path: "/work/app/controller-tw_0000000000000001".into(),
+                    branch: None,
+                    head: Some("1111111111111111111111111111111111111111".into()),
+                    target: None,
+                    ahead: 0,
+                    behind: 0,
+                    error_kind: Some(ControllerCheckoutErrorKind::FetchFailed),
+                    seq: 2,
                 }),
             ),
             (

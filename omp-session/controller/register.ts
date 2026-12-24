@@ -34,8 +34,7 @@ function withoutLines(text: string, lines: Set<string>): string {
 }
 
 export function registerController(s: AirportSession): void {
-	const { pi, space, self, terminal, store } = s;
-	const ctrlTerminal = terminal || self;
+	const { pi, space, terminal, store } = s;
 	let registered = false;
 	let ended = false;
 	let runEnded = false;
@@ -53,13 +52,14 @@ export function registerController(s: AirportSession): void {
 			const id = ctx.sessionManager.getSessionId();
 			if (!registered || identified !== id) {
 				const transcriptPath = ctx.sessionManager.getSessionFile?.()?.trim() || undefined;
-				const agentId = await store.registerSession(space, {
-					terminal: ctrlTerminal,
+				const { agentId, sessionId } = await store.registerSession(space, {
+					...(terminal ? { terminal } : {}),
 					runId: s.runId,
 					...(id ? { ompSessionId: id } : {}),
 					...(transcriptPath ? { transcriptPath } : {}),
 				});
 				if (agentId) s.agentId = agentId;
+				if (sessionId) s.sessionId = sessionId;
 				registered = true;
 				identified = id;
 			}

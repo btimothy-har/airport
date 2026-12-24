@@ -1103,7 +1103,9 @@ export interface components {
         };
         AssignTicketRequest: {
             flight_id: components["schemas"]["FlightId"];
-            seen_holder?: string | null;
+            seen_holder_kind?: null | components["schemas"]["HolderKind"];
+            seen_holding_agent_id?: null | components["schemas"]["AgentId"];
+            seen_holding_flight_id?: null | components["schemas"]["FlightId"];
             text?: string | null;
         };
         AssignTicketResponse: {
@@ -1245,6 +1247,22 @@ export interface components {
             terminal_key?: string | null;
             token_id: string;
             tower_id?: string | null;
+        };
+        /** @enum {string} */
+        ControllerCheckoutErrorKind: "fetch_failed" | "no_default_branch" | "checkout_unreadable";
+        ControllerCheckoutUpdatedData: {
+            /** Format: int32 */
+            ahead: number;
+            /** Format: int32 */
+            behind: number;
+            branch?: string | null;
+            checkout_path: string;
+            error_kind?: null | components["schemas"]["ControllerCheckoutErrorKind"];
+            head?: string | null;
+            /** Format: int64 */
+            seq: number;
+            target?: string | null;
+            tower_id: string;
         };
         ControllerInboxResponse: {
             conditions: components["schemas"]["InboxConditionEntry"][];
@@ -1438,7 +1456,7 @@ export interface components {
             message: string;
         };
         /** @enum {string} */
-        EventType: "tower_created" | "delivery_created" | "delivery_updated" | "workspace_message" | "workspace_channel_updated" | "workspace_unread" | "ticket_created" | "ticket_updated" | "ticket_metadata_updated" | "ticket_assigned" | "message_created" | "scratchpad_updated" | "flight_updated" | "plan_updated" | "session_presence_updated" | "inbox_unread_updated" | "resync";
+        EventType: "tower_created" | "delivery_created" | "delivery_updated" | "workspace_message" | "workspace_channel_updated" | "workspace_unread" | "ticket_created" | "ticket_updated" | "ticket_metadata_updated" | "ticket_assigned" | "message_created" | "scratchpad_updated" | "flight_updated" | "plan_updated" | "session_presence_updated" | "inbox_unread_updated" | "controller_checkout_updated" | "resync";
         /** @enum {string} */
         FlightCondition: "ended" | "blocked" | "error" | "unregistered" | "held" | "idle";
         /** @enum {string} */
@@ -1510,6 +1528,8 @@ export interface components {
             commit: string;
             status: string;
         };
+        /** @enum {string} */
+        HolderKind: "flight" | "controller" | "human";
         /** @enum {string} */
         InboxCondition: "ended" | "blocked" | "error" | "unregistered" | "held" | "idle";
         InboxConditionEntry: {
@@ -1991,7 +2011,7 @@ export interface components {
             tower_id?: string | null;
             type: components["schemas"]["EventType"];
         };
-        ServerEventData: components["schemas"]["TowerCreatedEventData"] | components["schemas"]["DeliveryCreatedData"] | components["schemas"]["DeliveryUpdatedData"] | components["schemas"]["WorkspaceMessageEventData"] | components["schemas"]["WorkspaceChannelUpdatedData"] | components["schemas"]["WorkspaceUnreadEventData"] | components["schemas"]["TicketCreatedEventData"] | components["schemas"]["TicketUpdatedEventData"] | components["schemas"]["TicketAssignedEventData"] | components["schemas"]["TicketMetadataUpdatedEventData"] | components["schemas"]["MessageEventData"] | components["schemas"]["ScratchpadEventData"] | components["schemas"]["FlightEventData"] | components["schemas"]["PlanEventData"] | components["schemas"]["SessionPresenceEventData"] | components["schemas"]["InboxUnreadEventData"] | components["schemas"]["ResyncData"];
+        ServerEventData: components["schemas"]["TowerCreatedEventData"] | components["schemas"]["DeliveryCreatedData"] | components["schemas"]["DeliveryUpdatedData"] | components["schemas"]["WorkspaceMessageEventData"] | components["schemas"]["WorkspaceChannelUpdatedData"] | components["schemas"]["WorkspaceUnreadEventData"] | components["schemas"]["TicketCreatedEventData"] | components["schemas"]["TicketUpdatedEventData"] | components["schemas"]["TicketAssignedEventData"] | components["schemas"]["TicketMetadataUpdatedEventData"] | components["schemas"]["MessageEventData"] | components["schemas"]["ScratchpadEventData"] | components["schemas"]["FlightEventData"] | components["schemas"]["PlanEventData"] | components["schemas"]["SessionPresenceEventData"] | components["schemas"]["InboxUnreadEventData"] | components["schemas"]["ControllerCheckoutUpdatedData"] | components["schemas"]["ResyncData"];
         /** @enum {string} */
         SessionActivity: "working" | "idle" | "blocked" | "error";
         /** @enum {string} */
@@ -2070,6 +2090,8 @@ export interface components {
             created_at: number;
             filed_by: string;
             holder?: string | null;
+            holder_kind?: null | components["schemas"]["HolderKind"];
+            holding_agent_id?: null | components["schemas"]["AgentId"];
             holding_flight_id?: null | components["schemas"]["FlightId"];
             /** Format: int64 */
             id: number;
@@ -2160,6 +2182,7 @@ export interface components {
             /** Format: int64 */
             at: number;
             author: string;
+            author_agent_id?: null | components["schemas"]["AgentId"];
             author_flight_id?: null | components["schemas"]["FlightId"];
             author_tower_id?: string | null;
             closed_as?: null | components["schemas"]["CloseReason"];
