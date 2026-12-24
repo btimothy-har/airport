@@ -65,6 +65,7 @@ pub enum EventType {
     PlanUpdated,
     SessionPresenceUpdated,
     InboxUnreadUpdated,
+    ControllerCheckoutUpdated,
     Resync,
 }
 
@@ -87,6 +88,7 @@ impl EventType {
             Self::PlanUpdated => "plan_updated",
             Self::SessionPresenceUpdated => "session_presence_updated",
             Self::InboxUnreadUpdated => "inbox_unread_updated",
+            Self::ControllerCheckoutUpdated => "controller_checkout_updated",
             Self::Resync => "resync",
         }
     }
@@ -109,6 +111,7 @@ impl EventType {
             "plan_updated" => Some(Self::PlanUpdated),
             "session_presence_updated" => Some(Self::SessionPresenceUpdated),
             "inbox_unread_updated" => Some(Self::InboxUnreadUpdated),
+            "controller_checkout_updated" => Some(Self::ControllerCheckoutUpdated),
             "resync" => Some(Self::Resync),
             _ => None,
         }
@@ -127,6 +130,17 @@ pub enum ResyncReason {
 pub struct ResyncData {
     pub reason: ResyncReason,
     pub latest_id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ControllerCheckoutUpdatedData {
+    pub tower_id: String,
+    pub checkout_path: String,
+    pub branch: Option<String>,
+    pub head: Option<String>,
+    pub target: Option<String>,
+    pub behind: u32,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -149,6 +163,7 @@ pub enum ServerEventData {
     PlanUpdated(PlanEventData),
     SessionPresenceUpdated(SessionPresenceEventData),
     InboxUnreadUpdated(InboxUnreadEventData),
+    ControllerCheckoutUpdated(ControllerCheckoutUpdatedData),
     Resync(ResyncData),
 }
 
@@ -196,6 +211,9 @@ pub fn parse_server_event_data(
         }
         EventType::InboxUnreadUpdated => {
             ServerEventData::InboxUnreadUpdated(serde_json::from_str(raw)?)
+        }
+        EventType::ControllerCheckoutUpdated => {
+            ServerEventData::ControllerCheckoutUpdated(serde_json::from_str(raw)?)
         }
         EventType::Resync => ServerEventData::Resync(serde_json::from_str(raw)?),
     })
@@ -359,6 +377,30 @@ mod tests {
                     updates: 1,
                     messages: 1,
                     conditions: 1,
+                }),
+            ),
+            (
+                EventType::ControllerCheckoutUpdated,
+                ServerEventData::ControllerCheckoutUpdated(ControllerCheckoutUpdatedData {
+                    tower_id: "tw_0000000000000001".into(),
+                    checkout_path: "/work/app/controller-tw_0000000000000001".into(),
+                    branch: Some("main".into()),
+                    head: Some("1111111111111111111111111111111111111111".into()),
+                    target: Some("2222222222222222222222222222222222222222".into()),
+                    behind: 2,
+                    error: None,
+                }),
+            ),
+            (
+                EventType::ControllerCheckoutUpdated,
+                ServerEventData::ControllerCheckoutUpdated(ControllerCheckoutUpdatedData {
+                    tower_id: "tw_0000000000000001".into(),
+                    checkout_path: "/work/app/controller-tw_0000000000000001".into(),
+                    branch: None,
+                    head: Some("1111111111111111111111111111111111111111".into()),
+                    target: None,
+                    behind: 0,
+                    error: Some("fetch failed: remote unreachable".into()),
                 }),
             ),
             (

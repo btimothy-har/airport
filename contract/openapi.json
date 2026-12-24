@@ -5887,6 +5887,51 @@
           }
         }
       },
+      "ControllerCheckoutUpdatedData": {
+        "type": "object",
+        "required": [
+          "tower_id",
+          "checkout_path",
+          "behind"
+        ],
+        "properties": {
+          "behind": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checkout_path": {
+            "type": "string"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "head": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tower_id": {
+            "type": "string"
+          }
+        }
+      },
       "ControllerInboxResponse": {
         "type": "object",
         "required": [
@@ -6775,6 +6820,7 @@
           "plan_updated",
           "session_presence_updated",
           "inbox_unread_updated",
+          "controller_checkout_updated",
           "resync"
         ]
       },
@@ -9253,6 +9299,9 @@
           },
           {
             "$ref": "#/components/schemas/InboxUnreadEventData"
+          },
+          {
+            "$ref": "#/components/schemas/ControllerCheckoutUpdatedData"
           },
           {
             "$ref": "#/components/schemas/ResyncData"

@@ -290,6 +290,12 @@ async fn serve() -> Result<(), String> {
         Arc::clone(&machine),
     );
     let recovery_task = tokio::spawn(Arc::clone(&plan_checks).recover_on_startup());
+    let checkout_watcher = airport_server::machine::CheckoutWatcher::from_env(
+        Arc::clone(&store),
+        events_tx.clone(),
+        shutdown_tx.subscribe(),
+    );
+    let checkout_watcher_task = checkout_watcher.spawn();
     let app = build_router(AppState {
         store,
         events_tx,
@@ -303,6 +309,7 @@ async fn serve() -> Result<(), String> {
         herdr,
         machine,
         plan_checks,
+        checkout_watcher,
     });
     let serve_result = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal(
@@ -317,6 +324,9 @@ async fn serve() -> Result<(), String> {
         let _ = handle.await;
     }
     if let Some(handle) = herdr_task {
+        let _ = handle.await;
+    }
+    if let Some(handle) = checkout_watcher_task {
         let _ = handle.await;
     }
     let _ = inbox_watcher.await;

@@ -334,7 +334,7 @@ impl Modify for SecurityAddon {
         WorkspaceMessageEventData, WorkspaceChannelUpdatedData, WorkspaceUnreadEventData,
         TicketCreatedEventData, TicketUpdatedEventData, TicketMetadataUpdatedEventData,
         TicketAssignedEventData, MessageEventData,
-        ScratchpadEventData, FlightEventData, PlanEventData, SessionPresenceEventData, InboxUnreadEventData,
+        ScratchpadEventData, FlightEventData, PlanEventData, SessionPresenceEventData, InboxUnreadEventData, ControllerCheckoutUpdatedData,
         ServerEventData, ServerEvent, TokenRole, AuthIdentity, TokenRecord, TokenListResponse,
         MintTokenRequest, MintTokenResponse, DeliveryKind, DeliverySenderKind, DeliveryState, AckMode, WaitOutcome,
         Delivery, CreateDeliveryRequest, CreateDeliveryResponse, DeliveryListResponse,

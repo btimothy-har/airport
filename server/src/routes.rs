@@ -50,6 +50,7 @@ pub struct AppState {
     pub herdr: Arc<crate::machine::HerdrFeed>,
     pub machine: Arc<crate::machine::MachineRuntime>,
     pub plan_checks: Arc<crate::machine::plan_checks::PlanCheckCoordinator>,
+    pub checkout_watcher: crate::machine::CheckoutWatcher,
 }
 
 fn is_loopback_host(host: &str) -> bool {
@@ -448,6 +449,7 @@ async fn stream_events(
     };
     let clock = state.clock;
     let herdr = Arc::clone(&state.herdr);
+    let checkout_watcher = state.checkout_watcher.clone();
 
     tokio::spawn(async move {
         let _close_guard = close_guard;
@@ -490,6 +492,14 @@ async fn stream_events(
                 crate::agents::towers::notifier::InboxNotifier::initial_inbox_unread_event(
                     &store, ctrl_tower, clock, &herdr,
                 )
+            && matches(&ev)
+            && !send_or_shutdown(&tx, &mut shutdown_rx, &mut close_rx, sse_frame(&ev)).await
+        {
+            return;
+        }
+        if identity.role == TokenRole::Controller
+            && let Some(ctrl_tower) = identity.tower_id.as_deref()
+            && let Some(ev) = checkout_watcher.initial_event(ctrl_tower)
             && matches(&ev)
             && !send_or_shutdown(&tx, &mut shutdown_rx, &mut close_rx, sse_frame(&ev)).await
         {
@@ -609,6 +619,10 @@ mod tests {
                 shutdown_tx.clone(),
                 crate::machine::HerdrFeed::new(),
                 Arc::new(crate::machine::MachineRuntime::for_tests()),
+            ),
+            checkout_watcher: crate::machine::CheckoutWatcher::for_tests(
+                Arc::clone(&store),
+                events_tx.clone(),
             ),
         });
         let req = Request::builder()
