@@ -6,7 +6,7 @@ import { AGENT_TEXT_MARK } from "../../core/store/tickets/types.ts";
 import type { SessionStore } from "./store.ts";
 
 const ownerOf = (cp: { flight_id?: string | null; callsign?: string | null }): string => {
-	if (cp.callsign && cp.flight_id && cp.callsign !== cp.flight_id) {
+	if (cp.callsign && cp.flight_id) {
 		return `flight ${promptLine(cp.callsign)} (${promptLine(cp.flight_id)})`;
 	}
 	const name = cp.callsign || cp.flight_id;

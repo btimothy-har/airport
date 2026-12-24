@@ -4291,7 +4291,7 @@
           {
             "name": "expected_terminal",
             "in": "query",
-            "description": "Compare-and-swap guard: expected current terminal key, or 'none' when expecting no flight record",
+            "description": "Compare-and-swap guard: expected current terminal key",
             "required": false,
             "schema": {
               "type": "string"
@@ -7341,6 +7341,16 @@
               }
             ]
           },
+          "sender_flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
+              }
+            ]
+          },
           "sender_kind": {
             "$ref": "#/components/schemas/DeliverySenderKind"
           },
@@ -7486,6 +7496,16 @@
               },
               {
                 "$ref": "#/components/schemas/AgentId"
+              }
+            ]
+          },
+          "sender_flight_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FlightId"
               }
             ]
           },

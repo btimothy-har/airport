@@ -10,7 +10,7 @@ use crate::agents::identities::store::ensure_pilot_agent_tx;
 use crate::agents::towers::store::require_active_tower;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::events::insert_event_tx;
-use crate::identifiers::validate_tower_identifier;
+use crate::identifiers::{format_flight_label, validate_tower_identifier};
 use crate::store::{Store, StoreError, internal, now_ms};
 use airport_protocol::{FlightId, FlightStatus};
 use rusqlite::OptionalExtension;
@@ -124,23 +124,23 @@ pub fn create_flight(
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(internal)?;
         require_active_tower(&tx, tower_id)?;
-        let existing_terminal: Option<String> = tx
+        let existing: Option<(String, String)> = tx
             .query_row(
-                "SELECT ast.terminal
+                "SELECT f.id, ast.terminal
                  FROM flights f
                  JOIN flight_state fs ON fs.flight_id = f.id AND fs.status = 'open'
                  JOIN agents a ON a.flight_id = f.id AND a.kind = 'pilot'
                  JOIN agent_state ast ON ast.agent_id = a.id
                  WHERE f.tower_id = ?1 AND f.callsign = ?2",
                 params![tower_id, req.callsign.as_str()],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()
             .map_err(internal)?;
-        if let Some(cur) = existing_terminal {
+        if let Some((id, cur)) = existing {
             return Err(StoreError::Conflict(format!(
-                "flight '{}' already exists on terminal '{cur}'",
-                req.callsign
+                "flight {} already exists on terminal '{cur}'",
+                format_flight_label(&req.callsign, &FlightId::new(id))
             )));
         }
         let minted_id = match pre_minted_id {
@@ -226,22 +226,22 @@ pub fn upsert_flight(
                 "flight '{flight_id}' not found in tower '{tower_id}'"
             )));
         };
+        let flight_label = format_flight_label(&cur.callsign, &cur.id);
         if cur.status == FlightStatus::Closed {
             return Err(StoreError::Conflict(format!(
-                "flight '{}' is closed",
-                cur.id
+                "flight {flight_label} is closed"
             )));
         }
         match expected {
             ExpectedTerminal::None => {
                 return Err(StoreError::Conflict(format!(
-                    "flight '{flight_id}' already exists on terminal '{}'",
+                    "flight {flight_label} already exists on terminal '{}'",
                     cur.terminal
                 )));
             }
             ExpectedTerminal::Terminal(exp) if cur.terminal != exp => {
                 return Err(StoreError::Conflict(format!(
-                    "flight '{flight_id}' is on terminal '{}', expected '{exp}'",
+                    "flight {flight_label} is on terminal '{}', expected '{exp}'",
                     cur.terminal
                 )));
             }
@@ -254,8 +254,7 @@ pub fn upsert_flight(
             || cur.effort != req.effort
         {
             return Err(StoreError::Conflict(format!(
-                "flight '{}' identity fields (callsign, title, charter, repo, effort) are immutable",
-                cur.id
+                "flight {flight_label} identity fields (callsign, title, charter, repo, effort) are immutable"
             )));
         }
         tx.execute(

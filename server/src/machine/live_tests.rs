@@ -295,7 +295,7 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
     assert_eq!(
         msg,
         format!(
-            "flight owl-1 (fl_0000000000000001) shares its worktree {} with hawk-4 (t4): bring it to the user",
+            "flight owl-1 (fl_0000000000000001) shares its worktree {} with hawk-4 (fl_0000000000000004) (t4): bring it to the user",
             shared_wt.display()
         )
     );
@@ -356,7 +356,7 @@ async fn live_flight_covers_disconnect_states_and_shared_worktree() {
         others_in_worktree(
             &state,
             &tower,
-            &flights[0].callsign,
+            &flights[0].id,
             &flights[0].repo,
             &shared_wt,
             &read_live_terminals(&state).unwrap(),

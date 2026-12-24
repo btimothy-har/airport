@@ -35,8 +35,7 @@ const CONDITION_NEWS: Record<InboxCondition, (terminal: string) => string> = {
 };
 const conditionKey = (entry: InboxConditionEntry): string =>
 	entry.hold_number !== undefined && entry.hold_number !== null ? `${entry.condition} ${entry.hold_number}` : entry.condition;
-const flightWithId = (callsign: string, flightId?: string): string =>
-	flightId && flightId !== callsign ? `${callsign} (${flightId})` : callsign;
+const flightWithId = (callsign: string, flightId: string): string => `${callsign} (${flightId})`;
 /** The line of `flight updates` for an unread server condition, keyed `<flight id>@<terminal>`. */
 const conditionLine = (entry: InboxConditionEntry): string => {
 	const key = entry.flight_terminal ?? "";
@@ -88,10 +87,10 @@ const formatServerStatus = (status: TowerStatusResponse): string => {
 
 export async function updatesAnswer(
 	s: AirportSession,
+	tower: Tower,
 	signal: AbortSignal | undefined,
 	includeStatus = false,
 	onRead?: (remaining: InboxUnreadCounts) => void,
-	tower?: Tower,
 ): Promise<string> {
 	const { space, store } = s;
 	const inbox = await store.inbox(space, { includeStatus });
@@ -99,7 +98,7 @@ export async function updatesAnswer(
 
 	const statusFlights = inbox.status?.flights ?? [];
 	const statusByCallsign = new Map(statusFlights.map(flight => [flight.callsign, flight]));
-	const towerByCallsign = new Map((tower?.flights ?? []).map(flight => [flight.id, flight]));
+	const towerByCallsign = new Map(tower.flights.map(flight => [flight.id, flight]));
 	const statusLabelOf = (callsign: string): string => {
 		const found = statusByCallsign.get(callsign);
 		if (!found) return callsign;
@@ -117,9 +116,11 @@ export async function updatesAnswer(
 		const listed = towerByCallsign.get(callsign);
 		return listed && listed.terminal === terminalOfSession(author) ? flightWithId(callsign, listed.flightId) : callsign;
 	};
-	const postAuthorLabel = (callsign: string): string => {
-		if (inbox.status) return statusByCallsign.has(callsign) ? statusLabelOf(callsign) : `${callsign} (closed)`;
-		return flightWithId(callsign, towerByCallsign.get(callsign)?.flightId);
+	const postAuthorLabel = (callsign: string, flightId: string | null | undefined): string => {
+		if (!flightId) return callsign;
+		const label = flightWithId(callsign, flightId);
+		const title = tower.flights.find(f => f.flightId === flightId)?.title;
+		return title ? `${label} · ${title}` : label;
 	};
 	const unreadNews: { line: string; id: number }[] = [];
 	for (const entry of inbox.entries) {
@@ -131,7 +132,7 @@ export async function updatesAnswer(
 		heading:
 			message.sender_kind === "program" || !message.sender
 				? `- From airport, ${since(message.at, now)}:`
-				: `- From flight ${postAuthorLabel(message.sender)}, ${since(message.at, now)}:`,
+				: `- From flight ${postAuthorLabel(message.sender, message.sender_flight_id)}, ${since(message.at, now)}:`,
 		text: message.text,
 		id: message.id,
 	}));

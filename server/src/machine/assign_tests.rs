@@ -254,7 +254,7 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
         (
             "live holder",
             ticket(TicketState::Claimed, Some("tw_1/wren-2@t2")),
-            "ask its pilot to let it go",
+            "is held by wren-2 (fl_0000000000000002) via t2: ask its pilot to let it go",
         ),
         (
             "claimed starting",
@@ -264,7 +264,7 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
         (
             "ready foreign owner labels",
             ticket(TicketState::Ready, Some("tw_1/finch-5@t-foreign-owner")),
-            "the session of flight finch-5 has ended: close that flight, or start it again on the user's yes",
+            "the session of flight finch-5 (fl_0000000000000005) has ended: close that flight, or start it again on the user's yes",
         ),
         (
             "blocked live",
@@ -279,7 +279,7 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
         (
             "ready ended listed",
             ticket(TicketState::Ready, Some("tw_1/lark-3@t3")),
-            "the session of flight lark-3 has ended: close that flight, or start it again on the user's yes",
+            "the session of flight lark-3 (fl_0000000000000003) has ended: close that flight, or start it again on the user's yes",
         ),
         (
             "other listed earlier",
@@ -323,11 +323,11 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
     );
     assert!(
         rival_warning_suffix("tw_1", &flights, owl, Some(&flights[1].id), &live, now)
-            .contains("it was assigned to wren-2 too")
+            .contains("it was assigned to wren-2 (fl_0000000000000002) too")
     );
     assert!(
         rival_warning_suffix("tw_1", &flights, owl, Some(&flights[3].id), &live, now)
-            .contains("it was assigned to hawk-4 too")
+            .contains("it was assigned to hawk-4 (fl_0000000000000004) too")
     );
     assert_eq!(
         rival_warning_suffix("tw_1", &flights, owl, Some(&flights[2].id), &live, now),
@@ -359,16 +359,18 @@ async fn check_ticket_holder_and_rival_warning_cover_all_cli_cases() {
 
 #[tokio::test]
 async fn format_assign_response_reports_unrecorded_closed_and_claimed_races() {
+    let mut held = ticket(TicketState::Claimed, Some("tw_1/wren-2@t2"));
+    held.holding_flight_id = Some(FlightId::new("fl_0000000000000002"));
     for (label, tk, expected) in [
         (
             "closed meanwhile",
             ticket(TicketState::Closed, None),
-            "#99999 was not assigned to owl-1 and nothing was sent: it was closed meanwhile",
+            "#99999 was not assigned to owl-1 (fl_0000000000000001) and nothing was sent: it was closed meanwhile",
         ),
         (
             "claimed by another",
-            ticket(TicketState::Claimed, Some("tw_1/wren-2@t2")),
-            "#99999 was not assigned to owl-1 and nothing was sent: tw_1/wren-2@t2 holds it now",
+            held,
+            "#99999 was not assigned to owl-1 (fl_0000000000000001) and nothing was sent: wren-2 (fl_0000000000000002) holds it now",
         ),
     ] {
         let res = AssignTicketResponse {

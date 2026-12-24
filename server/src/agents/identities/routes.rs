@@ -36,7 +36,7 @@ pub async fn list_agents(
         return resp;
     }
     if let Some(fid) = &query.flight_id
-        && let Err(e) = crate::identifiers::parse_flight_id("flight_id", fid.as_str())
+        && let Err(e) = crate::identifiers::parse_flight_id(fid.as_str())
     {
         return map_err(e);
     }
@@ -65,7 +65,7 @@ pub async fn create_agent(
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
     if let Some(fid) = &req.flight_id
-        && let Err(e) = crate::identifiers::parse_flight_id("flight_id", fid.as_str())
+        && let Err(e) = crate::identifiers::parse_flight_id(fid.as_str())
     {
         return map_err(e);
     }

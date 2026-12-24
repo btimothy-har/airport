@@ -324,7 +324,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 			expect(errBody.message).toContain(substr);
 		}
 		for (const [tid, body, substr] of [
-			[tower.id, { callsign: "falcon-10", title: "T", charter: "C" }, "flight falcon-10 exists already"],
+			[tower.id, { callsign: "falcon-10", title: "T", charter: "C" }, `flight falcon-10 (${created.flight.id}) exists already`],
 			[tower.id, { callsign: "heron-13", title: "T", charter: "C" }, "a closed flight of this tower had that name and still holds open tickets"],
 			[endedTower.id, { callsign: "wren-1", title: "T", charter: "C" }, "has ended"],
 		] as const) {
@@ -386,9 +386,9 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(sawRunOverlap).toBe(false);
 		expect(seq - seqBeforeConc).toBe(1);
 
-		// Mid-launch concurrent PUT while new_flight is waiting on terminal.wait gets 409 because new_flight already recorded race-1.
+		// A concurrent POST while the launch waits gets 409 and names the already recorded flight.
 		const wtsBeforeRace = listWts();
-		let racePutStatus = 0;
+		let raceConflict: ErrorBody | undefined;
 		mode = "race";
 		raceHook = async () => {
 			const putRes = await fetch(`${srv.url}/api/v1/towers/${tower.id}/flights`, {
@@ -401,11 +401,13 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 					copy: { kind: "full", path: repoA, branch: "b", base: "main" },
 				}),
 			});
-			racePutStatus = putRes.status;
+			expect(putRes.status).toBe(409);
+			raceConflict = await putRes.json() as ErrorBody;
 		};
 		const rRace = await postNew(tower.id, { callsign: "race-1", title: "Race", charter: "Go" });
-		expect(racePutStatus).toBe(409);
 		expect(rRace.status).toBe(201);
+		const recordedRace = (await rRace.json()) as { flight: { id: string } };
+		expect(raceConflict?.message).toContain(`flight race-1 (${recordedRace.flight.id}) already exists on terminal`);
 		expect(listWts().length).toBeGreaterThan(wtsBeforeRace.length);
 
 		// Launch exit returns 502 launch_failed, removes fresh worktree, leaves no flight row.
@@ -415,7 +417,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights", () => {
 		expect(rExit.status).toBe(502);
 		const exitBody: ErrorBody = await rExit.json();
 		expect(exitBody.error).toBe("launch_failed");
-		expect(exitBody.message).toBe("flight falcon-99 did not start (exit 1)");
+		expect(exitBody.message).toMatch(/^flight falcon-99 \(fl_[0-9a-f]{16}\) did not start \(exit 1\)$/);
 		expect(exitBody.message).not.toContain("boom");
 		const logText = fs.readdirSync(home).filter(f => f.startsWith("requests.log")).map(f => fs.readFileSync(path.join(home, f), "utf8")).join("\n");
 		expect(logText).toContain('reason="launch_failed"');

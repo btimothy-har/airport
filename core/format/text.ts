@@ -60,14 +60,15 @@ export function unfitText(text: string): "control" | "tag" | undefined {
 /** The value of `AIRPORT_ROLE` in a controller's session: the one role `send` and `assign` run under the controller's name for. */
 export const CONTROLLER_ROLE = "controller";
 
-/** Whether a delivery's sender is not one the program writes: the controller's reserved word or a flight's id (`FLIGHT_ID`). The program asks before it posts and the session before it hands over. */
-export const unfitSender = (sender: string): boolean => sender !== CONTROLLER_SENDER && !FLIGHT_ID.test(sender);
+/** Whether a sender is neither the controller's reserved word nor a callsign with an optional parenthesized flight id. */
+export const unfitSender = (sender: string): boolean =>
+	sender !== CONTROLLER_SENDER && !FLIGHT_ID.test(sender.replace(/ \(fl_[0-9a-f]{16}\)$/, ""));
 
 /** Whether a delivery's nonce is not of the shape the store draws (12 hexadecimal digits): it goes into the first and the last line of the envelope. */
 export const unfitNonce = (nonce: string): boolean => !/^[0-9a-f]{12}$/.test(nonce);
 
 /**
- * What a flight's session hands to omp for a delivery: the program's first line, named by the row's `sender` (`controller`, or the sending flight's id), the sender's `text` as it is, and the program's last line.
+ * What a flight's session hands to omp for a delivery: the program's first line names the controller or the sending flight (callsign and, when known, id), followed by the sender's `text` and the program's last line.
  * Both lines carry the row's `nonce`, which the program wrote and no text knows, so a text cannot end its own message or name another sender.
  */
 export const envelope = (sender: string, nonce: string, text: string): string =>
@@ -101,7 +102,7 @@ export function statusText(view: StatusView): string {
 	if (view.flights.some(({ plan }) => plan !== undefined)) lines.push(PLAN_MARK);
 	for (const { flight, session, activity, worktree, omp, sessionFile, condition, plan, holds, given } of view.flights) {
 		const elsewhere = !!worktree && worktree !== flight.copy.path;
-		const flightLabel = flight.flightId && flight.flightId !== flight.id ? `${flight.id} (${flight.flightId})` : flight.id;
+		const flightLabel = `${flight.id} (${flight.flightId})`;
 		lines.push(`- ${flightLabel} [${session}] ${flight.title}`, `  repo ${flight.repo.label}${flight.effort ? `, effort ${EFFORT_SHOWN[flight.effort]}` : ""}, terminal ${flight.terminal}${activity ? ` (${activity})` : ""}${elsewhere ? `, worktree ${promptLine(worktree)}` : ""}${omp ? `, omp session ${promptLine(omp)}` : ""}`);
 		if (sessionFile) lines.push(`  session file ${promptLine(sessionFile)}`);
 		const kindSuffix = flight.copy.kind === "partial" ? " (partial)" : "";

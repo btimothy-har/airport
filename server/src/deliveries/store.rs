@@ -10,7 +10,7 @@ use crate::deliveries::contract::{
 };
 use crate::events::insert_event_tx;
 use crate::store::{Store, StoreConfig, StoreError, now_ms};
-use airport_protocol::{AgentId, AgentKind};
+use airport_protocol::{AgentId, AgentKind, FlightId};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::Value;
 use tokio::sync::broadcast;
@@ -61,7 +61,7 @@ fn internal(e: impl std::fmt::Display) -> StoreError {
 const SELECT_FROM: &str = "
     SELECT d.id, ra.tower_id, d.recipient_agent_id, d.kind, d.sender_kind, d.sender_agent_id,
            f.callsign, d.nonce, d.payload_json, d.state, d.ack_mode, d.expect_report,
-           d.created_at, d.expires_at, d.claimed_at
+           d.created_at, d.expires_at, d.claimed_at, sa.flight_id
     FROM deliveries d
     JOIN agents ra ON ra.id = d.recipient_agent_id
     LEFT JOIN agents sa ON sa.id = d.sender_agent_id
@@ -88,6 +88,7 @@ fn row_to_delivery_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DeliveryRow> {
             kind: str_to_kind(&r.get::<_, String>(3)?)?,
             sender_kind,
             sender_agent_id,
+            sender_flight_id: r.get::<_, Option<String>>(15)?.map(FlightId::new),
             sender: project_sender(sender_kind, callsign),
             nonce: r.get(7)?,
             payload,
@@ -174,9 +175,9 @@ pub fn create_delivery_tx(
         &input.recipient_agent_id,
         "recipient",
     )?;
-    let sender_display = match &input.sender_agent_id {
+    let (sender_display, sender_flight_id) = match &input.sender_agent_id {
         Some(sid) => {
-            let (kind, callsign) = crate::agents::identities::store::load_agent_in_tower_conn(
+            let agent = crate::agents::identities::store::load_agent_in_tower_conn(
                 tx,
                 &input.tower_id,
                 sid,
@@ -187,14 +188,14 @@ pub fn create_delivery_tx(
                 DeliverySenderKind::Pilot => AgentKind::Pilot,
                 _ => unreachable!(),
             };
-            if kind != expected {
+            if agent.kind != expected {
                 return Err(StoreError::BadRequest(
                     "sender_agent_id kind does not match sender_kind".into(),
                 ));
             }
             project_sender(input.sender_kind, callsign)
         }
-        None => project_sender(input.sender_kind, None),
+        None => (project_sender(input.sender_kind, None), None),
     };
     let nonce = random_hex(6).map_err(internal)?;
     let payload_json = serde_json::to_string(&input.payload).map_err(internal)?;
@@ -236,6 +237,7 @@ pub fn create_delivery_tx(
             kind: input.kind,
             sender_kind: input.sender_kind,
             sender_agent_id: input.sender_agent_id,
+            sender_flight_id,
             sender: sender_display,
             nonce,
             payload: input.payload,

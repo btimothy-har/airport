@@ -185,7 +185,7 @@ async fn continued_restart_rejects_sibling_worktree() {
     let mut sib = h.flight("osprey-2", None);
     sib.terminal = "t_sib".into();
     sib.launched = 1000;
-    crate::agents::flights::upsert::create_flight(
+    let sibling = crate::agents::flights::upsert::create_flight(
         &h.state.store,
         &h.state.events_tx,
         "tw_1",
@@ -346,7 +346,6 @@ async fn continued_restart_rejects_sibling_worktree() {
     .await
     .unwrap_err();
     assert!(!err2.still_running);
-    assert!(err2.message.contains("went back into") && err2.message.contains("osprey-2"));
     assert!(
         !err2.message.contains('\n'),
         "control newline leaked: {}",

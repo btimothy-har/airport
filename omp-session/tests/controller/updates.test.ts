@@ -57,7 +57,7 @@ describe("server-backed flight updates", () => {
 
 			expect(first.text).toStartWith("2 unread updates, now marked read ");
 			expect(first.text).toContain(`Flight a (${flightA.id}) filed #${ticket.id}:`);
-			expect(first.text).toContain(`- From flight a (${flightA.id}),`);
+			expect(first.text).toContain(`- From flight a (${flightA.id}) · Work on auth,`);
 			expect(first.text).toContain("  | Need a ruling.");
 			expect(first.text).not.toContain("Queue (");
 
@@ -187,7 +187,10 @@ describe("server-backed flight updates", () => {
 		expect(third).toEqual({ text: "No unread updates." });
 	});
 
-	test("renders pilot messages as From flight and program messages without sender as From airport, advancing message_cursor", async () => {
+	test.each([
+		["a message without a sender id uses its callsign alone", undefined, "owl-1"],
+		["a closed sender keeps its id after callsign reuse", "fl_0000000000000001", "owl-1 (fl_0000000000000001)"],
+	])("pilot and program message headings: %s", async (_case, senderFlightId, senderLabel) => {
 		const controller = await boot({ ...CONTROLLER_ENV, AIRPORT_SERVER_URL: "http://127.0.0.1:1" }, { server: false });
 		const now = Date.now();
 		let markedBody: unknown;
@@ -200,7 +203,15 @@ describe("server-backed flight updates", () => {
 				return json({ id: controller.space, place_key: ALPHA.main, place_path: ALPHA.main, repo_label: ALPHA.label, label: "alpha", reports_enabled: true, created_at: 1000, ended_at: null });
 			}
 			if (method === "GET" && url.endsWith(`/towers/${controller.space}/flights`)) {
-				return json({ flights: [] });
+				return json({ flights: [{
+					id: "fl_0000000000000002",
+					callsign: "owl-1",
+					title: "New flight's work",
+					terminal: "t9",
+					status: "open",
+					repo: { key: ALPHA.key, label: ALPHA.label, main: ALPHA.main },
+					copy: { kind: "full", path: "/work/wt/owl-1", branch: "wt/owl-1", base: "main" },
+				}] });
 			}
 			if (method === "GET" && url.includes(`/towers/${controller.space}/inbox`)) {
 				return json({
@@ -212,6 +223,7 @@ describe("server-backed flight updates", () => {
 							tower_id: controller.space,
 							sender_kind: "pilot",
 							sender: "owl-1",
+							sender_flight_id: senderFlightId,
 							recipient: "controller",
 							text: "Need a ruling.",
 							at: now,
@@ -240,7 +252,9 @@ describe("server-backed flight updates", () => {
 			const out = await controller.run("flight", { op: "updates" });
 			expect(out.isError).toBeUndefined();
 			expect(out.text).toContain("2 unread updates, now marked read");
-			expect(out.text).toContain("- From flight owl-1, just now:\n  | Need a ruling.");
+			expect(out.text).toContain(`- From flight ${senderLabel}, just now:\n  | Need a ruling.`);
+			expect(out.text).not.toContain("fl_0000000000000002");
+			expect(out.text).not.toContain("New flight's work");
 			expect(out.text).toContain("- From airport, just now:\n  | Flight owl-1 build passed its estimate.\n  | Check the diff size.");
 			expect(markedBody).toEqual({ cursor: 0, message_cursor: 11, conditions: [] });
 		} finally {

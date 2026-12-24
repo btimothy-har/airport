@@ -10,34 +10,11 @@ use crate::agents::sessions::resolve::{
 use crate::agents::sessions::store::{insert_presence_event, project_session_key, validate_run_id};
 use crate::agents::towers::store::require_active_tower;
 use crate::contract::ServerEvent;
-use crate::identifiers::mint_session_id;
+use crate::identifiers::{format_flight_label, mint_session_id};
 use crate::store::{Store, StoreError, internal, now_ms};
-use airport_protocol::AgentKind;
+use airport_protocol::{AgentKind, Callsign, FlightId};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use tokio::sync::broadcast;
-
-fn format_conflict_holder(
-    caller_tower_id: &str,
-    holder_tower_id: &str,
-    holder_kind: AgentKind,
-    holder_callsign: Option<&str>,
-    holder_agent_id: &AgentId,
-    holder_terminal: Option<&str>,
-) -> String {
-    if let Some(cs) = holder_callsign {
-        format!("flight {cs}")
-    } else if holder_tower_id == caller_tower_id {
-        project_session_key(
-            holder_tower_id,
-            holder_kind,
-            None,
-            holder_agent_id,
-            holder_terminal,
-        )
-    } else {
-        "another live session".to_string()
-    }
-}
 
 pub(crate) fn check_session_conflicts(
     tx: &Transaction<'_>,
@@ -47,19 +24,26 @@ pub(crate) fn check_session_conflicts(
     omp_session_id: Option<&str>,
 ) -> Result<(), StoreError> {
     const HOLDER_SELECT: &str = "
-        SELECT a.tower_id, a.kind, f.callsign, s.agent_id, s.terminal
+        SELECT a.tower_id, a.kind, f.callsign, s.agent_id, s.terminal, a.flight_id
         FROM sessions s
         JOIN agents a ON a.id = s.agent_id
         LEFT JOIN flights f ON f.id = a.flight_id
         WHERE s.ended_at IS NULL AND s.agent_id != ?1";
 
     let parse_holder = |r: &rusqlite::Row<'_>| -> rusqlite::Result<String> {
+        if let Some(callsign) = r.get::<_, Option<String>>(2)? {
+            let callsign = Callsign::new(callsign);
+            let id = FlightId::new(r.get::<_, String>(5)?);
+            return Ok(format!("flight {}", format_flight_label(&callsign, &id)));
+        }
         let holder_tower: String = r.get(0)?;
+        if holder_tower != caller_tower_id {
+            return Ok("another live session".to_string());
+        }
         let kind_s: String = r.get(1)?;
         let kind = AgentKind::parse(&kind_s).ok_or_else(|| {
             rusqlite::Error::InvalidColumnType(1, "kind".into(), rusqlite::types::Type::Text)
         })?;
-        let callsign: Option<String> = r.get(2)?;
         let agent_id = AgentId::new(r.get::<_, String>(3)?);
         let terminal: Option<String> = r.get(4)?;
         Ok(format_conflict_holder(

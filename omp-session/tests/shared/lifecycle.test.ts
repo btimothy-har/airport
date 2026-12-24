@@ -127,9 +127,12 @@ describe("the /park command", () => {
 		}
 	});
 
-	test("a controller's /park warns without calling the server or spawning the CLI", async () => {
-		const controller = await boot(CONTROLLER_ENV);
-		const park = controller.commands.get("park")!;
+	test.each([
+		["controller", CONTROLLER_ENV, "park is a flight's command: a tower's terminal is a tab"],
+		["pilot without a flight id", { ...SERVER_FLIGHT_ENV, AIRPORT_FLIGHT_ID: "" }, "this session has no flight id (AIRPORT_FLIGHT_ID is not set): start the flight again"],
+	])("/park warns a %s without calling the server or spawning the CLI", async (_role, env, warning) => {
+		const rig = await boot(env);
+		const park = rig.commands.get("park")!;
 		const realFetch = globalThis.fetch;
 		const machineCalls: string[] = [];
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -138,8 +141,8 @@ describe("the /park command", () => {
 			return realFetch(input, init);
 		}) as typeof fetch;
 		try {
-			await park.handler("", controller.ctx());
-			expect(controller.notifications).toEqual([["park is a flight's command: a tower's terminal is a tab", "warning"]]);
+			await park.handler("", rig.ctx());
+			expect(rig.notifications).toEqual([[warning, "warning"]]);
 			expect(machineCalls).toEqual([]);
 		} finally {
 			globalThis.fetch = realFetch;

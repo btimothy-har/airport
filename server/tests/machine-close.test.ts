@@ -170,7 +170,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		expect(failRes.status).toBe(502);
 		const failBody = await readJson<{ error: string; message: string }>(failRes);
 		expect(failBody.error).toBe("herdr_error");
-		expect(failBody.message).toContain("flight hawk-1: terminal t1 could not be ended");
+		expect(failBody.message).toContain(`flight hawk-1 (${hawkId2}): terminal t1 could not be ended`);
 		const flightsRes = await fetch(`${srv2.url}/api/v1/towers/${tw2a}/flights`, { headers: hdrs(p2) });
 		expect(flightsRes.status).toBe(200);
 		expect((await readJson<{ flights: Array<{ id: string; callsign: string }> }>(flightsRes)).flights.map(f => f.callsign)).toEqual(["hawk-1"]);
@@ -299,7 +299,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/close", () 
 		const shared = await readJson<CloseFlightResponse>(await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/${hawkId}/close`, human));
 		expect(shared.patch_path).toBeUndefined();
 		expect(shared.transcript_path).toBeUndefined();
-		expect(shared.text).toContain("owl-2 (t2) works there");
+		expect(shared.text).toContain(`owl-2 (${owlId}) (t2) works there`);
 		expect(fs.existsSync(wt)).toBe(true);
 		// E11: reusing hawk-1 and closing by callsign through the machine route targets only the new open flight.
 		const firstClosedAt = (

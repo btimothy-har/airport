@@ -4,7 +4,7 @@ import { builtTemplates } from "../../../testing/templates.ts";
 import { CONTROLLER_SENDER, type FlightView, type QueueView, type StatusView, assignText, envelope, flightCharter, flightRole, fit, folderHeldMessage, promptLine, scrub, since, statusText, unfitNonce, unfitSender, unfitText, wrap } from "../../format/text.ts";
 
 const repo: Repo = { key: "/r/.git", label: "r", main: "/r" };
-const flightOf = (id: string, over: Partial<Flight> = {}): Flight => ({ id, title: `Title ${id}`, charter: `Charter ${id}`, repo, terminal: "t1", launched: 1, copy: { path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" }, ...over });
+const flightOf = (id: string, over: Partial<Flight> = {}): Flight => ({ id, flightId: `fl_${id.charCodeAt(0).toString(16).padStart(16, "0")}`, title: `Title ${id}`, charter: `Charter ${id}`, repo, terminal: "t1", launched: 1, copy: { path: "/s/wt", branch: "wt/20260101-000000", base: "refs/remotes/origin/main" }, ...over });
 const viewOf = (flight: Flight, over: Partial<FlightView> = {}): FlightView => ({ flight, session: "live", activity: null, holds: [], given: [], ...over });
 const queueOf = (label: string, over: Partial<QueueView> = {}): QueueView => ({ label, ready: [], fresh: [], done: [], ...over });
 const statusOf = (over: Partial<StatusView> = {}): StatusView => ({ label: "alpha", version: "0.2.0 (0123456)", flights: [], queues: [], unreadable: false, ...over });
@@ -109,9 +109,9 @@ describe("promptLine", () => {
 });
 
 describe("unfitSender and unfitNonce", () => {
-	test("a sender is fit when it is the controller's word or a flight's id, and unfit otherwise", () => {
-		for (const sender of ["controller", "osprey-85"]) expect(unfitSender(sender)).toBe(false);
-		for (const sender of ["", "Ab", "a\nb", "x <system-x>", "a\u2028b"]) expect(unfitSender(sender)).toBe(true);
+	test("a sender is fit when it is the controller's word or a callsign with an optional flight id", () => {
+		for (const sender of ["controller", "osprey-85", "osprey-85 (fl_0123456789abcdef)"]) expect(unfitSender(sender)).toBe(false);
+		for (const sender of ["", "Ab", "a\nb", "x <system-x>", "a\u2028b", "osprey-85 (fl_0123456789abcde)", "osprey-85 (fl_0123456789abcdeG)", "osprey-85 (fl_0123456789abcdef)\n"]) expect(unfitSender(sender)).toBe(true);
 	});
 
 	test("a nonce is fit when it is 12 lower-case hexadecimal digits, and unfit otherwise", () => {
@@ -185,11 +185,11 @@ describe("statusText", () => {
 		const queue = queueOf("r", { ready: [2, 7], fresh: [4], done: [{ id: 5, flight: "a" }] });
 		const expected = [
 			"Tower alpha: 2 flights, airport 0.2.0 (0123456)",
-			"- a [live] Checkout flow",
+			"- a (fl_0000000000000061) [live] Checkout flow",
 			"  repo r, terminal t7 (working), worktree /w/a",
 			COPY,
 			"  holds: #3 claimed, #5 blocked",
-			"- b [ended] Search",
+			"- b (fl_0000000000000062) [ended] Search",
 			"  repo r, terminal t9",
 			COPY,
 			"  condition: ended",
@@ -217,17 +217,17 @@ describe("statusText", () => {
 
 	test("one flight is counted as 1 flight, and a flight with nothing to add takes two lines", () => {
 		const text = statusText(statusOf({ flights: [viewOf(flightOf("a", { title: "Only", terminal: "t3" }), { session: "starting" })] }));
-		expect(text).toBe(["Tower alpha: 1 flight, airport 0.2.0 (0123456)", "- a [starting] Only", "  repo r, terminal t3", COPY].join("\n"));
+		expect(text).toBe(["Tower alpha: 1 flight, airport 0.2.0 (0123456)", "- a (fl_0000000000000061) [starting] Only", "  repo r, terminal t3", COPY].join("\n"));
 	});
 
 	test("an activity that is an empty string is not shown", () => {
 		const text = statusText(statusOf({ flights: [viewOf(flightOf("a", { terminal: "t3" }), { activity: "" }), viewOf(flightOf("b", { terminal: "t4" }), { activity: "", worktree: "/w/b" })] }));
-		expect(text).toBe(["Tower alpha: 2 flights, airport 0.2.0 (0123456)", "- a [live] Title a", "  repo r, terminal t3", COPY, "- b [live] Title b", "  repo r, terminal t4, worktree /w/b", COPY].join("\n"));
+		expect(text).toBe(["Tower alpha: 2 flights, airport 0.2.0 (0123456)", "- a (fl_0000000000000061) [live] Title a", "  repo r, terminal t3", COPY, "- b (fl_0000000000000062) [live] Title b", "  repo r, terminal t4, worktree /w/b", COPY].join("\n"));
 	});
 
 	test("a worktree that is an empty string names none and is not shown", () => {
 		const text = statusText(statusOf({ flights: [viewOf(flightOf("a", { terminal: "t3" }), { worktree: "" }), viewOf(flightOf("b", { terminal: "t4" }), { activity: "idle", worktree: "" })] }));
-		expect(text).toBe(["Tower alpha: 2 flights, airport 0.2.0 (0123456)", "- a [live] Title a", "  repo r, terminal t3", COPY, "- b [live] Title b", "  repo r, terminal t4 (idle)", COPY].join("\n"));
+		expect(text).toBe(["Tower alpha: 2 flights, airport 0.2.0 (0123456)", "- a (fl_0000000000000061) [live] Title a", "  repo r, terminal t3", COPY, "- b (fl_0000000000000062) [live] Title b", "  repo r, terminal t4 (idle)", COPY].join("\n"));
 	});
 
 	test("the activity, the worktree, the condition and the holds each show only when there is one", () => {
@@ -239,17 +239,17 @@ describe("statusText", () => {
 		];
 		const expected = [
 			"Tower alpha: 4 flights, airport 0.2.0 (0123456)",
-			"- a [live] Title a",
+			"- a (fl_0000000000000061) [live] Title a",
 			"  repo r, terminal t1 (idle)",
 			COPY,
-			"- b [live] Title b",
+			"- b (fl_0000000000000062) [live] Title b",
 			"  repo r, terminal t2, worktree /w/b",
 			COPY,
-			"- c [live] Title c",
+			"- c (fl_0000000000000063) [live] Title c",
 			"  repo r, terminal t3 (blocked)",
 			COPY,
 			"  condition: blocked",
-			"- d [live] Title d",
+			"- d (fl_0000000000000064) [live] Title d",
 			"  repo r, terminal t4",
 			COPY,
 			"  holds: #9 claimed",
@@ -268,10 +268,10 @@ describe("statusText", () => {
 		const queues = [queueOf("r", { ready: [1] }), queueOf("other", { fresh: [2, 3], done: [{ id: 4, flight: "b" }, { id: 6, flight: "a" }] })];
 		const expected = [
 			"Tower alpha: 2 flights, airport 0.2.0 (0123456)",
-			"- a [live] Title a",
+			"- a (fl_0000000000000061) [live] Title a",
 			"  repo r, terminal t1",
 			COPY,
-			"- b [live] Title b",
+			"- b (fl_0000000000000062) [live] Title b",
 			"  repo other, terminal t2",
 			COPY,
 			"",
@@ -296,26 +296,21 @@ describe("statusText", () => {
 		expect(text).toBe(`${plain}\n\n${line}`);
 		expect(plain).not.toContain("could not be read");
 		expect(statusText(statusOf({ unreadable: true }))).toBe(`Tower alpha: no flights, airport 0.2.0 (0123456)\n\n${line}`);
-		expect(text).toContain("- a [unknown] Title a");
+		expect(text).toContain("- a (fl_0000000000000061) [unknown] Title a");
 	});
 
 	test("the condition line comes before the holds line", () => {
 		const view = viewOf(flightOf("a"), { session: "ended", condition: "ended", holds: [{ id: 5, state: "blocked" }] });
 		expect(statusText(statusOf({ flights: [view] }))).toBe(
-			["Tower alpha: 1 flight, airport 0.2.0 (0123456)", "- a [ended] Title a", "  repo r, terminal t1", COPY, "  condition: ended", "  holds: #5 blocked"].join("\n"),
+			["Tower alpha: 1 flight, airport 0.2.0 (0123456)", "- a (fl_0000000000000061) [ended] Title a", "  repo r, terminal t1", COPY, "  condition: ended", "  holds: #5 blocked"].join("\n"),
 		);
 	});
 
 	test("a flight given tickets it has not claimed shows them after its holds", () => {
 		const view = viewOf(flightOf("a"), { holds: [{ id: 2, state: "claimed" }], given: [3, 5] });
 		expect(statusText(statusOf({ flights: [view] }))).toBe(
-			["Tower alpha: 1 flight, airport 0.2.0 (0123456)", "- a [live] Title a", "  repo r, terminal t1", COPY, "  holds: #2 claimed", "  assigned, not claimed yet: #3, #5"].join("\n"),
+			["Tower alpha: 1 flight, airport 0.2.0 (0123456)", "- a (fl_0000000000000061) [live] Title a", "  repo r, terminal t1", COPY, "  holds: #2 claimed", "  assigned, not claimed yet: #3, #5"].join("\n"),
 		);
-	});
-
-	test("shows flightId beside callsign when flight.flightId is set", () => {
-		const view = viewOf(flightOf("kestrel-42", { flightId: "fl_0123456789abcdef", title: "Nightly export", terminal: "t8" }));
-		expect(statusText(statusOf({ flights: [view] }))).toContain("- kestrel-42 (fl_0123456789abcdef) [live] Nightly export");
 	});
 });
 

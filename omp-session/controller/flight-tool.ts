@@ -41,7 +41,7 @@ export function registerFlightTool(s: AirportSession, look: Look): void {
 			look.setMuted(ctx, seconds === 0);
 			return seconds > 0 ? "pushed notices are on" : "pushed notices are off";
 		}
-		if (op === "updates") return updatesAnswer(s, signal, Boolean(status), remaining => look.onRead(ctx, remaining), tower);
+		if (op === "updates") return updatesAnswer(s, tower, signal, Boolean(status), remaining => look.onRead(ctx, remaining));
 		if (op === "send") return store.sendMessage(space, { to: flight, text }, { signal });
 		if (op === "sessions") {
 			return store.listMachineSessions(space, {

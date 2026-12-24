@@ -26,10 +26,9 @@ use crate::routes::{AppState, map_err};
 use crate::store::{Store, StoreError, internal};
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MachineSessionsQuery {
     pub flight_id: Option<String>,
-    /// Legacy callsign query parameter — rejected with HTTP 400 when supplied.
-    pub flight: Option<String>,
     pub limit: Option<String>,
 }
 
@@ -46,15 +45,10 @@ pub async fn handle_list_sessions(
         },
         Some(_) => return bad_limit(),
     };
-    if query.flight.as_deref().is_some_and(|s| !s.is_empty()) {
-        return map_err(StoreError::BadRequest(
-            "query parameter 'flight' is not accepted; pass 'flight_id' (fl_<16 hex>) or 'controller'".into(),
-        ));
-    }
     let flight_filter = match query.flight_id.as_deref().filter(|s| !s.is_empty()) {
         None => None,
         Some("controller") => Some("controller".to_string()),
-        Some(raw) => match crate::identifiers::parse_flight_id("flight_id", raw) {
+        Some(raw) => match crate::identifiers::parse_flight_id(raw) {
             Ok(fid) => Some(fid.into_inner()),
             Err(e) => return map_err(e),
         },

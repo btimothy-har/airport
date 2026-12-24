@@ -3,6 +3,7 @@ use crate::agents::identities::store::controller_agent_id_conn;
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
 use crate::deliveries::with_message::{DirectMessageRecord, create_delivery_with_message_op};
+use crate::identifiers::format_flight_label;
 use crate::machine::live::{conflict, live_flight, load_active_tower};
 use crate::machine::routes::require_tower_session;
 use crate::messages::MessageSenderKind;
@@ -170,7 +171,7 @@ pub async fn send_message(
         Ok(r) => r,
         Err(resp) => return resp,
     };
-    let flight_label = format!("{} ({})", flight.callsign, flight.id);
+    let flight_label = format_flight_label(&flight.callsign, &flight.id);
     if let Err(msg) = wait_outcome_error(deliv.outcome, &flight_label, from_flight) {
         return conflict(msg);
     }

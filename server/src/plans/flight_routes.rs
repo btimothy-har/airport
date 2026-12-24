@@ -65,15 +65,8 @@ pub async fn create_flight_plan(
         Ok(v) => v,
         Err(err) => return api_error(StatusCode::BAD_REQUEST, "bad_request", err.body_text()),
     };
-    if !crate::identifiers::is_flight_id_shape(req.flight_id.as_str()) {
-        return api_error(
-            StatusCode::BAD_REQUEST,
-            "bad_request",
-            format!(
-                "flight_id '{}' must be a flight id (fl_<16 hex>)",
-                req.flight_id.as_str()
-            ),
-        );
+    if let Err(e) = crate::identifiers::parse_flight_id(req.flight_id.as_str()) {
+        return map_err(e);
     }
     let mut owner = owner_from_identity(&auth.identity);
     let Some(tower_id) = owner.tower_id.as_deref() else {
@@ -139,7 +132,7 @@ pub async fn get_plan_by_flight(
     Path(flight_id): Path<String>,
     Query(query): Query<ByFlightQuery>,
 ) -> Response {
-    let flight_id = match crate::identifiers::parse_flight_id("flight_id", &flight_id) {
+    let flight_id = match crate::identifiers::parse_flight_id(&flight_id) {
         Ok(id) => id,
         Err(e) => return map_err(e),
     };

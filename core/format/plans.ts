@@ -149,7 +149,7 @@ function holdLines(plan: Plan, now: number, role: PlanStatusRole): string[] {
 export function formatPlanStatus(plan: Plan, now: number, role: PlanStatusRole = "pilot"): string {
 	const working = current(plan);
 	const flightName =
-		plan.callsign && plan.flightId && plan.callsign !== plan.flightId
+		plan.callsign && plan.flightId
 			? `${scrub(plan.callsign)} (${scrub(plan.flightId)})`
 			: plan.callsign
 				? scrub(plan.callsign)

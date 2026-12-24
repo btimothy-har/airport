@@ -1412,6 +1412,7 @@ export interface components {
             recipient_agent_id: components["schemas"]["AgentId"];
             sender: string;
             sender_agent_id?: null | components["schemas"]["AgentId"];
+            sender_flight_id?: null | components["schemas"]["FlightId"];
             sender_kind: components["schemas"]["DeliverySenderKind"];
             state: components["schemas"]["DeliveryState"];
             tower_id: string;
@@ -1446,6 +1447,7 @@ export interface components {
             recipient_agent_id: components["schemas"]["AgentId"];
             sender?: string | null;
             sender_agent_id?: null | components["schemas"]["AgentId"];
+            sender_flight_id?: null | components["schemas"]["FlightId"];
             sender_kind: components["schemas"]["MessageSenderKind"];
             text: string;
             tower_id: string;
@@ -5535,7 +5537,7 @@ export interface operations {
     upsert_flight: {
         parameters: {
             query?: {
-                /** @description Compare-and-swap guard: expected current terminal key, or 'none' when expecting no flight record */
+                /** @description Compare-and-swap guard: expected current terminal key */
                 expected_terminal?: string;
             };
             header?: never;

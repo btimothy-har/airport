@@ -5,6 +5,7 @@ import type { components } from "../../client/schema.d.ts";
 import { startHerdrStandIn, type HerdrStandIn, type StandInTerminal } from "../../testing/herdr-standin.ts";
 import { cleanupTestServers, mintTokenFile, mkHome, startServer, type RunningServer } from "../../testing/server.ts";
 import { isolatedEnv, makeGitWorktree } from "./machine-start-flight-fixture.ts";
+import { ackNext as ackMessage, cleanupMessageFixture, setupMessageTower } from "./messages-fixture.ts";
 
 type ErrBody = components["schemas"]["ErrorResponse"];
 
@@ -161,7 +162,7 @@ async function ackNext(srv: RunningServer, pilotTok: string, agentId: string): P
 }
 
 describe("flight_id (fl_...) everywhere HTTP contract", () => {
-	test("rejects callsigns and legacy query params with 400 and accepts valid FlightId across all routes", async () => {
+	test("rejects callsigns and unknown query params with 400 and accepts valid FlightId across all routes", async () => {
 		const w = await setupContractWorld();
 		const { srv, standIn, terms, towerId, ctrl, pilot, owlId, owlAgentId, jayId, ticketId, owlPayload } = w;
 		const human = srv.humanToken;
@@ -176,12 +177,15 @@ describe("flight_id (fl_...) everywhere HTTP contract", () => {
 			["POST /machine/.../messages to callsign", ctrl, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: "owl-1", text: "hi" }],
 			["GET /machine/.../sessions?flight_id=callsign", ctrl, "GET", `/api/v1/machine/towers/${towerId}/sessions?flight_id=owl-1`],
 			["GET /machine/.../sessions?flight=callsign", ctrl, "GET", `/api/v1/machine/towers/${towerId}/sessions?flight=owl-1`],
+			["GET /machine/.../sessions?extra=1", ctrl, "GET", `/api/v1/machine/towers/${towerId}/sessions?extra=1`],
 			["GET /plans/by-flight/{callsign}", human, "GET", "/api/v1/plans/by-flight/owl-1"],
 			["GET /plans/by-flight/{callsign}?tower_id=", human, "GET", `/api/v1/plans/by-flight/owl-1?tower_id=${towerId}`],
 			["GET /checkpoints?flight_id=callsign", ctrl, "GET", `/api/v1/towers/${towerId}/checkpoints?flight_id=owl-1`],
 			["GET /checkpoints?flight=callsign", ctrl, "GET", `/api/v1/towers/${towerId}/checkpoints?flight=owl-1`],
+			["GET /checkpoints?extra=1", ctrl, "GET", `/api/v1/towers/${towerId}/checkpoints?extra=1`],
 			["GET /tickets?assigned_flight_id=callsign", ctrl, "GET", "/api/v1/tickets?assigned_flight_id=owl-1"],
 			["GET /tickets?assigned_to=callsign", ctrl, "GET", "/api/v1/tickets?assigned_to=owl-1"],
+			["GET /tickets?extra=1", ctrl, "GET", "/api/v1/tickets?extra=1"],
 			["GET /agents?flight_id=callsign", ctrl, "GET", `/api/v1/towers/${towerId}/agents?flight_id=owl-1`],
 			["POST /agents with callsign flight_id", ctrl, "POST", `/api/v1/towers/${towerId}/agents`, { kind: "pilot", flight_id: "owl-1", terminal: "t1" }],
 		];
@@ -189,7 +193,13 @@ describe("flight_id (fl_...) everywhere HTTP contract", () => {
 		for (const [label, tok, method, route, body] of rejectedCases) {
 			const res = await api<ErrBody>(srv, tok, method, route, body);
 			expect([label, res.status, res.body.error]).toEqual([label, 400, "bad_request"]);
-			expect([label, res.body.message.toLowerCase()]).toEqual([label, expect.stringContaining("flight")]);
+			const param = new URL(route, srv.url).searchParams;
+			const unknown = ["flight", "assigned_to", "extra"].find(key => param.has(key));
+			if (unknown) {
+				expect(res.body.message, label).toMatch(new RegExp(`unknown (?:query parameter '|field \`)${unknown}(?:'|\`)`));
+			} else {
+				expect(res.body.message, label).toBe("'owl-1' is not a flight id (fl_ and 16 hex digits): use the id shown in the status");
+			}
 		}
 
 		const acceptedCases: Array<[string, string, string, string, number, unknown?, boolean?, (() => void)?]> = [
@@ -218,6 +228,32 @@ describe("flight_id (fl_...) everywhere HTTP contract", () => {
 			const res = await api(srv, tok, method, route, body);
 			await ackP;
 			expect([label, res.status]).toEqual([label, expectedStatus]);
+		}
+	});
+
+	test("a pilot must send to its peer's flight ID, and delivery identifies the sending flight", async () => {
+		try {
+			const { srv, towerId, pilotA, pilotB, putFlight } = await setupMessageTower([
+				{ address: "t1", state: "live", status: { app: "omp", state: "idle" } },
+				{ address: "t2", state: "live", status: { app: "omp", state: "idle" } },
+			]);
+			const owl = await putFlight("owl-1", "t1");
+			const wren = await putFlight("wren-2", "t2");
+			const route = `/api/v1/machine/towers/${towerId}/messages`;
+			const rejected = await api<ErrBody>(srv, pilotA, "POST", route, { to: "wren-2", text: "hi" });
+			expect(rejected).toEqual({ status: 400, body: {
+				error: "bad_request",
+				message: "'wren-2' is not a flight id (fl_ and 16 hex digits): use the id shown in the status",
+			} });
+
+			const [sent, delivery] = await Promise.all([
+				api<components["schemas"]["SendMessageResponse"]>(srv, pilotA, "POST", route, { to: wren.id, text: "hi" }),
+				ackMessage(srv, pilotB, wren.pilot_agent_id, "idle_started"),
+			]);
+			expect(sent.status).toBe(200);
+			expect(delivery).toMatchObject({ id: sent.body.delivery_id, sender_flight_id: owl.id, payload: "hi" });
+		} finally {
+			await cleanupMessageFixture();
 		}
 	});
 });

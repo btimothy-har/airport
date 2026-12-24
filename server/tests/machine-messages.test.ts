@@ -31,6 +31,34 @@ describe("POST /api/v1/machine/towers/{tower_id}/messages", () => {
 		expect(disc.body.error).toBe("herdr_unavailable");
 	});
 
+	test("an unread message keeps its closed sender's flight ID when the callsign is reused", async () => {
+		const { srv, towerId, ctrl, pilotA, putFlight } = await setupMessageTower();
+		const original = await putFlight("owl-1", "t1");
+		const send = await api<SendRes>(srv, pilotA, "POST", `/api/v1/machine/towers/${towerId}/messages`, {
+			to: "controller", text: "from the original owl",
+		});
+		expect(send.status).toBe(200);
+		const closed = await fetch(`${srv.url}/api/v1/towers/${towerId}/flights/${original.id}`, {
+			method: "DELETE", headers: { authorization: `Bearer ${ctrl}` },
+		});
+		expect(closed.status).toBe(204);
+		const replacement = await putFlight("owl-1", "t4");
+		expect(replacement.id).not.toBe(original.id);
+		const flights = await api<{ flights: Array<{ id: string; callsign: string; status: string }> }>(
+			srv, ctrl, "GET", `/api/v1/towers/${towerId}/flights?include_closed=true`,
+		);
+		expect(flights.body.flights).toEqual(expect.arrayContaining([
+			expect.objectContaining({ id: original.id, callsign: "owl-1", status: "closed" }),
+			expect.objectContaining({ id: replacement.id, callsign: "owl-1", status: "open" }),
+		]));
+
+		const inbox = await api<Inbox>(srv, ctrl, "GET", `/api/v1/towers/${towerId}/inbox`);
+		expect(inbox.status).toBe(200);
+		expect(inbox.body.messages).toEqual([expect.objectContaining({
+			sender: "owl-1", sender_flight_id: original.id, text: "from the original owl",
+		})]);
+	});
+
 	test("controller and pilot live flight sends deliver and map delivery outcomes", async () => {
 		const { srv, towerId, place, ctrl, pilotA, pilotB, mint, putFlight } = await setupMessageTower([
 			{ address: "t1", state: "live", status: { app: "omp", state: "idle" } },
@@ -47,6 +75,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/messages", () => {
 		const a1 = await p1;
 		expect(r1).toEqual({ status: 200, body: { delivery_id: a1.id, outcome: "idle_started", text: `sent to owl-1 (${owl.id})` } });
 		expect(a1.payload).toBe(padded);
+		expect(a1).not.toHaveProperty("sender_flight_id");
 
 		const p2 = ackNext(srv, pilotB, wren.pilot_agent_id, "queued_aside");
 		const r2 = await api<SendRes>(srv, pilotA, "POST", `/api/v1/machine/towers/${towerId}/messages`, { to: wren.id, text: "  hi  " });
@@ -56,6 +85,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/messages", () => {
 			recipient_agent_id: wren.pilot_agent_id,
 			sender_kind: "pilot",
 			sender_agent_id: owl.pilot_agent_id,
+			sender_flight_id: owl.id,
 			sender: "owl-1",
 			payload: "hi",
 		});

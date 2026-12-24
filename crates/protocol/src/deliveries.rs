@@ -1,4 +1,4 @@
-use crate::ids::AgentId;
+use crate::ids::{AgentId, FlightId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -64,6 +64,8 @@ pub struct Delivery {
     pub sender_kind: DeliverySenderKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sender_agent_id: Option<AgentId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_flight_id: Option<FlightId>,
     pub sender: String,
     pub nonce: String,
     pub payload: Value,

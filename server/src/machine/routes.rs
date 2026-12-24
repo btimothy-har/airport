@@ -1,6 +1,7 @@
 use crate::agents::require_tower_access;
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
+use crate::extract::ApiQuery;
 use crate::machine::open_tower;
 use crate::machine::park;
 use crate::machine::sessions::{MachineSessionsQuery, handle_list_sessions};
@@ -8,7 +9,7 @@ use crate::machine::{assign, close, messages, new_flight, plans, start_flight};
 use crate::routes::AppState;
 use axum::{
     Router,
-    extract::{Path, Query, State},
+    extract::{Path, State},
     http::StatusCode,
     response::Response,
     routing::{get, post},
@@ -98,7 +99,7 @@ pub async fn list_sessions(
     State(state): State<AppState>,
     auth: AuthUser,
     Path(tower_id): Path<String>,
-    Query(query): Query<MachineSessionsQuery>,
+    ApiQuery(query): ApiQuery<MachineSessionsQuery>,
 ) -> Response {
     if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
         return resp;

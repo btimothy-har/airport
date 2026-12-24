@@ -4,6 +4,7 @@ use crate::agents::require_tower_access;
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
 use crate::deliveries::routes::create_delivery_op;
+use crate::identifiers::format_flight_label;
 use crate::machine::live::{conflict, flight_of, load_active_tower};
 use crate::machine::plan_checks::CheckKey;
 use crate::plans::flight_store::update_flight_plan;
@@ -222,7 +223,7 @@ pub async fn answer_plan(
         .ok()
         .and_then(|r| r.outcome);
     let delivered = is_delivered(outcome);
-    let flight_label = format!("{} ({})", flight.callsign, flight.id);
+    let flight_label = format_flight_label(&flight.callsign, &flight.id);
     let text = format_answer_output(req.action, &answered, held_step, &flight_label, delivered);
     (
         StatusCode::OK,

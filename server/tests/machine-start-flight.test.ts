@@ -89,7 +89,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		for (const [flightId, callsign, term] of [[hawkId2a, "hawk-1", "t1"], [owlId2a, "owl-2", "t2"], [jayId2a, "jay-3", "t3"]] as const) {
 			const res = await post(`${srv2.url}/api/v1/machine/towers/${tw2a}/flights/${flightId}/start`, h2);
 			expect(res.status).toBe(409);
-			expect((await readJson<{ message: string }>(res)).message).toBe(`flight ${callsign} is already running as ${term}`);
+			expect((await readJson<{ message: string }>(res)).message).toBe(`flight ${callsign} (${flightId}) is already running as ${term}`);
 		}
 		expect(standIn.calls).toEqual([]);
 	}, 15_000);
@@ -257,14 +257,14 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		await standIn.standIn.waitConnected(2);
 		const hawkId = await putFlight(srv, tw1, repo, "hawk-1", "t1", wt);
 		const owlId = await putFlight(srv, tw1, repo, "owl-2", "t2", wt);
-		await putFlight(srv, tw2, repoOther, "jay-3", "t3", wt);
+		const jayId = await putFlight(srv, tw2, repoOther, "jay-3", "t3", wt);
 		const ctrl = (await mintTokenFile(srv, { role: "controller", tower_id: tw1, flight_id: null })).token;
 
 		await post(`${srv.url}/api/v1/towers/${tw1}/sessions`, human, { key: `${tw1}/owl-2@t2`, terminal: "t2", run_id: "r2", worktree: wt });
 		const sameTowerRes = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/${hawkId}/start`, ctrl);
 		expect(sameTowerRes.status).toBe(409);
 		expect((await readJson<{ message: string }>(sameTowerRes)).message).toBe(
-			`flight hawk-1: its worktree ${wt} is the worktree of owl-2 (t2): bring it to the user`,
+			`flight hawk-1 (${hawkId}): its worktree ${wt} is the worktree of owl-2 (${owlId}) (t2): bring it to the user`,
 		);
 
 		expect((await fetch(`${srv.url}/api/v1/towers/${tw1}/flights/${owlId}`, { method: "DELETE", headers: hdrs(human) })).status).toBe(204);
@@ -279,12 +279,12 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start", () 
 		const ctrlRes = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/${hawkId}/start`, ctrl);
 		expect(ctrlRes.status).toBe(409);
 		const ctrlBody = await readJson<{ message: string }>(ctrlRes);
-		expect(ctrlBody.message).toBe(`flight hawk-1: its worktree ${wt} is the worktree of a flight of another tower: bring it to the user`);
+		expect(ctrlBody.message).toBe(`flight hawk-1 (${hawkId}): its worktree ${wt} is the worktree of a flight of another tower: bring it to the user`);
 		expect(ctrlBody.message).not.toContain("secret-tower");
 
 		const humanRes = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/${hawkId}/start`, human);
 		expect(humanRes.status).toBe(409);
-		expect((await readJson<{ message: string }>(humanRes)).message).toContain("jay-3 of the secret-tower tower (t3)");
+		expect((await readJson<{ message: string }>(humanRes)).message).toContain(`jay-3 (${jayId}) of the secret-tower tower (t3)`);
 		expect(standIn.calls).toEqual([]);
 	}, 15_000);
 

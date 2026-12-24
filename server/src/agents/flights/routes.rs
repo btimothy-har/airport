@@ -89,7 +89,7 @@ pub async fn upsert_flight(
     if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
         return resp;
     }
-    let flight_id = match crate::identifiers::parse_flight_id("flight_id", &flight_id) {
+    let flight_id = match crate::identifiers::parse_flight_id(&flight_id) {
         Ok(id) => id,
         Err(e) => return map_err(e),
     };
@@ -124,7 +124,7 @@ pub async fn delete_flight(
     if let Err(resp) = require_tower_access(&auth, &tower_id, false) {
         return resp;
     }
-    let flight_id = match crate::identifiers::parse_flight_id("flight_id", &flight_id) {
+    let flight_id = match crate::identifiers::parse_flight_id(&flight_id) {
         Ok(id) => id,
         Err(e) => return map_err(e),
     };

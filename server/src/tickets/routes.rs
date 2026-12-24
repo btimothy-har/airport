@@ -75,18 +75,10 @@ fn parse_list_query(pairs: Vec<(String, String)>) -> Result<ListTicketsFilter, R
                 }
             },
             "holder" => filter.holder = Some(v),
-            "assigned_to" => {
-                return Err(api_error(
-                    StatusCode::BAD_REQUEST,
-                    "bad_request",
-                    "query parameter 'assigned_to' is not accepted; pass 'assigned_flight_id' (fl_<16 hex>)",
-                ));
-            }
             "assigned_flight_id" => {
                 let trimmed = v.trim();
                 if !trimmed.is_empty() {
-                    let fid = crate::identifiers::parse_flight_id("assigned_flight_id", trimmed)
-                        .map_err(map_err)?;
+                    let fid = crate::identifiers::parse_flight_id(trimmed).map_err(map_err)?;
                     filter.assigned_flight_id = Some(fid);
                 }
             }

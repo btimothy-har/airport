@@ -25,6 +25,7 @@ use crate::agents::flights::store::list_flights;
 use crate::agents::require_tower_access;
 use crate::auth::AuthUser;
 use crate::contract::api_error;
+use crate::identifiers::format_flight_label;
 use crate::machine::flight_repo::resolve_target_repo;
 use crate::machine::launch::{LaunchErrorKind, LaunchSpec, launch_flight};
 use crate::machine::live::{
@@ -319,11 +320,7 @@ pub async fn handle_new_flight(
                 }
                 Err(StoreError::Conflict(msg)) => {
                     conflict_cb.store(true, Ordering::SeqCst);
-                    if msg.contains("already exists") {
-                        Err(format!("flight {} exists already", next.callsign))
-                    } else {
-                        Err(msg)
-                    }
+                    Err(msg)
                 }
                 Err(err) => Err(store_err_msg(&err).to_string()),
             },

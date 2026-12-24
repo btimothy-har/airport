@@ -3,6 +3,7 @@ use crate::agents::require_tower_access;
 use crate::agents::sessions::store as sessions_store;
 use crate::auth::AuthUser;
 use crate::contract::api_error;
+use crate::identifiers::format_flight_label;
 use crate::machine::live::{
     conflict, flight_terminal, live_flight, load_active_tower, session_state_of_terminal,
 };
@@ -83,14 +84,18 @@ fn check_ticket_holder(
     if is_free {
         return Ok(());
     }
-    let did = format!("ticket #{} is held by {by}", ticket.id);
     let msg = match owner_of(by) {
         None if by.starts_with(&own_space) => format!(
-            "{did}, whose terminal {} may still run: end it in Herdr",
+            "ticket #{} is held by a session whose terminal {} may still run: end it in Herdr",
+            ticket.id,
             terminal_of_session(by).unwrap_or("")
         ),
         None => format!("{did}, a flight of another tower: bring it to the user"),
         Some(owner) => {
+            let id = ticket.holding_flight_id.as_ref().unwrap_or(&owner.id);
+            let label = format_flight_label(&owner.callsign, id);
+            let terminal = terminal_of_session(by).unwrap_or("");
+            let did = format!("ticket #{} is held by {label} via {terminal}", ticket.id);
             if session_state_of_terminal(
                 flight_terminal(live, tower_id, &owner.callsign, &owner.terminal),
                 owner.launched,
@@ -133,7 +138,7 @@ fn rival_warning_suffix(
         {
             format!(
                 "; it was assigned to {} too, which has not claimed it: tell its pilot with `flight send`",
-                r.callsign
+                format_flight_label(&r.callsign, &r.id)
             )
         }
         _ => String::new(),
@@ -142,12 +147,12 @@ fn rival_warning_suffix(
 
 fn format_assign_response(
     res: &AssignTicketResponse,
-    flight_id: &str,
+    flight_label: &str,
     ticket: i64,
     also: &str,
 ) -> Result<String, Response> {
     if let Some(outcome) = res.delivery_outcome
-        && let Err(msg) = wait_outcome_error(Some(outcome), flight_id, false)
+        && let Err(msg) = wait_outcome_error(Some(outcome), flight_label, false)
     {
         return Err(conflict(msg));
     }
@@ -155,19 +160,22 @@ fn format_assign_response(
         let why = if res.ticket.state == TicketState::Closed {
             "it was closed meanwhile".to_string()
         } else {
-            format!(
-                "{} holds it now",
-                res.ticket.holder.as_deref().unwrap_or("")
-            )
+            let holder = res.ticket.holder.as_deref().unwrap_or("");
+            if let Some(id) = &res.ticket.holding_flight_id {
+                let callsign = airport_machine::flight_state::callsign_of_session(holder);
+                format!("{} holds it now", format_flight_label(&callsign, id))
+            } else {
+                format!("{holder} holds it now")
+            }
         };
         return Err(conflict(format!(
-            "#{ticket} was not assigned to {flight_id} and nothing was sent: {why}"
+            "#{ticket} was not assigned to {flight_label} and nothing was sent: {why}"
         )));
     }
     let head = if res.sent_back {
-        format!("sent #{ticket} back to {flight_id}")
+        format!("sent #{ticket} back to {flight_label}")
     } else {
-        format!("assigned #{ticket} to {flight_id}")
+        format!("assigned #{ticket} to {flight_label}")
     };
     Ok(format!("{head}{also}"))
 }
@@ -210,6 +218,7 @@ pub async fn assign_flight(
         Err(resp) => return resp,
     };
     let now = now_ms();
+    let flight_label = format_flight_label(&flight.callsign, &flight.id);
     let key = flight_session_key(&tower_id, &flight.callsign, &flight.terminal);
     let sessions = match sessions_store::list_sessions(&state.store, &tower_id, Some(&key)) {
         Ok(s) => s,
@@ -217,28 +226,22 @@ pub async fn assign_flight(
     };
     let Some(row) = sessions.into_iter().find(|s| s.key == key) else {
         let msg = if now - flight.launched < STARTING_MS {
-            format!(
-                "flight {} is still starting: try again shortly",
-                flight.callsign
-            )
+            format!("flight {flight_label} is still starting: try again shortly")
         } else {
             format!(
-                "flight {}'s session did not report in: close the flight and make it again",
-                flight.callsign
+                "flight {flight_label}'s session did not report in: close the flight and make it again"
             )
         };
         return conflict(msg);
     };
     let Some(wt) = row.worktree.as_deref().filter(|w| !w.is_empty()) else {
         return conflict(format!(
-            "flight {} is still starting: try again shortly",
-            flight.callsign
+            "flight {flight_label} is still starting: try again shortly"
         ));
     };
     if is_main(flight, FsPath::new(wt)) {
         return conflict(format!(
-            "flight {} got no worktree: start it again",
-            flight.callsign
+            "flight {flight_label} got no worktree: start it again"
         ));
     }
     let view = match tickets_store::get_ticket(&state.store, req.ticket) {
@@ -277,7 +280,6 @@ pub async fn assign_flight(
         Ok(r) => r,
         Err(resp) => return resp,
     };
-    let flight_label = format!("{} ({})", flight.callsign, flight.id);
     let formatted = match format_assign_response(&res, &flight_label, req.ticket, &also) {
         Ok(t) => t,
         Err(resp) => return resp,

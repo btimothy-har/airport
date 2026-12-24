@@ -115,7 +115,7 @@ async fn exit_and_not_started_with_failing_kill_are_not_still_running_and_releas
         let expected_code = if reason == "not_started" { "null" } else { "1" };
         assert_eq!(
             err.message,
-            format!("flight falcon-10 did not start (exit {expected_code})")
+            format!("flight falcon-10 ({fid}) did not start (exit {expected_code})")
         );
         assert_eq!(h.ticket_state_and_holder(10), ("ready".into(), None));
         assert_eq!(

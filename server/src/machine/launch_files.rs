@@ -14,6 +14,7 @@ use crate::auth::AuthIdentity;
 use crate::auth::routes::revoke_and_close;
 use crate::auth::store::{RevokeOutcome, mint_token};
 use crate::connections::ConnectionRegistry;
+use crate::identifiers::format_flight_label;
 use crate::routes::AppState;
 use crate::store::Store;
 
@@ -140,10 +141,11 @@ pub(super) fn close_failed_new_flight(
     created: &FlightRecord,
     still_running: bool,
 ) -> Option<String> {
+    let label = format_flight_label(&created.callsign, &created.id);
     if still_running {
         return Some(format!(
-            "; flight {} stays open on {} and must be closed",
-            created.callsign, created.terminal
+            "; flight {label} stays open on {} and must be closed",
+            created.terminal
         ));
     }
     match crate::agents::flights::close_store::settle_and_delete_flight(
@@ -169,8 +171,7 @@ pub(super) fn close_failed_new_flight(
             None
         }
         Err(err) => Some(format!(
-            "; flight {} stays open on {} and must be closed (close failed: {})",
-            created.callsign,
+            "; flight {label} stays open on {} and must be closed (close failed: {})",
             created.terminal,
             err.message()
         )),

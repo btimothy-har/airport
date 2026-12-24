@@ -132,11 +132,11 @@ fn require_read_caller<'a>(auth: &'a AuthUser, tower_id: &str) -> Result<ReadCal
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ListCheckpointsQuery {
     session_id: Option<String>,
     agent_id: Option<String>,
     flight_id: Option<String>,
-    flight: Option<String>,
     limit: Option<i64>,
 }
 
@@ -216,15 +216,8 @@ async fn list_checkpoints(
         Ok(v) => v.map(|s| AgentId::new(s.to_string())),
         Err(resp) => return resp,
     };
-    if q.flight.is_some() {
-        return api_error(
-            StatusCode::BAD_REQUEST,
-            "bad_request",
-            "query parameter 'flight' is not accepted; pass 'flight_id' (fl_<16 hex>)",
-        );
-    }
     let requested_flight = match parse_non_empty_param("flight_id", q.flight_id.as_deref()) {
-        Ok(Some(raw)) => match crate::identifiers::parse_flight_id("flight_id", raw) {
+        Ok(Some(raw)) => match crate::identifiers::parse_flight_id(raw) {
             Ok(fid) => Some(fid),
             Err(e) => return map_err(e),
         },

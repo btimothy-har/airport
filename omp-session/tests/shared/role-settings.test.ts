@@ -185,6 +185,7 @@ describe("per-role host settings overlays on pinned omp", () => {
 				builtTemplates().flight,
 				{
 					id: "a",
+					flightId: "fl_000000000000000a",
 					title: "T",
 					charter: "C",
 					repo: ALPHA,

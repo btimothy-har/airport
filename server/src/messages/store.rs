@@ -4,7 +4,7 @@ use crate::events::insert_event_tx;
 use crate::messages::contract::{DirectMessage, MessageEventData, MessageSenderKind};
 use crate::store::{Store, StoreConfig, StoreError, internal, now_ms};
 use crate::text::{MAX_TEXT, scrub_output};
-use airport_protocol::{AgentId, AgentKind};
+use airport_protocol::{AgentId, AgentKind, FlightId};
 use rusqlite::{Connection, Transaction, params};
 use tokio::sync::broadcast;
 
@@ -63,6 +63,7 @@ fn row_to_message(r: &rusqlite::Row<'_>) -> rusqlite::Result<DirectMessage> {
         tower_id: r.get(1)?,
         sender_kind,
         sender_agent_id,
+        sender_flight_id: r.get::<_, Option<String>>(8)?.map(FlightId::new),
         sender: project_sender(sender_kind, callsign),
         recipient_agent_id: AgentId::new(r.get::<_, String>(5)?),
         text: scrub_output(&r.get::<_, String>(6)?),
@@ -124,9 +125,9 @@ pub(crate) fn insert_message_tx(
         msg.recipient_agent_id,
         "recipient",
     )?;
-    let sender_display = match msg.sender_agent_id {
+    let (sender_display, sender_flight_id) = match msg.sender_agent_id {
         Some(sid) => {
-            let (kind, callsign) = crate::agents::identities::store::load_agent_in_tower_conn(
+            let agent = crate::agents::identities::store::load_agent_in_tower_conn(
                 tx,
                 msg.tower_id,
                 sid,
@@ -137,14 +138,14 @@ pub(crate) fn insert_message_tx(
                 MessageSenderKind::Pilot => AgentKind::Pilot,
                 MessageSenderKind::Program => unreachable!(),
             };
-            if kind != expected_kind {
+            if agent.kind != expected_kind {
                 return Err(StoreError::BadRequest(
                     "sender_agent_id kind does not match sender_kind".into(),
                 ));
             }
             project_sender(msg.sender_kind, callsign)
         }
-        None => None,
+        None => (None, None),
     };
     tx.execute(
         "INSERT INTO messages (sender_kind, sender_agent_id, recipient_agent_id, text, at)
@@ -177,6 +178,7 @@ pub(crate) fn insert_message_tx(
             tower_id: msg.tower_id.to_string(),
             sender_kind: msg.sender_kind,
             sender_agent_id: msg.sender_agent_id.cloned(),
+            sender_flight_id,
             sender: sender_display,
             recipient_agent_id: msg.recipient_agent_id.clone(),
             text: scrub_output(msg.text),
@@ -226,7 +228,7 @@ pub(crate) fn unread_controller_messages(
     let mut stmt = conn
         .prepare(
             "SELECT m.id, ra.tower_id, m.sender_kind, m.sender_agent_id, f.callsign,
-                    m.recipient_agent_id, m.text, m.at
+                    m.recipient_agent_id, m.text, m.at, sa.flight_id
              FROM messages m
              JOIN agents ra ON ra.id = m.recipient_agent_id
              LEFT JOIN agents sa ON sa.id = m.sender_agent_id

@@ -157,7 +157,7 @@ describe("flight terminal label ownership guard", () => {
 
 			const parkRes = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/${hawkId}/park`, human);
 			expect(parkRes.status).toBe(409);
-			expect((await readJson<{ message: string }>(parkRes)).message).toBe("flight hawk-1's session has ended");
+			expect((await readJson<{ message: string }>(parkRes)).message).toBe(`flight hawk-1 (${hawkId})'s session has ended`);
 			expect(fs.existsSync(marker)).toBe(false);
 
 			const msgRes = await post(`${srv.url}/api/v1/machine/towers/${tw1}/messages`, ctrl, { to: hawkId, text: "hi" });

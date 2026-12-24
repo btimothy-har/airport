@@ -33,16 +33,19 @@ export function renderDelivery(delivery: Delivery): RenderResult {
 		}
 		case "direct":
 		case "plan_hold": {
-			const badSender =
-				typeof delivery.sender !== "string" ||
-				(delivery.kind === "plan_hold" ? delivery.sender !== CONTROLLER_SENDER : unfitSender(delivery.sender));
+			const { sender, sender_flight_id } = delivery;
+			if (typeof sender !== "string") return { ok: false, reason: "with a sender it does not know" };
+			const label = delivery.kind === "direct" && delivery.sender_kind === "pilot" && sender_flight_id
+				? `${sender} (${sender_flight_id})`
+				: sender;
+			const badSender = delivery.kind === "plan_hold" ? label !== CONTROLLER_SENDER : unfitSender(label);
 			if (badSender) return { ok: false, reason: "with a sender it does not know" };
 			if (typeof delivery.payload !== "string") {
 				return { ok: false, reason: "with a payload it does not understand" };
 			}
 			const fault = textFault(delivery.payload);
 			if (fault) return { ok: false, reason: fault };
-			return { ok: true, message: envelope(delivery.sender, delivery.nonce, delivery.payload) };
+			return { ok: true, message: envelope(label, delivery.nonce, delivery.payload) };
 		}
 		case "assignment": {
 			if (delivery.sender !== CONTROLLER_SENDER) {

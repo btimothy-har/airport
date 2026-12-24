@@ -9,6 +9,7 @@ use crate::agents::sessions::store::insert_presence_event;
 use crate::auth::store as auth_store;
 use crate::contract::{EventType, ServerEvent, ServerEventData};
 use crate::events::insert_event_tx;
+use crate::identifiers::format_flight_label;
 use crate::plans::store::end_plan_of_closed_flight_tx;
 use crate::store::{Store, StoreError, internal, now_ms};
 use crate::tickets::release::ReleaseTarget;

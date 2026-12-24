@@ -167,7 +167,7 @@ export function registerFlight(s: AirportSession): void {
 				if (op === "send") return reply(await store.sendMessage(space, { to: flight, text }, { signal }));
 				if (op === "checkpoints") return reply(await readCheckpoints(store, space, { checkpoint, limit }));
 				const status = await store.towerStatus(space, { signal });
-				return reply(formatPilotStatus(status, value("AIRPORT_FLIGHT"), value("AIRPORT_FLIGHT_ID") || undefined));
+				return reply(formatPilotStatus(status, value("AIRPORT_FLIGHT_ID")));
 			} catch (error) {
 				if (error instanceof TicketError || error instanceof AirportError) return reply(error.message, true);
 				throw error;

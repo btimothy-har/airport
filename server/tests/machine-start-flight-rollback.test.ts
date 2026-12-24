@@ -65,7 +65,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start rollb
 		expect(failRes.status).toBe(502);
 		const failBody = await readJson<{ error: string; message: string }>(failRes);
 		expect(failBody.error).toBe("herdr_error");
-		expect(failBody.message).toContain("flight owl-2: terminal t2 could not be ended");
+		expect(failBody.message).toContain(`flight owl-2 (${owlId}): terminal t2 could not be ended`);
 		expect((await readJson<{ ticket: { state: string } }>(await fetch(`${srv.url}/api/v1/tickets/${tk.id}`, { headers: hdrs(human) }))).ticket.state).toBe("claimed");
 		expect(new Set(fs.readdirSync(wtRoot))).toEqual(beforeDirs);
 		const flightsAfter = await readJson<{ flights: Array<{ id: string; callsign: string; terminal: string }> }>(await fetch(`${srv.url}/api/v1/towers/${tw1}/flights`, { headers: hdrs(human) }));
@@ -115,7 +115,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start rollb
 		expect(exitRes.status).toBe(502);
 		const exitBody = await readJson<{ error: string; message: string }>(exitRes);
 		expect(exitBody.error).toBe("launch_failed");
-		expect(exitBody.message).toBe(`flight hawk-1 did not start (exit 1)\nBack in the queue: #${tk.id}`);
+		expect(exitBody.message).toBe(`flight hawk-1 (${hawkId}) did not start (exit 1)\nBack in the queue: #${tk.id}`);
 		expect(exitBody.message).not.toContain("crash in the worktree of ghost");
 		expect(fs.existsSync(wt)).toBe(true);
 		expect((await readJson<{ ticket: { state: string } }>(await fetch(`${srv.url}/api/v1/tickets/${tk.id}`, { headers: hdrs(human) }))).ticket.state).toBe("ready");
@@ -124,7 +124,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start rollb
 
 		const casRes = await post(`${srv.url}/api/v1/machine/towers/${tw1}/flights/${wrenId}/start`, human);
 		expect(casRes.status).toBe(409);
-		expect((await readJson<{ message: string }>(casRes)).message).toContain("flight wren-3 was started by another command");
+		expect((await readJson<{ message: string }>(casRes)).message).toContain(`flight wren-3 (${wrenId}) was started by another command`);
 
 		const home2 = mkHome();
 		const { repo: repo2 } = makeGitWorktree(home2, "wt-base2");
@@ -165,7 +165,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start rollb
 		const [okResp, conflictResp] = a.status === 200 ? [a, b] : [b, a];
 		expect(okResp.status).toBe(200);
 		expect(conflictResp.status).toBe(409);
-		expect((await readJson<{ message: string }>(conflictResp)).message).toBe("flight hawk-1 is already running as tnew1");
+		expect((await readJson<{ message: string }>(conflictResp)).message).toBe(`flight hawk-1 (${hawkId}) is already running as tnew1`);
 		expect(standIn.calls.filter(c => c.method === "terminal.run")).toHaveLength(1);
 	}, 15_000);
 
@@ -282,7 +282,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/start rollb
 		const postWaitRes = await post(`${srv3.url}/api/v1/machine/towers/${tw3a}/flights/${hawkId3}/start`, ctrl3);
 		expect(postWaitRes.status).toBe(409);
 		const postWaitBody = await readJson<{ message: string }>(postWaitRes);
-		expect(postWaitBody.message).toContain("went back into");
+		expect(postWaitBody.message).toContain(`flight hawk-1 (${hawkId3}) did not start: it went back into`);
 		expect(postWaitBody.message).toContain("a flight of another tower");
 		expect(postWaitBody.message).not.toContain("secret-tower");
 	}, 25_000);

@@ -127,7 +127,7 @@ async function mint(url: string, tok: string, body: Record<string, unknown>, see
 	});
 	expect(res.status).toBe(201);
 	const data = (await res.json()) as MintResp;
-	return { tokenId: data.token_id, raw: fs.readFileSync(data.token_file, "utf8").trim() };
+	return { tokenId: data.token_id, raw: fs.readFileSync(data.token_file, "utf8").trim(), flightId: reqBody.flight_id };
 }
 
 async function registerSession(url: string, tok: string, towerId: string, body: Record<string, unknown>) {
@@ -376,8 +376,8 @@ describe("server session presence", () => {
 		// Cross-tower conflict names the flight without leaking the other tower's session key.
 		const otherKey = `${otherTowerId}/heron-20@p2`;
 		const conflictCases: [Record<string, unknown>, string][] = [
-			[{ worktree: "/work/wt-shared" }, "working copy already held by flight falcon-10"],
-			[{ omp_session_id: "omp-10001" }, "omp_session_id is already registered to flight falcon-10"],
+			[{ worktree: "/work/wt-shared" }, `working copy already held by flight falcon-10 (${p1.flightId})`],
+			[{ omp_session_id: "omp-10001" }, `omp_session_id is already registered to flight falcon-10 (${p1.flightId})`],
 		];
 		for (const [extra, expectedMsg] of conflictCases) {
 			const postRes = await registerSession(url, p2.raw, otherTowerId, { key: otherKey, terminal: "p2", run_id: "r2", ...extra });

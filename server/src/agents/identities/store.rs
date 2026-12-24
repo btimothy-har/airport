@@ -309,16 +309,22 @@ pub(crate) fn agent_by_token_id_conn(
     .map_err(internal)
 }
 
-/// Loads an agent's kind and (for pilots) flight callsign, verifying it belongs to `tower_id`.
+pub(crate) struct AgentFlightIdentity {
+    pub(crate) kind: AgentKind,
+    pub(crate) flight_id: Option<FlightId>,
+    pub(crate) callsign: Option<String>,
+}
+
+/// Loads an agent's kind and associated flight, verifying it belongs to `tower_id`.
 pub(crate) fn load_agent_in_tower_conn(
     conn: &rusqlite::Connection,
     tower_id: &str,
     agent_id: &AgentId,
     label: &str,
-) -> Result<(AgentKind, Option<String>), StoreError> {
-    let row: Option<(String, Option<String>)> = conn
+) -> Result<AgentFlightIdentity, StoreError> {
+    let row = conn
         .query_row(
-            "SELECT a.kind, f.callsign
+            "SELECT a.kind, f.callsign, a.flight_id
              FROM agents a
              LEFT JOIN flights f ON f.id = a.flight_id
              WHERE a.id = ?1 AND a.tower_id = ?2",
@@ -327,7 +333,7 @@ pub(crate) fn load_agent_in_tower_conn(
         )
         .optional()
         .map_err(internal)?;
-    let Some((kind_s, callsign)) = row else {
+    let Some((kind_s, callsign, flight_id)) = row else {
         return Err(StoreError::NotFound(format!(
             "{label} agent '{}' not found in tower '{tower_id}'",
             agent_id.as_str()

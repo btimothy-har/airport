@@ -1,14 +1,15 @@
+use crate::agents::sessions::log_store::pilot_worktree_sessions;
 use crate::agents::sessions::store as sessions_store;
 use crate::contract::api_error;
+use crate::identifiers::{format_flight_label, parse_flight_id};
 use crate::routes::{AppState, map_err};
 use crate::store::now_ms;
 use airport_machine::flight_state::{
-    SessionState, flight_session_key, flight_session_prefix, is_main, session_state_of_parts,
-    tower_session_prefix,
+    SessionState, flight_session_key, is_main, session_state_of_parts,
 };
 use airport_machine::text::prompt_line;
 use airport_machine::{Terminal, TerminalState};
-use airport_protocol::{Callsign, FlightRecord, Tower};
+use airport_protocol::{FlightId, FlightRecord, Tower};
 use axum::http::StatusCode;
 use axum::response::Response;
 use std::collections::HashMap;
@@ -125,7 +126,7 @@ pub(crate) fn flight_of<'a>(
     flights: &'a [FlightRecord],
     id: &str,
 ) -> Result<&'a FlightRecord, Response> {
-    let fid = crate::identifiers::parse_flight_id("flight_id", id).map_err(map_err)?;
+    let fid = parse_flight_id(id).map_err(map_err)?;
     if let Some(f) = flights.iter().find(|f| f.id == fid) {
         return Ok(f);
     }
@@ -157,16 +158,12 @@ pub(crate) fn tower_label(tower: &Tower) -> &str {
 pub(crate) fn others_in_worktree(
     state: &AppState,
     tower: &Tower,
-    callsign: &Callsign,
+    flight_id: &FlightId,
     repo: &airport_protocol::PlaceRef,
     worktree: &Path,
     live: &HashMap<String, Terminal>,
     reveal_other_towers: bool,
 ) -> Result<Vec<String>, Response> {
-    let (own_prefix, own_space) = (
-        flight_session_prefix(&tower.id, callsign),
-        tower_session_prefix(&tower.id),
-    );
     let target = airport_machine::flight_state::normalize_worktree_for_repo(repo, worktree);
     let mut out = Vec::new();
     for t in &state.store.list_towers(None, None).map_err(map_err)? {
@@ -189,9 +186,7 @@ pub(crate) fn others_in_worktree(
             {
                 continue;
             }
-            out.push(if row.key.starts_with(&own_space) {
-                format!("{who} ({term})")
-            } else if !reveal_other_towers {
+            out.push(if !same_tower && !reveal_other_towers {
                 "a flight of another tower".into()
             } else {
                 format!(
@@ -228,8 +223,8 @@ pub(crate) fn live_flight<'a>(
                 "start it again, on the user's yes"
             };
             return Err(conflict(format!(
-                "flight {} ({})'s session has ended: {tail}",
-                flight.callsign, flight.id
+                "flight {}'s session has ended: {tail}",
+                format_flight_label(&flight.callsign, &flight.id)
             )));
         }
         SessionState::Starting => {
@@ -239,8 +234,8 @@ pub(crate) fn live_flight<'a>(
                 "try again shortly"
             };
             return Err(conflict(format!(
-                "flight {} ({}) is still starting: {tail}",
-                flight.callsign, flight.id
+                "flight {} is still starting: {tail}",
+                format_flight_label(&flight.callsign, &flight.id)
             )));
         }
         SessionState::Live => {}
@@ -258,7 +253,7 @@ pub(crate) fn live_flight<'a>(
         let others = others_in_worktree(
             state,
             tower,
-            &flight.callsign,
+            &flight.id,
             &flight.repo,
             Path::new(&wt),
             &live,
@@ -271,9 +266,8 @@ pub(crate) fn live_flight<'a>(
                 "bring it to the user"
             };
             return Err(conflict(format!(
-                "flight {} ({}) shares its worktree {} with {}: {tail}",
-                flight.callsign,
-                flight.id,
+                "flight {} shares its worktree {} with {}: {tail}",
+                format_flight_label(&flight.callsign, &flight.id),
                 prompt_line(&wt),
                 others.join(", ")
             )));

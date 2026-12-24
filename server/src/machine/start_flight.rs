@@ -25,6 +25,7 @@ use crate::agents::require_tower_access;
 use crate::agents::sessions::store as sessions_store;
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
+use crate::identifiers::format_flight_label;
 use crate::machine::launch::{END_WAIT, LaunchError, LaunchErrorKind, LaunchSpec, launch_flight};
 use crate::machine::live::{
     conflict, controller_terminal, flight_of, flight_terminal, load_active_tower,
@@ -101,6 +102,7 @@ pub async fn start_flight(
         Err(resp) => return resp,
     };
 
+    let flight_label = format_flight_label(&flight.callsign, &flight.id);
     let own_term = flight_terminal(&live, &tower.id, &flight.callsign, &flight.terminal).cloned();
     let sess_state = session_state_of_terminal(own_term.as_ref(), flight.launched, now_ms());
     let session_key = flight_session_key(&tower.id, &flight.callsign, &flight.terminal);
@@ -116,8 +118,8 @@ pub async fn start_flight(
             .is_some_and(|w| !w.is_empty() && is_main(&flight, Path::new(w)));
     if sess_state == SessionState::Starting || (sess_state == SessionState::Live && !unplaced) {
         return conflict(format!(
-            "flight {} is already running as {}",
-            flight.callsign, flight.terminal
+            "flight {flight_label} is already running as {}",
+            flight.terminal
         ));
     }
 
@@ -129,7 +131,7 @@ pub async fn start_flight(
         let others = match others_in_worktree(
             &state,
             &tower,
-            &flight.callsign,
+            &flight.id,
             &flight.repo,
             wt,
             &live,
@@ -140,8 +142,7 @@ pub async fn start_flight(
         };
         if !others.is_empty() {
             return conflict(format!(
-                "flight {}: its worktree {} is the worktree of {}: bring it to the user",
-                flight.callsign,
+                "flight {flight_label}: its worktree {} is the worktree of {}: bring it to the user",
                 wt.display(),
                 others.join(", ")
             ));
@@ -228,8 +229,8 @@ pub async fn start_flight(
                 && listed.state == TerminalState::Live
             {
                 return Err(StartFailure::Herdr(format!(
-                    "flight {}: terminal {} could not be ended ({err}): end it, then start again",
-                    flight.callsign, flight.terminal
+                    "flight {flight_label}: terminal {} could not be ended ({err}): end it, then start again",
+                    flight.terminal
                 )));
             }
             let settled = close_store::settle_session_for_restart(
@@ -302,7 +303,7 @@ pub async fn start_flight(
             let events_rec = state_owned.events_tx.clone();
             let tower_rec = tower.id.clone();
             let id_rec = flight.id.clone();
-            let cs_rec = flight.callsign.clone();
+            let label_rec = flight_label.clone();
             let old_term_rec = flight.terminal.clone();
             let conflict_rec = Arc::clone(&cas_conflict);
             let record_err_rec = Arc::clone(&record_store_err);
@@ -331,7 +332,7 @@ pub async fn start_flight(
                     Err(StoreError::Conflict(msg)) => {
                         conflict_rec.store(true, Ordering::SeqCst);
                         if msg.contains("is on terminal") {
-                            Err(format!("flight {cs_rec} was started by another command"))
+                            Err(format!("flight {label_rec} was started by another command"))
                         } else {
                             Err(msg)
                         }
@@ -356,8 +357,7 @@ pub async fn start_flight(
                     .map(|p| p.display().to_string())
                     .unwrap_or_default();
                 let mut lines = vec![format!(
-                    "started {} ({}) again as {address} in {wt_display}",
-                    flight.callsign, flight.id
+                    "started {flight_label} again as {address} in {wt_display}"
                 )];
                 if let Some(c) = &made_copy {
                     lines.push(format!(
@@ -408,8 +408,7 @@ pub async fn start_flight(
                             )
                         {
                             err.message.push_str(&format!(
-                                "; flight {} could not be restored to {} ({})",
-                                flight.callsign,
+                                "; flight {flight_label} could not be restored to {} ({})",
                                 flight.terminal,
                                 store_error_message(&restore_err)
                             ));

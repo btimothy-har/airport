@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as net from "node:net";
@@ -171,7 +172,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/assign", ()
 		const r2 = await api<AssignRes>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/flights/${wrenId}/assign`, { ticket: tid });
 		await p2;
 		expect(r2.status).toBe(200);
-		expect(r2.body.text).toBe(`assigned #${tid} to wren-2 (${wrenId}); it was assigned to owl-1 too, which has not claimed it: tell its pilot with \`flight send\``);
+		expect(r2.body.text).toBe(`assigned #${tid} to wren-2 (${wrenId}); it was assigned to owl-1 (${owlId}) too, which has not claimed it: tell its pilot with \`flight send\``);
 		// Failed delivery rolls back to the previous assignee, wren-2.
 		const p3 = ackNext(srv, pilotA, agentIds["owl-1"]!, "failed");
 		const r3 = await api<Err>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/flights/${owlId}/assign`, { ticket: tid });
@@ -211,12 +212,16 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/assign", ()
 			{ address: "t2", state: "live", status: { app: "omp", state: "idle" } },
 			{ address: "t3", state: "live", status: { app: "omp", state: "idle" } },
 			{ address: "t4", state: "live", status: { app: "omp", state: "idle" } },
+			{ address: "t5", state: "finished" },
 		]);
 		const wt1 = await putFlight("owl-1", "t1");
 		const wt2 = await putFlight("wren-2", "t2");
 		await putFlight("lark-3", "t3", Date.now() - 200_000);
 		await putFlight("hawk-4", "t4");
 		const pilotD = await mint("pilot", towerId, "hawk-4");
+		await putFlight("crow-5", "t5", Date.now() - 200_000);
+		const crowId = flightIds.get("crow-5")!;
+		const pilotE = await mint("pilot", towerId, crowId);
 		const tw2Res = await api<{ id: string }>(srv, srv.humanToken, "POST", "/api/v1/towers", { place_key: `${place}-tw2` });
 		expect(tw2Res.status).toBe(201);
 		const tw2 = tw2Res.body.id;
@@ -235,6 +240,13 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/assign", ()
 		const otherPlaceTid = await mkTicket("ready", `${place}-other`);
 		const heldTid = await mkTicket("ready");
 		expect((await api(srv, pilotB, "POST", `/api/v1/tickets/${heldTid}/updates`, { state: "claimed", text: "mine" })).status).toBe(201);
+		const staleTid = await mkTicket("ready");
+		expect((await api(srv, pilotE, "POST", `/api/v1/tickets/${staleTid}/updates`, { state: "claimed", text: "mine" })).status).toBe(201);
+		// Normal transitions clear the holder when making a ticket ready. Seed the stale row this guard handles.
+		{
+			using db = new Database(path.join(srv.home, "airport.db"));
+			db.run("UPDATE tickets SET state = 'ready' WHERE id = ?", [staleTid]);
+		}
 		const closedTid = await mkTicket("ready");
 		expect((await api(srv, ctrl, "POST", `/api/v1/tickets/${closedTid}/updates`, { state: "closed", closed_as: "dropped", text: "done" })).status).toBe(201);
 		const owlId = flightIds.get("owl-1")!;
@@ -247,11 +259,12 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/assign", ()
 			["other pilot", otherPilot, owlId, { ticket: newTid }, 403, "pilot"],
 			["callsign rejected", ctrl, "owl-1", { ticket: newTid }, 400, "flight id"],
 			["text >2000", ctrl, owlId, { ticket: newTid, text: "a".repeat(2001) }, 400, "at most 2000"],
-			["no session past starting", ctrl, larkId, { ticket: newTid }, 409, "did not report in"],
-			["is_main worktree", ctrl, hawkId, { ticket: newTid }, 409, "got no worktree"],
+			["no session past starting", ctrl, larkId, { ticket: newTid }, 409, `flight lark-3 (${larkId})'s session did not report in`],
+			["is_main worktree", ctrl, hawkId, { ticket: newTid }, 409, `flight hawk-4 (${hawkId}) got no worktree`],
 			["new ticket", ctrl, owlId, { ticket: newTid }, 409, "promote it with `ticket ready` first"],
 			["other place", ctrl, owlId, { ticket: otherPlaceTid }, 409, "another place"],
-			["held by live flight", ctrl, owlId, { ticket: heldTid }, 409, "ask its pilot to let it go"],
+			["held by live flight", ctrl, owlId, { ticket: heldTid }, 409, `wren-2 (${flightIds.get("wren-2")!}) via t2: ask its pilot to let it go`],
+			["held by ended flight", ctrl, owlId, { ticket: staleTid }, 409, `the session of flight crow-5 (${crowId}) has ended`],
 			["closed ticket", ctrl, owlId, { ticket: closedTid }, 409, `ticket #${closedTid} is closed`],
 		];
 		for (const [label, tok, flight, payload, status, needle] of cases) {
@@ -278,6 +291,7 @@ describe("POST /api/v1/machine/towers/{tower_id}/flights/{flight_id}/assign", ()
 		const res = await api<Err>(srv, ctrl, "POST", `/api/v1/machine/towers/${towerId}/flights/${flightIds.get("owl-1")!}/assign`, { ticket: tid });
 		expect(res.status).toBe(409);
 		expect(res.body.message).toContain("shares its worktree");
+		expect(res.body.message).toContain(`with wren-2 (${flightIds.get("wren-2")!}) (t2)`);
 		expect(res.body.message).not.toContain("\x1b");
 		expect(res.body.message).not.toContain("<system-reminder>");
 		expect(res.body.message).toContain("‹system-reminder>");

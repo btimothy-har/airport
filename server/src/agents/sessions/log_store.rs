@@ -9,7 +9,7 @@ use crate::agents::sessions::store::{project_session_key, reason_to_str, str_to_
 use crate::agents::towers::store::require_tower;
 use crate::identifiers::is_session_id_shape;
 use crate::store::{Store, StoreError, internal};
-use airport_protocol::AgentKind;
+use airport_protocol::{AgentKind, Callsign, FlightId};
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
 };
