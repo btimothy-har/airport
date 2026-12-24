@@ -112,7 +112,7 @@ describe("status-format", () => {
 				queue: {
 					ready: [{ id: 6, title: "T6", state: "ready", assigned_to: "a", done_by: null }],
 					fresh: [],
-					done: [{ id: 9, title: "T9", state: "done", assigned_to: null, done_by: "tw_1/a@t-a" }],
+					done: [{ id: 9, title: "T9", state: "done", assigned_to: null, done_by: "a" }],
 				},
 			},
 		);
@@ -146,7 +146,7 @@ describe("status-format", () => {
 				queue: {
 					ready: [{ id: 6, title: "SECRET ready title", state: "ready", assigned_to: "a", done_by: null }],
 					fresh: [{ id: 7, title: "SECRET fresh title", state: "new", assigned_to: null, done_by: null }],
-					done: [{ id: 9, title: "SECRET done title", state: "done", assigned_to: null, done_by: "tw_1/a@t-a" }],
+					done: [{ id: 9, title: "SECRET done title", state: "done", assigned_to: null, done_by: "a" }],
 				},
 			},
 		);

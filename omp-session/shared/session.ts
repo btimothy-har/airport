@@ -7,7 +7,6 @@ import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { readBuild, type Build } from "../../core/host/build.ts";
 import { type Tower, AirportError, type Flight } from "../../core/store/store.ts";
 import { CONTROLLER_ROLE } from "../../core/format/text.ts";
-import { controllerName, sessionName } from "../../core/store/tickets/names.ts";
 import { holderLabel, type TicketHolder } from "./ticket-text.ts";
 import { openSessionStore, type SessionStore } from "./store.ts";
 /** Tools that change files or run a change in the controller's own session; `ask`, whose open dialog holds back every later update; and `wait`, which holds a controller's turn open and keeps the tower's updates out. A flight keeps `wait`. */
@@ -25,8 +24,6 @@ export interface AirportSession {
 	home: string;
 	space: string;
 	terminal: string;
-	/** The session's name in the ticket store: the controller's, or a flight's `<space>/<flight>@<terminal>`. */
-	self: string;
 	/** Process-scoped run id registered with the server and bound to SSE. */
 	runId: string;
 	/** Server-assigned flight id for a flight session (`AIRPORT_FLIGHT_ID`). */
@@ -63,7 +60,6 @@ export function createSession(pi: ExtensionAPI): AirportSession | undefined {
 	if ((role !== CONTROLLER_ROLE && role !== "flight") || ROLE_VARS[role].some(name => !value(name))) return undefined;
 	const controller = role === CONTROLLER_ROLE;
 	const [home, space, terminal] = ["AIRPORT_HOME", "AIRPORT_SPACE", "HC_TERMINAL_ID"].map(value);
-	const self = controller ? controllerName(space) : sessionName(space, value("AIRPORT_FLIGHT"), terminal);
 	const flightId = controller ? undefined : value("AIRPORT_FLIGHT_ID") || undefined;
 	const runId = /^run_[0-9a-f]{16}$/.test(value("AIRPORT_RUN_ID")) ? value("AIRPORT_RUN_ID") : newRunId();
 	const store = openSessionStore(env);
@@ -86,6 +82,6 @@ export function createSession(pi: ExtensionAPI): AirportSession | undefined {
 		}
 		return ticket => holderLabel(ticket, { flightId, agentId: session.agentId }, flights);
 	};
-	const session: AirportSession = { pi, role, controller, home, space, terminal, self, runId, flightId, value, store, needTower, holderLabeller, activate, install, started, reports: 0, repairMailbox: undefined };
+	const session: AirportSession = { pi, role, controller, home, space, terminal, runId, flightId, value, store, needTower, holderLabeller, activate, install, started, reports: 0, repairMailbox: undefined };
 	return session;
 }

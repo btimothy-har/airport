@@ -15,7 +15,7 @@ interface SessionView {
 
 interface InboxResponse {
 	counts: { total: number; updates: number; messages: number; conditions: number };
-	conditions: Array<{ flight_id: string; flight_terminal: string; condition: string; hold_number?: number }>;
+	conditions: Array<{ flight_id: string; callsign: string; terminal: string; condition: string; hold_number?: number }>;
 }
 
 const BIN = process.env.AIRPORT_SERVER_BIN ?? path.resolve(import.meta.dir, "../../target/debug/airport-server");
@@ -28,8 +28,8 @@ async function attachHerdr(home: string, terms: string[]) {
 	standIns.push(s);
 	return s;
 }
-const waitCond = (url: string, towerId: string, ctrl: string, ft: string, cond: string, present = true) =>
-	waitFor(async () => (await req<InboxResponse>(`${url}/api/v1/towers/${towerId}/inbox`, ctrl)).body.conditions.some(c => c.flight_terminal === ft && c.condition === cond) === present);
+const waitCond = (url: string, towerId: string, ctrl: string, callsign: string, terminal: string, cond: string, present = true) =>
+	waitFor(async () => (await req<InboxResponse>(`${url}/api/v1/towers/${towerId}/inbox`, ctrl)).body.conditions.some(c => c.callsign === callsign && c.terminal === terminal && c.condition === cond) === present);
 
 afterEach(async () => {
 	while (aborters.length) aborters.pop()!.abort();
@@ -260,11 +260,11 @@ describe("Herdr activity and server clock", () => {
 		// Clock tick crosses 200ms -> f1 gets idle (pushed via SSE), f2 never gets idle.
 		await waitFor(async () => {
 			const inbox = await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl);
-			return inbox.body.conditions.some((c) => c.flight_terminal === "f1@p1" && c.condition === "idle");
+			return inbox.body.conditions.some((c) => c.callsign === "f1" && c.terminal === "p1" && c.condition === "idle");
 		});
 		const inbox1 = await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl);
-		expect(inbox1.body.conditions).toEqual([{ flight_id: f1Id, flight_terminal: "f1@p1", condition: "idle" }]);
-		expect(inbox1.body.conditions.some((c) => c.flight_terminal === "f2@p2")).toBe(false);
+		expect(inbox1.body.conditions).toEqual([{ flight_id: f1Id, callsign: "f1", terminal: "p1", condition: "idle" }]);
+		expect(inbox1.body.conditions.some((c) => c.callsign === "f2" && c.terminal === "p2")).toBe(false);
 		await waitFor(async () =>
 			ctrlSse.events.some((e) => e.event === "inbox_unread_updated" && JSON.parse(e.data).data.conditions === 1),
 		);
@@ -273,7 +273,7 @@ describe("Herdr activity and server clock", () => {
 		const eventsBeforeRead = ctrlSse.events.length;
 		await req(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
 			method: "POST",
-			body: JSON.stringify({ conditions: [{ flight_id: f1Id, flight_terminal: "f1@p1", condition: "idle" }] }),
+			body: JSON.stringify({ conditions: [{ flight_id: f1Id, callsign: "f1", terminal: "p1", condition: "idle" }] }),
 		});
 		await waitFor(async () =>
 			ctrlSse.events
@@ -302,13 +302,13 @@ describe("Herdr activity and server clock", () => {
 		).toBe(201);
 		await waitFor(async () => {
 			const inbox = await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl);
-			return inbox.body.conditions.some((c) => c.flight_terminal === "f2@p2" && c.condition === "idle");
+			return inbox.body.conditions.some((c) => c.callsign === "f2" && c.terminal === "p2" && c.condition === "idle");
 		});
 		// Transitioning working -> idle via Herdr clears the idle mark -> a second idle spell >= 200ms announces again.
 		standIn.sendStatus("p1", { state: "working" }, Date.now());
 		await waitFor(async () => (await req<{ flights: Array<{ id: string; callsign: string; activity: string | null }> }>(`${url}/api/v1/towers/${t1}/status`, humanToken)).body.flights.find((f) => f.callsign === "f1")?.activity === "working");
 		standIn.sendStatus("p1", { state: "idle" }, Date.now());
-		await waitCond(url, t1, ctrl, "f1@p1", "idle");
+		await waitCond(url, t1, ctrl, "f1", "p1", "idle");
 	});
 
 	test("server restart preserves idle activity_changed_at, acknowledged marks, and in-flight idle window for a second flight", async () => {
@@ -363,11 +363,11 @@ describe("Herdr activity and server clock", () => {
 		standIn.sendStatus("p1", { state: "idle" }, tIdle1);
 		await waitFor(async () => {
 			const inbox = await req<InboxResponse>(`${first.url}/api/v1/towers/${t1}/inbox`, ctrl);
-			return inbox.body.conditions.some((c) => c.flight_terminal === "f1@p1" && c.condition === "idle");
+			return inbox.body.conditions.some((c) => c.callsign === "f1" && c.terminal === "p1" && c.condition === "idle");
 		});
 		await req(`${first.url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
 			method: "POST",
-			body: JSON.stringify({ conditions: [{ flight_id: f1Id, flight_terminal: "f1@p1", condition: "idle" }] }),
+			body: JSON.stringify({ conditions: [{ flight_id: f1Id, callsign: "f1", terminal: "p1", condition: "idle" }] }),
 		});
 
 		// f2 goes idle shortly before restart (below 300ms) and must cross 300ms after restart without resetting.
@@ -387,10 +387,10 @@ describe("Herdr activity and server clock", () => {
 		// f2 crosses the 300ms threshold using its preserved pre-restart timestamp, while f1 stays acknowledged.
 		await waitFor(async () => {
 			const inbox = await req<InboxResponse>(`${second.url}/api/v1/towers/${t1}/inbox`, ctrl);
-			return inbox.body.conditions.some((c) => c.flight_terminal === "f2@p2" && c.condition === "idle");
+			return inbox.body.conditions.some((c) => c.callsign === "f2" && c.terminal === "p2" && c.condition === "idle");
 		});
 		const inboxAfter = await req<InboxResponse>(`${second.url}/api/v1/towers/${t1}/inbox`, ctrl);
-		expect(inboxAfter.body.conditions).toEqual([{ flight_id: f2Id, flight_terminal: "f2@p2", condition: "idle" }]);
+		expect(inboxAfter.body.conditions).toEqual([{ flight_id: f2Id, callsign: "f2", terminal: "p2", condition: "idle" }]);
 
 		const statusAfter = await req<{ flights: Array<{ id: string; callsign: string; activity_changed_at: number | null }> }>(
 			`${second.url}/api/v1/towers/${t1}/status`,
@@ -422,19 +422,20 @@ describe("Herdr activity and server clock", () => {
 		});
 
 		standIn.sendStatus("p1", { state: "blocked" }, Date.now());
-		await waitCond(url, t1, ctrl, "f1@p1", "blocked");
+		await waitCond(url, t1, ctrl, "f1", "p1", "blocked");
 		const inbox1 = await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl);
-		expect(inbox1.body.conditions).toContainEqual({ flight_id: fUnregId, flight_terminal: "f-unreg@p9", condition: "unregistered" });
-		expect(inbox1.body.conditions).toContainEqual({ flight_id: f1Id, flight_terminal: "f1@p1", condition: "blocked" });
+		expect(inbox1.body.conditions).toContainEqual({ flight_id: fUnregId, callsign: "f-unreg", terminal: "p9", condition: "unregistered" });
+		expect(inbox1.body.conditions).toContainEqual({ flight_id: f1Id, callsign: "f1", terminal: "p1", condition: "blocked" });
 		standIn.sendStatus("p1", { state: "error" }, Date.now());
-		await waitCond(url, t1, ctrl, "f1@p1", "error");
-		expect((await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl)).body.conditions).toContainEqual({ flight_id: f1Id, flight_terminal: "f1@p1", condition: "error" });
+		await waitCond(url, t1, ctrl, "f1", "p1", "error");
+		expect((await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl)).body.conditions).toContainEqual({ flight_id: f1Id, callsign: "f1", terminal: "p1", condition: "error" });
 		// Ending session takes precedence over error.
 		standIn.sendFinished("p1");
-		await waitCond(url, t1, ctrl, "f1@p1", "ended");
+		await waitCond(url, t1, ctrl, "f1", "p1", "ended");
 		expect((await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl)).body.conditions).not.toContainEqual({
 			flight_id: f1Id,
-			flight_terminal: "f1@p1",
+			callsign: "f1",
+			terminal: "p1",
 			condition: "error",
 		});
 		// Marking unregistered read, registering the flight's session (clears the mark), and forgetting it re-surfaces unregistered.
@@ -442,13 +443,13 @@ describe("Herdr activity and server clock", () => {
 			(
 				await req(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
 					method: "POST",
-					body: JSON.stringify({ conditions: [{ flight_id: fUnregId, flight_terminal: "f-unreg@p9", condition: "unregistered" }] }),
+					body: JSON.stringify({ conditions: [{ flight_id: fUnregId, callsign: "f-unreg", terminal: "p9", condition: "unregistered" }] }),
 				})
 			).status,
 		).toBe(200);
 		expect(
 			(await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl)).body.conditions,
-		).not.toContainEqual({ flight_id: fUnregId, flight_terminal: "f-unreg@p9", condition: "unregistered" });
+		).not.toContainEqual({ flight_id: fUnregId, callsign: "f-unreg", terminal: "p9", condition: "unregistered" });
 		const flList = await req<{ flights: Array<{ id: string; pilot_agent_id: string }> }>(
 			`${url}/api/v1/towers/${t1}/flights`,
 			humanToken,
@@ -463,8 +464,8 @@ describe("Herdr activity and server clock", () => {
 			).status,
 		).toBe(201);
 		expect(
-			(await req<{ conditions: Array<{ flight_terminal: string; condition: string }> }>(`${url}/api/v1/towers/${t1}/controller`, ctrl)).body.conditions,
-		).not.toContainEqual({ flight_id: fUnregId, flight_terminal: "f-unreg@p9", condition: "unregistered" });
+			(await req<{ conditions: Array<{ callsign: string; terminal: string; condition: string }> }>(`${url}/api/v1/towers/${t1}/controller`, ctrl)).body.conditions,
+		).not.toContainEqual({ flight_id: fUnregId, callsign: "f-unreg", terminal: "p9", condition: "unregistered" });
 	});
 
 	test("recovery clears marks on new run, plan resume, and delete_flight while preserving unplaced and shared marks", async () => {
@@ -485,12 +486,12 @@ describe("Herdr activity and server clock", () => {
 		const fWaitId = await putFlight(url, humanToken, t1, "f-wait", "p9", Date.now());
 		expect(
 			(await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl)).body.conditions.some(
-				(c) => c.flight_terminal === "f-wait@p9",
+				(c) => c.callsign === "f-wait" && c.terminal === "p9",
 			),
 		).toBe(false);
 		await waitFor(async () => {
 			const inbox = await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl);
-			return inbox.body.conditions.some((c) => c.flight_terminal === "f-wait@p9" && c.condition === "unregistered");
+			return inbox.body.conditions.some((c) => c.callsign === "f-wait" && c.terminal === "p9" && c.condition === "unregistered");
 		});
 
 		// Register f1@p1 with omp_session_id, create a held plan -> held with hold_number: 1, beats idle, loses to blocked.
@@ -552,20 +553,21 @@ describe("Herdr activity and server clock", () => {
 		await Bun.sleep(130);
 		expect((await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl)).body.conditions).toContainEqual({
 			flight_id: f1Id,
-			flight_terminal: "f1@p1",
+			callsign: "f1",
+			terminal: "p1",
 			condition: "held",
 			hold_number: 1,
 		});
 
 		// Blocked beats held.
 		standIn.sendStatus("p1", { state: "blocked" }, Date.now());
-		await waitCond(url, t1, ctrl, "f1@p1", "blocked");
+		await waitCond(url, t1, ctrl, "f1", "p1", "blocked");
 		standIn.sendStatus("p1", { state: "working" }, Date.now());
-		await waitCond(url, t1, ctrl, "f1@p1", "held");
+		await waitCond(url, t1, ctrl, "f1", "p1", "held");
 		// Mark held read, then act_on_plan leaves held -> held mark is removed from flight_conditions synchronously.
 		await req(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
 			method: "POST",
-			body: JSON.stringify({ conditions: [{ flight_id: f1Id, flight_terminal: "f1@p1", condition: "held", hold_number: 1 }] }),
+			body: JSON.stringify({ conditions: [{ flight_id: f1Id, callsign: "f1", terminal: "p1", condition: "held", hold_number: 1 }] }),
 		});
 		expect(
 			(
@@ -575,20 +577,20 @@ describe("Herdr activity and server clock", () => {
 				})
 			).status,
 		).toBe(200);
-		const ctrlStateAfterResume = await req<{ conditions: Array<{ flight_terminal: string; condition: string }> }>(
+		const ctrlStateAfterResume = await req<{ conditions: Array<{ callsign: string; terminal: string; condition: string }> }>(
 			`${url}/api/v1/towers/${t1}/controller`,
 			ctrl,
 		);
-		expect(ctrlStateAfterResume.body.conditions.some((c) => c.flight_terminal === "f1@p1" && c.condition === "held")).toBe(
+		expect(ctrlStateAfterResume.body.conditions.some((c) => c.callsign === "f1" && c.terminal === "p1" && c.condition === "held")).toBe(
 			false,
 		);
 
 		// End r1, mark ended read, register new run r2 -> ended mark cleared synchronously, so ending r2 announces again.
 		standIn.sendFinished("p1");
-		await waitCond(url, t1, ctrl, "f1@p1", "ended");
+		await waitCond(url, t1, ctrl, "f1", "p1", "ended");
 		await req(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
 			method: "POST",
-			body: JSON.stringify({ conditions: [{ flight_id: f1Id, flight_terminal: "f1@p1", condition: "ended" }] }),
+			body: JSON.stringify({ conditions: [{ flight_id: f1Id, callsign: "f1", terminal: "p1", condition: "ended" }] }),
 		});
 		standIn.setNextSnapshot([{ address: "p1", state: "live", labels: { "airport.tower": t1, "airport.flight": "f1" }, status: { state: "blocked" }, status_ms: Date.now() }]);
 		standIn.dropClient();
@@ -598,26 +600,26 @@ describe("Herdr activity and server clock", () => {
 			body: JSON.stringify({ terminal: "p1", run_id: "r2" }),
 		});
 		expect(r2.status).toBe(201);
-		await waitCond(url, t1, ctrl, "f1@p1", "blocked");
+		await waitCond(url, t1, ctrl, "f1", "p1", "blocked");
 		standIn.sendFinished("p1");
-		await waitCond(url, t1, ctrl, "f1@p1", "ended");
+		await waitCond(url, t1, ctrl, "f1", "p1", "ended");
 
 		// delete_flight removes server-owned ended mark on f1@p1; removed conditions (unplaced, shared) return 400.
 		await req(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
 			method: "POST",
-			body: JSON.stringify({ conditions: [{ flight_id: f1Id, flight_terminal: "f1@p1", condition: "ended" }] }),
+			body: JSON.stringify({ conditions: [{ flight_id: f1Id, callsign: "f1", terminal: "p1", condition: "ended" }] }),
 		});
 		expect((await req(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
 			method: "POST",
-			body: JSON.stringify({ conditions: [{ flight_id: fWaitId, flight_terminal: "f-wait@p9", condition: "shared" }] }),
+			body: JSON.stringify({ conditions: [{ flight_id: fWaitId, callsign: "f-wait", terminal: "p9", condition: "shared" }] }),
 		})).status).toBe(400);
 		expect((await req(`${url}/api/v1/towers/${t1}/flights/${f1Id}?terminal=p1`, humanToken, { method: "DELETE" })).status).toBe(204);
 		expect((await req(`${url}/api/v1/towers/${t1}/flights/${fWaitId}?terminal=p9`, humanToken, { method: "DELETE" })).status).toBe(204);
-		const stateAfterDel = await req<{ conditions: Array<{ flight_terminal: string; condition: string }> }>(
+		const stateAfterDel = await req<{ conditions: Array<{ callsign: string; terminal: string; condition: string }> }>(
 			`${url}/api/v1/towers/${t1}/controller`,
 			ctrl,
 		);
-		expect(stateAfterDel.body.conditions.some((c) => c.flight_terminal === "f1@p1")).toBe(false);
+		expect(stateAfterDel.body.conditions.some((c) => c.callsign === "f1" && c.terminal === "p1")).toBe(false);
 	});
 
 	test("second spells announce again for held with a new hold number and error->idle->error while preserving unplaced", async () => {
@@ -640,18 +642,18 @@ describe("Herdr activity and server clock", () => {
 
 		// Activity spell 1: error -> ack.
 		standIn.sendStatus("p1", { state: "error" }, Date.now());
-		await waitCond(url, t1, ctrl, "f1@p1", "error");
+		await waitCond(url, t1, ctrl, "f1", "p1", "error");
 		await req(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
 			method: "POST",
-			body: JSON.stringify({ conditions: [{ flight_id: f1Id, flight_terminal: "f1@p1", condition: "error" }] }),
+			body: JSON.stringify({ conditions: [{ flight_id: f1Id, callsign: "f1", terminal: "p1", condition: "error" }] }),
 		});
 		// Transition error -> idle -> error (without working): second error spell MUST be announced.
 		standIn.sendStatus("p1", { state: "idle" }, Date.now());
-		await waitCond(url, t1, ctrl, "f1@p1", "error", false);
+		await waitCond(url, t1, ctrl, "f1", "p1", "error", false);
 		standIn.sendStatus("p1", { state: "error" }, Date.now());
-		await waitCond(url, t1, ctrl, "f1@p1", "error");
+		await waitCond(url, t1, ctrl, "f1", "p1", "error");
 		standIn.sendStatus("p1", { state: "working" }, Date.now());
-		await waitCond(url, t1, ctrl, "f1@p1", "error", false);
+		await waitCond(url, t1, ctrl, "f1", "p1", "error", false);
 		// Held with hold 1 -> mark -> resume -> hold 2 MUST announce again with hold_number: 2.
 		const plan = await req<{ id: number }>(`${url}/api/v1/plans/flight`, pilot1, {
 			method: "POST",
@@ -681,13 +683,14 @@ describe("Herdr activity and server clock", () => {
 		).toBe(200);
 		expect((await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl)).body.conditions).toContainEqual({
 			flight_id: f1Id,
-			flight_terminal: "f1@p1",
+			callsign: "f1",
+			terminal: "p1",
 			condition: "held",
 			hold_number: 1,
 		});
 		await req(`${url}/api/v1/towers/${t1}/inbox/read`, ctrl, {
 			method: "POST",
-			body: JSON.stringify({ conditions: [{ flight_id: f1Id, flight_terminal: "f1@p1", condition: "held", hold_number: 1 }] }),
+			body: JSON.stringify({ conditions: [{ flight_id: f1Id, callsign: "f1", terminal: "p1", condition: "held", hold_number: 1 }] }),
 		});
 		expect((await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl)).body.conditions).toEqual([]);
 
@@ -709,7 +712,8 @@ describe("Herdr activity and server clock", () => {
 		).toBe(200);
 		expect((await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl)).body.conditions).toContainEqual({
 			flight_id: f1Id,
-			flight_terminal: "f1@p1",
+			callsign: "f1",
+			terminal: "p1",
 			condition: "held",
 			hold_number: 2,
 		});
@@ -760,7 +764,7 @@ describe("Herdr activity and server clock", () => {
 		// After idle_ms elapses while assigned, idle fires.
 		await waitFor(async () => {
 			const inbox = await req<InboxResponse>(`${url}/api/v1/towers/${t1}/inbox`, ctrl);
-			return inbox.body.conditions.some((c) => c.flight_terminal === "f1@p1" && c.condition === "idle");
+			return inbox.body.conditions.some((c) => c.callsign === "f1" && c.terminal === "p1" && c.condition === "idle");
 		});
 	});
 });

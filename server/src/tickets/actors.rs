@@ -58,7 +58,7 @@ pub(crate) fn seen_holder_matches(stored: &StoredTicket, req: &AssignTicketReque
 pub(crate) enum ActorRef {
     Human,
     Program,
-    Agent(AgentId, String),
+    Agent(AgentId),
 }
 
 impl ActorRef {
@@ -66,13 +66,13 @@ impl ActorRef {
         match self {
             Self::Human => "human",
             Self::Program => "program",
-            Self::Agent(_, _) => "agent",
+            Self::Agent(_) => "agent",
         }
     }
 
     pub fn agent_id(&self) -> Option<&str> {
         match self {
-            Self::Agent(id, _) => Some(id.as_str()),
+            Self::Agent(id) => Some(id.as_str()),
             Self::Human | Self::Program => None,
         }
     }
@@ -85,7 +85,6 @@ impl ActorRef {
                     .agent_id
                     .clone()
                     .expect("controller/pilot CallerScope carries agent_id"),
-                caller.actor.clone(),
             ),
         }
     }
@@ -104,12 +103,10 @@ pub(crate) struct StoredTicket {
 #[derive(Debug, Clone)]
 pub struct CallerScope {
     pub role: TokenRole,
-    pub actor: String,
     pub agent_id: Option<AgentId>,
     pub flight_id: Option<FlightId>,
     pub tower_id: Option<String>,
     pub place_key: Option<String>,
-    pub terminal_key: Option<String>,
 }
 
 macro_rules! actor_display_sql {
@@ -173,7 +170,7 @@ pub(crate) const TICKET_FROM: &str = "
 pub(crate) const UPDATE_SELECT: &str = concat!(
     "u.id, u.ticket_id, u.state, u.kind, ",
     actor_display_sql!("u.author_kind", "ua", "uf", "uast"),
-    ", ua.flight_id, u.author_agent_id, ua.tower_id, u.text, u.closed_as, u.at"
+    ", ua.flight_id, u.author_agent_id, ua.tower_id, uf.callsign, u.text, u.closed_as, u.at"
 );
 
 pub(crate) const UPDATE_FROM: &str = "
@@ -273,22 +270,16 @@ pub fn resolve_caller(
     match id.role {
         TokenRole::Human => Ok(CallerScope {
             role: TokenRole::Human,
-            actor: "human".to_string(),
             agent_id: None,
             flight_id: None,
             tower_id: None,
             place_key: None,
-            terminal_key: None,
         }),
         TokenRole::Controller | TokenRole::Pilot => {
             let tid = id
                 .tower_id
                 .as_deref()
                 .ok_or_else(|| StoreError::Forbidden("token missing tower_id".into()))?;
-            let tk = id
-                .terminal_key
-                .as_deref()
-                .ok_or_else(|| StoreError::Forbidden("token missing terminal_key".into()))?;
             store.with_conn(|conn| {
                 let place = tower_place(conn, tid)?
                     .ok_or_else(|| StoreError::Forbidden(format!("unknown tower '{tid}'")))?;
@@ -303,12 +294,10 @@ pub fn resolve_caller(
                         })?;
                         Ok(CallerScope {
                             role: TokenRole::Controller,
-                            actor: format!("controller:{tid}"),
                             agent_id: Some(agent_id),
                             flight_id: None,
                             tower_id: Some(tid.to_string()),
                             place_key: None,
-                            terminal_key: Some(tk.to_string()),
                         })
                     }
                     TokenRole::Pilot => {
@@ -316,31 +305,29 @@ pub fn resolve_caller(
                             agent_by_token_id_conn(conn, token_id)?.ok_or_else(|| {
                                 StoreError::NotFound("no open flight for pilot token".into())
                             })?;
-                        let row: Option<(String, String)> = conn
+                        let fid: Option<String> = conn
                             .query_row(
-                                "SELECT f.id, f.callsign
+                                "SELECT f.id
                                  FROM agents a
                                  JOIN flights f ON f.id = a.flight_id
                                  JOIN flight_state fs ON fs.flight_id = f.id
                                  WHERE a.id = ?1 AND fs.status = 'open'",
                                 params![agent_id.as_str()],
-                                |r| Ok((r.get(0)?, r.get(1)?)),
+                                |r| r.get(0),
                             )
                             .optional()
                             .map_err(internal)?;
-                        let Some((fid, callsign)) = row else {
+                        let Some(fid) = fid else {
                             return Err(StoreError::NotFound(
                                 "no open flight for pilot token".into(),
                             ));
                         };
                         Ok(CallerScope {
                             role: TokenRole::Pilot,
-                            actor: format!("{tid}/{callsign}@{tk}"),
                             agent_id: Some(agent_id),
                             flight_id: Some(FlightId::new(fid)),
                             tower_id: Some(tid.to_string()),
                             place_key: Some(place),
-                            terminal_key: Some(tk.to_string()),
                         })
                     }
                     TokenRole::Human => unreachable!(),

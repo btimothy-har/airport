@@ -32,7 +32,7 @@ The issue is public. Describe the airport's behaviour in its own terms: which co
 - \`evidence\`: what shows it: the airport's own commands and lines, with every name replaced as above.`;
 
 export function registerReportTool(s: AirportSession): void {
-	const { pi, role, controller, home, space, self, value, store, install, started } = s;
+	const { pi, role, controller, home, space, value, store, install, started } = s;
 	// One reporter at a time: two that list the open reports together would each miss what the other files.
 	let reporting: Promise<unknown> = Promise.resolve();
 	/** What the scrub replaces: the paths and names this session knows of, each kind by its placeholder. */

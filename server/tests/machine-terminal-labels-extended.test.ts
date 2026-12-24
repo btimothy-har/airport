@@ -228,7 +228,7 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		const inbox = await readJson<ControllerInboxResponse>(
 			await fetch(`${srv.url}/api/v1/towers/${tw1}/inbox`, { headers: hdrs(human) }),
 		);
-		expect(inbox.conditions.filter(c => c.flight_terminal === "owl-1@t-owl")).toEqual([]);
+		expect(inbox.conditions.filter(c => c.callsign === "owl-1" && c.terminal === "t-owl")).toEqual([]);
 	}, 15_000);
 
 	test("new and start omit parent when the stored controller terminal carries foreign labels", async () => {

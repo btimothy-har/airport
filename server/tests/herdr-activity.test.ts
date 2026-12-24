@@ -70,9 +70,9 @@ describe("Herdr-only status and inbox read behaviour", () => {
 			await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, ctrl, { state: "ready", text: "go" });
 			await post(`${srv.url}/api/v1/tickets/${tk.id}/updates`, pt, { state: "claimed", text: "c" });
 		}
-		await waitUntil("fd idle from Done", async () => (await getJson<Inbox>(`${srv.url}/api/v1/towers/${t1}/inbox`, ctrl)).conditions.some(c => c.flight_terminal === "fd@pd" && c.condition === "idle"));
-		expect((await getJson<Inbox>(`${srv.url}/api/v1/towers/${t1}/inbox`, ctrl)).conditions.some(c => c.flight_terminal === "fw@pw")).toBe(false);
-		await post(`${srv.url}/api/v1/towers/${t1}/inbox/read`, ctrl, { conditions: [{ flight_id: flights.fx!.id, flight_terminal: "fx@px", condition: "ended" }] });
+		await waitUntil("fd idle from Done", async () => (await getJson<Inbox>(`${srv.url}/api/v1/towers/${t1}/inbox`, ctrl)).conditions.some(c => c.callsign === "fd" && c.terminal === "pd" && c.condition === "idle"));
+		expect((await getJson<Inbox>(`${srv.url}/api/v1/towers/${t1}/inbox`, ctrl)).conditions.some(c => c.callsign === "fw" && c.terminal === "pw")).toBe(false);
+		await post(`${srv.url}/api/v1/towers/${t1}/inbox/read`, ctrl, { conditions: [{ flight_id: flights.fx!.id, callsign: "fx", terminal: "px", condition: "ended" }] });
 		const ctrlEvents = await openSse(srv.url, ctrl, `?tower_id=${t1}&scope=inbox_unread_updated`);
 		await waitUntil("initial SSE frame has conditions 1", async () => ctrlEvents.join("").includes('"conditions":1'));
 		const afterInitial = ctrlEvents.length;

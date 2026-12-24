@@ -9,7 +9,7 @@ use rusqlite::{Connection, Transaction, params};
 use tokio::sync::broadcast;
 
 pub const MESSAGES_DDL: &str = "
-CREATE TABLE IF NOT EXISTS messages (
+CREATE TABLE messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     sender_kind TEXT NOT NULL CHECK (sender_kind IN ('controller', 'pilot', 'program')),
     sender_agent_id TEXT REFERENCES agents(id) ON DELETE RESTRICT,
@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS messages (
         OR (sender_kind IN ('controller', 'pilot') AND sender_agent_id IS NOT NULL)
     )
 );
-CREATE INDEX IF NOT EXISTS idx_messages_recipient ON messages (recipient_agent_id, id);
+CREATE INDEX idx_messages_recipient ON messages (recipient_agent_id, id);
 ";
 
 fn sender_kind_to_str(k: MessageSenderKind) -> &'static str {

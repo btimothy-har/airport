@@ -20,7 +20,8 @@ pub enum FlightCondition {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ConditionEntry {
     pub flight_id: FlightId,
-    pub flight_terminal: String,
+    pub callsign: Callsign,
+    pub terminal: String,
     pub condition: FlightCondition,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold_number: Option<i64>,
@@ -29,8 +30,10 @@ pub struct ConditionEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct InboxConditionEntry {
     pub flight_id: FlightId,
-    #[serde(default)]
-    pub flight_terminal: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callsign: Option<Callsign>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<String>,
     pub condition: InboxCondition,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold_number: Option<i64>,

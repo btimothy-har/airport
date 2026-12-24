@@ -1211,11 +1211,12 @@ export interface components {
         /** @enum {string} */
         CompactionReason: "threshold" | "overflow" | "idle" | "incomplete";
         ConditionEntry: {
+            callsign: components["schemas"]["Callsign"];
             condition: components["schemas"]["FlightCondition"];
             flight_id: components["schemas"]["FlightId"];
-            flight_terminal: string;
             /** Format: int64 */
             hold_number?: number | null;
+            terminal: string;
         };
         ConnectionListResponse: {
             connections: components["schemas"]["ConnectionRecord"][];
@@ -1510,11 +1511,12 @@ export interface components {
         /** @enum {string} */
         InboxCondition: "ended" | "blocked" | "error" | "unregistered" | "held" | "idle";
         InboxConditionEntry: {
+            callsign?: null | components["schemas"]["Callsign"];
             condition: components["schemas"]["InboxCondition"];
             flight_id: components["schemas"]["FlightId"];
-            flight_terminal?: string;
             /** Format: int64 */
             hold_number?: number | null;
+            terminal?: string | null;
         };
         InboxUnreadCounts: {
             conditions: number;
@@ -2160,6 +2162,7 @@ export interface components {
             at: number;
             author: string;
             author_agent_id?: null | components["schemas"]["AgentId"];
+            author_callsign?: null | components["schemas"]["Callsign"];
             author_flight_id?: null | components["schemas"]["FlightId"];
             author_tower_id?: string | null;
             closed_as?: null | components["schemas"]["CloseReason"];

@@ -135,7 +135,7 @@ describe("controller inbox and scrub context HTTP behaviour", () => {
 		expect(news.status).toBe(200);
 		expect(news.body.updates.map(u => u.id)).toEqual([11]);
 		expect(news.body.cursor).toBe(23);
-		expect(news.body.conditions).toEqual([{ flight_id: w.falconId, flight_terminal: "falcon-1@term-falcon-1", condition: "unregistered" }]);
+		expect(news.body.conditions).toEqual([{ flight_id: w.falconId, callsign: "falcon-1", terminal: "term-falcon-1", condition: "unregistered" }]);
 	});
 
 	test("a flight repository and controller filing history do not bring in away pilot filings", async () => {

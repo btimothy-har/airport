@@ -110,28 +110,24 @@ impl Drop for TestDb {
 fn human_caller() -> CallerScope {
     CallerScope {
         role: TokenRole::Human,
-        actor: "human".into(),
         agent_id: None,
         flight_id: None,
         tower_id: None,
         place_key: None,
-        terminal_key: None,
     }
 }
 
-fn controller_caller(tower: &str, terminal: &str) -> CallerScope {
+fn controller_caller(tower: &str, _terminal: &str) -> CallerScope {
     let idx = if tower == "t1" { 1 } else { 2 };
     CallerScope {
         role: TokenRole::Controller,
-        actor: format!("controller:{tower}"),
         agent_id: Some(airport_protocol::AgentId::new(format!("ag_c{idx:015x}"))),
         tower_id: Some(tower.into()),
-        terminal_key: Some(terminal.into()),
         ..human_caller()
     }
 }
 
-fn pilot_caller(tower: &str, place: &str, flight: &str, terminal: &str) -> CallerScope {
+fn pilot_caller(tower: &str, place: &str, flight: &str, _terminal: &str) -> CallerScope {
     let idx = match (tower, flight) {
         ("t1", "f1") => 1,
         ("t1", "f2") => 2,
@@ -140,12 +136,10 @@ fn pilot_caller(tower: &str, place: &str, flight: &str, terminal: &str) -> Calle
     };
     CallerScope {
         role: TokenRole::Pilot,
-        actor: format!("{tower}/{flight}@{terminal}"),
         agent_id: Some(airport_protocol::AgentId::new(format!("ag_f{idx:015x}"))),
         flight_id: Some(airport_protocol::FlightId::new(format!("fl_{idx:016x}"))),
         tower_id: Some(tower.into()),
         place_key: Some(place.into()),
-        terminal_key: Some(terminal.into()),
     }
 }
 
@@ -193,15 +187,7 @@ struct DbSnapshot {
 }
 
 fn db_snapshot(store: &Store) -> DbSnapshot {
-    let h = CallerScope {
-        role: TokenRole::Human,
-        actor: "human".into(),
-        agent_id: None,
-        flight_id: None,
-        tower_id: None,
-        place_key: None,
-        terminal_key: None,
-    };
+    let h = human_caller();
     let listed = list_tickets(store, &h, ListTicketsFilter::default()).expect("list tickets");
     let views = listed
         .iter()
@@ -796,7 +782,19 @@ fn seeded_randomized_ticket_operations_preserve_all_invariants() {
     ];
     let ctrl_for = |p: &str| if p == PLACE_A { &ctrl_a } else { &ctrl_b };
     let pilot_for = |p: &str| if p == PLACE_A { &pilot_a1 } else { &pilot_b1 };
-    let holder_of = |h: Option<&str>| h.and_then(|a| all.iter().copied().find(|c| c.actor == a));
+    let holder_of = |t: &crate::tickets::contract::Ticket| match t.holder_kind {
+        Some(crate::tickets::actors::HolderKind::Human) => {
+            all.iter().copied().find(|c| c.role == TokenRole::Human)
+        }
+        Some(
+            crate::tickets::actors::HolderKind::Controller
+            | crate::tickets::actors::HolderKind::Flight,
+        ) => all
+            .iter()
+            .copied()
+            .find(|c| c.agent_id == t.holding_agent_id),
+        None => None,
+    };
 
     let mut op_ok = [0usize; 12];
 
@@ -851,7 +849,7 @@ fn seeded_randomized_ticket_operations_preserve_all_invariants() {
                 let id = rng.ticket_id(count);
                 let view = get_ticket(&db.store, id).expect("read target");
                 let place = place_str(&view.ticket.place_key);
-                let holder = holder_of(view.ticket.holder.as_deref());
+                let holder = holder_of(&view.ticket);
 
                 if matches!(op, 1..=6 | 8) {
                     let (caller, req, reranked) = match op {

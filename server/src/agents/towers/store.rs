@@ -418,7 +418,6 @@ pub(crate) fn evaluate_flight_conditions(
             &airport_protocol::Callsign::new(&callsign),
             &terminal,
         );
-        let flight_terminal = format!("{callsign}@{terminal}");
         let entry = match presence.as_deref() {
             Some("ended") => Some((InboxCondition::Ended, None)),
             None if now.saturating_sub(launched) >= clock.unregistered_ms => {
@@ -446,7 +445,8 @@ pub(crate) fn evaluate_flight_conditions(
         if let Some((condition, hold_number)) = entry {
             out.push(InboxConditionEntry {
                 flight_id: airport_protocol::FlightId::new(flight_id),
-                flight_terminal,
+                callsign: Some(airport_protocol::Callsign::new(callsign)),
+                terminal: Some(terminal),
                 condition,
                 hold_number,
             });
@@ -568,7 +568,7 @@ pub(crate) fn read_tower_status_conn(
         evaluate_flight_conditions(conn, tower_id, &tower.place_key, clock, herdr, now_ms())?;
     let mut cond_map = std::collections::HashMap::new();
     for c in eval_conditions {
-        cond_map.insert(c.flight_terminal, (c.condition, c.hold_number));
+        cond_map.insert(c.flight_id, (c.condition, c.hold_number));
     }
 
     struct StatusSessionRow {
@@ -585,7 +585,6 @@ pub(crate) fn read_tower_status_conn(
     let flight_records = list_flights_conn(conn, tower_id)?;
     let mut flights = Vec::with_capacity(flight_records.len());
     for fr in flight_records {
-        let ft = format!("{}@{}", fr.callsign, fr.terminal);
         let sess: Option<StatusSessionRow> = conn
             .query_row(
                 "SELECT s.run_id, s.worktree, s.started_at, s.ended_at, s.omp_session_id
@@ -679,7 +678,7 @@ pub(crate) fn read_tower_status_conn(
         };
 
         let (condition, hold_number) = cond_map
-            .get(&ft)
+            .get(&fr.id)
             .map(|&(c, h)| (Some(c), h))
             .unwrap_or((None, None));
 
