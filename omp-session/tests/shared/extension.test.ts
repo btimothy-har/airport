@@ -137,16 +137,18 @@ describe("roles", () => {
 		expect(line(flight!, "label")).toContain("sets the labels of a ticket of your place");
 	});
 
-	test("a controller handles session start and switch, turn preparation, subagent spawns, turn ends and shutdown; a flight handles start, switch (two), turn preparation, tool calls, the messages omp starts and shutdown", async () => {
+	test("a controller handles session start and switch, turn preparation, subagent spawns, tool calls/results, turn ends and shutdown; a flight handles start, switch (two), turn preparation, tool calls, the messages omp starts and shutdown", async () => {
 		const handled = (rig: Rig): Record<string, number> => Object.fromEntries([...rig.handlers].map(([event, list]) => [event, list.length]));
 		// The first start handler of each names the session.
 		expect(handled(await boot(CONTROLLER_ENV))).toEqual({
-			session_switch: 3,
+			session_switch: 4,
 			session_start: 3,
 			before_agent_start: 1,
 			before_subagent_spawn: 1,
-			session_shutdown: 2,
-			agent_end: 1,
+			session_shutdown: 3,
+			agent_end: 3,
+			tool_call: 1,
+			tool_result: 1,
 			auto_compaction_start: 1,
 			session_compact: 1,
 			auto_compaction_end: 1,
