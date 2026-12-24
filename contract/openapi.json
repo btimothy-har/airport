@@ -10040,7 +10040,8 @@
           "process_gone",
           "replaced",
           "closed",
-          "tower_ended"
+          "tower_ended",
+          "switched"
         ]
       },
       "SessionId": {

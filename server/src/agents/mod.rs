@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     transcript_path TEXT,
     started_at INTEGER NOT NULL,
     ended_at INTEGER,
-    ended_reason TEXT CHECK (ended_reason IS NULL OR ended_reason IN ('process_gone', 'replaced', 'closed', 'tower_ended'))
+    ended_reason TEXT CHECK (ended_reason IS NULL OR ended_reason IN ('process_gone', 'replaced', 'closed', 'tower_ended', 'switched'))
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_agent_started ON sessions (agent_id, started_at, id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_live_agent ON sessions (agent_id) WHERE ended_at IS NULL;
