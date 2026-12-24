@@ -59,17 +59,13 @@ function expectProgramSizeNotice(msgs: Inbox["messages"], towerId: string, ctrlA
 
 const checkState = (doc: Record<string, unknown>): CheckState => (doc.steps as Array<{ check_state: CheckState }>)[0]!.check_state;
 
-async function waitCheckerRecorded(home: string, planId: number) {
+async function waitCheckerRecorded(ctx: FlightCtx, planId: number) {
 	const deadline = Date.now() + 5000;
 	while (Date.now() < deadline) {
-		const db = new Database(path.join(home, "airport.db"), { readonly: true });
-		try {
-			const row = db.query("SELECT check_state_json FROM steps WHERE plan_id = ? AND id = 'build'").get(planId) as { check_state_json: string | null } | null;
-			const cs = row?.check_state_json ? JSON.parse(row.check_state_json) as CheckState : null;
-			if (typeof cs?.result_file === "string" && cs.result_file.length > 0) return;
-		} finally {
-			db.close();
-		}
+		const res = await api<Plan>(ctx.srv, ctx.ctrl, "GET", `/api/v1/plans/${planId}`);
+		expect(res.status).toBe(200);
+		const step = res.body.steps.find(s => s.id === "build");
+		if (step?.check_state?.result_file) return;
 		await Bun.sleep(15); // polling live airport-server until record_check_started persists
 	}
 	throw new Error("checker start was not recorded in time");
@@ -87,7 +83,7 @@ describe("results of program-run checks", () => {
 		});
 		const planId = await startBuild(ctx);
 		const cut = endBuild(ctx, planId).catch(() => null); // the wait breaks when the server stops
-		await waitCheckerRecorded(ctx.home, planId);
+		await waitCheckerRecorded(ctx, planId);
 		await ctx.srv.stop();
 		await cut;
 
@@ -142,7 +138,7 @@ describe("results of program-run checks", () => {
 		});
 		const planId = await startBuild(ctx);
 		const cut = endBuild(ctx, planId).catch(() => null); // the wait breaks when the server stops
-		await waitCheckerRecorded(ctx.home, planId);
+		await waitCheckerRecorded(ctx, planId);
 		await ctx.srv.stop();
 		await cut;
 
