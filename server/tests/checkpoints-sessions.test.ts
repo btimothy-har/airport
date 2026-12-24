@@ -153,7 +153,7 @@ describe("checkpoints linked to sessions(id)", () => {
 		const cp1Res = await fetch(`${url}/api/v1/towers/${tower.id}/checkpoints`, {
 			method: "POST",
 			headers: { ...bearer(pilotSecret), "content-type": "application/json" },
-			body: JSON.stringify({ ...baseCp, session_id: s1.id, omp_session_id: "omp-9" }),
+			body: JSON.stringify({ ...baseCp, session_id: s1.id }),
 		});
 		expect(cp1Res.status).toBe(201);
 		const cp1 = (await cp1Res.json()) as CompactionCheckpoint;
@@ -163,15 +163,8 @@ describe("checkpoints linked to sessions(id)", () => {
 		expect(cp1.flight_id).toBe(fl.id);
 		expect(cp1.callsign).toBe("wren-33");
 
-		// Attempting to overwrite s1's omp_session_id via PATCH is refused (409); switching to omp-10
-		// via POST opens a new session row, keeping cp1 on s1 (omp-9) while cp2 attaches to the new row (omp-10).
-		const patchRes = await fetch(`${url}/api/v1/towers/${tower.id}/sessions/${s1.id}`, {
-			method: "PATCH",
-			headers: { ...bearer(token), "content-type": "application/json" },
-			body: JSON.stringify({ omp_session_id: "omp-10" }),
-		});
-		expect(patchRes.status).toBe(409);
-
+		// Switching to omp-10 via POST opens a new session row, keeping cp1 on s1 (omp-9)
+		// while cp2 attaches to the new row (omp-10).
 		const switchRes = await fetch(`${url}/api/v1/towers/${tower.id}/sessions`, {
 			method: "POST",
 			headers: { ...bearer(token), "content-type": "application/json" },

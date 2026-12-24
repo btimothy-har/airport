@@ -1,6 +1,6 @@
 use crate::agents::flights::FlightEventData;
 use crate::agents::sessions::SessionPresenceEventData;
-use crate::agents::towers::{InboxUnreadEventData, Tower};
+use crate::agents::towers::{InboxUnreadEventData, TowerCreatedEventData};
 use crate::deliveries::{DeliveryCreatedData, DeliveryUpdatedData};
 use crate::log::ServerErrorReason;
 use crate::messages::MessageEventData;
@@ -133,7 +133,7 @@ pub struct ResyncData {
 #[serde(untagged)]
 #[allow(clippy::large_enum_variant)]
 pub enum ServerEventData {
-    TowerCreated(Tower),
+    TowerCreated(TowerCreatedEventData),
     DeliveryCreated(DeliveryCreatedData),
     DeliveryUpdated(DeliveryUpdatedData),
     WorkspaceMessage(WorkspaceMessageEventData),
@@ -216,13 +216,11 @@ mod tests {
         let samples: Vec<(EventType, ServerEventData)> = vec![
             (
                 EventType::TowerCreated,
-                ServerEventData::TowerCreated(Tower {
-                    id: "t1".into(),
+                ServerEventData::TowerCreated(TowerCreatedEventData {
                     place_key: "/tmp/repo".into(),
                     ended_at: None,
                     workspace_id: None,
                     reports_enabled: false,
-                    created_at: 1,
                     label: "repo".into(),
                     space_folder: None,
                     repo: None,
@@ -300,7 +298,6 @@ mod tests {
                 EventType::TicketAssigned,
                 ServerEventData::TicketAssigned(TicketAssignedEventData {
                     ticket_id: 10,
-                    assigned_to: Some("term-1".into()),
                     flight_id: Some(airport_protocol::FlightId::new("fl_0000000000000001")),
                     callsign: Some(airport_protocol::Callsign::new("falcon-1")),
                 }),

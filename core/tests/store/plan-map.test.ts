@@ -59,7 +59,6 @@ function sampleServerPlan(overrides: Partial<ServerPlan> = {}): ServerPlan {
 					attempt: 1,
 					whole_change: true,
 					started_at: 1_250,
-					terminal: "t9",
 					result_file: "/tmp/out.json",
 					patch_id: "pid-1",
 				},
@@ -89,7 +88,6 @@ describe("core/store/plan-map", () => {
 			attempt: 1,
 			wholeChange: true,
 			startedAt: 1_250,
-			terminal: "t9",
 			resultFile: "/tmp/out.json",
 			patchId: "pid-1",
 		});

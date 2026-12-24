@@ -90,3 +90,35 @@ pub struct TowerView {
 pub struct TowerViewListResponse {
     pub towers: Vec<TowerView>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TowerCreatedEventData {
+    pub place_key: String,
+    pub label: String,
+    #[serde(default)]
+    pub ended_at: Option<i64>,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    #[serde(default)]
+    pub space_folder: Option<String>,
+    #[serde(default)]
+    pub repo: Option<airport_protocol::PlaceRef>,
+    pub reports_enabled: bool,
+    #[serde(default)]
+    pub controller: Option<ControllerRecord>,
+}
+
+impl From<&Tower> for TowerCreatedEventData {
+    fn from(t: &Tower) -> Self {
+        Self {
+            place_key: t.place_key.clone(),
+            label: t.label.clone(),
+            ended_at: t.ended_at,
+            workspace_id: t.workspace_id.clone(),
+            space_folder: t.space_folder.clone(),
+            repo: t.repo.clone(),
+            reports_enabled: t.reports_enabled,
+            controller: t.controller.clone(),
+        }
+    }
+}

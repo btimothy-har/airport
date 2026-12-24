@@ -49,7 +49,7 @@ export function registerReportTool(s: AirportSession): void {
 		const sessions = [sessionId];
 		// These reads must succeed before filing a public issue: the scrub needs ticket titles and session ids.
 		const own = tower?.placeKey ? [{ key: tower.placeKey, label: tower.label }] : [];
-		const places = controller ? [...own, ...(await store.placesFiledBy(space, self)).filter(found => found.key !== tower?.placeKey)] : own;
+		const places = controller ? [...own, ...(await store.placesFiledBy(space, s.agentId)).filter(found => found.key !== tower?.placeKey)] : own;
 		labels.push(...places.map(place => place.label));
 		// A pilot's token can list tickets only in its own place.
 		const ticketPlaces = controller ? places.map(place => place.key) : [value("AIRPORT_REPO")];
