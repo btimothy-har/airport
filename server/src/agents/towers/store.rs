@@ -996,7 +996,9 @@ pub fn list_folder_claims(
             let found = conn
                 .query_row(
                     "SELECT t.place_key, c.tower_id, c.token_id, c.claimed_at
-                     FROM folder_claims c JOIN towers t ON t.id = c.tower_id WHERE t.place_key = ?1",
+                     FROM folder_claims c
+                     JOIN towers t ON t.id = c.tower_id
+                     WHERE t.place_key = ?1",
                     params![key],
                     row_to_claim,
                 )
@@ -1008,7 +1010,9 @@ pub fn list_folder_claims(
             let mut stmt = conn
                 .prepare(
                     "SELECT t.place_key, c.tower_id, c.token_id, c.claimed_at
-                     FROM folder_claims c JOIN towers t ON t.id = c.tower_id ORDER BY c.claimed_at ASC, t.place_key ASC",
+                     FROM folder_claims c
+                     JOIN towers t ON t.id = c.tower_id
+                     ORDER BY c.claimed_at ASC, t.place_key ASC",
                 )
                 .map_err(internal)?;
             stmt.query_map([], row_to_claim)
@@ -1044,7 +1048,10 @@ pub fn claim_folder(
         let existing = tx
             .query_row(
                 "SELECT t.place_key, c.tower_id, c.token_id, c.claimed_at, ts.workspace_id
-                 FROM folder_claims c JOIN towers t ON t.id = c.tower_id JOIN tower_state ts ON ts.tower_id = c.tower_id WHERE t.place_key = ?1",
+                 FROM folder_claims c
+                 JOIN towers t ON t.id = c.tower_id
+                 JOIN tower_state ts ON ts.tower_id = c.tower_id
+                 WHERE t.place_key = ?1",
                 params![place_key],
                 |r| Ok((row_to_claim(r)?, r.get(4)?)),
             )

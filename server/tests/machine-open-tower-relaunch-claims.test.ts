@@ -73,15 +73,18 @@ describe("POST /api/v1/machine/towers/open — relaunch errors/claims, argv/env,
 		expect(refBody.error).toBe("folder_claimed");
 		expect(refBody.message).toContain("workspace sp-rival");
 		expect(standIn.rpcLog.filter(c => c.method === "terminal.send").length).toBe(sendsBefore);
-		// Once the rival terminal finishes and its claim ages past the in-flight window, relaunch releases the stale claim and sends the command.
+		// Once the rival workspace's terminal finishes and its claim ages past the in-flight window,
+		// open tower releases the stale claim and reattaches the tower to sp1 with a fresh tab
+		// (the tower's recorded controller was t-rival in sp-rival, not t10, so it opens a tab rather than relaunching via terminal.send).
 		standIn.setTerminal({ address: "t-rival", state: "finished" });
 		const db2 = new Database(path.join(home, "airport.db"));
 		db2.run("UPDATE folder_claims SET claimed_at = ? WHERE tower_id = ?", [Date.now() - 120_000, twId]);
 		db2.close();
 		await Bun.sleep(100);
-		const relaunched = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, { restore: true });
-		expect(relaunched.status).toBe(200);
-		expect((await readJson<OpenTowerResponse>(relaunched)).tower_id).toBe(twId);
+		const reattached = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, { restore: true });
+		expect(reattached.status).toBe(200);
+		expect(await readJson<OpenTowerResponse>(reattached)).toMatchObject({ tower_id: twId, created: true, terminal: "t10" });
+		expect(standIn.rpcLog.filter(c => c.method === "terminal.send").length).toBe(sendsBefore);
 	});
 	test("verifies tab.new controller argv/env, --allow-home on symlinked home, reattach folder/repo refill, and terminal cwd preference (rows g, j, k)", async () => {
 		const home = mkHome();

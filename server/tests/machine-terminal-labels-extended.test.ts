@@ -293,7 +293,8 @@ describe("label checks on stored terminal addresses outside flight operations", 
 		})).status).toBe(200);
 		expect((await fetch(`${srv.url}/api/v1/towers/${rival}/claim`, { method: "POST", headers: hdrs(rivalTok.token) })).status).toBe(200);
 		const db = new Database(path.join(home, "airport.db"));
-		try { db.run("UPDATE folder_claims SET claimed_at = ? WHERE tower_id = ?", [backdated, rival]); } finally { db.close(); }
+		db.run("UPDATE folder_claims SET claimed_at = ? WHERE tower_id = ?", [backdated, rival]);
+		db.close();
 
 		await standIn.syncSnapshot([{ address: "t-rival", state: "live", labels: { "airport.tower": "someone-else", "airport.role": "controller" } }], 2);
 		const res = await post(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
