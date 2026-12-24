@@ -456,6 +456,12 @@ pub use remove::{PATCH_DAYS, RemoveResult, drop_fresh, remove_copy};
 #[cfg(test)]
 mod remove_tests;
 
+mod controller;
+pub use controller::{
+    ControllerCheckout, controller_checkout_path, is_valid_controller_checkout,
+    make_controller_checkout, remove_controller_checkout_on_abort,
+};
+
 mod partial;
 pub use partial::{PlaceSettings, ServerCopyOptions, make_copy};
 
@@ -468,8 +474,8 @@ mod setup_rollback_tests;
 #[cfg(test)]
 mod gap_tests;
 mod worktree_lock;
+pub use worktree_lock::with_repo_fetch_lock;
 use worktree_lock::with_repo_worktree_lock;
-
 pub mod nested;
 pub use nested::{
     CHECKER_DIR_NAME, CHECKER_EXCLUDE_LINE, cleanup_nested_checkouts, create_nested_checkout,

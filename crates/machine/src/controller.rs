@@ -90,6 +90,7 @@ pub fn controller_argv(
     p: &SpacePaths,
     at_home: bool,
     server_env: Option<&[(String, String)]>,
+    checkout_path: Option<&Path>,
 ) -> Vec<String> {
     let mut argv = vec!["env".to_string()];
     if let Some(entries) = server_env
@@ -104,6 +105,12 @@ pub fn controller_argv(
     argv.push(format!("AIRPORT_ROLE={CONTROLLER_ROLE}"));
     argv.push(format!("AIRPORT_HOME={}", home.display()));
     argv.push(format!("AIRPORT_SPACE={space}"));
+    if let Some(checkout) = checkout_path {
+        argv.push(format!(
+            "AIRPORT_CONTROLLER_CHECKOUT={}",
+            checkout.display()
+        ));
+    }
     argv.push(
         install
             .join("omp-session/controller/controller.sh")
@@ -149,6 +156,15 @@ pub fn shell_line(argv: &[String]) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Shell line that changes into `launch_dir` and runs `argv`.
+pub fn relaunch_shell_line(launch_dir: &Path, argv: &[String]) -> String {
+    format!(
+        "cd -- {} && {}",
+        shell_line(&[launch_dir.display().to_string()]),
+        shell_line(argv)
+    )
 }
 
 /// True only when a terminal's foreground process is its own shell (not a nested shell, editor,
@@ -269,17 +285,41 @@ mod tests {
             "--session-dir=/c/spaces/sp1/sessions",
             "--continue",
         ];
-        assert_eq!(controller_argv(i, c, "sp1", &p, false, None), expected);
         assert_eq!(
-            controller_argv(i, c, "sp1", &p, true, None)[5],
+            controller_argv(i, c, "sp1", &p, false, None, None),
+            expected
+        );
+        assert_eq!(
+            controller_argv(i, c, "sp1", &p, true, None, None)[5],
             "--allow-home"
+        );
+
+        let with_checkout = controller_argv(
+            i,
+            c,
+            "sp1",
+            &p,
+            false,
+            None,
+            Some(Path::new("/tmp/wt/controller-tw1")),
+        );
+        assert_eq!(
+            &with_checkout[..6],
+            &[
+                "env",
+                "AIRPORT_ROLE=controller",
+                "AIRPORT_HOME=/c",
+                "AIRPORT_SPACE=sp1",
+                "AIRPORT_CONTROLLER_CHECKOUT=/tmp/wt/controller-tw1",
+                "/i/omp-session/controller/controller.sh",
+            ]
         );
 
         let srv = [
             ("AIRPORT_SERVER_URL_FILE".into(), "/s/url".into()),
             ("AIRPORT_TOKEN_FILE".into(), "/c/tok".into()),
         ];
-        let with_srv = controller_argv(i, c, "sp1", &p, false, Some(&srv));
+        let with_srv = controller_argv(i, c, "sp1", &p, false, Some(&srv), None);
         let prefix = [
             "env",
             "-u",
@@ -290,6 +330,26 @@ mod tests {
         ];
         assert_eq!(&with_srv[..6], &prefix);
         assert!(SpacePaths::new(c, "bad/id").is_err());
+    }
+
+    #[test]
+    fn relaunch_shell_line_quotes_launch_dir_and_argv() {
+        let cases: &[(&str, &[&str], &str)] = &[
+            (
+                "/tmp/wt/controller-tw1",
+                &["env", "AIRPORT_ROLE=controller"],
+                "cd -- /tmp/wt/controller-tw1 && env AIRPORT_ROLE=controller",
+            ),
+            (
+                "/tmp/my repo/it's here",
+                &["env", "AIRPORT_CONTROLLER_CHECKOUT=/tmp/my repo/it's here"],
+                "cd -- '/tmp/my repo/it'\\''s here' && env 'AIRPORT_CONTROLLER_CHECKOUT=/tmp/my repo/it'\\''s here'",
+            ),
+        ];
+        for (dir, words, expected) in cases {
+            let argv: Vec<String> = words.iter().map(|s| (*s).into()).collect();
+            assert_eq!(relaunch_shell_line(Path::new(dir), &argv), *expected);
+        }
     }
 
     #[test]

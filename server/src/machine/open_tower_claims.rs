@@ -19,6 +19,7 @@ use std::{fs, io};
 #[derive(Debug)]
 pub(super) enum OpenError {
     BadRequest(String),
+    Conflict(String),
     FolderClaimed(String),
     HerdrUnavailable(Option<String>),
     HerdrApp(String),
@@ -36,6 +37,7 @@ impl OpenError {
     pub(super) fn into_response(self) -> Response {
         match self {
             Self::BadRequest(msg) => api_error(StatusCode::BAD_REQUEST, "bad_request", msg),
+            Self::Conflict(msg) => api_error(StatusCode::CONFLICT, "conflict", msg),
             Self::FolderClaimed(msg) => api_error(StatusCode::CONFLICT, "folder_claimed", msg),
             Self::HerdrUnavailable(None) => crate::machine::live::herdr_unavailable(),
             Self::HerdrUnavailable(Some(msg)) => {
@@ -56,6 +58,7 @@ impl OpenError {
     pub(super) fn message(&self) -> &str {
         match self {
             Self::BadRequest(m)
+            | Self::Conflict(m)
             | Self::FolderClaimed(m)
             | Self::HerdrApp(m)
             | Self::Internal(m) => m,
@@ -74,6 +77,7 @@ impl OpenError {
     pub(super) fn with_message(self, msg: String) -> Self {
         match self {
             Self::BadRequest(_) => Self::BadRequest(msg),
+            Self::Conflict(_) => Self::Conflict(msg),
             Self::FolderClaimed(_) => Self::FolderClaimed(msg),
             Self::HerdrUnavailable(_) => Self::HerdrUnavailable(Some(msg)),
             Self::HerdrApp(_) => Self::HerdrApp(msg),

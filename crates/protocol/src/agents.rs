@@ -161,6 +161,8 @@ pub struct Tower {
     pub repo: Option<PlaceRef>,
     pub reports_enabled: bool,
     #[serde(default)]
+    pub controller_checkout_path: Option<String>,
+    #[serde(default)]
     pub controller: Option<ControllerRecord>,
 }
 
@@ -405,7 +407,7 @@ pub struct TowerStatusResponse {
 
 #[cfg(test)]
 mod tests {
-    use super::{UpdateTowerRequest, WorkingCopyKind, WorkingCopyRecord};
+    use super::{Tower, UpdateTowerRequest, WorkingCopyKind, WorkingCopyRecord};
 
     #[test]
     fn update_tower_workspace_id_omitted_vs_null_round_trips() {
@@ -449,5 +451,35 @@ mod tests {
             assert!(out.get("custom").is_none(), "{out}");
             assert!(out.get("extra").is_none(), "{out}");
         }
+    }
+
+    #[test]
+    fn tower_controller_checkout_path_defaults_to_none_and_round_trips() {
+        let without_field = r#"{
+            "id": "tw_1",
+            "place_key": "/repo",
+            "label": "repo",
+            "created_at": 1000,
+            "reports_enabled": false
+        }"#;
+        let decoded: Tower = serde_json::from_str(without_field).unwrap();
+        assert_eq!(decoded.controller_checkout_path, None);
+
+        let with_path = Tower {
+            controller_checkout_path: Some("/wt/repo/controller-tw_1".into()),
+            ..decoded
+        };
+        let json = serde_json::to_value(&with_path).unwrap();
+        assert_eq!(
+            json.get("controller_checkout_path"),
+            Some(&serde_json::Value::String(
+                "/wt/repo/controller-tw_1".into()
+            ))
+        );
+        let round_tripped: Tower = serde_json::from_value(json).unwrap();
+        assert_eq!(
+            round_tripped.controller_checkout_path.as_deref(),
+            Some("/wt/repo/controller-tw_1")
+        );
     }
 }

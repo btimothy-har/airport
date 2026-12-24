@@ -5,6 +5,7 @@ mod checker_config;
 mod checker_path;
 pub mod close;
 pub mod contract;
+mod controller_checkout;
 pub mod feed;
 pub(crate) mod flight_repo;
 pub mod launch;

@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
 /// Schema version stored in `PRAGMA user_version`. Raise by 1 on any schema change.
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 const CORE_DDL: &str = "
 CREATE TABLE towers (
@@ -25,6 +25,7 @@ CREATE TABLE tower_state (
     space_folder TEXT,
     repo_json TEXT,
     reports_enabled INTEGER NOT NULL DEFAULT 0,
+    controller_checkout_path TEXT,
     ended_at INTEGER
 );
 CREATE UNIQUE INDEX idx_tower_state_active_workspace_id ON tower_state (workspace_id) WHERE workspace_id IS NOT NULL AND ended_at IS NULL;
@@ -418,7 +419,7 @@ pub(crate) fn workspace_conflict(
     }
 }
 
-pub(crate) const TOWER_SELECT: &str = "SELECT t.id, t.place_key, t.label, t.created_at, ts.ended_at, ts.workspace_id, ts.space_folder, ts.repo_json, ts.reports_enabled, ca.id, cs.terminal, cs.tab, cs.since, cs.launched FROM towers t JOIN tower_state ts ON ts.tower_id = t.id LEFT JOIN agents ca ON ca.tower_id = t.id AND ca.kind = 'controller' LEFT JOIN agent_state cs ON cs.agent_id = ca.id";
+pub(crate) const TOWER_SELECT: &str = "SELECT t.id, t.place_key, t.label, t.created_at, ts.ended_at, ts.workspace_id, ts.space_folder, ts.repo_json, ts.reports_enabled, ts.controller_checkout_path, ca.id, cs.terminal, cs.tab, cs.since, cs.launched FROM towers t JOIN tower_state ts ON ts.tower_id = t.id LEFT JOIN agents ca ON ca.tower_id = t.id AND ca.kind = 'controller' LEFT JOIN agent_state cs ON cs.agent_id = ca.id";
 
 pub(crate) fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
     let repo = r
@@ -433,13 +434,13 @@ pub(crate) fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
             })
         })
         .transpose()?;
-    let ctrl_term: Option<String> = r.get(10)?;
-    let ctrl_launched: Option<i64> = r.get(13)?;
+    let ctrl_term: Option<String> = r.get(11)?;
+    let ctrl_launched: Option<i64> = r.get(14)?;
     let controller = r
-        .get::<_, Option<String>>(9)?
+        .get::<_, Option<String>>(10)?
         .zip(ctrl_term.as_ref())
-        .zip(r.get::<_, Option<String>>(11)?)
-        .zip(r.get::<_, Option<i64>>(12)?)
+        .zip(r.get::<_, Option<String>>(12)?)
+        .zip(r.get::<_, Option<i64>>(13)?)
         .map(
             |(((aid, terminal), tab), since)| airport_protocol::ControllerRecord {
                 agent_id: Some(airport_protocol::AgentId::new(aid)),
@@ -459,6 +460,7 @@ pub(crate) fn row_to_tower(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tower> {
         space_folder: r.get(6)?,
         repo,
         reports_enabled: r.get::<_, i64>(8)? != 0,
+        controller_checkout_path: r.get(9)?,
         controller,
     })
 }
@@ -480,7 +482,7 @@ mod tests {
 
     #[test]
     fn other_schema_versions_are_refused_without_modifying_file() {
-        for other_version in [-1, SCHEMA_VERSION + 1, 29, 99] {
+        for other_version in [-1, 1, SCHEMA_VERSION + 1, 29, 99] {
             let home = temp_dir(&format!("ver-{other_version}"));
             let db_path = home.join("airport.db");
             {
@@ -500,7 +502,7 @@ mod tests {
             assert_eq!(
                 err,
                 format!(
-                    "this database was made by another build of the airport (schema version {other_version}, this build uses {SCHEMA_VERSION}): move it and its person token aside to start fresh"
+                    "this database was made by another build of the airport (schema version {other_version}, this build uses 2): move it and its person token aside to start fresh"
                 )
             );
             assert_eq!(fs::read(&db_path).expect("read after"), before);
@@ -536,7 +538,7 @@ mod tests {
     }
 
     #[test]
-    fn open_initializes_v24_and_reports_existing_on_reopen() {
+    fn open_initializes_schema_v2_and_reports_existing_on_reopen() {
         let home = temp_dir("created-flag");
         let db_path = home.join("airport.db");
         let first =
@@ -548,7 +550,7 @@ mod tests {
                     .map_err(internal)
             })
             .expect("read user_version");
-        assert_eq!(version, SCHEMA_VERSION);
+        assert_eq!(version, 2);
         first
             .with_conn(|conn| {
                 conn.execute_batch(
@@ -570,6 +572,73 @@ mod tests {
         let towers = second.list_towers(None, None).expect("list active towers");
         assert_eq!(towers.len(), 1);
         assert_eq!(towers[0].id, "active");
+        assert_eq!(towers[0].controller_checkout_path, None);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn controller_checkout_path_defaults_to_none_and_updates_active_tower_only() {
+        let home = temp_dir("controller-checkout-path");
+        let db_path = home.join("airport.db");
+        let store =
+            Store::open_for_test(&db_path, &home, StoreConfig::default()).expect("open fresh db");
+        store
+            .with_conn(|conn| {
+                conn.execute_batch(
+                    "INSERT INTO towers (id, place_key, label, created_at)
+                 VALUES ('tw_ended', '/work/project', 'project', 1000),
+                        ('tw_active', '/work/project', 'project', 2000);
+                 INSERT INTO tower_state (tower_id, controller_checkout_path, ended_at)
+                 VALUES ('tw_ended', '/wt/project/controller-tw_ended', 1500),
+                        ('tw_active', NULL, NULL);",
+                )
+                .map_err(internal)
+            })
+            .expect("seed towers");
+
+        let initial = store
+            .get_tower("tw_active")
+            .expect("get active tower")
+            .expect("active tower exists");
+        assert_eq!(initial.controller_checkout_path, None);
+
+        let updated = store
+            .set_controller_checkout_path("tw_active", Some("/wt/project/controller-tw_active"))
+            .expect("set controller_checkout_path");
+        assert_eq!(
+            updated.controller_checkout_path.as_deref(),
+            Some("/wt/project/controller-tw_active")
+        );
+        let fetched = store
+            .get_tower("tw_active")
+            .expect("re-read active tower")
+            .expect("active tower exists");
+        assert_eq!(
+            fetched.controller_checkout_path.as_deref(),
+            Some("/wt/project/controller-tw_active")
+        );
+
+        let cleared = store
+            .set_controller_checkout_path("tw_active", None)
+            .expect("clear controller_checkout_path");
+        assert_eq!(cleared.controller_checkout_path, None);
+
+        assert!(matches!(
+            store.set_controller_checkout_path("tw_missing", Some("/wt/x")),
+            Err(StoreError::NotFound(_))
+        ));
+        assert!(matches!(
+            store.set_controller_checkout_path("tw_ended", Some("/wt/other")),
+            Err(StoreError::NotFound(_))
+        ));
+        let ended = store
+            .get_tower("tw_ended")
+            .expect("get ended tower")
+            .expect("ended tower exists");
+        assert_eq!(
+            ended.controller_checkout_path.as_deref(),
+            Some("/wt/project/controller-tw_ended")
+        );
         let _ = fs::remove_dir_all(&home);
     }
 }

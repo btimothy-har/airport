@@ -14,5 +14,9 @@ pub mod sessions_format;
 pub mod text;
 pub mod transcripts;
 
+pub use copies::{
+    ControllerCheckout, controller_checkout_path, is_valid_controller_checkout,
+    make_controller_checkout, remove_controller_checkout_on_abort, with_repo_fetch_lock,
+};
 pub use herdr::*;
 pub use host::{Clock, Env, ProcessEnv, SystemClock, env_of, user_home_dir, user_home_from_env};

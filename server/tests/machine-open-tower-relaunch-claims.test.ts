@@ -125,10 +125,11 @@ describe("POST /api/v1/machine/towers/open — relaunch errors/claims, argv/env,
 		expect(tabNewPayload.argv).toContain("--continue");
 		expect(tabNewPayload.argv).not.toContain("--allow-home");
 
-		// Row g: symlinked home folder passes --allow-home in controller argv when home is a git repo.
-		const homeRepo = initGitRepo(path.join(realHome, "user-home-repo"));
+		// Row g: symlinked home folder passes --allow-home in controller argv for a non-repo tower at home.
+		const homePlain = path.join(realHome, "user-home-plain");
+		fs.mkdirSync(homePlain, { recursive: true });
 		const homeLink = path.join(realHome, "home-symlink");
-		fs.symlinkSync(homeRepo, homeLink);
+		fs.symlinkSync(homePlain, homeLink);
 		const home2 = mkHome();
 		const standIn2 = await startStandIn(home2, []);
 		const shim2 = makeHerdrAppShim(home2, [{ id: "sp-h", folder: homeLink, machine: null, active: true, tabs: [] }], { newTabTerminal: "t-h" });
@@ -140,13 +141,13 @@ describe("POST /api/v1/machine/towers/open — relaunch errors/claims, argv/env,
 			PATH: `${shim2.binDir}:${process.env.PATH ?? ""}`,
 		});
 		await standIn2.waitConnected();
+		expect((await postJson(`${srv2.url}/api/v1/towers`, srv2.humanToken, { place_key: fs.realpathSync(homeLink) })).status).toBe(201);
 		fs.unlinkSync(path.join(home2, "server.url"));
 		expect((await postJson(`${srv2.url}/api/v1/machine/towers/open`, srv2.humanToken, {})).status).toBe(200);
 		const homePayload: { argv: string[] } = JSON.parse(shim2.readLog().find(l => l.startsWith("do tab.new"))!.slice("do tab.new ".length));
 		expect(homePayload.argv).toContain("--allow-home");
 		// Without server.url file in home2, argv uses AIRPORT_SERVER_URL= instead of AIRPORT_SERVER_URL_FILE=.
 		expect(homePayload.argv.some(a => a.startsWith("AIRPORT_SERVER_URL="))).toBe(true);
-
 		// Row j: reattach keeps folder and repo fixed as created (no repo re-resolution on reopen).
 		const repoRefill = initGitRepo(path.join(realHome, "repo-refill"));
 		const refillTower = await readJson<{ id: string }>(
@@ -170,12 +171,12 @@ describe("POST /api/v1/machine/towers/open — relaunch errors/claims, argv/env,
 		shim.setNextTerm("t-fg-c");
 		shim.clearLog();
 		const fgOpen = await readJson<{ tower_id: string }>(await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {}));
-		expect(JSON.parse(shim.readLog().find(l => l.startsWith("do tab.new"))!.slice("do tab.new ".length)).folder).toBe(repoFg);
-		const fgTower = await readJson<{ place_key: string; repo?: { main: string } | null }>(
+		const fgTower = await readJson<{ place_key: string; repo?: { main: string } | null; controller_checkout_path?: string | null }>(
 			await fetch(`${srv.url}/api/v1/towers/${fgOpen.tower_id}`, { headers: auth }),
 		);
 		expect(fgTower.place_key).toBe(repoSpace1);
 		expect(fgTower.repo?.main).toBe(repoFg);
+		expect(JSON.parse(shim.readLog().find(l => l.startsWith("do tab.new"))!.slice("do tab.new ".length)).folder).toBe(fgTower.controller_checkout_path);
 		standIn.setTerminal({ address: "t-fg-c", state: "live", labels: { "airport.tower": fgOpen.tower_id, "airport.role": "controller" }, status: { app: "omp", state: "idle" } });
 		const fgReopen = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
 		expect(fgReopen.status).toBe(200);
@@ -184,15 +185,27 @@ describe("POST /api/v1/machine/towers/open — relaunch errors/claims, argv/env,
 		shim.setSpaces([{ id: "sp-cwd", folder: repoSpace2, machine: null, active: true, tabs: [{ id: "tb1", name: "1", terminals: [{ terminal: "t-cwd", pane: "p1" }] }] }]);
 		shim.setNextTerm("t-cwd-c");
 		shim.clearLog();
-		expect((await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {})).status).toBe(200);
-		expect(JSON.parse(shim.readLog().find(l => l.startsWith("do tab.new"))!.slice("do tab.new ".length)).folder).toBe(repoCwd);
+		const cwdRes = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
+		expect(cwdRes.status).toBe(200);
+		const cwdOpen = await readJson<{ tower_id: string }>(cwdRes);
+		const cwdTower = await readJson<{ repo?: { main: string } | null; controller_checkout_path?: string | null }>(
+			await fetch(`${srv.url}/api/v1/towers/${cwdOpen.tower_id}`, { headers: auth }),
+		);
+		expect(cwdTower.repo?.main).toBe(repoCwd);
+		expect(JSON.parse(shim.readLog().find(l => l.startsWith("do tab.new"))!.slice("do tab.new ".length)).folder).toBe(cwdTower.controller_checkout_path);
 
 		standIn.setFailGet("t-bad");
 		shim.setSpaces([{ id: "sp-fb", folder: repoSpace3, machine: null, active: true, tabs: [{ id: "tb1", name: "1", terminals: [{ terminal: "t-bad", pane: "p1" }] }] }]);
 		shim.setNextTerm("t-fb-c");
 		shim.clearLog();
-		expect((await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {})).status).toBe(200);
-		expect(JSON.parse(shim.readLog().find(l => l.startsWith("do tab.new"))!.slice("do tab.new ".length)).folder).toBe(repoSpace3);
+		const fbRes = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
+		expect(fbRes.status).toBe(200);
+		const fbOpen = await readJson<{ tower_id: string }>(fbRes);
+		const fbTower = await readJson<{ repo?: { main: string } | null; controller_checkout_path?: string | null }>(
+			await fetch(`${srv.url}/api/v1/towers/${fbOpen.tower_id}`, { headers: auth }),
+		);
+		expect(fbTower.repo?.main).toBe(repoSpace3);
+		expect(JSON.parse(shim.readLog().find(l => l.startsWith("do tab.new"))!.slice("do tab.new ".length)).folder).toBe(fbTower.controller_checkout_path);
 		standIn.setFailGet(null);
 
 		const monoRoot = initGitRepo(path.join(realHome, "mono-root"));
@@ -207,12 +220,14 @@ describe("POST /api/v1/machine/towers/open — relaunch errors/claims, argv/env,
 		const subOpenRes = await postJson(`${srv.url}/api/v1/machine/towers/open`, srv.humanToken, {});
 		expect(subOpenRes.status).toBe(200);
 		const subOpen = await readJson<{ tower_id: string }>(subOpenRes);
-		const subTower = await readJson<{ id: string; place_key: string; label: string; repo?: { main: string } | null }>(
+		const subTower = await readJson<{ id: string; place_key: string; label: string; repo?: { main: string } | null; controller_checkout_path?: string | null }>(
 			await fetch(`${srv.url}/api/v1/towers/${subOpen.tower_id}`, { headers: auth }),
 		);
 		expect(subTower.place_key).toBe(monoSub);
 		expect(subTower.repo?.main).toBe(monoRoot);
-		expect(JSON.parse(shim.readLog().find(l => l.startsWith("do tab.new"))!.slice("do tab.new ".length)).folder).toBe(monoRoot);
+		expect(JSON.parse(shim.readLog().find(l => l.startsWith("do tab.new"))!.slice("do tab.new ".length)).folder).toBe(
+			path.join(subTower.controller_checkout_path!, "packages", "app"),
+		);
 		const subStatus = await readJson<{ place_key: string; place_path: string }>(
 			await fetch(`${srv.url}/api/v1/towers/${subOpen.tower_id}/status`, { headers: auth }),
 		);

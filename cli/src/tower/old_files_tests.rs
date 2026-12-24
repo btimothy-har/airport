@@ -73,6 +73,7 @@ fn sessions_on_old_files_reads_leniently_names_owned_live_agents_and_never_sends
         label: label.into(),
         space_folder: Some("/r".into()),
         repo: None,
+        controller_checkout_path: None,
         controller: Some(ControllerRecord {
             agent_id: None,
             terminal: term.into(),

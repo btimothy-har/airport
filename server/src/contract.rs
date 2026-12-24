@@ -234,6 +234,7 @@ mod tests {
                     label: "repo".into(),
                     space_folder: None,
                     repo: None,
+                    controller_checkout_path: None,
                     controller: None,
                 }),
             ),
