@@ -62,7 +62,7 @@ pub fn open_ticket_actors_with_prefix(
                         CASE t.holder_kind
                             WHEN 'human' THEN 'human'
                             WHEN 'controller' THEN 'controller:' || ha.tower_id
-                            WHEN 'flight' THEN hf.tower_id || '/' || hf.callsign || '@' || COALESCE(hast.terminal, '')
+                            WHEN 'flight' THEN hf.tower_id || '/' || hf.callsign || '@' || hast.terminal
                             ELSE NULL
                         END
                  FROM tickets t

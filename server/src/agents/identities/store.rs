@@ -270,31 +270,6 @@ pub fn list_agents(
     })
 }
 
-/// Looks up an agent by tower and role (`controller`, `pilot`, or `checker`).
-/// For `pilot`/`checker`, `flight_id` selects the flight's agent.
-#[allow(dead_code)]
-pub(crate) fn agent_by_tower_and_role_conn(
-    conn: &rusqlite::Connection,
-    tower_id: &str,
-    kind: AgentKind,
-    flight_id: Option<&FlightId>,
-) -> Result<Option<AgentRecord>, StoreError> {
-    conn.query_row(
-        &format!(
-            "{AGENT_SELECT}
-             WHERE a.tower_id = ?1
-               AND a.kind = ?2
-               AND (?3 IS NULL OR a.flight_id = ?3)
-             ORDER BY a.created_at ASC, a.rowid ASC
-             LIMIT 1"
-        ),
-        params![tower_id, kind.as_str(), flight_id.map(FlightId::as_str)],
-        row_to_agent,
-    )
-    .optional()
-    .map_err(internal)
-}
-
 /// Looks up the `AgentId` associated with a token ID (`None` for human tokens or missing tokens).
 pub(crate) fn agent_by_token_id_conn(
     conn: &rusqlite::Connection,

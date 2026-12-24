@@ -4406,7 +4406,7 @@
           {
             "name": "expected_terminal",
             "in": "query",
-            "description": "Compare-and-swap guard: expected current terminal key, or 'none' when expecting no flight record",
+            "description": "Compare-and-swap guard: expected current terminal key",
             "required": false,
             "schema": {
               "type": "string"

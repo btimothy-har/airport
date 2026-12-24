@@ -79,7 +79,7 @@ describe("agents client", () => {
 		expect(saved.id).toMatch(/^fl_[0-9a-f]{16}$/);
 		expect(await agents.listFlights(towerId)).toMatchObject([{ id: saved.id, callsign: "f1", terminal: "p1", title: "Test flight" }]);
 		await expect(
-			agents.upsertFlight(towerId, saved.id, { ...base, terminal: "p2" }, { expectedTerminal: "none" }),
+			agents.upsertFlight(towerId, saved.id, { ...base, terminal: "p2" }, { expectedTerminal: "p-other" }),
 		).rejects.toMatchObject({ status: 409, code: "conflict", kind: "conflict" });
 		await agents.upsertFlight(towerId, saved.id, { ...base, terminal: "p2" }, { expectedTerminal: "p1" });
 		await expect(agents.deleteFlight(towerId, saved.id, { expectedTerminal: "p1" })).rejects.toMatchObject({

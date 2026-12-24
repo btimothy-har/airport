@@ -48,8 +48,8 @@ pub fn validate_terminal_key(label: &str, raw: &str) -> Result<(), String> {
 }
 
 /// Validates a canonical folder `place_key`: rejects control characters, empty input,
-/// leading or trailing whitespace, the legacy `folder:` prefix, relative paths, trailing
-/// slashes, unnormalised segments (`//`, `.`, `..`), and any `.git` path segment.
+/// leading or trailing whitespace, relative paths, trailing slashes, unnormalised segments
+/// (`//`, `.`, `..`), and any `.git` path segment.
 pub fn validate_place_key(label: &str, raw: &str) -> Result<String, String> {
     if raw.chars().any(char::is_control) {
         return Err(format!("{label} must not contain control characters"));
@@ -61,9 +61,6 @@ pub fn validate_place_key(label: &str, raw: &str) -> Result<String, String> {
         return Err(format!(
             "{label} must not have leading or trailing whitespace"
         ));
-    }
-    if raw.starts_with("folder:") {
-        return Err(format!("{label} must not use the legacy 'folder:' prefix"));
     }
     if !raw.starts_with('/') {
         return Err(format!("{label} must be an absolute path"));
@@ -197,7 +194,7 @@ mod tests {
     fn accepts_valid_normalised_folder_paths() {
         for (raw, expected) in [
             ("/work/repo", "/work/repo"),
-            ("/work/monorepo/packages/app", "/work/monorepo/packages/app"),
+            ("/work/app/packages/web", "/work/app/packages/web"),
             ("/work/my.project", "/work/my.project"),
             ("/work/site.git", "/work/site.git"),
         ] {
@@ -210,7 +207,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_and_legacy_place_keys() {
+    fn rejects_invalid_place_keys() {
         for (case, raw, expected_fragment) in [
             ("empty", "", "place_key must be non-empty"),
             ("whitespace only", "   ", "place_key must be non-empty"),
@@ -227,7 +224,7 @@ mod tests {
             ("newline", "/work/repo\n", "control characters"),
             ("nul byte", "/work/\0repo", "control characters"),
             ("tab", "/work/\trepo", "control characters"),
-            ("legacy folder prefix", "folder:/work/notes", "folder:"),
+            ("folder prefix", "folder:/work/notes", "absolute path"),
             ("bare name", "repo-a", "absolute path"),
             ("relative path", "work/repo", "absolute path"),
             ("dot relative", "./repo", "absolute path"),
