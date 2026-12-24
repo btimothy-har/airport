@@ -191,6 +191,20 @@ pub struct AnswerPlanResponse {
     pub text: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ResetControllerCheckoutResponse {
+    pub checkout_path: String,
+    pub launch_dir: String,
+    pub branch: String,
+    pub previous_head: String,
+    pub head: String,
+    pub discarded_tracked: u64,
+    pub discarded_untracked: u64,
+    pub discarded_commits: u64,
+    pub text: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

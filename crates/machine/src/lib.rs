@@ -15,8 +15,9 @@ pub mod text;
 pub mod transcripts;
 
 pub use copies::{
-    ControllerCheckout, ControllerCheckoutState, check_controller_checkout,
-    controller_checkout_path, make_controller_checkout,
+    ControllerCheckout, ControllerCheckoutState, ResetCheckoutError, ResetCheckoutOutcome,
+    check_controller_checkout, controller_checkout_path, make_controller_checkout,
+    reset_controller_checkout,
 };
 pub use herdr::*;
 pub use host::{Clock, Env, ProcessEnv, SystemClock, env_of, user_home_dir, user_home_from_env};

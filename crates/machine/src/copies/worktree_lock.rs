@@ -1,8 +1,10 @@
 //! Per-repository in-process locks for worktree mutations and fetches.
 //!
-//! - `with_repo_worktree_lock` serializes worktree add, prune, and removal (including patch
-//!   saving in `remove_copy`) per canonical repository path so concurrent calls do not race
-//!   git's `.git/worktrees/*` enumeration (`failed to read .git/worktrees/<other>/commondir`).
+//! - `with_repo_worktree_lock` serializes worktree add, prune, removal (including patch saving in
+//!   `remove_copy`), and `reset_controller_checkout`'s detached checkout/clean per canonical
+//!   repository path so concurrent calls do not race git's `.git/worktrees/*` enumeration
+//!   (`failed to read .git/worktrees/<other>/commondir`) or tower-end removal of the controller
+//!   checkout.
 //! - `with_repo_fetch_lock` serializes remote default-branch resolution and `git fetch` per
 //!   canonical repository path so concurrent fetches do not collide on ref updates.
 //!

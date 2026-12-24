@@ -466,6 +466,8 @@ pub use controller::{
     ControllerCheckout, ControllerCheckoutState, check_controller_checkout,
     controller_checkout_path, make_controller_checkout,
 };
+mod controller_reset;
+pub use controller_reset::{ResetCheckoutError, ResetCheckoutOutcome, reset_controller_checkout};
 
 mod partial;
 pub use partial::{PlaceSettings, ServerCopyOptions, checkout_kind, make_copy};
