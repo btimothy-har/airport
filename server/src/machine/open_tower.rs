@@ -3,7 +3,7 @@
 use crate::agents::towers::checkout_store::set_controller_checkout_path;
 use crate::auth::{AuthUser, TokenRole};
 use crate::contract::api_error;
-use crate::machine::controller_checkout::{abort_fresh_checkout, ensure_checkout_on_disk};
+use crate::machine::controller_checkout::{ensure_checkout_on_disk, remove_checkout};
 use crate::machine::live::read_live_terminals;
 use crate::machine::open_tower_claims::{OpenError, ensure_folder_available};
 use crate::machine::open_tower_tab::{
@@ -69,15 +69,18 @@ async fn run_open_tower(
     restore: bool,
 ) -> Result<OpenTowerResponse, OpenError> {
     read_live_terminals(state).map_err(|_| OpenError::HerdrUnavailable(None))?;
-    let place_key = if let Some(folder) = &chosen_folder {
-        folder_place_key(Path::new(folder))
+    let (place_key, initial_workspace) = if let Some(folder) = &chosen_folder {
+        (folder_place_key(Path::new(folder)), None)
     } else {
         let spaces = run_blocking_app(state, |env| list_spaces(&SystemRunner, env)).await?;
         let active = spaces
             .iter()
             .find(|s| s.active)
             .ok_or_else(|| OpenError::BadRequest("open tower needs a workspace".into()))?;
-        folder_place_key(Path::new(&active.folder))
+        (
+            folder_place_key(Path::new(&active.folder)),
+            Some(active.id.clone()),
+        )
     };
     let _place = state.machine.place_lock(&place_key).lock_owned().await;
     let open = state.machine.open_tower_lock().lock_owned().await;
@@ -115,6 +118,9 @@ async fn run_open_tower(
             user_home,
             made_space.as_deref(),
             restore,
+            initial_workspace
+                .as_deref()
+                .map(|id| (id, place_key.as_str())),
             false,
         )
         .await?
@@ -135,9 +141,10 @@ async fn run_open_tower(
             .is_some_and(|t| t.ended_at.is_none())
         {
             drop(open);
-            if matches!(checkout, Some((_, true))) {
-                let _tower = state.machine.tower_lock(&tower.id).lock_owned().await;
-                abort_fresh_checkout(state, &tower).await;
+            if let Some((path, true)) = checkout
+                && let Some(repo) = tower.repo
+            {
+                remove_checkout(state, &tower.id, repo, path).await;
             }
             return Err(OpenError::Conflict(
                 "tower was ended while preparing its checkout".into(),
@@ -150,7 +157,17 @@ async fn run_open_tower(
             }
             state.checkout_watcher.wake();
         }
-        match run_open_in_space(state, &client, user_home, Some(&workspace), restore, true).await? {
+        match run_open_in_space(
+            state,
+            &client,
+            user_home,
+            Some(&workspace),
+            restore,
+            None,
+            true,
+        )
+        .await?
+        {
             OpenStep::Done(response) => Ok(response),
             OpenStep::Checkout(..) => Err(OpenError::Internal("checkout already prepared".into())),
         }
@@ -192,10 +209,20 @@ async fn run_open_in_space(
     user_home: &Path,
     target_ws: Option<&str>,
     restore: bool,
+    initial_active: Option<(&str, &str)>,
     checkout_ready: bool,
 ) -> Result<OpenStep, OpenError> {
     let live = read_live_terminals(state).map_err(|_| OpenError::HerdrUnavailable(None))?;
     let spaces = run_blocking_app(state, |env| list_spaces(&SystemRunner, env)).await?;
+    if let Some((id, key)) = initial_active
+        && !spaces
+            .iter()
+            .any(|s| s.active && s.id == id && folder_place_key(Path::new(&s.folder)) == key)
+    {
+        return Err(OpenError::Conflict(
+            "the active workspace changed: try again".into(),
+        ));
+    }
     let space = match target_ws {
         None => spaces.iter().find(|s| s.active),
         Some(target) => spaces.iter().find(|s| s.id == target),

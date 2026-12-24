@@ -6916,8 +6916,20 @@
           "released_tickets"
         ],
         "properties": {
+          "checkout_line": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "ended": {
             "type": "boolean"
+          },
+          "patch_path": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "released_tickets": {
             "type": "array",

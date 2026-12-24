@@ -33,10 +33,35 @@ pub fn set_controller_checkout_path(
     })
 }
 
+pub fn clear_controller_checkout_path(store: &Store, tower_id: &str) -> Result<Tower, StoreError> {
+    let select_sql = format!("{TOWER_SELECT} WHERE t.id = ?1");
+    store.with_conn(|conn| {
+        let tx = conn.transaction().map_err(internal)?;
+        let updated_rows = tx
+            .execute(
+                "UPDATE tower_state
+                 SET controller_checkout_path = NULL
+                 WHERE tower_id = ?1",
+                params![tower_id],
+            )
+            .map_err(internal)?;
+        if updated_rows == 0 {
+            return Err(StoreError::NotFound(format!(
+                "tower '{tower_id}' not found"
+            )));
+        }
+        let updated = tx
+            .query_row(&select_sql, params![tower_id], row_to_tower)
+            .map_err(internal)?;
+        tx.commit().map_err(internal)?;
+        Ok(updated)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::towers::store::end_tower;
+    use crate::agents::towers::end_store::end_tower;
     use crate::store::{StoreConfig, now_ms};
     use airport_protocol::CreateTowerRequest;
 

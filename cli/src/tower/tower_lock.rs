@@ -1,4 +1,4 @@
-//! Directory lock serializing `airport tower end` for one airport home (`open tower` and `choose` serialize in `airport-server` under `MachineRuntime::open_tower_lock()`).
+//! Directory lock serializing `airport tower end` for one airport home; open and choose serialize in `airport-server` under `place_lock` and `open_tower_lock`.
 
 use crate::AirportError;
 use airport_machine::Clock;

@@ -398,7 +398,7 @@ mod remove_tests;
 mod controller;
 pub use controller::{
     ControllerCheckout, ControllerCheckoutState, check_controller_checkout,
-    controller_checkout_path, make_controller_checkout, remove_controller_checkout_on_abort,
+    controller_checkout_path, make_controller_checkout,
 };
 mod controller_reset;
 pub use controller_reset::{ResetCheckoutError, ResetCheckoutOutcome, reset_controller_checkout};
@@ -410,7 +410,7 @@ pub use controller_fetch::{
 };
 
 mod partial;
-pub use partial::{PlaceSettings, ServerCopyOptions, make_copy};
+pub use partial::{PlaceSettings, ServerCopyOptions, checkout_kind, make_copy};
 
 #[cfg(test)]
 mod partial_tests;

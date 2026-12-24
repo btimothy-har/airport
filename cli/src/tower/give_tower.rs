@@ -8,7 +8,7 @@ use airport_protocol::{OpenTowerRequest, OpenTowerResponse};
 use std::path::Path;
 use std::time::Duration;
 
-const OPEN_TOWER_TIMEOUT: Duration = Duration::from_secs(120);
+const OPEN_TOWER_TIMEOUT: Duration = Duration::from_secs(780);
 
 /// Requires an installed airport folder before touching the server or Herdr.
 pub fn require_install_dir(install_dir: Option<&Path>) -> Result<&Path, AirportError> {

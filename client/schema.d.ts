@@ -1443,7 +1443,9 @@ export interface components {
         /** @enum {string} */
         EndStepOutcome: "completed" | "await_pilot_answers" | "held_for_pilot" | "held_for_controller";
         EndTowerResponse: {
+            checkout_line?: string | null;
             ended: boolean;
+            patch_path?: string | null;
             released_tickets: number[];
             tower: components["schemas"]["Tower"];
         };
