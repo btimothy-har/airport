@@ -201,7 +201,7 @@ pub fn attach_flight_presence(
                  JOIN agents a ON a.id = s.agent_id
                  WHERE a.tower_id = ?1 AND a.kind = 'pilot'
                  ORDER BY CASE WHEN s.ended_at IS NULL THEN 1 ELSE 0 END ASC,
-                          s.started_at ASC, s.id ASC",
+                          s.started_at ASC, s.rowid ASC",
             )
             .map_err(internal)?;
         let mut out = HashMap::new();

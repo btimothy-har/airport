@@ -68,9 +68,9 @@ fn stale_claim_release_uses_cas_on_token_and_preserves_newer_claim() {
             conn.execute_batch(
                 "ALTER TABLE folder_claims RENAME TO folder_claims_real;
                  CREATE VIEW folder_claims AS
-                   SELECT place_key, tower_id, 'tok-old' AS token_id, 1000 AS claimed_at FROM folder_claims_real
+                   SELECT tower_id, 'tok-old' AS token_id, 1000 AS claimed_at FROM folder_claims_real
                    UNION ALL
-                   SELECT '/repos/cas-concurrent', tower_id, token_id, claimed_at FROM folder_claims_real;
+                   SELECT tower_id, token_id, claimed_at FROM folder_claims_real;
                  CREATE TRIGGER tr_cas_del INSTEAD OF DELETE ON folder_claims
                  BEGIN
                    DELETE FROM folder_claims_real
@@ -160,12 +160,12 @@ fn claim_before_open_handles_lost_race_to_other_tower_and_own_earlier_token_recl
             &state.events_tx,
         )
         .unwrap();
-    // Point t_a's claim at t_b's place_key so t_b's claim_before_open loses the race to t_a.
+    // Point t_a at t_b's place_key so t_b's claim_before_open loses the race to t_a.
     state
         .store
         .with_conn(|conn| {
             conn.execute(
-                "UPDATE folder_claims SET place_key = '/repos/race-other' WHERE tower_id = ?1",
+                "UPDATE towers SET place_key = '/repos/race-other' WHERE id = ?1",
                 rusqlite::params![&t_a.id],
             )
             .unwrap();
@@ -197,7 +197,7 @@ fn claim_before_open_handles_lost_race_to_other_tower_and_own_earlier_token_recl
         .store
         .with_conn(|conn| {
             conn.execute(
-                "UPDATE folder_claims SET place_key = ?1 WHERE tower_id = ?2",
+                "UPDATE towers SET place_key = ?1 WHERE id = ?2",
                 rusqlite::params![place, &t_a.id],
             )
             .unwrap();

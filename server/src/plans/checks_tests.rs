@@ -174,8 +174,7 @@ fn design_first_look_estimates_are_kept_when_design_passes_on_later_look() {
 fn a_recorded_terminal_leaves_the_time_the_check_began() {
     let plan = start_check(&single_build_plan(None), "build", 120);
 
-    let plan =
-        record_check_started(&plan, "build", "t1".into(), "/tmp/res.json".into(), None).unwrap();
+    let plan = record_check_started(&plan, "build", "/tmp/res.json".into(), None).unwrap();
 
     assert_eq!(plan.steps[0].check_state.as_ref().unwrap().started_at, 120);
 }
@@ -184,12 +183,18 @@ fn a_recorded_terminal_leaves_the_time_the_check_began() {
 fn mixed_check_failure_retries_once_then_holds_with_truthful_text() {
     let plan = start_check(&single_build_plan(None), "build", 120);
     let plan = record_check_tree(&plan, "build", "p1".into(), "tree-abc".into()).unwrap();
-    let plan =
-        record_check_started(&plan, "build", "t1".into(), "/tmp/res.json".into(), None).unwrap();
+    let plan = record_check_started(
+        &plan,
+        "build",
+        "/tmp/res.json".into(),
+        Some(airport_protocol::AgentId::new("ag_0000000000000001")),
+    )
+    .unwrap();
     assert_eq!(
         plan.steps[0].check_state.as_ref().unwrap().tree.as_deref(),
         Some("tree-abc")
     );
+    assert!(plan.steps[0].checker_agent_id.is_some());
 
     let out1 = apply_check_failure(
         &plan,
@@ -202,6 +207,7 @@ fn mixed_check_failure_retries_once_then_holds_with_truthful_text() {
     .unwrap();
     assert_eq!(out1.next_action, CheckNextAction::RetryCheck { attempt: 2 });
     assert_eq!(out1.plan.steps[0].check_state.as_ref().unwrap().attempt, 2);
+    assert_eq!(out1.plan.steps[0].checker_agent_id, None);
 
     let out2 = apply_check_failure(
         &out1.plan,

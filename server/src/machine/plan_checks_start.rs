@@ -237,7 +237,6 @@ impl PlanCheckCoordinator {
                     Some(record_check_started(
                         p,
                         &key.step_id,
-                        h_term.clone(),
                         h_file.clone(),
                         checker_agent_id.clone(),
                     )?),

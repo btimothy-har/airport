@@ -136,16 +136,21 @@ impl PlanCheckCoordinator {
                 return;
             }
         };
-        let cs = rec
+        let step = rec
             .plan
             .steps
             .iter()
             .find(|s| s.id == key.step_id)
-            .and_then(|s| s.check_state.as_ref())
             .expect("checked above");
+        let cs = step.check_state.as_ref().expect("checked above");
+        let recorded_terminal = step.checker_agent_id.as_ref().and_then(|aid| {
+            crate::agents::identities::store::agent_terminal(&self.store, aid)
+                .ok()
+                .flatten()
+        });
 
         let handle = if let (Some(term), Some(rf)) =
-            (cs.terminal.as_deref(), cs.result_file.as_deref())
+            (recorded_terminal.as_deref(), cs.result_file.as_deref())
             && !term.is_empty()
             && !rf.is_empty()
         {
@@ -191,7 +196,6 @@ impl PlanCheckCoordinator {
                         Some(record_check_started(
                             p,
                             &key.step_id,
-                            term.clone(),
                             rf.to_string_lossy().into_owned(),
                             checker_agent_id.clone(),
                         )?),

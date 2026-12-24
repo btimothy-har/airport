@@ -69,8 +69,9 @@ describe("POST /api/v1/machine/towers/open — relaunch errors/claims, argv/env,
 		})).status).toBe(200);
 		standIn.setTerminal({ address: "t-rival", state: "live", labels: { "airport.tower": rival.id, "airport.role": "controller" } });
 		const db = new Database(path.join(home, "airport.db"));
+		db.run("UPDATE towers SET place_key = ? WHERE id = ?", [repo, rival.id]);
 		db.run("DELETE FROM folder_claims WHERE tower_id = ?", [twId]);
-		db.run("INSERT INTO folder_claims (place_key, tower_id, token_id, claimed_at) VALUES (?, ?, ?, ?)", [repo, rival.id, rivalTok.tokenId, Date.now()]);
+		db.run("INSERT INTO folder_claims (tower_id, token_id, claimed_at) VALUES (?, ?, ?)", [rival.id, rivalTok.tokenId, Date.now()]);
 		db.close();
 		await Bun.sleep(100);
 		const sendsBefore = standIn.rpcLog.filter(c => c.method === "terminal.send").length;

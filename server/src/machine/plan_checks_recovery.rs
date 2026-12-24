@@ -267,13 +267,22 @@ impl PlanCheckCoordinator {
         if self.answer_waiter_if_not_current(key, &rec.plan) {
             return;
         }
-        let cs = rec
+        let step = rec
             .plan
             .steps
             .iter()
             .find(|s| s.id == key.step_id)
-            .and_then(|s| s.check_state.clone())
             .expect("checked above");
+        let cs = step.check_state.clone().expect("checked above");
+        let has_terminal = step
+            .checker_agent_id
+            .as_ref()
+            .and_then(|aid| {
+                crate::agents::identities::store::agent_terminal(&self.store, aid)
+                    .ok()
+                    .flatten()
+            })
+            .is_some();
         let report = cs
             .result_file
             .map(PathBuf::from)
@@ -285,7 +294,7 @@ impl PlanCheckCoordinator {
                     .await;
             }
             _ => {
-                let kind = if cs.terminal.is_some() {
+                let kind = if has_terminal {
                     CheckFailureKind::TimedOut
                 } else {
                     CheckFailureKind::StartFailed

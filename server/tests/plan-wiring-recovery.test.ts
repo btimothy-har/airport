@@ -106,11 +106,11 @@ describe("flight-keyed plan broken waits, live terminal delivery, and restart re
 		await ctx.srv.stop();
 		await endP;
 
-		// Restart while checker is STILL LIVE, plus clear recorded terminal to prove label recovery (mutant killer 2).
+		// Restart while checker is STILL LIVE, plus clear recorded checker agent/result file to prove label recovery (mutant killer 2).
 		mutatePlanDoc(ctx.home, planId, doc => {
 			const steps = doc.steps as Array<Record<string, unknown>>;
 			const cs = steps[0]!.check_state as Record<string, unknown>;
-			cs.terminal = null;
+			steps[0]!.checker_agent_id = null;
 			cs.result_file = null;
 		});
 

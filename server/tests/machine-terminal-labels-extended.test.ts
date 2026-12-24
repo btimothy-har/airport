@@ -292,7 +292,8 @@ describe("label checks on stored terminal addresses outside flight operations", 
 			body: JSON.stringify({ controller: { terminal: "t-rival", tab: "tb-r", since: backdated, launched: backdated } }),
 		})).status).toBe(200);
 		const db = new Database(path.join(home, "airport.db"));
-		db.run("INSERT INTO folder_claims (place_key, tower_id, token_id, claimed_at) VALUES (?, ?, ?, ?)", [repo, rival, rivalTok.tokenId, backdated]);
+		db.run("UPDATE towers SET place_key = ? WHERE id = ?", [repo, rival]);
+		db.run("INSERT INTO folder_claims (tower_id, token_id, claimed_at) VALUES (?, ?, ?)", [rival, rivalTok.tokenId, backdated]);
 		db.close();
 
 		await standIn.syncSnapshot([{ address: "t-rival", state: "live", labels: { "airport.tower": "someone-else", "airport.role": "controller" } }], 2);

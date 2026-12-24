@@ -294,6 +294,22 @@ pub(crate) fn agent_by_tower_and_role_conn(
     .map_err(internal)
 }
 
+pub(crate) fn agent_terminal(
+    store: &Store,
+    agent_id: &AgentId,
+) -> Result<Option<String>, StoreError> {
+    store.with_conn(|conn| {
+        conn.query_row(
+            "SELECT terminal FROM agent_state WHERE agent_id = ?1",
+            params![agent_id.as_str()],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .optional()
+        .map(|opt| opt.flatten())
+        .map_err(internal)
+    })
+}
+
 /// Looks up the `AgentId` associated with a token ID (`None` for human tokens or missing tokens).
 pub(crate) fn agent_by_token_id_conn(
     conn: &rusqlite::Connection,
