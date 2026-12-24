@@ -12,7 +12,7 @@ import {
 } from "../../testing/open-tower-standin.ts";
 import {
 	cleanupTestServers,
-	markLegacyEndedTower,
+	markTowerEnded,
 	mintTokenFile,
 	mkHome,
 	startServer,
@@ -28,7 +28,7 @@ afterEach(async () => {
 	await cleanupStandIns();
 });
 
-describe("legacy ended tower refusals and readers", () => {
+describe("a tower ended by an earlier build: refusals and readers", () => {
 	test("ended tower refuses mutating routes with 409, drops from active lookups, and preserves folder sessions and label", async () => {
 		const home = fs.realpathSync(mkHome());
 		const repo = initGitRepo(path.join(home, "app"));
@@ -43,14 +43,14 @@ describe("legacy ended tower refusals and readers", () => {
 		const api = `${srv.url}/api/v1`;
 		const auth = { authorization: `Bearer ${srv.humanToken}` };
 
-		const endedRes = await postJson(`${api}/towers`, srv.humanToken, { place_key: repo, label: "legacy-alpha" });
+		const endedRes = await postJson(`${api}/towers`, srv.humanToken, { place_key: repo, label: "earlier-alpha" });
 		expect(endedRes.status).toBe(201);
 		const endedTower = await readJson<Tower>(endedRes);
 		const ctrl = await mintTokenFile(srv, { role: "controller", tower_id: endedTower.id, flight_id: null });
 		const me = await readJson<{ agent_id: string }>(await fetch(`${api}/auth/me`, { headers: { authorization: `Bearer ${ctrl.token}` } }));
 		const flightRes = await postJson(`${api}/towers/${endedTower.id}/flights`, srv.humanToken, {
 			callsign: "robin-1",
-			title: "Legacy flight",
+			title: "Earlier flight",
 			charter: "charter",
 			repo: { key: repo, label: "app", main: repo, folder: null },
 			effort: "med",
@@ -73,7 +73,7 @@ describe("legacy ended tower refusals and readers", () => {
 			`${JSON.stringify({ type: "session", id: "11111111-1111-4111-8111-111111111111", timestamp: "2026-12-24T00:00:00.000Z", cwd: repo })}\n`,
 		);
 
-		markLegacyEndedTower(home, endedTower.id);
+		markTowerEnded(home, endedTower.id);
 
 		const refusals: Array<{ name: string; method: string; route: string; body: unknown; contains: string }> = [
 			{ name: "machine new", method: "POST", route: `/machine/towers/${endedTower.id}/flights`, body: { title: "T", charter: "C" }, contains: "ended" },
@@ -105,7 +105,7 @@ describe("legacy ended tower refusals and readers", () => {
 		// Ended tower's label still reads directly, and its sessions still appear under the folder's active tower.
 		expect(await readJson<Tower>(await fetch(`${api}/towers/${endedTower.id}`, { headers: auth }))).toMatchObject({
 			id: endedTower.id,
-			label: "legacy-alpha",
+			label: "earlier-alpha",
 			ended_at: 1,
 		});
 		const sessionsRes = await fetch(`${api}/machine/towers/${activeTower.id}/sessions`, { headers: auth });

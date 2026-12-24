@@ -182,7 +182,7 @@ export function recordFetch(): { calls: RecordedCall[]; fetch: FetchLike } {
 }
 
 /** Marks a tower as ended by an earlier build in a test store (no runtime route can end a tower). */
-export function markLegacyEndedTower(home: string, towerId: string, endedAt = 1): void {
+export function markTowerEnded(home: string, towerId: string, endedAt = 1): void {
 	const db = new Database(path.join(home, "airport.db"));
 	try {
 		db.run("PRAGMA busy_timeout = 5000");

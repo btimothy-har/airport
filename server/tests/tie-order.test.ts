@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import * as path from "node:path";
 import type { components } from "../../client/schema.d.ts";
-import { markLegacyEndedTower } from "../../testing/server.ts";
+import { markTowerEnded } from "../../testing/server.ts";
 import { api, bearer, createTicketHarness, mkTower } from "./tickets-fixture.ts";
 
 type TowerViewListResponse = components["schemas"]["TowerViewListResponse"];
@@ -121,7 +121,7 @@ describe("same-millisecond tie-breaking by insertion rowid", () => {
 				let prev = await mkTower(ctx.url, ctx.humanToken, placeKey);
 				let pair: [string, string] | undefined;
 				for (let i = 0; i < 32 && !pair; i++) {
-					markLegacyEndedTower(ctx.home, prev);
+					markTowerEnded(ctx.home, prev);
 					const next = await mkTower(ctx.url, ctx.humanToken, placeKey);
 					if (prev > next) pair = [prev, next];
 					prev = next;
